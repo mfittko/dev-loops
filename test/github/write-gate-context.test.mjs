@@ -10773,6 +10773,47 @@ test("readCompletedAnglesForHead drops findings_present body-reading angles when
   }
 });
 
+// A posted pre_approval_gate round whose body edit also changes the prefix bytes (the PR body is the spec): the writer retires it only for PR-body act items (#3684).
+async function postedPreApprovalRound(item) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-posted-body-"));
+  const input = (prBody, issueBody) => {
+    const base = bodyRerunInput(prBody);
+    return { ...base, gate: "pre_approval_gate", issueRef: "#9", issueBody, config: { ...base.config, gates: { ...base.config.gates, preApproval: base.config.gates.draft } } };
+  };
+  const first = await buildGateContext(input("Original", "one"), { repoRoot });
+  const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA }));
+  await mkdir(reviews, { recursive: true });
+  // The dispatch record of the body-reading unit marks the round as dispatched; it has no live sentinel.
+  await writeFile(path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-group-process-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+  for (const angle of BODY_RERUN_ANGLES) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
+  const ledger = path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, tmpRoot: "tmp" }));
+  await mkdir(path.dirname(ledger), { recursive: true });
+  const prBodySha256 = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
+  await writeFile(ledger, JSON.stringify({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, verdict: "findings_present", prBodySha256, findings: [item] }), "utf8");
+  return { repoRoot, first, rebuild: () => buildGateContext(input("Edited", "two"), { repoRoot }), ledger };
+}
+
+test("a posted pre_approval_gate round of PR-body act items retires on a body edit that changes the prefix (#3684)", async () => {
+  const { repoRoot, first, rebuild, ledger } = await postedPreApprovalRound({ angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" });
+  try {
+    const second = await rebuild();
+    assert.notEqual(second.prefixHash, first.prefixHash);
+    assert.ok(!existsSync(ledger), "the posted ledger moved to a retained round");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a posted pre_approval_gate round with a code act item still refuses a prefix-changing rebuild (#3684)", async () => {
+  const { repoRoot, rebuild, ledger } = await postedPreApprovalRound({ angle: "scope", severity: "low", summary: "code", file: "a.mjs", judgeDisposition: "act" });
+  try {
+    await assert.rejects(rebuild(), /a verdict is already recorded/);
+    assert.ok(existsSync(ledger));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("a body-only rebuild retires only the completed body-reading units and keeps the other unit live", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-retire-"));
   try {
