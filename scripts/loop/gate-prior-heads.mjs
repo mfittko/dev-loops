@@ -29,7 +29,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
     for (const key of ["repo", "pr", "gate", "head-sha"]) if (!values[key]) throw parseError(`--${key} is required`);
     if (!/^[1-9]\d*$/u.test(values.pr)) throw parseError("--pr must be a positive integer");
-    if (!/^[^/\s]+\/[^/\s]+$/u.test(values.repo)) throw parseError("--repo must be <owner/name>");
+    if (!/^[^/\\\s]+\/[^/\\\s]+$/u.test(values.repo) || values.repo.split("/").some((s) => s === "." || s === "..")) throw parseError("--repo must be <owner/name>");
     if (!["draft_gate", "pre_approval_gate", "review"].includes(values.gate)) throw parseError("--gate must be draft_gate, pre_approval_gate or review");
     if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(values["head-sha"])) throw parseError("--head-sha must be a full 40 or 64 hex character sha");
     const tmpRoot =path.resolve(cwd, values["tmp-root"] ?? resolveGateArtifactTmpRoot(cwd));

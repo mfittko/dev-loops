@@ -62,6 +62,15 @@ test("a malformed --head-sha prints the usage and exits 1", async () => {
   assert.match(err, /Usage: dev-loops gate prior-heads/);
 });
 
+test("a --repo with a dot segment or backslash prints the usage and exits 1", async () => {
+  for (const repo of ["../x", "./x", "o/..", "o\\r/n", "o/n\\r"]) {
+    let err = "";
+    const code = await main(["--repo", repo, "--pr", "7", "--gate", "draft_gate", "--head-sha", sha("d"), "--tmp-root", root()], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
+    assert.equal(code, 1, repo);
+    assert.match(err, /Usage: dev-loops gate prior-heads/);
+  }
+});
+
 test("a malformed --gate prints the usage and exits 1", async () => {
   let err = "";
   const code = await main(["--repo", "o/r", "--pr", "7", "--gate", "bogus", "--head-sha", sha("d"), "--tmp-root", root()], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
