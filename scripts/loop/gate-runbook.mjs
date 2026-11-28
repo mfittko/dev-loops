@@ -42,7 +42,7 @@ export const CONTRACT_PINS = [
   ["--spec-authority <identity-path>", '--spec-authority "$G/$GATE-$H.spec-identity.json"'],
   ["--timeout 0", "--timeout 0"],
   ["reduceConcurrency: true", "\`planDispatchRetry\` returns \`reduceConcurrency: true\`"],
-  ["prior heads the dev-loop coordinator passes in the dispatch arguments", "prior heads the dev-loop coordinator passes in the dispatch arguments"],
+  ["derives the prior heads with `gate prior-heads`", "gate prior-heads"],
   ["re-runs the judge at the current head", "rerun steps 11 to 13 once at the same head"],
   ["foreground one-at-a-time dispatch", "foreground one-at-a-time dispatch"],
   ["fallback: true","`fallback` is true"],
@@ -60,15 +60,16 @@ Run every command as \`dev-loops-run --repo-root "$W" ...\` with no \`cd\` prefi
 
 \`\`\`sh
 W="<review-target root>"; R="<owner/name>"; N=<pr>; GATE=<draft_gate|pre_approval_gate|review>; H=<full head SHA>
-PREV=<latest of the prior heads the dev-loop coordinator passes in the dispatch arguments; none on round 1>; PRIORS=<all of those prior heads>
+PJ="$(dev-loops-run --repo-root "$W" cli/index.mjs gate prior-heads --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H")"
+PRIORS="$(jq -r '.priorHeads[]' <<<"$PJ")"; PREV="$(jq -r '.priorHeads[-1] // empty' <<<"$PJ")"
 HARNESS=<pi|claude|codex, your own harness>; BASE=<PR base branch, pr.baseRefName from view-pr.mjs>
 CONTRACT="${path.join(docsDir, CONTRACT_FILE)}"; D="$(dirname "$CONTRACT")"
 SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"; F="$W/tmp/gate-fanin/$SLUG/pr-$N/$GATE-$H"
 A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"; mkdir -p "$F" "$A"
-FOCUS=<operator file, else "$F/focus.json" holding { "round": "<text>" } for round text, else unset>
+FOCUS=<operator focus file from the round arguments, else unset>
 \`\`\`
 
-Operator focus (GATE-EXEC-OPERATOR-FOCUS). Round text plus a named file whose \`round\` is absent or differs: stop, hand back the conflict. Step 3: not \`review\`.
+Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3: not \`review\`.
 
 ## Steps
 
@@ -88,7 +89,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS). Round text plus a named file whose \`
 5. Carry-forward (Phase 1.2). Skip on \`review\` and on the gate's first round (no prior head). Otherwise run the resolver for the latest prior head \`$PREV\`; a re-gate never skips it (GATE-EXEC-ANGLE-CARRY-FORWARD, GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED). Add \`--rerun-angle <angle>\` per GATE-EXEC-RERUN-ANGLE.
    \`dev-loops-run --repo-root "$W" scripts/github/resolve-angle-carry-forward.mjs --repo "$R" --pr "$N" --gate "$GATE" --prev-head "$PREV" --head-sha "$H" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/carry.json"\`
    Keep \`PLAN\` = \`jq -r .carryForwardPlanPath "$F/carry.json"\` and \`CARRIED\` = \`jq -c '[.carried[].angle]' "$F/carry.json"\`. After each resolver run, rerun step 3 (add \`--carried-angles "$CARRIED"\` if \`CARRIED\` is not empty). On a non-zero exit run \`jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"\`: when the plan of this head records \`fallback\` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
-6. CI check. Skip on \`review\`. Re-read current-head CI just before fan-out. Step 7 refuses a non-green head with \`ci_not_green\` unless the gate's \`requireCi\` is false (\`gates.draft\` or \`gates.preApproval\`): stop on that refusal, and continue when \`requireCi\` is false.
+6. CI check. Skip on \`review\`. Step 7 refuses a non-green head with \`ci_not_green\` unless the gate's \`requireCi\` is false (\`gates.draft\` or \`gates.preApproval\`): stop on that refusal, and continue when \`requireCi\` is false.
    \`dev-loops-run --repo-root "$W" scripts/github/wait-pr-checks.mjs --repo "$R" --pr "$N" --timeout 0 > "$F/ci.json"\`
 7. Emit. Round 1: no \`--pending\`. After a carry-forward with \`CARRIED\`, or on resume, add \`--pending\` (\`--retry-crashed <unit>\` for a crashed unit: its stdout \`name\`; \`--carry-forward-plan-file "$PLAN"\` with carried angles). Pass \`--ci-file\` on \`draft_gate\` and \`pre_approval_gate\`. No \`FOCUS\`: omit it.
    \`dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"\`
@@ -120,7 +121,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS). Round text plus a named file whose \`
 
 ## Stop conditions
 
-Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
+Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
 
 ## Boundary
 

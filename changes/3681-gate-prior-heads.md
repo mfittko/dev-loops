@@ -1,0 +1,1 @@
+- The gate coordinator derives the prior heads of a gate round from the closed-round ledgers with the new `gate prior-heads` command, and takes operator focus only as the operator's file path (#3681)

@@ -297,6 +297,7 @@ export const SUBCOMMAND_ROUTES = {
     "resolve-validation": "scripts/loop/resolve-validation.mjs",
     "wait-for-units":     "scripts/loop/wait-for-gate-units.mjs",
     "runbook":            "scripts/loop/gate-runbook.mjs",
+    "prior-heads":        "scripts/loop/gate-prior-heads.mjs",
   },
   loop: {
     startup:        "scripts/loop/resolve-dev-loop-startup.mjs",
@@ -426,6 +427,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "resolve-role": "Resolve a review angle's role, Codex conductor/role native settings or a Claude role's Agent model",
     "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
     "runbook": "Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)",
+    "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
     "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome) or stays unchanged for 10 seconds (read-only)",
   },
   loop: {
