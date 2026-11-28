@@ -9,7 +9,7 @@ import { runIdFreeEnv, withLaneRunContext } from "../_helpers.mjs";
 
 // runWatchCycle defaults `cwd` to process.cwd() and resolves the run id from the lane's
 // run-context file there. Run in an isolated checkout so a claimed lane worktree cannot
-// leak its run id into these cases (issue 3678, same pattern as issue 3224).
+// leak its run id into these cases.
 let isolatedCheckout;
 const runWatchCycle = (options, deps = {}) => runWatchCycleAtCwd(options, { cwd: isolatedCheckout, ...deps });
 beforeAll(async () => {
@@ -173,7 +173,7 @@ test(
   },
 );
 
-test("runWatchCycle heartbeats the lease while the process cwd holds a lane run context (issue 3678)", async () => {
+test("runWatchCycle heartbeats the lease while the process cwd holds a lane run context", async () => {
   await withLaneRunContext(async () => {
     let ownershipCalls = 0;
     const result = await runWatchCycle(
