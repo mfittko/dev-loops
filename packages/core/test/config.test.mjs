@@ -3769,6 +3769,19 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
     });
   }
 
+  test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
+    const { loadDevLoopConfig, resolveGateAngleContract } = await import("../src/config/config.mjs");
+    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
+    assert.deepEqual(errors, []);
+    for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
+      const { pool } = resolveGateAngleContract(config, gate);
+      assert.ok(pool.includes("holistic"), `${gate}: "holistic" must be in the resolved angle pool`);
+      const { foreignAngles } = checkFanoutAngleCoverage([{ angle: "holistic" }], { pool });
+      assert.equal(foreignAngles.includes("holistic"), false, `${gate}: holistic must not be flagged foreign`);
+    }
+  });
+
   // The moved-code guarantee check lives in the existing correctness angle;
   // the angle sets above stay unchanged (no new angle).
   test("the correctness angle prompt carries the moved-code guarantee check", async () => {

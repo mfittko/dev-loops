@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { mkdtempSync, realpathSync, rmSync } from "node:fs";
+import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   createHarnessAdapter,
@@ -52,11 +55,18 @@ test("pi adapter exposes supplied cwd and env", () => {
   assert.deepEqual(adapter.getEnv(), env);
 });
 
-test("pi adapter resolves repo root via git", () => {
-  const adapter = createPiAdapter();
-  const repoRoot = adapter.getRepoRoot();
-  assert.ok(path.isAbsolute(repoRoot), "repo root should be absolute");
-  assert.ok(repoRoot.length > 0, "repo root should be non-empty");
+test("pi adapter resolves the repo root via git from a subdirectory, and falls back to cwd outside a repo", () => {
+  const env = { PATH: process.env.PATH };
+  const testDir = path.dirname(fileURLToPath(import.meta.url));
+  const fromSubdir = createPiAdapter({ cwd: testDir, env }).getRepoRoot();
+  assert.equal(realpathSync(fromSubdir), realpathSync(path.resolve(testDir, "../../..")));
+
+  const outside = mkdtempSync(path.join(os.tmpdir(), "harness-no-repo-"));
+  try {
+    assert.equal(createPiAdapter({ cwd: outside, env }).getRepoRoot(), outside);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });
 
 test("pi adapter isInteractive respects env overrides", () => {

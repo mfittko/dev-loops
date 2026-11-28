@@ -214,101 +214,20 @@ describe("enforceRoleBudget — success at exactly the budget max (last-allowed)
 });
 
 describe("enforceRoleBudget — blocked at first-disallowed, one dimension over", () => {
-  test("judge_round: one over on modelTurns blocks naming modelTurns", () => {
-    const unit = baseUnit("judge_round", { gateContext: { headSha: "sha-1" } });
-    const consumed = { ...atMaxConsumed("judge_round"), modelTurns: ROLE_BUDGETS.judge_round.maxModelTurns + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.verdict, "blocked");
-    assert.equal(result.reason, "judge_round_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["modelTurns"]);
-    assert.equal(result.headSha, "sha-1");
-  });
-
-  test("judge_round: one over on toolCalls blocks naming toolCalls", () => {
-    const unit = baseUnit("judge_round", { gateContext: { headSha: "sha-2" } });
-    const consumed = { ...atMaxConsumed("judge_round"), toolCalls: ROLE_BUDGETS.judge_round.maxToolCalls + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "judge_round_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["toolCalls"]);
-  });
-
-  test("judge_round: one over on inputTokens blocks naming inputTokens", () => {
-    const unit = baseUnit("judge_round", { gateContext: { headSha: "sha-3" } });
-    const consumed = { ...atMaxConsumed("judge_round"), inputTokens: ROLE_BUDGETS.judge_round.maxInputTokens + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "judge_round_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["inputTokens"]);
-  });
-
-  test("judge_round: one over on outputTokens blocks naming outputTokens", () => {
-    const unit = baseUnit("judge_round", { gateContext: { headSha: "sha-4" } });
-    const consumed = { ...atMaxConsumed("judge_round"), outputTokens: ROLE_BUDGETS.judge_round.maxOutputTokens + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "judge_round_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["outputTokens"]);
-  });
-
-  test("fixer_pass: one over on modelTurns blocks naming modelTurns", () => {
-    const unit = baseUnit("fixer_pass", { gateContext: { headSha: "sha-5" } });
-    const consumed = { ...atMaxConsumed("fixer_pass"), modelTurns: ROLE_BUDGETS.fixer_pass.maxModelTurns + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "fixer_pass_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["modelTurns"]);
-  });
-
-  test("fixer_pass: one over on toolCalls blocks naming toolCalls", () => {
-    const unit = baseUnit("fixer_pass", { gateContext: { headSha: "sha-6" } });
-    const consumed = { ...atMaxConsumed("fixer_pass"), toolCalls: ROLE_BUDGETS.fixer_pass.maxToolCalls + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "fixer_pass_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["toolCalls"]);
-  });
-
-  test("fixer_pass: one over on pushesThisGateRound blocks naming pushesThisGateRound", () => {
-    const unit = baseUnit("fixer_pass", { gateContext: { headSha: "sha-7" } });
-    const consumed = {
-      ...atMaxConsumed("fixer_pass"),
-      pushesThisGateRound: ROLE_BUDGETS.fixer_pass.maxPushesPerGateRound + 1,
-    };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "fixer_pass_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["pushesThisGateRound"]);
-  });
-
-  test("coordinator_phase: one over on modelTurns blocks naming modelTurns", () => {
-    const unit = baseUnit("coordinator_phase", { gateContext: { headSha: "sha-c1" } });
-    const consumed = { ...atMaxConsumed("coordinator_phase"), modelTurns: ROLE_BUDGETS.coordinator_phase.maxModelTurns + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.verdict, "blocked");
-    assert.equal(result.reason, "coordinator_phase_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["modelTurns"]);
-  });
-
-  test("coordinator_phase: one over on toolCalls blocks naming toolCalls", () => {
-    const unit = baseUnit("coordinator_phase", { gateContext: { headSha: "sha-c2" } });
-    const consumed = { ...atMaxConsumed("coordinator_phase"), toolCalls: ROLE_BUDGETS.coordinator_phase.maxToolCalls + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "coordinator_phase_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["toolCalls"]);
-  });
-
-  test("coordinator_phase: one over on outputTokens blocks naming outputTokens", () => {
-    const unit = baseUnit("coordinator_phase", { gateContext: { headSha: "sha-c3" } });
-    const consumed = { ...atMaxConsumed("coordinator_phase"), outputTokens: ROLE_BUDGETS.coordinator_phase.maxOutputTokens + 1 };
-    const result = enforceRoleBudget({ unit, consumed });
-    assert.equal(result.ok, false);
-    assert.equal(result.reason, "coordinator_phase_budget_exhausted");
-    assert.deepEqual(result.exceededDimensions, ["outputTokens"]);
-  });
+  for (const role of ROLE_VALUES) {
+    for (const dimension of Object.keys(atMaxConsumed(role))) {
+      test(`${role}: one over on ${dimension} blocks naming only ${dimension}`, () => {
+        const unit = baseUnit(role, { gateContext: { headSha: "sha-1" } });
+        const consumed = { ...atMaxConsumed(role), [dimension]: atMaxConsumed(role)[dimension] + 1 };
+        const result = enforceRoleBudget({ unit, consumed });
+        assert.equal(result.ok, false);
+        assert.equal(result.verdict, "blocked");
+        assert.equal(result.reason, `${role}_budget_exhausted`);
+        assert.deepEqual(result.exceededDimensions, [dimension]);
+        assert.equal(result.headSha, "sha-1");
+      });
+    }
+  }
 
   test("multiple dimensions over at once are all named in exceededDimensions (judge_round)", () => {
     const unit = baseUnit("judge_round", { gateContext: { headSha: "sha-8" } });

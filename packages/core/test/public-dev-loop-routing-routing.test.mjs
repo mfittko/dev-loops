@@ -204,12 +204,13 @@ test("pr targets carrying a linkedPr field fail closed in public routing", () =>
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR,
     target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
     currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 86, pr: 88, linkedPr: 99 },
+      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88, linkedPr: 99 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
       nextActor: DEV_LOOP_ACTOR.COPILOT,
       status: DEV_LOOP_STATUS.ACTIVE,
       authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
     },
+    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
   });
 
   assert.equal(result.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);

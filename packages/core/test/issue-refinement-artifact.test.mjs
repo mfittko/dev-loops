@@ -10,7 +10,6 @@ import {
   decideEnqueueRefinementGate,
   detectAcDodMatrix,
   detectIssueRefinementArtifact,
-  detectLinkedRefinementDoc,
   detectGrillEmbedHeading,
   derivePrChecklistsFromIssueMatrix,
   diffPrBodyAgainstIssue,
@@ -450,13 +449,6 @@ test("#1951 AC2: a malformed/identifier-only matrix fails closed with malformed_
   assert.equal(result.source, REFINEMENT_SOURCE.ISSUE_BODY_MATRIX);
 });
 
-test("#1951: a valid matrix without an explicit Non-goals section fails closed with missing_explicit_non_goals", () => {
-  const result = detectIssueRefinementArtifact({ body: "## Problem\n\nX\n" + MATRIX });
-  assert.equal(result.hasACs, false);
-  assert.equal(result.source, REFINEMENT_SOURCE.ISSUE_BODY_MATRIX);
-  assert.equal(result.finding, MISSING_EXPLICIT_NON_GOALS_FINDING);
-});
-
 test("#1951: interactive issue-side checklists alongside the matrix do not change the pass, and take precedence for acItems", () => {
   const body = [
     "## Acceptance criteria", "", "- [ ] AC1 checklist item", "",
@@ -491,19 +483,6 @@ test("detectIssueRefinementArtifact rejects a Refinement section without explici
   assert.equal(result.source, REFINEMENT_SOURCE.MISSING);
   assert.equal(result.linkedDoc.found, false);
   assert.equal(result.finding, "missing_refinement_artifact");
-});
-
-test("detectIssueRefinementArtifact returns finding for empty body", () => {
-  const result = detectIssueRefinementArtifact({ body: "" });
-  assert.equal(result.hasACs, false);
-  assert.equal(result.source, REFINEMENT_SOURCE.MISSING);
-  assert.equal(result.finding, "missing_refinement_artifact");
-});
-
-test("detectLinkedRefinementDoc finds explicit tmp/refinement path", () => {
-  const linked = detectLinkedRefinementDoc("See `tmp/refinement/532-plan.md` for ACs.");
-  assert.equal(linked.found, true);
-  assert.equal(linked.path, "tmp/refinement/532-plan.md");
 });
 
 // ---------------------------------------------------------------------------

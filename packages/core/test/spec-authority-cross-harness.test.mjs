@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { describe } from "node:test";
+import { describe, test } from "bun:test";
 
 import { HARNESSES, SCENARIO_NAMES, runScenario } from "./fixtures/spec-authority/harness-cases.mjs";
 
@@ -21,9 +21,28 @@ describe("spec-authority cross-harness parity (Pi / Claude Code / Codex, issue 2
     }
   });
 
+  // The adapter object never reaches the decision code, so each run also exports its harness's
+  // real environment markers: a spec-authority path that read the host env would diverge here.
+  const HARNESS_ENV = { pi: { PI_SESSION: "1" }, claudeCode: { CLAUDECODE: "1" }, codex: {} };
+  const MARKERS = ["PI_SESSION", "CLAUDECODE", "HARNESS"];
+
+  function runUnderHarnessEnv(name, scenario) {
+    const saved = Object.fromEntries(MARKERS.map((key) => [key, process.env[key]]));
+    try {
+      for (const key of MARKERS) delete process.env[key];
+      Object.assign(process.env, HARNESS_ENV[name], { HARNESS: name });
+      return runScenario(scenario, HARNESSES[name]());
+    } finally {
+      for (const key of MARKERS) {
+        if (saved[key] === undefined) delete process.env[key];
+        else process.env[key] = saved[key];
+      }
+    }
+  }
+
   for (const scenario of SCENARIO_NAMES) {
     test(`${scenario} is byte-identical across every harness`, () => {
-      const results = harnessNames.map((name) => ({ name, result: runScenario(scenario, HARNESSES[name]()) }));
+      const results = harnessNames.map((name) => ({ name, result: runUnderHarnessEnv(name, scenario) }));
       const [first, ...rest] = results;
       for (const { name, result } of rest) {
         assert.deepEqual(

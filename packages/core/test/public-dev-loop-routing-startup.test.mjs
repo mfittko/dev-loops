@@ -463,18 +463,26 @@ test("absent the ui-review intent, a copilot PR target still routes to copilot f
   assert.equal(routed.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
 });
 
-test("authoritative startup/resume bundle fails closed when issue linkage is missing", () => {
-  const bundle = resolveAuthoritativeStartupResumeBundle({
+// A bundle input that resolves on its own (see the routed-state test above). Each fail-closed
+// test below overrides exactly one field, so the refusal cannot come from an unrelated gap.
+function resolvableBundleInput(overrides = {}) {
+  return {
     currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93 },
+      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
+      nextActor: DEV_LOOP_ACTOR.COPILOT,
       status: DEV_LOOP_STATUS.ACTIVE,
       authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
     },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    loopState: "active",
-  });
+    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_LINKED_PR,
+    loopState: "unresolved_feedback_present",
+    ...overrides,
+  };
+}
+
+test("authoritative startup/resume bundle fails closed when issue linkage is missing", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({ issueLinkageResolution: undefined }));
 
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
@@ -484,18 +492,11 @@ test("authoritative startup/resume bundle fails closed when issue linkage is mis
 });
 
 test("authoritative startup/resume bundle fails closed on target identity conflicts", () => {
-  const bundle = resolveAuthoritativeStartupResumeBundle({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93, pr: 99 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
-    loopState: "active",
-  });
+  const input = resolvableBundleInput();
+  assert.equal(resolveAuthoritativeStartupResumeBundle(input).bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
+  const bundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92, pr: 99 } },
+  }));
 
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
@@ -503,31 +504,20 @@ test("authoritative startup/resume bundle fails closed on target identity confli
 });
 
 test("authoritative startup/resume bundle fails closed on malformed conflicting target identity fields", () => {
-  const issueBundle = resolveAuthoritativeStartupResumeBundle({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93, pr: "99" },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
-    loopState: "active",
-  });
+  const input = resolvableBundleInput();
+  const issueBundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92, pr: "99" } },
+  }));
 
-  const prBundle = resolveAuthoritativeStartupResumeBundle({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 93, pr: 99, linkedPr: "101" },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+  const prInput = {
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 89, pr: 92 } },
     issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "active",
-  });
+  };
+  assert.equal(resolveAuthoritativeStartupResumeBundle(resolvableBundleInput(prInput)).bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
+  const prBundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    ...prInput,
+    currentState: { ...prInput.currentState, target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 89, pr: 92, linkedPr: "101" } },
+  }));
 
   assert.equal(issueBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(prBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
@@ -726,6 +716,12 @@ test("authoritative startup/resume bundle reroutes stale bootstrap wait state wh
   assert.equal(readyBundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.PR);
   assert.equal(readyBundle.activeArtifact.issue, 176);
   assert.equal(readyBundle.activeArtifact.pr, 178);
+  assert.equal(readyBundle.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
+  assert.equal(readyBundle.waitSemantics, DEV_LOOP_WAIT_SEMANTICS.DEFAULT);
+  assert.equal(readyBundle.asyncRun?.runId, "run-178");
+  assert.equal(readyBundle.canonicalState.target.kind, DEV_LOOP_TARGET_KIND.PR);
+  assert.equal(readyBundle.canonicalState.status, DEV_LOOP_STATUS.ACTIVE);
+  assert.equal(readyBundle.loopState, "linked_pr_ready_for_followup");
   assert.match(readyBundle.nextAction, /Copilot PR follow-up strategy/i);
 });
 
@@ -799,38 +795,6 @@ test("authoritative startup/resume bundle preserves inspect routing in durable_a
   assert.deepEqual(bundle.waitTimeoutPolicy, EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY);
   assert.equal(bundle.asyncRun?.runId, "run-180");
   assert.match(bundle.nextAction, /Describe the canonical state/i);
-});
-
-test("authoritative startup/resume bundle reroutes stale bootstrap wait states when linked PR becomes ready for followup", () => {
-  const bundle = resolveAuthoritativeStartupResumeBundle({
-    intent: DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 177, linkedPr: 179 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.WAITING,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_LINKED_PR,
-    loopState: "linked_pr_ready_for_followup",
-    asyncRun: buildVisibleAsyncRun("run-181"),
-  });
-
-  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
-  assert.equal(bundle.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
-  assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.ROUTE);
-  assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
-  assert.equal(bundle.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(bundle.waitSemantics, DEV_LOOP_WAIT_SEMANTICS.DEFAULT);
-  assert.equal(bundle.asyncRun?.runId, "run-181");
-  assert.equal(bundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.PR);
-  assert.equal(bundle.activeArtifact.issue, 177);
-  assert.equal(bundle.activeArtifact.pr, 179);
-  assert.equal(bundle.canonicalState.target.kind, DEV_LOOP_TARGET_KIND.PR);
-  assert.equal(bundle.canonicalState.status, DEV_LOOP_STATUS.ACTIVE);
-  assert.equal(bundle.loopState, "linked_pr_ready_for_followup");
-  assert.match(bundle.nextAction, /Copilot PR follow-up/i);
 });
 
 test("authoritative startup/resume bundle fails closed when durable auto has no visible async run", () => {
