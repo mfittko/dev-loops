@@ -14,7 +14,7 @@ The templates under `skills/dev-loop/templates/` bootstrap the same layering in 
 
 ## Decision
 
-- ADR 0001 applies to a consumer repo that adopts the local phase flow. It does not bind this repository.
+- ADR 0001 binds only a consumer repo that adopts the local phase flow.
 - This repository deletes `PLAN.md`, `docs/IMPLEMENTATION_STATE.md`, `docs/IMPLEMENTATION_WORKFLOW.md`, `docs/phases/phase-7.md`, `docs/phases/phase-8.md` and the two other files under `docs/phases/`. GitHub issues, PR bodies, ADRs and the contracts under `skills/docs/` own this repository's truth.
 - `WORKFLOW-DOCS-NO-REDEFINE-HELPER` keeps its text and ID. Its owner moves to `skills/docs/contract-style-guide.md`.
 - The consumer bootstrap templates and the generic `docs/phases/phase-<n>.md` paths in `skills/docs/` stay.

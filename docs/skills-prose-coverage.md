@@ -4,9 +4,7 @@ Current run: tracking issue [2454](https://github.com/mfittko/dev-loops/issues/2
 
 A pending row is not reviewed coverage. This record tracks execution; the tracking issue remains the canonical specification.
 
-Dispositions: `pending`, `in progress`, `changed`, `unchanged`, `generated`, `non-prose`, `blocked`. Generated `.claude/skills/` projections are outside this source inventory and must be regenerated, never edited by hand. In the previous run, runtime changes were limited to the explicitly authorized C17/C21 corrections; schema and dependencies were excluded.
-
-Previous-run phases: 1 = Copilot follow-up and directly coupled references/tests; 2 = other routed entrypoints and their workflow contracts; 3 = remaining shared documentation, references, templates and script comments/help. The previous run's cross-phase contradiction pass has a final disposition for every decision row in its section.
+Dispositions: `pending`, `in progress`, `changed`, `unchanged`, `generated`, `non-prose`, `blocked`. Generated `.claude/skills/` projections are outside this source inventory and must be regenerated, never edited by hand.
 
 ## v1.0.6 slice 1 — gate-round contract surface (issue 2603)
 

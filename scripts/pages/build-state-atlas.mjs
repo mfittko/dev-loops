@@ -169,7 +169,7 @@ const releaseDiagram = [
 
 const INTRO_PROSE = [
   'dev-loops drives every pull request through closed, deterministic state machines. Workflow control lives in the graph; agent judgment enters only as bounded, explicit inputs, never as hidden orchestration. Exactly one state applies at a time, and each state exposes the legal transitions out of it.',
-  "This page holds {diagramCount} diagrams. Every diagram on this page is generated at site-build time from the code's own exported tables — the copilot loop's <code>STATE</code>/<code>TRANSITIONS</code>, the reviewer loop's <code>REVIEWER_STATE</code>/<code>REVIEWER_TRANSITIONS</code>, the outer loop's <code>OUTER_STATE</code>/<code>OUTER_TRANSITIONS</code>, the public router's <code>PUBLIC_DEV_LOOP_GATE_CONTRACT</code>, and the PR lifecycle's <code>PR_LIFECYCLE_STATES</code>/<code>PR_LIFECYCLE_TRANSITIONS</code>. They cannot drift from the code: change a transition table and this page changes with it. One diagram (the release pipeline) is authored from a documented contract that has no single code table.",
+  "Every diagram on this page except one is generated at site-build time from the code's own exported tables. They cannot drift from the code: change a transition table and this page changes with it. One diagram (the release pipeline) is authored from a documented contract that has no single code table.",
   'The state names are not labels for a picture — they are the literal contract identifiers that appear in logs, handoff envelopes, and gate artifacts. Nodes are coloured by role: <strong>active / in-progress</strong> steps the loop advances itself, <strong>waiting-on-external</strong> states that block on something outside the loop (CI, Copilot, a human), <strong>blocked / fail-closed</strong> states that stop or reconcile rather than guess, and <strong>terminal</strong> states where the slice is complete.',
 ];
 
@@ -311,7 +311,7 @@ ${items}
  * @returns {string}
  */
 export function buildStateAtlasHtml() {
-  const intro = INTRO_PROSE.map((p) => `      <p class="lede">${p.replace('{diagramCount}', SECTIONS.length)}</p>`).join('\n');
+  const intro = [`This page holds ${SECTIONS.length} diagrams.`, ...INTRO_PROSE].map((p) => `      <p class="lede">${p}</p>`).join('\n');
   const sections = SECTIONS.map(sectionMarkup).join('\n');
   return `<!DOCTYPE html>
 <html lang="en">

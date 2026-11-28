@@ -82,7 +82,7 @@ stateDiagram-v2
 
 Type: `stateDiagram-v2`
 
-The status enum has no transition table. Each status maps to a route kind through the gate above. `not_authorized` stops every status first. `blocked`, `done` and a `merge_ready` state that still needs confirmation stop. `waiting` is the only status that yields a wait route. `approval_ready` and `merge_ready` without a pending confirmation route to final approval, but the router turns that into `needs_reconcile` when no clean current-head `pre_approval_gate` evidence is visible. `active` routes by target and ownership, and fall through to `needs_reconcile` when nothing matches. Derived from `packages/core/src/loop/public-dev-loop-routing-contract.mjs` (`DEV_LOOP_STATUS`, `DEV_LOOP_ROUTE_KIND`) and `selectGateForState` plus the gate-to-result branches in `packages/core/src/loop/public-dev-loop-routing.mjs`.
+The status enum has no transition table. Each status maps to a route kind through the gate above. `not_authorized` stops every status first. `blocked`, `done` and a `merge_ready` state that still needs confirmation stop. `waiting` is the only status that yields a wait route. `approval_ready` and `merge_ready` without a pending confirmation route to final approval, but the router turns that into `needs_reconcile` when no clean current-head `pre_approval_gate` evidence is visible. `active` routes by target and ownership, and falls through to `needs_reconcile` when nothing matches. Derived from `packages/core/src/loop/public-dev-loop-routing-contract.mjs` (`DEV_LOOP_STATUS`, `DEV_LOOP_ROUTE_KIND`) and `selectGateForState` plus the gate-to-result branches in `packages/core/src/loop/public-dev-loop-routing.mjs`.
 
 ```mermaid
 stateDiagram-v2

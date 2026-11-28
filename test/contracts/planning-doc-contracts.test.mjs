@@ -273,6 +273,13 @@ test("AGENTS keeps the one-phase-at-a-time rule and points to no deleted phase-f
   assert.doesNotMatch(agents, /IMPLEMENTATION_STATE|IMPLEMENTATION_WORKFLOW|PLAN\.md|docs\/phases/);
 });
 
+test("local-implementation links the consumer bootstrap templates", async () => {
+  const skill = await readRepo("skills/local-implementation/SKILL.md");
+
+  assert.match(skill, /\(\.\.\/dev-loop\/templates\/bootstrap-implementation-state\.md\)/);
+  assert.match(skill, /\(\.\.\/dev-loop\/templates\/bootstrap-implementation-workflow\.md\)/);
+});
+
 test("AGENTS stays compact and resolver-first", async () => {
   const agents = await readRepo("AGENTS.md");
   const lineCount = agents.trimEnd().split(/\r?\n/).length;

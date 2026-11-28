@@ -190,7 +190,7 @@ Resolved bundle output shape:
       "reason": "..."
     },
     "stateRefresh": {
-      "boundaryKind": "post_watch_or_probe | startup_resume_refresh | authoritative_status_refresh",
+      "boundaryKind": "post_watch_or_probe | startup_resume_refresh",
       "refreshRequired": true,
       "refreshReason": "..."
     }

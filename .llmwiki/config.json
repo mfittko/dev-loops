@@ -32,8 +32,7 @@
       "skills/dev-loop/SKILL.md"
     ],
     "exclude": [
-      "CHANGELOG.md",
-      "docs/phases/**"
+      "CHANGELOG.md"
     ],
     "stale_after_days": 180,
     "require_code_validation": true,
