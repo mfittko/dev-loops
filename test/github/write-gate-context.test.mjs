@@ -2022,6 +2022,7 @@ test("CLI without --angles + malformed .devloops: fails closed with config_load_
     const origErr = process.stderr.write;
     const stderrChunks = [];
     process.stderr.write = (chunk) => { stderrChunks.push(String(chunk)); return true; };
+    process.exitCode = undefined;
     try {
       await main([
         "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",

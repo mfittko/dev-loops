@@ -6,6 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { gitEnvNoDirOverrides } from "../../../scripts/loop/_repo-root-resolver.mjs";
+
 import {
   COMMIT_MSG_GUARD_MARKER,
   COMMIT_MSG_WAIVER_MARKER,
@@ -20,7 +22,7 @@ import {
 // Code itself) and set explicitly per test, since the attribution-trailer
 // requirement is gated on it (issue #1869: a plain human commit is never
 // "Claude", so it must not be forced to carry a Claude co-author trailer).
-const BASE_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 for (const name of ["OMPCODE", "CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"]) delete BASE_GIT_ENV[name];
 
 const AGENT_TRAILERS = "\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_test\n";

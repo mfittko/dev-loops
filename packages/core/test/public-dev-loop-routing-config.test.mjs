@@ -44,6 +44,16 @@ async function loadRoutingModuleForRepo(repoRoot) {
   }
 }
 
+// The routing module reads its config at import time, so an empty temp repo
+// is enough: the import completes before the directory is removed.
+async function loadRoutingModuleForEmptyRepo() {
+  let loaded;
+  await withTempRepo(async (repoRoot) => {
+    loaded = await loadRoutingModuleForRepo(repoRoot);
+  });
+  return loaded;
+}
+
 test("built-in default is local-first and routes to local_implementation", async () => {
   await withTempRepo(async (repoRoot) => {
     const { routing } = await loadRoutingModuleForRepo(repoRoot);
@@ -56,7 +66,7 @@ test("built-in default is local-first and routes to local_implementation", async
 });
 
 test("explicit prefer_github_first targetPreference routes correctly", async () => {
-  const { routing } = await loadRoutingModuleForRepo(process.cwd());
+  const { routing } = await loadRoutingModuleForEmptyRepo();
   const result = routing.evaluatePublicDevLoopRouting({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
     target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
@@ -68,7 +78,7 @@ test("explicit prefer_github_first targetPreference routes correctly", async () 
 });
 
 test("explicit prefer_local targetPreference routes locally", async () => {
-  const { routing } = await loadRoutingModuleForRepo(process.cwd());
+  const { routing } = await loadRoutingModuleForEmptyRepo();
   const result = routing.evaluatePublicDevLoopRouting({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
     target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },
@@ -80,7 +90,7 @@ test("explicit prefer_local targetPreference routes locally", async () => {
 });
 
 test("explicit prefer_local routes start_on_issue with linked PR through github-first path", async () => {
-  const { routing } = await loadRoutingModuleForRepo(process.cwd());
+  const { routing } = await loadRoutingModuleForEmptyRepo();
   const result = routing.evaluatePublicDevLoopRouting({
     intent: DEV_LOOP_PUBLIC_INTENT.START_ON_ISSUE,
     target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 86 },

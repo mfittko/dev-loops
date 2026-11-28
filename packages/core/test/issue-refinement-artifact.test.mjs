@@ -699,6 +699,7 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
     stderr: "",
   });
 
+  const emptyRoot = mkdtempSync(pathMod.join(tmpdir(), "refine-empty-"));
   try {
     const decision = await runPickupRefinementGate({
       issueNumber: 532,
@@ -716,12 +717,13 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
           repo: "o/r",
           env: {},
           runChild,
-          repoRoot: mkdtempSync(pathMod.join(tmpdir(), "refine-empty-")),
+          repoRoot: emptyRoot,
         }),
       (err) => err.code === "MISSING_REFINEMENT_ARTIFACT",
     );
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(emptyRoot, { recursive: true, force: true });
   }
 });
 
@@ -1331,7 +1333,7 @@ test("diffPrBodyAgainstIssue reads content under deeper sub-headings of a spec s
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n\n### Platforms\n\n- Beta wide" }), issueBody }), []);
   const drift = diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n- Beta wide" }), issueBody: issueWith({ scope: "- Alpha\n- Beta wide\n\n### Platforms\n\n- Gamma" }) });
   assert.deepEqual(drift.map((h) => h.site), ["issue-body/in-scope:3"]);
-  const nested = prWith().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n### Details\n").replace("## Definition of done", "## Definition of done");
+  const nested = prWith().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n### Details\n");
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: nested, issueBody: issueWith() }), []);
 });
 

@@ -172,11 +172,13 @@ test("reply-resolve-review-thread rejects thin replies without commit SHA or dis
   await writeFile(bodyFile, "Acknowledged.\n", "utf8");
 
   try {
+    const gh = await writeGhStub(tempDir, []);
     const result = await runNode(
       ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: { ...process.env, PATH: process.env.PATH } },
+      { env: gh.env },
     );
 
+    assert.equal(await readFile(gh.ghLogPath, "utf8"), "", "the refusal runs before any gh call");
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
     const parsed = JSON.parse(result.stderr);
@@ -194,11 +196,13 @@ test("reply-resolve-review-thread rejects pure-numeric tokens that are not commi
   await writeFile(bodyFile, "1234567\n", "utf8");
 
   try {
+    const gh = await writeGhStub(tempDir, []);
     const result = await runNode(
       ["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", bodyFile, "--disposition", "deferred"],
-      { env: { ...process.env, PATH: process.env.PATH } },
+      { env: gh.env },
     );
 
+    assert.equal(await readFile(gh.ghLogPath, "utf8"), "", "the refusal runs before any gh call");
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
     const parsed = JSON.parse(result.stderr);

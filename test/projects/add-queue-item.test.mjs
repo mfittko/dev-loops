@@ -1,9 +1,9 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
+import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -15,6 +15,12 @@ import {
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+// A `main` call without its own cwd runs in an empty temp dir, never in the checkout
+// whose own .devloops would otherwise supply the board and column config.
+const defaultCwd = mkdtempSync(nodePath.join(tmpdir(), "add-queue-item-default-cwd-"));
+afterAll(() => rmSync(defaultCwd, { recursive: true, force: true }));
+const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 
 function mockRunChild(responses) {
   let callIndex = 0;

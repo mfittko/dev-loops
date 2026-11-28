@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { createRequire } from "node:module";
 const require = createRequire(import.meta.url);
-import { execSync } from "node:child_process";
+import { execSync as execSyncInherited } from "node:child_process";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -20,6 +20,10 @@ import {
   parseCheckAdrTripwireCliArgs,
   parseNameStatus,
 } from "../../scripts/loop/check-adr-tripwire.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+
+// Fixture git ignores ambient repo-redirecting variables (GIT_DIR, GIT_WORK_TREE, GIT_INDEX_FILE).
+const execSync = (command, options) => execSyncInherited(command, { ...options, env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } });
 
 // ---------------------------------------------------------------------------
 // Fixtures

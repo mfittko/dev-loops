@@ -25,7 +25,16 @@ import { selectActThreadBinding } from "../../scripts/github/_fixer-act-thread-b
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, materializationHash, pullReceiptPath, pullWorkOrder, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitFixerWorkOrder, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { runCli } from "../../scripts/loop/check-pre-push-delta.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+
+// Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
+// The archived prior emitter reads the process env itself, so the variable is removed for the whole file.
+const gitEnvNoDirOverrides = () => ({ ...gitEnvNoDirOverridesBase(), GIT_INDEX_FILE: undefined });
+const ambientGitIndexFile = process.env.GIT_INDEX_FILE;
+delete process.env.GIT_INDEX_FILE;
+afterAll(() => {
+  if (ambientGitIndexFile !== undefined) process.env.GIT_INDEX_FILE = ambientGitIndexFile;
+});
 import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
 import { sealDeltaFixture } from "../loop/_seal-fixture.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
@@ -75,8 +84,8 @@ async function initPristineGitFixture(root, site = false) {
     initGitFixture(history.root, { branch: "issue-1" });
     if (text) {
       await writeFile(path.join(history.root, "site.txt"), text);
-      execFileSync("git", ["-C", history.root, "add", "site.txt"]);
-      execFileSync("git", ["-C", history.root, "commit", "-qm", "site"]);
+      execFileSync("git", ["-C", history.root, "add", "site.txt"], { env: gitEnvNoDirOverrides() });
+      execFileSync("git", ["-C", history.root, "commit", "-qm", "site"], { env: gitEnvNoDirOverrides() });
     }
     history.head = execFileSync("git", ["-C", history.root, "rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(), encoding: "utf8" }).trim();
   })();
@@ -1687,7 +1696,7 @@ test("the checkpoint and receipt root default to the main worktree's tmp/ and a 
     await mkdir(main);
     initGitFixture(main);
     const linked = path.join(main, "tmp/worktrees/dev-loops/issue-1");
-    execFileSync("git", ["worktree", "add", "-q", "-b", "issue-1", linked], { cwd: main, stdio: "ignore", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "issue-1", linked], { cwd: main, stdio: "ignore", env: gitEnvNoDirOverrides() });
     const fixerPlan = await deliver(main, []);
     const { deps } = runtime([threadsCallEntry([])], linked);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
@@ -2406,7 +2415,7 @@ const LEGACY_FORMS = [
   "not_configured with missing or invalid trusted absence provenance",
 ];
 async function legacyFixture(repoRoot) {
-  const git = (...args) => execFileSync("git", ["-C", repoRoot, ...args], { env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined,
+  const git = (...args) => execFileSync("git", ["-C", repoRoot, ...args], { env: { ...gitEnvNoDirOverrides(),
     GIT_CONFIG_PARAMETERS: undefined, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "grep.column", GIT_CONFIG_VALUE_0: "false" }, encoding: "utf8" });
   legacyHistory.ready ??= (async () => {
     legacyHistory.root = await mkdtemp(path.join(os.tmpdir(), "fixer-legacy-history-"));

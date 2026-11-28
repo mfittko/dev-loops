@@ -1,10 +1,21 @@
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, lstat, access } from "node:fs/promises";
+import { mkdtemp as mkdtempUntracked, mkdir, writeFile, readFile, readdir, symlink, lstat, access, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+
+// Every temp dir this suite creates is removed once the suite ends, pass or fail.
+const tempDirs = [];
+async function mkdtemp(prefix) {
+  const dir = await mkdtempUntracked(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 import {
   TOOL_NAME_MAP_PI,

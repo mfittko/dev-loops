@@ -673,7 +673,8 @@ test('launchWebkit returns the browser and always launches headless', async () =
 
 // AC3 input form: a relative worktree path must still resolve from the worktree.
 test('defaultRunAxe resolves @axe-core/playwright from a relative worktree path', async () => {
-  const wt = await mkdtemp(path.join(process.cwd(), 'tmp-ui-axe-rel-'));
+  // The fixture lives in os.tmpdir(); the path handed over stays relative to cwd (it climbs out of the checkout).
+  const wt = await mkdtemp(path.join(os.tmpdir(), 'tmp-ui-axe-rel-'));
   try {
     const pkgDir = path.join(wt, 'node_modules', '@axe-core', 'playwright');
     await mkdir(pkgDir, { recursive: true });

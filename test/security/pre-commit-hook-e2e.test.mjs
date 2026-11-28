@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { GUARD_OVERRIDE_ENV, installDefaultBranchGuard } from "../../packages/core/src/loop/default-branch-guard.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 // End-to-end: drives a REAL git repository through the REAL installed
 // pre-commit hook (no stub, no mock) — the same guard installDefaultBranchGuard
@@ -22,7 +23,7 @@ function join(...parts) {
   return parts.join("");
 }
 
-const BASE_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 delete BASE_GIT_ENV[GUARD_OVERRIDE_ENV];
 
 function git(cwd, args, env = {}) {

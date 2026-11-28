@@ -1,8 +1,19 @@
-import { test } from 'bun:test';
+import { afterAll, test } from 'bun:test';
 import assert from 'node:assert/strict';
 import os from 'node:os';
 import path from 'node:path';
-import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp as mkdtempUntracked, readFile, rm, writeFile } from 'node:fs/promises';
+
+// Every temp dir this suite creates is removed once the suite ends, pass or fail.
+const tempDirs = [];
+async function mkdtemp(prefix) {
+  const dir = await mkdtempUntracked(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 import {
   INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH,

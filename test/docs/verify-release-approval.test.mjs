@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -576,12 +576,18 @@ test("verifyReleaseApproval: a gh failure surfaces as a thrown error (the CLI ma
 // ---------------------------------------------------------------------------
 
 test("CLI: prerelease version passes with no gh invocation at all", () => {
-  // PATH keeps node's own dir (spawnSync needs node) but nothing else, so any
-  // gh call would fail ENOENT — proving the prerelease pass-through never
-  // shells out to gh.
-  const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n"], { PATH: path.dirname((Bun.which("node") ?? "node")) });
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /does not apply/);
+  // PATH holds a temp dir with only a node symlink (spawnSync needs node), so
+  // any gh call would fail ENOENT wherever node is installed — proving the
+  // prerelease pass-through never shells out to gh.
+  const binDir = mkdtempSync(path.join(tmpdir(), "no-gh-bin-"));
+  try {
+    symlinkSync(Bun.which("node") ?? "node", path.join(binDir, "node"));
+    const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n"], { PATH: binDir });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /does not apply/);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
 });
 
 test("CLI: stable version with no approval record is refused (exit 1, named refusal)", () => {

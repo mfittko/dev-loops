@@ -81,9 +81,10 @@ function errorMessage(err) {
  *
  * @param {object} remediationItem — RemediationItemSchema-valid artifact
  * @param {{ owner: string, name: string }} repo — parsed repository identifier
+ * @param {(args: string[], options: object) => string} [exec] — `gh` runner; defaults to the recorded `ghSync`
  * @returns {{ ok: true, issueNumber: number, issueUrl: string } | { ok: false, error: string }}
  */
-export function createRemediationIssue(remediationItem, repo) {
+export function createRemediationIssue(remediationItem, repo, exec = ghSync) {
   const { title, body, labels } = remediationToIssuePayload(remediationItem);
 
   try {
@@ -99,7 +100,7 @@ export function createRemediationIssue(remediationItem, repo) {
       args.push("--label", label);
     }
 
-    const result = ghSync(args, {
+    const result = exec(args, {
       encoding: "utf-8",
       stdio: ["pipe", "pipe", "pipe"],
     }).trim();

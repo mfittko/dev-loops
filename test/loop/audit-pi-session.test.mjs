@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
@@ -15,9 +15,16 @@ import {
 import { runAuditCli } from "../../scripts/loop/audit-pi-session.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
 
+// Every temp dir is removed once the suite ends, also when a test fails or skips its own cleanup.
+const tempDirs = [];
 function createTempDir(prefix = "pi-audit-test-") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
 }
+afterAll(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function captureStream() {
   return {
