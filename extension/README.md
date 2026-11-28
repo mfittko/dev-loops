@@ -13,18 +13,18 @@ Installing the package with `pi install git:github.com/mfittko/dev-loops` expose
 
 ## Command surface
 
-Each subcommand runs as `/dev-loops <subcommand>` in Pi and as `dev-loops <subcommand>` in the shell. Run `dev-loops help` for the shared help output. The bare command prints that help.
+Each subcommand runs as `/dev-loops <subcommand>` in Pi. The subcommands `status`, `doctor`, `gates` and `inspect` also run as `dev-loops <subcommand>` in the shell. Run `dev-loops help` for the shared help output. The bare command prints that help.
 
-- `/dev-loops start <issue>` or `dev-loops start <issue>`
-  - start the dev-loop entrypoint for one issue
-- `/dev-loops auto <issue>` or `dev-loops auto <issue>`
-  - start the dev-loop entrypoint for one issue in auto mode
-- `/dev-loops continue [issue|pr]` or `dev-loops continue [issue|pr]`
-  - continue the dev-loop on the given issue or PR
-- `/dev-loops start-spike <question>` or `dev-loops start-spike <question>`
-  - start a spike that answers one question
-- `/dev-loops info <issue|pr>` or `dev-loops info <issue|pr>`
-  - show the loop state for one issue or PR
+- `/dev-loops start <issue>`
+  - start the dev-loop entrypoint for one issue; Pi-only, the shell CLI does not accept `start`
+- `/dev-loops auto <issue>`
+  - start the dev-loop entrypoint for one issue in auto mode; Pi-only
+- `/dev-loops continue [issue|pr]`
+  - continue the dev-loop on the given issue or PR; Pi-only
+- `/dev-loops start-spike <question>`
+  - start a spike that answers one question; Pi-only
+- `/dev-loops info <issue|pr>`
+  - show the loop state for one issue or PR; Pi-only (the shell form is `dev-loops loop info`)
 - `/dev-loops status` or `dev-loops status`
   - concise readiness summary plus lightweight next steps
 - `/dev-loops doctor` or `dev-loops doctor`
