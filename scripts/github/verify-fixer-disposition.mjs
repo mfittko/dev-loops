@@ -881,7 +881,7 @@ export async function verifyFixerDisposition(options, deps = {}) {
 
 async function verifyFixerDispositionCore(
   options,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = process.cwd() } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = process.cwd(), open: openFile = open, link: linkFile = link, rm: removeFile = rm } = {},
 ) {
   if (options.construct && options.check) throw new Error("--construct and --check are mutually exclusive");
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
@@ -932,17 +932,17 @@ async function verifyFixerDispositionCore(
       if (existing) throw Object.assign(new Error(`EEXIST: report already exists at ${handoffPath}`), { code: "EEXIST" });
       temporary = await mkdtemp(path.join(path.dirname(handoffPath), ".fixer-construction-"));
       const pending = path.join(temporary, "report.json");
-      report = await open(pending, "wx");
+      report = await openFile(pending, "wx");
       await report.writeFile(text, "utf8");
       await report.close();
       report = null;
-      marker = await open(constructMarkPath(handoffPath), "wx");
+      marker = await openFile(constructMarkPath(handoffPath), "wx");
       markerIdentity = await marker.stat();
       await marker.writeFile(sha256Hex(text), "utf8");
       await marker.close();
       marker = null;
       // Publish exclusively only after both files close; cleanup is never admission authority.
-      await link(pending, handoffPath);
+      await linkFile(pending, handoffPath);
       published = true;
     } catch (cause) {
       throw Object.assign(new Error(`Fixer construction failed: ${cause.message}`, { cause }), { code: "FIXER_CONSTRUCTION_FAILED" });
@@ -952,10 +952,10 @@ async function verifyFixerDispositionCore(
       if (!published && markerIdentity) {
         const current = await lstat(constructMarkPath(handoffPath)).catch(() => null);
         if (current?.dev === markerIdentity.dev && current.ino === markerIdentity.ino) {
-          await rm(constructMarkPath(handoffPath)).catch(() => {});
+          await removeFile(constructMarkPath(handoffPath)).catch(() => {});
         }
       }
-      if (temporary) await rm(temporary, { recursive: true, force: true }).catch(() => {});
+      if (temporary) await removeFile(temporary,{ recursive: true, force: true }).catch(() => {});
     }
     return { ok: true, constructed: true, outputRef: handoffPath };
   }

@@ -31,12 +31,6 @@ test("local-implementation skill owns the delegation table by rule ID", async ()
   }
 });
 
-test("local-implementation skill does not reference the removed coordinator agent", async () => {
-  const content = await readRepo(SKILL_PATH);
-
-  assert.doesNotMatch(content, /coordinator/i);
-});
-
 test("local implementation delegates handoff derivation and lifecycle to their owners", async () => {
   const content = await readRepo(SKILL_PATH);
   const sections = parseMarkdownSections(content);

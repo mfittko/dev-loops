@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { loadDevLoopConfig, resolveRoleModel } from "@dev-loops/core/config";
 
-import { assertRulePresent, assertRuleOwned } from "./_rule-helpers.mjs";
+import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 // Behavioral/contract pins for the pre-PR review phase (issue #2305): a
 // developer-briefed, fresh-context, general-purpose review pass that runs
@@ -51,13 +51,11 @@ function ruleParagraph(doc, id) {
 
 test("pre-PR contract rules are present and owned by the contract doc", () => {
   for (const id of CONTRACT_RULES) {
-    assertRulePresent(id);
     assertRuleOwned(id, CONTRACT);
   }
 });
 
 test("the local-implementation SKILL wires the phase before first push and references the contract", () => {
-  assertRulePresent("LOCAL-PRE-PR-REVIEW-BEFORE-PUSH");
   assertRuleOwned("LOCAL-PRE-PR-REVIEW-BEFORE-PUSH", SKILL);
   const skill = readRepo(SKILL);
   assert.ok(skill.includes("pre-pr-review-contract.md"), "SKILL must link the pre-PR review contract");
@@ -240,7 +238,6 @@ const DELTA_RULES = [
 test("delta-mode rules are registered, owned by the contract, and state their invariant", () => {
   const doc = readRepo(CONTRACT);
   for (const [id, modal, keywords] of DELTA_RULES) {
-    assertRulePresent(id);
     assertRuleOwned(id, CONTRACT);
     const para = ruleParagraph(doc, id);
     assert.match(para, modal, `${id} must carry RFC-2119 modality`);

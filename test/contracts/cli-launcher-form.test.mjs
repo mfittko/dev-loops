@@ -57,7 +57,8 @@ const listFiles = (dirs, ext) => {
   for (const dir of dirs) if (fs.existsSync(path.join(repoRoot, dir))) walk(dir);
   return files;
 };
-const hitsOf = (files, re) => files.filter((f) => re.test(fs.readFileSync(path.join(repoRoot, f), "utf8")));
+const DOC_FILES = ["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], ".md")];
+const hitsOf =(files, re) => files.filter((f) => re.test(fs.readFileSync(path.join(repoRoot, f), "utf8")));
 
 test("Claude-rendered text names no bare `dev-loops <ns>` call", () => {
   assert.doesNotMatch(renderCliText(REMEDY, { env: CLAUDE }), new RegExp(BARE_DEV_LOOPS_NS_SOURCE));
@@ -65,7 +66,7 @@ test("Claude-rendered text names no bare `dev-loops <ns>` call", () => {
 
 test("no agent-facing doc or emitter names a `cd <checkout> &&` prefix before dev-loops-run", () => {
   const CD_RE = /\bcd\s+\S+\s+&&\s+dev-loops-run\b/;
-  const files = ["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], ".md"), ...listFiles(["scripts", "packages/core/src"], ".mjs")];
+  const files = [...DOC_FILES, ...listFiles(["scripts", "packages/core/src"], ".mjs")];
   assert.deepEqual(hitsOf(files, CD_RE), []);
 });
 
@@ -74,5 +75,5 @@ test("AGENTS.md names no launcher without --repo-root", () => {
 });
 
 test("no AGENTS.md, skill, agent or Claude asset doc names the bare `dev-loops <ns>` form", () => {
-  assert.deepEqual(hitsOf(["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], ".md")], new RegExp(BARE_DEV_LOOPS_NS_SOURCE)), []);
+  assert.deepEqual(hitsOf(DOC_FILES, new RegExp(BARE_DEV_LOOPS_NS_SOURCE)), []);
 });

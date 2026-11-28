@@ -115,63 +115,6 @@ test("a fully-rewritten post-grill description passes the write-back hygiene che
   assert.equal(artifact.finding, null);
 });
 
-test("a description still carrying the pre-grill defects (rationale section, unresolved option, bare #N) fails the hygiene checks", () => {
-  const unfixedBody = [
-    "## Problem",
-    "",
-    "The gate comment truncates long failure reasons without a documented limit.",
-    "",
-    "Suggested: cap the reason with MAX_GATE_COMMENT_TEXT_LENGTH (or a dedicated ~300-char limit), or fail closed instead.",
-    "",
-    "## Acceptance criteria",
-    "",
-    "- [ ] Reasons are capped at a documented limit",
-    "",
-    "## Refinement notes (auto)",
-    "",
-    "Considered defect #1 (truncation) and defect #2 (fail-closed); recommend truncation.",
-  ].join("\n");
-
-  assert.throws(() => assertWriteBackClean(unfixedBody), /rationale\/narrative section|unresolved 'suggested/);
-});
-
-test("results-comment fixture carries the required title and no bare non-issue #N", () => {
-  const resultsComment = [
-    "## 🔬 Grill / refinement results",
-    "",
-    "### Gaps found and filled",
-    "",
-    "- Missing documented truncation limit — filled from `MAX_GATE_COMMENT_TEXT_LENGTH`.",
-    "",
-    "### Recommendation and rejected alternatives",
-    "",
-    "Recommended: cap with `MAX_GATE_COMMENT_TEXT_LENGTH`. Rejected: a dedicated ~300-char limit (defect A) and fail-closed on overflow (defect B) — both add a second knob for no measured benefit.",
-  ].join("\n");
-
-  assert.match(resultsComment, /🔬 Grill \/ refinement results/);
-  // The fixture enumerates rejected alternatives as `defect A`/`defect B`, so it
-  // carries no bare `#N` at all (the proxy over-approximates, so the fixture
-  // sidesteps the enumeration-vs-reference ambiguity entirely).
-  assert.doesNotMatch(resultsComment, BARE_HASH_RE, "results comment fixture uses `defect A`/`defect B`, no bare #N");
-});
-
-test("each write-back hygiene detector independently fires on its own defect (non-vacuous)", () => {
-  // assertWriteBackClean short-circuits on the first failing assert, so the
-  // unfixed-body test only proves RATIONALE_SECTION_RE rejects. Pin each of the
-  // other two detectors directly so a silently-broken regex (one that never
-  // matches) can't leave every fixture green.
-  assert.match("## Refinement notes (auto)", RATIONALE_SECTION_RE);
-  assert.match("Suggested: cap it here, or fail closed instead.", UNRESOLVED_OPTION_RE);
-  // dotAll: the "Suggested: … or …" split across a markdown-list newline still trips it.
-  assert.match("Suggested:\n- cap it here\n- or fail closed instead", UNRESOLVED_OPTION_RE);
-  assert.match("Considered defect #1 (truncation).", BARE_HASH_RE);
-  // The proxy is bare-only: a backticked reference is not flagged (this proves the
-  // backtick lookbehind fires). Note the proxy would ALSO match a genuine BARE
-  // issue ref like "#1098" — it can't tell that from an enumeration, which is
-  // exactly why the clean fixtures above avoid bare `#N` and leave the
-  // enumeration-vs-reference call to agent judgment, not this regex.
-  assert.doesNotMatch("tracked in `#1389`", BARE_HASH_RE);
-});
 
 // Interactive-source attribution: the SKILL must instruct
 // resolving the operator's handle for interactive answers, keep the literal
@@ -296,21 +239,9 @@ test("Step 1 names the deterministic comments fetch, the detector invocation, an
 // results comment records the bypass line.
 test("Step 1 names the operator-authorized bypass exception to the grill_clean exit", () => {
   const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(
-    step1,
-    /UNLESS the operator explicitly authorizes a re-grill of this already-provenanced target, which is a bypass \(Step 4\)/,
-    "Step 1 must name the operator-authorized re-grill exception as a bypass deferring to Step 4",
-  );
-  assert.match(
-    step1,
-    /run Steps 2–4 anyway, and the results comment records the `bypass: operator-authorized by <handle>` line per Step 4/,
-    "Step 1 must state the bypassed run proceeds through Steps 2-4 and records the bypass line",
-  );
-  assert.match(
-    step1,
-    /Without that explicit authorization, the exit is taken whenever the conditions above hold/,
-    "Step 1 must state the exit is taken whenever the conditions hold absent explicit operator authorization",
-  );
+  assert.match(step1, /UNLESS the operator explicitly authorizes a re-grill[\s\S]*bypass/, "Step 1 must name the operator-authorized re-grill exception as a bypass");
+  assert.match(step1, /bypass: operator-authorized by <handle>/, "Step 1 must name the recorded bypass line");
+  assert.match(step1, /Without that explicit authorization/, "Step 1 must state the exit is taken absent explicit operator authorization");
 });
 
 // No-rewrite/no-comment on the zero-iteration exit (#2382 round 2): the

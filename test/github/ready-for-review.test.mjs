@@ -23,6 +23,7 @@ function passingCommentDiscipline() {
 }
 
 import { describeUnresolvedGateThreadReasons, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { syncBoardStatus as realSyncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -42,7 +43,7 @@ const runNode = async (args = [], options = {}) => {
       ghCommand: "gh",
       repoRoot: options.cwd ?? process.cwd(),
       runChild: runner,
-      syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }),
+      syncBoardStatus: options.syncBoardStatus ?? (async () => ({ ok: true, skipped: true, reason: "test seam" })),
       coordinationSnapshotRoot: options.coordinationSnapshotRoot,
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
@@ -52,7 +53,7 @@ const runNode = async (args = [], options = {}) => {
 };
 
 async function writeGhStub(tempDir, entries, options = {}) {
-  const { runChild, calls } = makeGhMock(trustGhEntries(entries), { repeatLastOnOverflow: true, ...options });
+  const { runChild, calls } = makeGhMock(trustGhEntries(entries), options);
   ghCallsByRoot.set(tempDir, calls);
   return { env: { DEVLOOPS_RUN_ID: "", [GH_RUNNER]: runChild }, ghLogPath: tempDir };
 }
@@ -193,6 +194,7 @@ test("fails when draft_gate evidence is missing (fail-closed)", async () => {
         }),
       },
       { stdout: "[]" }, // no PR comments = no gate evidence
+      { stdout: "[]" }, // the comments are read a second time on the fail-closed path
     ]);
 
     const result = await runNode(
@@ -426,7 +428,8 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
       { stdout: "" }, // gh pr ready
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    // The real syncBoardStatus runs here, not the runNode test seam.
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir, syncBoardStatus: realSyncBoardStatus });
 
     assert.equal(result.code, 0, `Expected exit 0, got ${result.code}. Stderr: ${result.stderr}`);
     const output = JSON.parse(result.stdout);
@@ -435,7 +438,7 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
     // Board sync tail ran and, with no board configured, reported a skip.
     assert.ok(Array.isArray(output.boardSync), "boardSync should be present");
     assert.ok(output.boardSync.length >= 1);
-    assert.ok(output.boardSync.every((r) => r.ok === true && r.skipped === true));
+    assert.ok(output.boardSync.every((r) => r.ok === true && r.skipped === true && r.reason !== "test seam"), JSON.stringify(output.boardSync));
 
     // The closingIssuesReferences selection is issued as part of the PR view query.
     const calls = await readGhCalls(ghLogPath);

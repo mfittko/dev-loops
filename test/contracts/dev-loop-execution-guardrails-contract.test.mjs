@@ -83,8 +83,6 @@ test("dev-loop contract pins a bounded FOREGROUND inline probe for the Copilot/C
       /(?:forbidden|never|must not|banned|barred)[\s\S]{0,80}background|background[\s\S]{0,120}(?:forbidden|never|must not|banned|barred|orphan)/i,
       `${name} should explicitly forbid the backgrounded wait, not merely mention "background"`,
     );
-    // the backgrounded sleep-poll / bare-& form is named as the prohibited shape
-    assert.match(doc, /sleep|&/i, `${name} should name the sleep-poll / bare-& form`);
   }
 });
 

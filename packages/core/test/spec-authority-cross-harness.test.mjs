@@ -23,8 +23,8 @@ describe("spec-authority cross-harness parity (Pi / Claude Code / Codex, issue 2
 
   // The adapter object never reaches the decision code, so each run also exports its harness's
   // real environment markers: a spec-authority path that read the host env would diverge here.
-  const HARNESS_ENV = { pi: { PI_SESSION: "1" }, claudeCode: { CLAUDECODE: "1" }, codex: {} };
-  const MARKERS = ["PI_SESSION", "CLAUDECODE", "HARNESS"];
+  const HARNESS_ENV = { pi: {}, claudeCode: { CLAUDECODE: "1" }, codex: { CODEX_THREAD_ID: "t-1" } };
+  const MARKERS = ["CLAUDECODE", "CODEX_THREAD_ID", "HARNESS"];
 
   function runUnderHarnessEnv(name, scenario) {
     const saved = Object.fromEntries(MARKERS.map((key) => [key, process.env[key]]));

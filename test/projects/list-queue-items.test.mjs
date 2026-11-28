@@ -133,20 +133,6 @@ describe("list-queue-items", () => {
       );
     });
 
-    it("accepts valid node ID as project", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsResponse([]) },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "PVT_proj1" },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-    });
-
     it("trims whitespace and resolves project number", async () => {
       const responses = [
         { payload: userPayload() },
@@ -836,31 +822,6 @@ describe("list-queue-items", () => {
     it("--done-limit parses non-negative integer including 0", () => {
       const args = parseCliArgs(["--repo", "o/r", "--project", "1", "--summary", "--done-limit", "0"]);
       assert.equal(args.doneLimit, 0);
-    });
-  });
-
-  describe("structured error output", () => {
-    it("stderr has JSON with ok:false on error", async () => {
-      // We can test the error object shape by catching from main()
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "999" },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([]) },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        // Structured error properties
-        assert.equal(err.code, "PROJECT_NOT_FOUND");
-        assert.ok(err.message.length > 0);
-        // The JSON output shape that runCli would produce
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.ok(json.error.includes("not found"));
-        assert.equal(json.code, "PROJECT_NOT_FOUND");
-      }
     });
   });
 

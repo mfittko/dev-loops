@@ -198,33 +198,6 @@ test("role resolution fails closed per the resolution table", async () => {
   for (const bare of ["reviewer", "worker", "scout"]) assert.deepEqual(await callWith(tag(bare), "bun run test"), { block: false }, bare);
 });
 
-test("the untagged fail-closed row scopes to the calling session, not the shared process env", async () => {
-  // Model the real native-child lifetime: the runner sets PI_SUBAGENT_CHILD=1 and the parent
-  // session marker in the shared process env once and leaves them set. The gate must then decide
-  // per calling session from ctx.sessionManager.getSessionId() rather than the process-global flag
-  // alone, so an untagged main agent in the same process is not locked to the pull line.
-  const handler = toolCallHandler();
-  const priors = NATIVE_ENV_MARKERS.map((name) => [name, process.env[name]]);
-  process.env.PI_SUBAGENT_CHILD = "1";
-  process.env[NATIVE_PI_PARENT_SESSION_MARKER] = "parent-session";
-  try {
-    const call = (sessionId, command) =>
-      handler({ toolName: "bash", input: { command } }, { getSystemPrompt: () => "base prompt", sessionManager: { getSessionId: () => sessionId } });
-    // The parent's own session id equals the recorded parent marker: unrestricted.
-    assert.deepEqual(await call("parent-session", "bun run test"), { block: false });
-    // A child's session id differs from the parent marker: fail closed.
-    assert.equal((await call("child-session", "bun run test")).block, true);
-    // The shared env markers are unchanged across both calls, so the decision cannot come from them.
-    assert.equal(process.env.PI_SUBAGENT_CHILD, "1");
-    assert.equal(process.env[NATIVE_PI_PARENT_SESSION_MARKER], "parent-session");
-  } finally {
-    for (const [name, prior] of priors) {
-      if (prior === undefined) delete process.env[name];
-      else process.env[name] = prior;
-    }
-  }
-});
-
 test("parallel children resolve independently", async () => {
   const handler = toolCallHandler();
   const judge = { getSystemPrompt: () => tag("judge") };

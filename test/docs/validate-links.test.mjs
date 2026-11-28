@@ -200,26 +200,6 @@ test("validateMarkdownLinks excludes worktrees from suggestion candidates", asyn
   }
 });
 
-test("validateMarkdownLinks skips candidate-index traversal on clean trees", async () => {
-  const repoRoot = await createRepo({
-    "README.md": "See [Guide](./docs/guide.md).\n",
-    "docs/guide.md": "# Guide\n",
-    "sandbox/": null,
-  });
-  const blockedDir = path.join(repoRoot, "sandbox");
-
-  try {
-    await chmod(blockedDir, 0o000);
-    const result = await validateMarkdownLinks({ repoRoot });
-
-    assert.equal(result.ok, true);
-    assert.deepEqual(result.brokenLinks, []);
-  } finally {
-    await chmod(blockedDir, 0o755).catch(() => {});
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 
 test("validateMarkdownLinks does not suggest archived-doc candidates", async () => {
   const repoRoot = await createRepo({

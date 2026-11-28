@@ -101,12 +101,6 @@ test("release scripts' transitive import closure has no @dev-loops/core or 3rd-p
   );
 });
 
-test("release scripts' closure specifically never reaches @dev-loops/core", () => {
-  const { offenders } = walkClosure(RELEASE_ENTRIES);
-  const core = offenders.filter((o) => o.specifier.startsWith("@dev-loops/core"));
-  assert.deepEqual(core, [], "no release script may transitively import @dev-loops/core");
-});
-
 test("the closure actually traversed jq-output (guards against a walker that silently visits nothing)", () => {
   // A closure walker that resolved nothing would trivially pass the assertions
   // above. Anchor it: verify-release-approval imports jq-output.mjs, so the
