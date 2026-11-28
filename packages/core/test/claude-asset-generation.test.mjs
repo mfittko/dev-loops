@@ -228,15 +228,8 @@ test("transformSkill preserves user-invocable: true for the public entry skill",
 const agentSrcFor = (name) =>
   `---\nname: "${name}"\ndescription: "d"\ntools: [read]\n---\nBody.\n`;
 
-test("transformAgent stamps the low tier (opus) for routine roles", () => {
-  for (const role of ["developer", "docs", "fixer", "quality"]) {
-    const out = transformAgent({ source: `agents/${role}.agent.md`, raw: agentSrcFor(role) });
-    assert.match(out, /\nmodel: "opus"\n/, `${role} should carry model: "opus"`);
-  }
-});
-
-test("transformAgent stamps the high tier (opus) for refiner and review", () => {
-  for (const role of ["refiner", "review"]) {
+test("transformAgent stamps the default model on every non-inherit role", () => {
+  for (const role of ["developer", "docs", "fixer", "quality", "refiner", "review"]) {
     const out = transformAgent({ source: `agents/${role}.agent.md`, raw: agentSrcFor(role) });
     assert.match(out, /\nmodel: "opus"\n/, `${role} should carry model: "opus"`);
   }

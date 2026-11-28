@@ -36,19 +36,19 @@ describe("debt-score model", () => {
     test("more signals → higher or equal score", () => {
       const one = scoreCluster([sig("medium")]);
       const two = scoreCluster([sig("medium"), sig("medium")]);
-      assert.ok(two >= one, `two=${two} >= one=${one}`);
+      assert.ok(two > one, `two=${two} > one=${one}`);
     });
 
     test("higher severity → higher or equal score", () => {
       const low = scoreCluster([sig("low")]);
       const high = scoreCluster([sig("high")]);
-      assert.ok(high >= low, `high=${high} >= low=${low}`);
+      assert.ok(high > low, `high=${high} > low=${low}`);
     });
 
     test("adding a signal never decreases score", () => {
       const before = scoreCluster([sig("medium"), sig("medium")]);
       const after = scoreCluster([sig("medium"), sig("medium"), sig("medium")]);
-      assert.ok(after >= before);
+      assert.ok(after > before, `after=${after} > before=${before}`);
     });
   });
 
@@ -110,19 +110,19 @@ describe("debt-score model", () => {
     test("signals with file paths score higher", () => {
       const without = scoreCluster([sig("medium")]);
       const withFile = scoreCluster([sig("medium", { location: { filePath: "src/x.mjs" } })]);
-      assert.ok(withFile >= without, `withFile=${withFile} >= without=${without}`);
+      assert.ok(withFile > without, `withFile=${withFile} > without=${without}`);
     });
 
     test("higher confidence boosts score", () => {
       const lowConf = scoreCluster([sig("medium", { confidence: 0.3 })]);
       const highConf = scoreCluster([sig("medium", { confidence: 1.0 })]);
-      assert.ok(highConf >= lowConf, `highConf=${highConf} >= lowConf=${lowConf}`);
+      assert.ok(highConf > lowConf, `highConf=${highConf} > lowConf=${lowConf}`);
     });
 
     test("diverse signalKinds boost score", () => {
       const same = scoreCluster([sig("medium", { signalKind: "file_size" }), sig("medium", { signalKind: "file_size" })]);
       const diverse = scoreCluster([sig("medium", { signalKind: "file_size" }), sig("medium", { signalKind: "spaghetti_branching" })]);
-      assert.ok(diverse >= same, `diverse=${diverse} >= same=${same}`);
+      assert.ok(diverse > same, `diverse=${diverse} > same=${same}`);
     });
   });
 });

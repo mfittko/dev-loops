@@ -352,20 +352,13 @@ test("COMPLETE_FIXER_DISPOSITION_ACTION matches PR_CHECKPOINT_ACTION.COMPLETE_FI
   assert.equal(COMPLETE_FIXER_DISPOSITION_ACTION, PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION);
 });
 
-test("normalizeFixerDispositionHandoff refuses bare non-PRRT ids", () => {
-  for (const threadId of ["none", "abc", SHA]) {
+test("normalizeFixerDispositionHandoff refuses a threadId that is not a review-thread node id", () => {
+  for (const threadId of ["none", "abc", SHA, "none:0123abcd"]) {
     assert.throws(
       () => normalizeFixerDispositionHandoff({ headSha: SHA, dispositions: [{ threadId, fixingCommitSha: SHA, disposition: "tackled" }] }),
       /not a review-thread node id/,
     );
   }
-});
-
-test("normalizeFixerDispositionHandoff refuses a threadId that is not a review-thread node id", () => {
-  assert.throws(
-    () => normalizeFixerDispositionHandoff({ headSha: SHA, dispositions: [{ threadId: "none:0123abcd", fixingCommitSha: SHA, disposition: "tackled" }] }),
-    /not a review-thread node id/,
-  );
 });
 
 test("normalizeFixerDispositionHandoff refuses an unedited FILL: noSitesReason", () => {

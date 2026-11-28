@@ -66,15 +66,8 @@ test("golden fixture covers every (copilotState, reviewerState, ownershipState) 
 
 test("golden: evaluator matches the pinned table over the full input product", () => {
   const inputs = buildInputs();
-  const mismatches = inputs.filter((input) => {
-    try {
-      assert.deepEqual(comparable(evaluateConductorRouting(input)), expectedFor(input));
-      return false;
-    } catch {
-      return true;
-    }
-  });
-  console.log(`golden inputs=${inputs.length} mismatches=${mismatches.length}`);
   assert.equal(inputs.length, 27648);
-  assert.deepEqual(mismatches, []);
+  for (const input of inputs) {
+    assert.deepEqual(comparable(evaluateConductorRouting(input)), expectedFor(input), JSON.stringify(input));
+  }
 });

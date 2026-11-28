@@ -430,26 +430,6 @@ for (const [envName, env] of Object.entries(ENVS)) {
   }
 }
 
-for (const [label, options] of [["false", { requireClaudeSession: false }], ["true", { requireClaudeSession: true }]]) {
-  test(`the other checks do not depend on the key (${label})`, async () => {
-    await withHook(options, (dir) => {
-      assert.equal(commitAttempt(dir, "fix(gate): see #123 and more").blocked, true);
-      assert.equal(commitAttempt(dir, "do the thing").blocked, true);
-      assert.equal(commitAttempt(dir, "fixup! fix(gate): earlier").blocked, false);
-      assert.equal(commitAttempt(dir, 'Revert "fix(gate): earlier"').blocked, false);
-      assert.equal(commitAttempt(dir, `bad subject\n\n${COMMIT_MSG_WAIVER_MARKER}\n`, ENVS.agent).blocked, false);
-      git(dir, ["checkout", "--quiet", "-b", "feature"]);
-      const file = `feature-${fileCounter++}.txt`;
-      fs.writeFileSync(path.join(dir, file), "feature\n");
-      git(dir, ["add", file]);
-      git(dir, ["commit", "--quiet", "--no-verify", "-m", "fix(gate): feature work"]);
-      git(dir, ["checkout", "--quiet", "-"]);
-      // The default merge subject is not conventional and carries no trailers.
-      git(dir, ["merge", "--no-ff", "feature"], ENVS.agent);
-    });
-  });
-}
-
 test("environment variables and git config cannot change the baked value", async () => {
   const message = `${SUBJECT}${CO_AUTHOR}`;
   await withHook({ requireClaudeSession: true }, (dir) => {

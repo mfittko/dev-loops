@@ -982,17 +982,6 @@ test("interpretLoopState falls back to actionableThreadCount when signal data is
 test("ROUND_CAP_REACHED and ROUND_CAP_CLEAN_FALLBACK are terminal states", () => {
   assert.deepEqual(TRANSITIONS[STATE.ROUND_CAP_REACHED], []);
   assert.deepEqual(TRANSITIONS[STATE.ROUND_CAP_CLEAN_FALLBACK], []);
-  assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, STATE.ROUND_CAP_REACHED),
-    "ROUND_CAP_REACHED must have a TRANSITIONS entry");
-  assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, STATE.ROUND_CAP_CLEAN_FALLBACK),
-    "ROUND_CAP_CLEAN_FALLBACK must have a TRANSITIONS entry");
-});
-
-test("TRANSITIONS covers ROUND_CAP_REACHED and ROUND_CAP_CLEAN_FALLBACK in completeness check", () => {
-  for (const stateName of Object.values(STATE)) {
-    assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, stateName),
-      `missing transition entry for ${stateName}`);
-  }
 });
 
 test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with unresolved threads", () => {

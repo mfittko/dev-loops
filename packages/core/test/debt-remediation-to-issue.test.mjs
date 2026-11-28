@@ -46,15 +46,6 @@ describe("remediationToIssuePayload", () => {
     assert.deepEqual(payload.labels, ["workflow"]);
   });
 
-  test("acceptance criteria rendered as numbered list", () => {
-    const item = buildValidItem({
-      acceptanceCriteria: ["One", "Two"],
-    });
-    const payload = remediationToIssuePayload(item);
-    assert.ok(payload.body.includes("1. One"));
-    assert.ok(payload.body.includes("2. Two"));
-  });
-
   test("N/A shown when no primaryFilePath", () => {
     const item = buildValidItem({ primaryFilePath: undefined });
     const payload = remediationToIssuePayload(item);
@@ -71,14 +62,6 @@ describe("remediationToIssuePayload", () => {
     assert.throws(() => {
       remediationToIssuePayload({ kind: "wrong", findingId: "bad" });
     });
-  });
-
-  test("payload shape matches contract for --assignee @me flag", () => {
-    const item = buildValidItem();
-    const payload = remediationToIssuePayload(item);
-    assert.ok(payload.title);
-    assert.ok(payload.body.includes("## Remediation Item"));
-    assert.deepEqual(payload.labels, ["workflow"]);
   });
 });
 

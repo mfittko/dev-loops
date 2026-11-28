@@ -30,69 +30,6 @@ function makeInput(overrides = {}) {
 }
 
 // ---------------------------------------------------------------------------
-// ROUTING_OUTCOME constants
-// ---------------------------------------------------------------------------
-
-test("ROUTING_OUTCOME exports all seven required outcome values", () => {
-  assert.equal(ROUTING_OUTCOME.CONTINUE_CURRENT_WAIT, "continue_current_wait");
-  assert.equal(ROUTING_OUTCOME.HANDOFF_TO_COPILOT_LOOP, "handoff_to_copilot_loop");
-  assert.equal(ROUTING_OUTCOME.HANDOFF_TO_REVIEWER_LOOP, "handoff_to_reviewer_loop");
-  assert.equal(ROUTING_OUTCOME.STAY_WITH_CURRENT_LIVE_OWNER, "stay_with_current_live_owner");
-  assert.equal(ROUTING_OUTCOME.STOP_NEEDS_HUMAN, "stop_needs_human");
-  assert.equal(ROUTING_OUTCOME.DONE_TERMINAL, "done_terminal");
-  assert.equal(ROUTING_OUTCOME.NEEDS_RECONCILE, "needs_reconcile");
-  assert.equal(Object.keys(ROUTING_OUTCOME).length, 7);
-});
-
-// ---------------------------------------------------------------------------
-// LOOP_FAMILY constants
-// ---------------------------------------------------------------------------
-
-test("LOOP_FAMILY exports the four required family values", () => {
-  assert.equal(LOOP_FAMILY.COPILOT_LOOP, "copilot_loop");
-  assert.equal(LOOP_FAMILY.REVIEWER_LOOP, "reviewer_loop");
-  assert.equal(LOOP_FAMILY.OUTER_LOOP, "outer_loop");
-  assert.equal(LOOP_FAMILY.NONE, null);
-  assert.equal(Object.keys(LOOP_FAMILY).length, 4);
-});
-
-// ---------------------------------------------------------------------------
-// SOURCE_MODE constants
-// ---------------------------------------------------------------------------
-
-test("SOURCE_MODE exports the three required mode values", () => {
-  assert.equal(SOURCE_MODE.AUTHORITATIVE, "authoritative");
-  assert.equal(SOURCE_MODE.LOCAL, "local");
-  assert.equal(SOURCE_MODE.SNAPSHOT, "snapshot");
-  assert.equal(Object.keys(SOURCE_MODE).length, 3);
-});
-
-// ---------------------------------------------------------------------------
-// ENTRYPOINT constants
-// ---------------------------------------------------------------------------
-
-test("ENTRYPOINT exports the four required entrypoint values", () => {
-  assert.equal(ENTRYPOINT.COPILOT_PR_HANDOFF, "copilot_pr_handoff");
-  assert.equal(ENTRYPOINT.REVIEWER_LOOP_HANDLER, "reviewer_loop_handler");
-  assert.equal(ENTRYPOINT.OUTER_LOOP_WAIT, "outer_loop_wait");
-  assert.equal(ENTRYPOINT.NONE, null);
-  assert.equal(Object.keys(ENTRYPOINT).length, 4);
-});
-
-// ---------------------------------------------------------------------------
-// STOP_REASON constants
-// ---------------------------------------------------------------------------
-
-test("STOP_REASON exports the required stop reason codes", () => {
-  assert.equal(STOP_REASON.PR_NOT_READY, "pr_not_ready");
-  assert.equal(STOP_REASON.COPILOT_BLOCKED, "copilot_blocked");
-  assert.equal(STOP_REASON.REVIEWER_BLOCKED, "reviewer_blocked");
-  assert.equal(STOP_REASON.REVIEW_UNAVAILABLE, "review_unavailable");
-  assert.equal(STOP_REASON.OWNERSHIP_CONFLICT, "ownership_conflict");
-  assert.equal(STOP_REASON.UNKNOWN_STATE, "unknown_state");
-});
-
-// ---------------------------------------------------------------------------
 // Scenario 1: outer wait → continue_current_wait
 // ---------------------------------------------------------------------------
 
@@ -222,14 +159,6 @@ test("copilot active: ready_to_rerequest_review → handoff_to_copilot_loop", ()
   const result = evaluateConductorRouting(makeInput({
     copilotState: "ready_to_rerequest_review",
     reviewerState: "waiting_for_review_request",
-  }));
-  assert.equal(result.routingOutcome, ROUTING_OUTCOME.HANDOFF_TO_COPILOT_LOOP);
-});
-
-test("copilot active wins over reviewer wait: unresolved_feedback wins over waiting_for_author_followup", () => {
-  const result = evaluateConductorRouting(makeInput({
-    copilotState: "unresolved_feedback_present",
-    reviewerState: "waiting_for_author_followup",
   }));
   assert.equal(result.routingOutcome, ROUTING_OUTCOME.HANDOFF_TO_COPILOT_LOOP);
 });

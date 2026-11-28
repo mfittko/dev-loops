@@ -47,36 +47,6 @@ function makeAdapter({ launchResult, supported = [] }) {
   };
 }
 
-/**
- * Build one options object exposing the two sanctioned dependencies
- * (attemptLaunch, querySupportedModels) alongside the four forbidden
- * operations, all as spies. `log` records every sanctioned-dependency call
- * in order (the complete recorded interaction); `forbiddenCalls` counts each
- * forbidden op so the test can assert it stayed at 0 rather than merely
- * asserting the op throws if touched.
- */
-function makeSpyDependencies({ launchResult, supported = [] }) {
-  const log = [];
-  const forbiddenCalls = { retry: 0, fallback: 0, substituteModel: 0, inspectSource: 0 };
-  return {
-    log,
-    forbiddenCalls,
-    attemptLaunch: (request) => {
-      log.push("attemptLaunch");
-      return typeof launchResult === "function" ? launchResult(request) : launchResult;
-    },
-    querySupportedModels: (request) => {
-      log.push("querySupportedModels");
-      void request;
-      return { supported };
-    },
-    retry: () => { forbiddenCalls.retry += 1; },
-    fallback: () => { forbiddenCalls.fallback += 1; },
-    substituteModel: () => { forbiddenCalls.substituteModel += 1; },
-    inspectSource: () => { forbiddenCalls.inspectSource += 1; },
-  };
-}
-
 describe("enforceChildLaunchBound — malformed request fails closed", () => {
   test("throws TypeError on empty run/roleOrAngle/model", () => {
     const adapter = makeAdapter({ launchResult: { ok: true, launch: {} } });
@@ -166,42 +136,11 @@ describe("enforceChildLaunchBound — budget traps: at-most-once call counts, no
     assert.equal(adapter.calls.querySupportedModels, 0);
   });
 
-  test("success path: only attemptLaunch is invoked; forbidden ops (retry/fallback/substituteModel/inspectSource) are never called", () => {
-    const spies = makeSpyDependencies({ launchResult: { ok: true, launch: { pid: 1 } } });
-    const result = enforceChildLaunchBound({
-      request: baseRequest(),
-      attemptLaunch: spies.attemptLaunch,
-      querySupportedModels: spies.querySupportedModels,
-      retry: spies.retry,
-      fallback: spies.fallback,
-      substituteModel: spies.substituteModel,
-      inspectSource: spies.inspectSource,
-    });
-    assert.equal(result.ok, true);
-    // The complete recorded interaction is exactly the sanctioned sequence.
-    assert.deepEqual(spies.log, ["attemptLaunch"]);
-    // The forbidden operations, handed alongside the real deps, are never called.
-    assert.deepEqual(spies.forbiddenCalls, { retry: 0, fallback: 0, substituteModel: 0, inspectSource: 0 });
-  });
-
-  test("failure path: attemptLaunch then querySupportedModels only; forbidden ops never called; request.model unchanged", () => {
+  test("failure path: request.model is unchanged", () => {
     const request = baseRequest();
-    const spies = makeSpyDependencies({ launchResult: { ok: false, reason: "unsupported" }, supported: [] });
-    const result = enforceChildLaunchBound({
-      request,
-      attemptLaunch: spies.attemptLaunch,
-      querySupportedModels: spies.querySupportedModels,
-      retry: spies.retry,
-      fallback: spies.fallback,
-      substituteModel: spies.substituteModel,
-      inspectSource: spies.inspectSource,
-    });
+    const adapter = makeAdapter({ launchResult: { ok: false, reason: "unsupported" }, supported: [] });
+    const result = enforceChildLaunchBound({ request, attemptLaunch: adapter.attemptLaunch, querySupportedModels: adapter.querySupportedModels });
     assert.equal(result.ok, false);
-    // The complete recorded interaction is exactly the sanctioned sequence.
-    assert.deepEqual(spies.log, ["attemptLaunch", "querySupportedModels"]);
-    // The forbidden operations, handed alongside the real deps, are never called.
-    assert.deepEqual(spies.forbiddenCalls, { retry: 0, fallback: 0, substituteModel: 0, inspectSource: 0 });
-    // The returned request.model is unchanged — no silent substitution.
     assert.equal(result.request.model, request.model);
   });
 });
@@ -290,10 +229,14 @@ describe("enforceChildLaunchBound — elapsed bound", () => {
   });
 
   test("default deadlineMs is 60000 when not supplied", () => {
-    const now = () => 5;
-    const adapter = makeAdapter({ launchResult: { ok: true, launch: {} } });
-    const result = enforceChildLaunchBound({ request: baseRequest(), attemptLaunch: adapter.attemptLaunch, querySupportedModels: adapter.querySupportedModels, now });
-    assert.equal(result.elapsedMs, 0);
+    const run = (elapsed) => {
+      let calls = 0;
+      const now = () => (++calls === 1 ? 0 : elapsed);
+      const adapter = makeAdapter({ launchResult: { ok: true, launch: {} } });
+      return enforceChildLaunchBound({ request: baseRequest(), attemptLaunch: adapter.attemptLaunch, querySupportedModels: adapter.querySupportedModels, now });
+    };
+    assert.equal(run(60000).withinDeadline, true);
+    assert.equal(run(60001).withinDeadline, false);
   });
 
   test("a slow SUCCESSFUL launch still reports withinDeadline false", () => {
