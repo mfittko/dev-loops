@@ -3945,7 +3945,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       // The units expand like the emitter's, so a configured group larger than the unit bound names its `-part<n>` scopes.
       const configuredGroupNames = new Set((options.config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
       const bodyReadingUnits = expandDispatchUnits(options.fanoutDispatch?.groups ?? [], configuredGroupNames, resolveReviewerUnitBound(options.fanoutDispatch?.unitBound)).map((unit) => ({ scope: dispatchUnitScope(options.gate, unit), angles: unit.angles }));
-      const stale = await retireStaleRound({ ...staleRoundArgs, ...loadedSpecDigests(options), currentPrBodySha256: options.prefixFile ? null : prBodySha256(options.prBody), bodyReadingUnits });
+      const stale = await retireStaleRound({ ...staleRoundArgs, ...loadedSpecDigests(options), currentPrBodySha256: options.prefixFile ? null : prBodySha256(options.prBody), bodyReadingUnits, wholeRound: true });
       if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
       retiredRound = stale.retiredRound;
       state.retiredRound = retiredRound;

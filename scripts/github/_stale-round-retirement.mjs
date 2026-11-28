@@ -102,7 +102,7 @@ export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
 }
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null }, state) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, wholeRound = false }, state) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
@@ -176,7 +176,8 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     : "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";
   const distinctRecords = recordsTmpRoot !== tmpRoot && recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
   // A body-only round retires only the units that hold a body-reading angle (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
-  const bodyOnlyScopes = supersededBodies.length > 0 ? bodyReadingUnits.map((unit) => unit.scope) : null;
+  // `wholeRound` (the writer's prefix change reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
+  const bodyOnlyScopes = supersededBodies.length > 0 && !wholeRound ? bodyReadingUnits.map((unit) => unit.scope) : null;
   let findingsOpt = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
   let scopedOpt = {};
   if (bodyOnlyScopes) {

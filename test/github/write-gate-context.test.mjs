@@ -6,6 +6,7 @@ import { existsSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
 import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
@@ -10825,6 +10826,20 @@ test("a posted body-only round retires every unit's finished sentinel on a prefi
     assert.notEqual(second.prefixHash, first.prefixHash);
     assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)));
     assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-renderer-security-${BODY_RERUN_SHA}.json`)));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a posted body-only round retires a finished sentinel outside the current plan under an unscoped record (#3684)", async () => {
+  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic", "scope"]);
+  try {
+    const startedMs = Date.now() - 60_000;
+    await rebuild();
+    assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-scope-${BODY_RERUN_SHA}.json`)));
+    // A whole-round query (scope null) sees the retirement: the record carries no scopes.
+    assert.ok(findRetirementAfter(path.join(repoRoot, "tmp"), "pre_approval_gate", BODY_RERUN_SHA, startedMs, null));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
