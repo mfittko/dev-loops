@@ -10710,11 +10710,11 @@ async function readPrBodyText(repoRoot, artifact) {
 const BODY_RERUN_SHA = "ab".repeat(20);
 // holistic is the one angle here whose prompt does not read the PR body.
 const BODY_RERUN_ANGLES = ["scope", "pr-description", "gate-evidence", "holistic", "renderer-security"];
-const bodyRerunInput = (prBody) => {
-  const config = draftConfig({ dynamicAngles: false, angles: BODY_RERUN_ANGLES, mandatoryAngles: ["gate-evidence"] });
+const bodyRerunInput = (prBody, { angles = BODY_RERUN_ANGLES, groups = null } = {}) => {
+  const config = draftConfig({ dynamicAngles: false, angles, mandatoryAngles: ["gate-evidence"] });
   // The body-reading set derives from the angle prompts: scope names the PR description, holistic does not.
   config.gates.draft.angles = config.gates.draft.angles.map((entry) => ({ ...(typeof entry === "string" ? { name: entry } : entry), prompt: (entry.name ?? entry) === "scope" ? "The PR description is the contract." : "Review the diff." }));
-  config.gates.fanout = { groups: [
+  config.gates.fanout = { groups: groups ?? [
     { name: "process", angles: ["scope", "pr-description", "gate-evidence"] },
     { name: "holistic-input", angles: ["holistic"] },
     { name: "renderer-security", angles: ["renderer-security"] },
@@ -10774,10 +10774,10 @@ test("readCompletedAnglesForHead drops findings_present body-reading angles when
 });
 
 // A posted pre_approval_gate round whose body edit also changes the prefix bytes (the PR body is the spec): the writer retires it only for PR-body act items (#3684).
-async function postedPreApprovalRound(item, sentinelUnits = []) {
+async function postedPreApprovalRound(item, sentinelUnits = [], shape = {}) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-posted-body-"));
   const input = (prBody, issueBody) => {
-    const base = bodyRerunInput(prBody);
+    const base = bodyRerunInput(prBody, shape);
     return { ...base, gate: "pre_approval_gate", issueRef: "#9", issueBody, config: { ...base.config, gates: { ...base.config.gates, preApproval: base.config.gates.draft } } };
   };
   const first = await buildGateContext(input("Original", "one"), { repoRoot });
@@ -10785,9 +10785,14 @@ async function postedPreApprovalRound(item, sentinelUnits = []) {
   await mkdir(reviews, { recursive: true });
   // The dispatch record of the body-reading unit marks the round as dispatched; it has no live sentinel.
   await writeFile(path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-group-process-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
-  for (const unit of sentinelUnits) await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-${unit}-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
-  if (sentinelUnits.length > 0) await new Promise((r) => setTimeout(r, 20)); // an artifact must be newer than its sentinel
-  for (const angle of BODY_RERUN_ANGLES) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
+  // An artifact must be newer than its sentinel: set the mtimes explicitly, never by sleeping.
+  const past = new Date(Date.now() - 10_000);
+  for (const unit of sentinelUnits) {
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-${unit}-${BODY_RERUN_SHA}.json`);
+    await writeFile(sentinel, "{}\n", "utf8");
+    await utimes(sentinel, past, past);
+  }
+  for (const angle of shape.angles ?? BODY_RERUN_ANGLES) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
   const ledger = path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, tmpRoot: "tmp" }));
   await mkdir(path.dirname(ledger), { recursive: true });
   const prBodySha256 = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
@@ -10801,6 +10806,12 @@ test("a posted pre_approval_gate round of PR-body act items retires on a body ed
     const second = await rebuild();
     assert.notEqual(second.prefixHash, first.prefixHash);
     assert.ok(!existsSync(ledger), "the posted ledger moved to a retained round");
+    // Only the body-reading units rerun: scope's artifact moved, holistic's stayed.
+    assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
+    const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA }));
+    assert.ok(!existsSync(path.join(reviews, "scope.json")));
+    assert.ok(existsSync(path.join(reviews, "holistic.json")));
+    assert.match(second.bodyOnlyResume, /emit-fanout-dispatch\.mjs --pending/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10823,9 +10834,44 @@ test("a posted body-only round still refuses while a non-body sentinel is unfini
   const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic"]);
   try {
     // A sentinel newer than the holistic artifact means that reviewer is still running.
-    await new Promise((r) => setTimeout(r, 20));
-    await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`);
+    const future = new Date(Date.now() + 10_000);
+    await utimes(sentinel, future, future);
     await assert.rejects(rebuild(), /may still be running/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("the --pending emission after a body-only retirement dispatches only the body-reading units (#3684)", async () => {
+  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic"]);
+  try {
+    await rebuild();
+    const emitted = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", "pre_approval_gate", "--head-sha", BODY_RERUN_SHA, "--pending"], { encoding: "utf8", cwd: repoRoot });
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const scopes = JSON.parse(emitted.stdout).units.map((unit) => unit.scope).sort();
+    assert.deepEqual(scopes, ["pre-approval-gate-group-process", "pre-approval-gate-renderer-security"]);
+    assert.ok(existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)), "the kept unit's sentinel stays");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a body-only retirement names the part scopes of a configured group larger than the unit bound (#3684)", async () => {
+  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+  const angles = ["scope", "pr-description", "gate-evidence", "acceptance-criteria", "pr-checklist", "renderer-security", "holistic"];
+  const groups = [{ name: "process", angles }];
+  const parts = ["group-process-part1", "group-process-part2"];
+  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, parts, { angles, groups });
+  try {
+    // A group sentinel finishes only against the emit plan's angles for its scope.
+    const plan = buildGateEmitPlanPath({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, tmpRoot: path.join(repoRoot, "tmp") });
+    await mkdir(path.dirname(plan), { recursive: true });
+    await writeFile(plan, JSON.stringify({ units: [{ scope: `pre-approval-gate-${parts[0]}`, angles: angles.slice(0, 5) }, { scope: `pre-approval-gate-${parts[1]}`, angles: angles.slice(5) }] }), "utf8");
+    // A scope that misses a finished part sentinel leaves it behind with no artifact, so the rebuild would refuse.
+    await rebuild();
+    for (const part of parts) assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-${part}-${BODY_RERUN_SHA}.json`)), `${part} retired`);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
