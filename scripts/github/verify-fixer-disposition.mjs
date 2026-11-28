@@ -955,7 +955,7 @@ async function verifyFixerDispositionCore(
           await removeFile(constructMarkPath(handoffPath)).catch(() => {});
         }
       }
-      if (temporary) await removeFile(temporary,{ recursive: true, force: true }).catch(() => {});
+      if (temporary) await removeFile(temporary, { recursive: true, force: true }).catch(() => {});
     }
     return { ok: true, constructed: true, outputRef: handoffPath };
   }

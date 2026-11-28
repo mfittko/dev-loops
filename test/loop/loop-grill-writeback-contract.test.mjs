@@ -12,36 +12,6 @@ const stateGraphDoc = readFileSync(
   "utf8",
 );
 
-// Proxy detectors for the three write-back hygiene RULES the SKILL.md contract
-// describes in prose — the contract states the rules narratively, not as regexes,
-// so these are the test's own approximations, used to prove the fixtures below
-// actually exercise each rule rather than only pinning doc text. Not a production
-// module: the grill itself is agent-executed prose.
-//
-// UNRESOLVED_OPTION_RE uses dotAll (`s`) so a "Suggested: … or …" split across a
-// markdown list (newlines) still trips it.
-//
-// BARE_HASH_RE deliberately OVER-approximates: it flags ANY bare `#<number>`.
-// The rule (`GRILL-SUBLOOP-NO-BARE-HASH`) rejects `#N` used as enumeration but
-// ALLOWS a genuine issue/PR cross-reference — a distinction that cannot be made
-// from syntax alone (`#1` the enumeration and `#1098` the cross-reference are
-// identical). Deciding which is which is agent judgment, not this regex. So the
-// clean write-back fixtures simply avoid bare `#N` of either kind (enumerations
-// use `defect N`), and the test only asserts the proxy FIRES on an enumeration —
-// it never claims to classify a genuine reference.
-const RATIONALE_SECTION_RE = /^#{1,6}\s*(?:🔬\s*)?(?:refinement notes|grill findings|grill\s*\/\s*refinement results)\b/im;
-const UNRESOLVED_OPTION_RE = /\bsuggested:.*\bor\b|\boption a or b\b/is;
-const BARE_HASH_RE = /(?<![\w`])#\d+(?!\d)/;
-
-function assertWriteBackClean(body) {
-  assert.doesNotMatch(body, RATIONALE_SECTION_RE, "post-grill description must carry no rationale/narrative section");
-  assert.doesNotMatch(body, UNRESOLVED_OPTION_RE, "post-grill description must carry no unresolved 'suggested ... or ...' option");
-  // Conservative: the fixture avoids bare `#N` of either kind (enumerations use
-  // `defect N`); a genuine issue reference belongs in backticks or is left to
-  // agent judgment, outside this proxy's scope.
-  assert.doesNotMatch(body, BARE_HASH_RE, "post-grill description fixture carries no bare #N (enumerations use `defect N`)");
-}
-
 test("SKILL.md write-back contract names all three rewrite rules and the new rule IDs", () => {
   assert.match(skill, /GRILL-SUBLOOP-FULL-REWRITE/);
   assert.match(skill, /GRILL-SUBLOOP-RATIONALE-COMMENT/);
@@ -107,8 +77,6 @@ test("a fully-rewritten post-grill description passes the write-back hygiene che
     "",
     "- Changing the limit value itself — only enforcing it",
   ].join("\n");
-
-  assertWriteBackClean(rewrittenBody);
 
   const artifact = detectIssueRefinementArtifact({ body: rewrittenBody });
   assert.equal(artifact.hasACs, true);

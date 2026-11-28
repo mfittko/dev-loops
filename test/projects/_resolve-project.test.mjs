@@ -70,7 +70,7 @@ describe("_resolve-project — resolveSettings", () => {
   it("reads the .yaml and .yml variants", () => {
     for (const ext of [".yaml", ".yml"]) {
       withTempDevloops("tracker:\n  board:\n    title: From Variant\n", ext, (dir) => {
-        assert.strictEqual(resolveSettings(dir).title, "From Variant", ext);
+        assert.deepStrictEqual(resolveSettings(dir), { title: "From Variant" }, ext);
       });
     }
   });

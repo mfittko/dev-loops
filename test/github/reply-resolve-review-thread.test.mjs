@@ -5,6 +5,7 @@ import path from "node:path";
 import { execFileSync, spawn } from "node:child_process";
 import { afterAll, test } from "bun:test";
 import { initGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { hasCommitShaReference } from "../../scripts/github/reply-resolve-review-thread.mjs";
 
 const scriptPath = path.resolve("scripts/github/reply-resolve-review-thread.mjs");
@@ -708,7 +709,7 @@ test("#1731: reply-resolve-review-thread rejects a non-numeric --allowed-refs en
 const defaultFixtureDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-default-"));
 initGitFixture(defaultFixtureDir, { commit: "head" });
 afterAll(() => rm(defaultFixtureDir, { recursive: true, force: true }));
-const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: defaultFixtureDir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: defaultFixtureDir, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } }).trim();
 const headViewEntry = { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid"], stdout: `${JSON.stringify({ headRefOid: headSha })}\n` };
 const threadEntry = {
   assertArgs: ["api", "graphql", "--field", "owner=owner", "--field", "name=repo", "--field", "pr=17"],
@@ -758,7 +759,7 @@ test("reply-resolve-review-thread refuses a fixed reply citing an existing commi
   const repoDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-git-"));
   try {
     initGitFixture(repoDir, { commit: "older" });
-    const git = (...args) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+    const git = (...args) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } }).trim();
     const olderHead = git("rev-parse", "HEAD");
     git("commit", "-q", "--allow-empty", "-m", "newer");
     const newer = git("rev-parse", "HEAD");
@@ -814,7 +815,7 @@ async function runDeltaGuardedReply({ items, candidateOffset = false, rootBody =
   const repoDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-delta-"));
   try {
     initGitFixture(repoDir, { commit: "base" });
-    const git = (...args) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+    const git = (...args) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } }).trim();
     const baseline = git("rev-parse", "HEAD");
     git("commit", "-q", "--allow-empty", "-m", "fix");
     const fix = git("rev-parse", "HEAD");

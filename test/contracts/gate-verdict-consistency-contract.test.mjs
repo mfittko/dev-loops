@@ -12,4 +12,5 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 test("GATE-COMMENT-VERDICT-VALUES is owned by the gate review comment contract", () => {
   assertRuleOwned("GATE-COMMENT-VERDICT-VALUES", "skills/docs/gate-review-comment-contract.md");
+  assertRuleOwned("STYLE-TEST-ASSERTS-BEHAVIOR", "skills/docs/contract-style-guide.md");
 });

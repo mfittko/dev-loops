@@ -135,10 +135,10 @@ test("runQueue respects dependency ordering", async () => {
     const queue = {
       version: 1,
       entries: [
-        // Listed against dependency order, so only dependency ordering yields [1, 2, 3].
-        createEntry(3, "issue", [2]),
-        createEntry(2, "issue", [1]),
-        createEntry(1, "issue"),
+        // Listed against dependency order, so only dependency ordering yields [3, 2, 1].
+        createEntry(3, "issue"),
+        createEntry(1, "issue", [2]),
+        createEntry(2, "issue", [3]),
       ],
     };
     await writeQueue(dir, queue);
@@ -152,7 +152,7 @@ test("runQueue respects dependency ordering", async () => {
       },
     });
 
-    assert.deepEqual(processed, [1, 2, 3]);
+    assert.deepEqual(processed, [3, 2, 1]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
