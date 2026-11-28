@@ -10806,53 +10806,25 @@ test("a posted pre_approval_gate round of PR-body act items retires on a body ed
     const second = await rebuild();
     assert.notEqual(second.prefixHash, first.prefixHash);
     assert.ok(!existsSync(ledger), "the posted ledger moved to a retained round");
-    // Only the body-reading units rerun: scope's artifact moved, holistic's stayed.
-    assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
+    // The prefix changed, so the whole round retires: every artifact moved and every unit is pending.
+    assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["holistic", "process", "renderer-security"]);
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA }));
     assert.ok(!existsSync(path.join(reviews, "scope.json")));
-    assert.ok(existsSync(path.join(reviews, "holistic.json")));
-    assert.match(second.bodyOnlyResume, /emit-fanout-dispatch\.mjs --pending/);
+    assert.ok(!existsSync(path.join(reviews, "holistic.json")));
+    assert.equal(second.bodyOnlyResume, undefined);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("a posted body-only round keeps a finished non-body sentinel out of the live check (#3684)", async () => {
+test("a posted body-only round retires every unit's finished sentinel on a prefix change (#3684)", async () => {
   const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
   const { repoRoot, first, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic", "renderer-security"]);
   try {
     const second = await rebuild();
     assert.notEqual(second.prefixHash, first.prefixHash);
-    assert.ok(existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)));
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("a posted body-only round still refuses while a non-body sentinel is unfinished (#3684)", async () => {
-  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
-  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic"]);
-  try {
-    // A sentinel newer than the holistic artifact means that reviewer is still running.
-    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`);
-    const future = new Date(Date.now() + 10_000);
-    await utimes(sentinel, future, future);
-    await assert.rejects(rebuild(), /may still be running/);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("the --pending emission after a body-only retirement dispatches only the body-reading units (#3684)", async () => {
-  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
-  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic"]);
-  try {
-    await rebuild();
-    const emitted = spawnSync("node", [path.resolve("scripts/github/emit-fanout-dispatch.mjs"), "--repo", "owner/repo", "--pr", "90", "--gate", "pre_approval_gate", "--head-sha", BODY_RERUN_SHA, "--pending"], { encoding: "utf8", cwd: repoRoot });
-    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
-    const scopes = JSON.parse(emitted.stdout).units.map((unit) => unit.scope).sort();
-    assert.deepEqual(scopes, ["pre-approval-gate-group-process", "pre-approval-gate-renderer-security"]);
-    assert.ok(existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)), "the kept unit's sentinel stays");
+    assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)));
+    assert.ok(!existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-renderer-security-${BODY_RERUN_SHA}.json`)));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

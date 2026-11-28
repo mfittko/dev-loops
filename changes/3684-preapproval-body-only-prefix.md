@@ -1,3 +1,3 @@
 ### Fixed
 
-- A posted round of PR-body act items retires automatically when the body edit also changes the briefing prefix bytes, so the context build no longer refuses it with GATE-EXEC-ROUND-RETIREMENT (#3684)
+- A prefix-changing context rebuild retires a posted round of PR-body act items as a whole and every unit reruns, so the build no longer refuses it with GATE-EXEC-ROUND-RETIREMENT and no verdict outlives its briefing; a code act item keeps the refusal (#3684)

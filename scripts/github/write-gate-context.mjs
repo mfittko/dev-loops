@@ -312,7 +312,7 @@ Optional:
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
                                  per-repo ledger location); an explicit path pins both.
 Prior dispositions (no flag): every closed prior round of this gate on this PR (a findings-log ledger at any other head) contributes its reject/defer-disposed findings; the latest disposition of a finding wins. The cumulative list, scoped to angles re-running this round (not in --carried-angles), is written in full to <gate>-<headSha>.prior-dispositions.json and hash-bound as a required \`prior-dispositions\` read (a "do not re-raise" hint, skills/docs/gate-review-sub-loop-contract.md). A ledger that is unreadable, malformed, of a foreign identity, or not clean/findings_present contributes nothing; no usable ledger omits the read.
-Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }); a failure after that retirement carries the same key on stderr. A retired posted PR-body-only round also adds "bodyOnlyResume" (resume with emit-fanout-dispatch.mjs --pending). The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
+Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }); a failure after that retirement carries the same key on stderr. A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -3924,7 +3924,6 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
   let rebuildWarning = null;
   let retiredRound = null;
-  let bodyOnlyResume = null;
   if (readError !== null) {
     rebuildWarning = `Could not read the existing briefing prefix (${readError.code ?? readError.message}) before overwriting it — if the new bytes differ and reviewer sentinels of ${options.gate} exist for head ${options.headSha}, every one of them now fails closed. Retire the round explicitly before re-fanning: ${retireCommand}`;
     process.stderr.write(`WARNING: ${rebuildWarning}\n`);
@@ -3941,19 +3940,16 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       throw new Error(`Refusing to rebuild the briefing prefix with DIFFERENT bytes at head ${options.headSha} (${options.gate}): the live-sentinel scan failed (${scanError.code ?? scanError.message}) — cannot rule out an in-flight fan-out for this head, and a rebuild that splits a live round must not be allowed through a broken scan. The existing (recorded) prefix hash is ${priorPrefixHash}; the attempted rebuild would write hash ${newPrefixHash}. Fix the scan first (make tmp/ listable again — restore read permission on the tmp/ directory or remove a file/blocker masquerading as it), then either retire the round explicitly before rebuilding (retire-gate-round moves sentinels out of the live namespace, so a rebuild then sees no live sentinels) or confirm no fan-out is in flight: ${retireCommand}`);
     } else {
       // Issue 3416: retire the undispatched or partial round at this head automatically, so the fresh round starts clean.
-      // A live round has sentinels or dispatch records; a posted verdict is never retired here, except a round of PR-body act items whose body changed (issue 3604, 3684): this build names the body-reading units like emit-fanout-dispatch. Any other posted round keeps the refusal, with its recovery.
+      // A live round has sentinels or dispatch records; a posted verdict is never retired here, except a round of PR-body act items whose body changed (issue 3604, 3684).
+      // The prefix changed, so every unit's verdict was reviewed against the old briefing: the whole round retires and every unit reruns. Any other posted round keeps the refusal, with its recovery.
       // The units expand like the emitter's, so a configured group larger than the unit bound names its `-part<n>` scopes.
       const configuredGroupNames = new Set((options.config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
-      const bodyReadingUnits = expandDispatchUnits(options.fanoutDispatch?.groups ?? [], configuredGroupNames, resolveReviewerUnitBound(options.fanoutDispatch?.unitBound)).filter((unit) => unit.angles.some((angle) => readsPrBody(angle, options.config))).map((unit) => ({ scope: dispatchUnitScope(options.gate, unit), angles: unit.angles }));
+      const bodyReadingUnits = expandDispatchUnits(options.fanoutDispatch?.groups ?? [], configuredGroupNames, resolveReviewerUnitBound(options.fanoutDispatch?.unitBound)).map((unit) => ({ scope: dispatchUnitScope(options.gate, unit), angles: unit.angles }));
       const stale = await retireStaleRound({ ...staleRoundArgs, ...loadedSpecDigests(options), currentPrBodySha256: options.prefixFile ? null : prBodySha256(options.prBody), bodyReadingUnits });
       if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
       retiredRound = stale.retiredRound;
       state.retiredRound = retiredRound;
-      // A full emission would retire the kept units too (no live ledger remains), so the resume is --pending, which dispatches only the pending body-reading units.
-      if (stale.bodyOnlyScopes) bodyOnlyResume = "run emit-fanout-dispatch.mjs --pending (a full emission would retire and rerun every unit)";
-      const { names: scanned } = await scanLiveSentinels();
-      // A body-only retirement keeps the other units' sentinels: only an unfinished one is still live.
-      const stillLive = stale.bodyOnlyScopes && scanned.length > 0 ? await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names: scanned }) : scanned;
+      const { names: stillLive } = await scanLiveSentinels();
       if (stillLive.length > 0) {
         // AC2: name the in-flight head and point at the reviewers already briefed on the prior bytes (their sentinel files + the recorded hash they carry).
         const recovery = await liveRoundRecovery(stillLive);
@@ -4360,7 +4356,6 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     ...(rebuildWarning ? { warning: rebuildWarning } : {}),
     ...(bodyOnlyRerun ? { bodyOnlyRerun } : {}),
     ...(retiredRound ? { retiredRound } : {}),
-    ...(bodyOnlyResume ? { bodyOnlyResume } : {}),
   };
 }
 
