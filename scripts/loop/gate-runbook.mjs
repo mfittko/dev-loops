@@ -69,6 +69,8 @@ A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"; mkdir -p "$F" "$A"
 FOCUS=<operator focus file from the round arguments, else unset>
 \`\`\`
 
+A non-zero gate prior-heads exit stops the round: hand back its stderr.
+
 Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3: not \`review\`.
 
 ## Steps
@@ -79,7 +81,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile targeted --suite <gateSuite> --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on \`review\`. The gate token is \`draft\` for \`draft_gate\` and \`preApproval\` for \`pre_approval_gate\`. Add \`--full-label\` on \`gate:full\`.
    \`dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H"\`
-   On \`mode: "full_fanout"\` continue. On the inline mode run no fan-out and no judge: do steps 3 and 4, review the diff in one pass, write the findings (severity, disposition, angle, summary) as a JSON array to \`$F/inline-findings.json\` and set \`VERDICT\` to \`clean\` or \`findings_present\`. A blocking-severity finding escalates first: rerun this step with \`--inline-severities <csv>\` and continue at step 3 on \`full_fanout\`. Otherwise write the log:
+   On \`mode: "full_fanout"\` continue. On the inline mode run no fan-out and no judge: do steps 3 and 4, review the diff in one pass, write the findings as a JSON array to \`$F/inline-findings.json\` and set \`VERDICT\` to \`clean\` or \`findings_present\`. A blocking-severity finding escalates first: rerun this step with \`--inline-severities <csv>\` and continue at step 3 on \`full_fanout\`. Otherwise write the log:
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate write-findings-log --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --verdict "$VERDICT" --execution-mode inline_single_agent --findings-file "$F/inline-findings.json" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/findings-log.json"\`
    Return \`executionMode: inline_single_agent\`, the resolver's \`reason\` and the findings summary (the writer takes no reason flag).
 3. Context (Phase 1; GATE-EXEC-BUILD-ONCE-SEED). Build ONE bundle for every reviewer. No \`FOCUS\`: omit it. Add \`--available-reviewers <n>\` or omit it. Read \`jq -c '{ok, path}' "$F/wgc.json"\`, then \`jq -c '.artifact.fanout.preflight' <path>\` (GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT). On \`dispatch: false\` spawn zero reviewers, record no verdict and stop with \`budget_shortfall\`, never \`inline_single_agent\`. Resume at this head with a new budget.
@@ -89,7 +91,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 5. Carry-forward (Phase 1.2). Skip on \`review\` and on the gate's first round (no prior head). Otherwise run the resolver for the latest prior head \`$PREV\`; a re-gate never skips it (GATE-EXEC-ANGLE-CARRY-FORWARD, GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED). Add \`--rerun-angle <angle>\` per GATE-EXEC-RERUN-ANGLE.
    \`dev-loops-run --repo-root "$W" scripts/github/resolve-angle-carry-forward.mjs --repo "$R" --pr "$N" --gate "$GATE" --prev-head "$PREV" --head-sha "$H" --spec-authority "$G/$GATE-$H.spec-identity.json" > "$F/carry.json"\`
    Keep \`PLAN\` = \`jq -r .carryForwardPlanPath "$F/carry.json"\` and \`CARRIED\` = \`jq -c '[.carried[].angle]' "$F/carry.json"\`. After each resolver run, rerun step 3 (add \`--carried-angles "$CARRIED"\` if \`CARRIED\` is not empty). On a non-zero exit run \`jq -e --arg p "$PREV" '.fallback == true and .prevHead == $p' "$G/$GATE-$H.carry-forward-plan.json"\`: when the plan of this head records \`fallback\` is true, carry nothing and continue with the full dispatch. On any other non-zero exit stop and hand back the refusal.
-6. CI check. Skip on \`review\`. Re-read current-head CI just before fan-out. Step 7 refuses a non-green head with \`ci_not_green\` unless the gate's \`requireCi\` is false (\`gates.draft\` or \`gates.preApproval\`): stop on that refusal, and continue when \`requireCi\` is false.
+6. CI check. Skip on \`review\`. Step 7 refuses a non-green head with \`ci_not_green\` unless the gate's \`requireCi\` is false (\`gates.draft\` or \`gates.preApproval\`): stop on that refusal, and continue when \`requireCi\` is false.
    \`dev-loops-run --repo-root "$W" scripts/github/wait-pr-checks.mjs --repo "$R" --pr "$N" --timeout 0 > "$F/ci.json"\`
 7. Emit. Round 1: no \`--pending\`. After a carry-forward with \`CARRIED\`, or on resume, add \`--pending\` (\`--retry-crashed <unit>\` for a crashed unit: its stdout \`name\`; \`--carry-forward-plan-file "$PLAN"\` with carried angles). Pass \`--ci-file\` on \`draft_gate\` and \`pre_approval_gate\`. No \`FOCUS\`: omit it.
    \`dev-loops-run --repo-root "$W" scripts/github/emit-fanout-dispatch.mjs --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H" --ci-file "$F/ci.json" --operator-focus-file "$FOCUS" > "$F/emit.json"\`
@@ -121,7 +123,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 
 ## Stop conditions
 
-Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
+Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
 
 ## Boundary
 

@@ -216,6 +216,8 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(usageOf("scripts/loop/judge-pass.mjs").text, /humanDecisionRequired/);
   assert.match(runbook, /PJ="\$\(dev-loops-run --repo-root "\$W" cli\/index\.mjs gate prior-heads --repo "\$R" --pr "\$N" --gate "\$GATE" --head-sha "\$H"\)"/);
   assert.match(runbook, /PRIORS="\$\(jq -r '\.priorHeads\[\]' <<<"\$PJ"\)"; PREV="\$\(jq -r '\.priorHeads\[-1\] \/\/ empty' <<<"\$PJ"\)"/);
+  assert.match(runbook, /A non-zero gate prior-heads exit stops the round: hand back its stderr\./);
+  assert.match(runbook, /fan-in exits non-zero; gate prior-heads exits non-zero;/);
   assert.doesNotMatch(runbook, /dispatch arguments/);
   assert.match(runbook, /--prior-approvals "\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-<head>\/approvals\.json"` for the latest head in `\$PRIORS` whose file exists\. When none exists \(fresh approval chain\) omit it and the `--changed-paths`\/`--coverage-map` pair/);
   assert.match(runbook, /`--changed-paths <file> --coverage-map <file>` together/);

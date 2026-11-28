@@ -71,7 +71,10 @@ test("a malformed --gate prints the usage and exits 1", async () => {
 
 test("a head re-logged after a later head moves to the end", async () => {
   const r = root();
-  await writeLog(r, "a", "2026-01-01T00:00:00Z");
+  // The first a round is a retained round-1 ledger, so the reader returns a, b, a.
+  const retained = path.join(ledgerDir(r), `draft_gate-${sha("a")}.round-1.json`);
+  mkdirSync(ledgerDir(r), { recursive: true });
+  await writeSealed(retained, JSON.stringify({ repo: "o/r", pr: 7, gate: "draft_gate", headSha: sha("a"), verdict: "findings_present", loggedAt: "2026-01-01T00:00:00Z" }));
   await writeLog(r, "b", "2026-01-02T00:00:00Z");
   await writeLog(r, "a", "2026-01-03T00:00:00Z");
   assert.deepEqual(JSON.parse((await run(r, sha("d"))).out).priorHeads, [sha("b"), sha("a")]);

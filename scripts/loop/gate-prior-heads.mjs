@@ -18,6 +18,8 @@ Read-only: no GitHub call.
   --tmp-root <path>  Ledger root (default: the main-anchored tmp root)
 Output (stdout, JSON): { "ok": true, "priorHeads": ["<full sha>", ...] }
 A sealed ledger that fails its seal refuses (stderr, JSON, exit 1) with ok: false and a recovery.
+Argument error (stderr, text, exit 1): the error message and this usage, with no JSON envelope
+  -h, --help         Print this usage
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = buildParseError(USAGE);
 
