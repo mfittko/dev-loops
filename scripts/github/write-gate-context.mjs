@@ -2401,6 +2401,12 @@ export async function operatorClearsCapStop(options, { repoRoot, logs, effective
   return operatorDecidedLatestRound(options, { repoRoot, latest: last, last: [...new Set([...fingerprints, ...actFingerprintSet(effective.at(-1))])] });
 }
 
+/** Whether the fix since the clean round is within the logic budget and adds only docs/decisions/*.md files: the one fix the clean-round fallback clears. */
+async function fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines }) {
+  const facts = await capFixBudgetFacts({ fromHead: closureFromHeadOf(closed), headSha: options.headSha, prBase, repoRoot });
+  return facts.logicLoc <= maxLines && (facts.addedPaths ?? []).every((p) => /^docs\/decisions\/[^/]+\.md$/.test(p));
+}
+
 /**
  * The operator clear of a draft_gate or pre_approval_gate round past the scoped round (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
  * operator focus file or the issued fixer plan (bound to that round's head, to `options.gate` and to its digest) holds an operator focus decision for each fingerprint. A set already held by an
@@ -2416,8 +2422,7 @@ async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, inc
   if (!basis) return null;
   // The fallback past a clean latest round clears only an ADR record: a fix within the logic budget whose added files are all docs/decisions/*.md (an over-budget code fix still refuses).
   if (basis !== closed) {
-    const facts = await capFixBudgetFacts({ fromHead: closureFromHeadOf(closed), headSha: options.headSha, prBase, repoRoot });
-    if (facts.logicLoc > maxLines || !(facts.addedPaths ?? []).every((p) => /^docs\/decisions\/[^/]+\.md$/.test(p))) return null;
+    if (!(await fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines }))) return null;
   }
   if (actFingerprintSet(basis.at(-1)).length > 0) {
     const effective = await effectiveRounds(basis, { prBase, repoRoot });
@@ -2502,9 +2507,13 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
     const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap, requireActItems: decision.reason === "cap_fix_over_budget" });
     const clear = "the operator clears it with an operator focus item whose decision names the act items by fingerprint";
     const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file, or the operator raises gates.capFixMaxLines`;
-    const clearedBy = decision.reason !== "cap_fix_over_budget" ? clear : fingerprints.length > 0 ? `${clear}; or ${shrink}` : shrink;
+    // Past a clean latest round the operator clear succeeds only for an ADR-only fix within budget (resolveOperatorClearedRound), so any other fix offers only the shrink exits.
+    const closed = decision.reason === "cap_fix_over_budget" ? await readClosedPriorRoundLogs(options, { repoRoot }) : [];
+    const fellBack = closed.length > 0 && decisiveBasis(closed, true) !== closed;
+    const clearable = decision.reason !== "cap_fix_over_budget" || (fingerprints.length > 0 && (!fellBack || await fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines: fixBudget.maxLines })));
+    const clearedBy = clearable ? (decision.reason === "cap_fix_over_budget" ? `${clear}; or ${shrink}` : clear) : shrink;
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
-    throw Object.assign(new Error(`${describeCapStop(decision, { clearable: decision.reason !== "cap_fix_over_budget" || fingerprints.length > 0 })}.${named} Report blocked with blockedOn operator_decision.`), { recovery: `stop: report_blocked with blockedOn operator_decision (${decision.reason}); ${clearedBy} (GATE-EXEC-CAP-BRAKES)` });
+    throw Object.assign(new Error(`${describeCapStop(decision, { clearable })}.${named} Report blocked with blockedOn operator_decision.`), { recovery: `stop: report_blocked with blockedOn operator_decision (${decision.reason}); ${clearedBy} (GATE-EXEC-CAP-BRAKES)` });
   }
   return decision.action === "scoped_final_round" ? closure : null;
 }

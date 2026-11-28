@@ -12340,8 +12340,34 @@ test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean s
     assert.equal(refused.exitCode, 1, refused.out);
     assert.match(refused.out, /cap_fix_over_budget/);
     assert.ok(refused.out.includes(`Open act items: ${fingerprintFinding(bigAct)}`), refused.out);
+    assert.doesNotMatch(refused.out, /the operator clears it with an operator focus item/, "an unclearable fix offers only the shrink exits");
+    assert.match(refused.out, /shrink the fix to at most/);
   } finally {
     await rm(big.repoRoot, { recursive: true, force: true });
+  }
+  // A decided cap round, a clean round, then a within-budget added non-ADR file stays refused (the added-path guard).
+  const added = await makeBaseDiffRepo();
+  try {
+    git(added.repoRoot, ["update-ref", "refs/remotes/origin/main", added.baseSha]);
+    await writeFile(path.join(added.repoRoot, "src/new.mjs"), "export const added = 1;\n", "utf8");
+    git(added.repoRoot, ["add", "-A"]);
+    git(added.repoRoot, ["commit", "-q", "-m", "add a code file"]);
+    const addedHead = git(added.repoRoot, ["rev-parse", "HEAD"]).trim();
+    const capHead = "1".repeat(40);
+    await seedClosedRounds(added.repoRoot, 80, [capHead, added.baseSha]);
+    const dir = path.join(added.repoRoot, "tmp", "gate-findings", "owner-repo", "pr-80");
+    const addedAct = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
+    await writeFile(path.join(dir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [addedAct] }), "utf8");
+    await writeFile(path.join(dir, `draft_gate-${added.baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: added.baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
+    const addedPlanDir = path.join(added.repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-80");
+    await mkdir(addedPlanDir, { recursive: true });
+    const addedOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(addedAct), decision: "defer" }] } };
+    await writeFile(path.join(addedPlanDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder: addedOrder, workOrderDigest: workOrderDigest(addedOrder) }), "utf8");
+    const refusedAdded = await runPreApprovalContext(added.repoRoot, 80, addedHead, added.baseSha, "draft_gate");
+    assert.equal(refusedAdded.exitCode, 1, refusedAdded.out);
+    assert.match(refusedAdded.out, /cap_fix_over_budget/);
+  } finally {
+    await rm(added.repoRoot, { recursive: true, force: true });
   }
 });
 
