@@ -2328,10 +2328,13 @@ export async function capFixBudgetFacts({ fromHead, headSha, prBase, repoRoot, r
 export const actFingerprintSet = (log) => capRoundActList(log.findings, log.headSha).map((a) => a.fingerprint).sort();
 
 /** Whether `options.headSha` follows the clean closed round at `fromHead` by a base-only merge, so a clean verdict can post at the merged head (the empty PR-own delta stays refused otherwise). */
-async function isCleanBaseMerge(options, { repoRoot, prBase, fromHead }) {
+async function isCleanRoundBefore(options, { repoRoot, fromHead }) {
   const latest = (await readClosedPriorRoundLogs(options, { repoRoot })).at(-1);
-  return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest })
-    && fromHead !== options.headSha
+  return Boolean(latest) && String(latest.headSha).trim().toLowerCase() === fromHead && isCleanCapRound({ log: latest }) && fromHead !== options.headSha;
+}
+
+async function isCleanBaseMerge(options, { repoRoot, prBase, fromHead }) {
+  return await isCleanRoundBefore(options, { repoRoot, fromHead })
     && await isBaseOnlyMergeSince({ fromHead, head: options.headSha, mainRef: `origin/${prBase}`, repoRoot });
 }
 
@@ -5103,7 +5106,8 @@ export async function main(
       diff = captureDiffFromBase(diffFrom, { repoRoot, paths: closurePaths, twoDot: closureTwoDot });
       // The merged-tree diff is empty when the base merge only touched other hunks of the PR-own files: the same outcome as an empty PR-own delta.
       if (closureTwoDot && !diff.nameStatusOutput.trim()) {
-        if (!(await isCleanBaseMerge({ ...options, tmpRoot: undefined }, { repoRoot, prBase, fromHead: options.closureRound.fromHead }))) {
+        // An empty merged-tree diff on the PR-own paths already proves the commits since a clean fromHead round added no PR-own change.
+        if (!(await isCleanRoundBefore({ ...options, tmpRoot: undefined }, { repoRoot, fromHead: options.closureRound.fromHead }))) {
           throw new Error(`closure_delta_no_pr_own_change: the closure round's PR-own delta since ${options.closureRound.fromHead} is empty (the commits since then only merged the base); refusing a bundle without the PR's own changes (GATE-EXEC-ROUND-CAP).`);
         }
         options.closureRound = { ...options.closureRound, baseMerge: true };

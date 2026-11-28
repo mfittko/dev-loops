@@ -12004,6 +12004,37 @@ test("a closure round whose only change since fromHead is a base merge into a PR
   }
 });
 
+test("a clean round followed only by a base merge into a PR-changed file writes the context with baseMerge true (issue 3668)", async () => {
+  const { repoRoot } = await makeBaseDiffRepo();
+  try {
+    const lines = Array.from({ length: 40 }, (_, i) => `const v${i} = ${i};`);
+    const write = (ls) => writeFile(path.join(repoRoot, "src/caller.mjs"), `${ls.join("\n")}\n`, "utf8");
+    await write(lines);
+    git(repoRoot, ["add", "-A"]);
+    git(repoRoot, ["commit", "-q", "-m", "long caller"]);
+    const padSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["checkout", "-q", "-b", "mainline", padSha]);
+    await write(lines.map((l, i) => (i === 1 ? "const baseSide = 1;" : l)));
+    git(repoRoot, ["commit", "-q", "-am", "main advances"]);
+    const mainSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["checkout", "-q", "--detach", padSha]);
+    await write(lines.map((l, i) => (i === 38 ? "const prOwn = 1;" : l)));
+    git(repoRoot, ["commit", "-q", "-am", "PR-own change before the cap round"]);
+    const fromHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["merge", "--no-ff", "-q", "-m", "merge main", mainSha]);
+    const mergedHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", mainSha]);
+    await seedClosedRounds(repoRoot, 77, ["1".repeat(40), "2".repeat(40), fromHead], "pre_approval_gate");
+    await writeFile(path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-77", `pre_approval_gate-${fromHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 77, gate: "pre_approval_gate", headSha: fromHead, verdict: "clean", loggedAt: "2026-11-03T00:00:00.000Z", findings: [] }), "utf8");
+    const { out, exitCode } = await runPreApprovalContext(repoRoot, 77, mergedHead, "origin/main");
+    assert.notEqual(exitCode, 1, out);
+    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-77", `pre_approval_gate-${mergedHead}.json`), "utf8"));
+    assert.equal(artifact.scope.closureRound.baseMerge, true);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("a round past the scoped round that follows a clean round runs as a scoped round within the fix budget and refuses over it", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
