@@ -42,7 +42,7 @@ export const CONTRACT_PINS = [
   ["--spec-authority <identity-path>", '--spec-authority "$G/$GATE-$H.spec-identity.json"'],
   ["--timeout 0", "--timeout 0"],
   ["reduceConcurrency: true", "\`planDispatchRetry\` returns \`reduceConcurrency: true\`"],
-  ["prior heads the dev-loop coordinator passes in the dispatch arguments", "prior heads the dev-loop coordinator passes in the dispatch arguments"],
+  ["derives the prior heads with `gate prior-heads`", "gate prior-heads"],
   ["re-runs the judge at the current head", "rerun steps 11 to 13 once at the same head"],
   ["foreground one-at-a-time dispatch", "foreground one-at-a-time dispatch"],
   ["fallback: true","`fallback` is true"],
@@ -60,15 +60,16 @@ Run every command as \`dev-loops-run --repo-root "$W" ...\` with no \`cd\` prefi
 
 \`\`\`sh
 W="<review-target root>"; R="<owner/name>"; N=<pr>; GATE=<draft_gate|pre_approval_gate|review>; H=<full head SHA>
-PREV=<latest of the prior heads the dev-loop coordinator passes in the dispatch arguments; none on round 1>; PRIORS=<all of those prior heads>
+PJ="$(dev-loops-run --repo-root "$W" cli/index.mjs gate prior-heads --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H")"
+PRIORS="$(jq -r '.priorHeads[]' <<<"$PJ")"; PREV="$(jq -r '.priorHeads[-1] // empty' <<<"$PJ")"
 HARNESS=<pi|claude|codex, your own harness>; BASE=<PR base branch, pr.baseRefName from view-pr.mjs>
 CONTRACT="${path.join(docsDir, CONTRACT_FILE)}"; D="$(dirname "$CONTRACT")"
 SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"; F="$W/tmp/gate-fanin/$SLUG/pr-$N/$GATE-$H"
 A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"; mkdir -p "$F" "$A"
-FOCUS=<operator file, else "$F/focus.json" holding { "round": "<text>" } for round text, else unset>
+FOCUS=<operator focus file from the round arguments, else unset>
 \`\`\`
 
-Operator focus (GATE-EXEC-OPERATOR-FOCUS). Round text plus a named file whose \`round\` is absent or differs: stop, hand back the conflict. Step 3: not \`review\`.
+Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3: not \`review\`.
 
 ## Steps
 
