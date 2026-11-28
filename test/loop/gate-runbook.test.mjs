@@ -214,7 +214,10 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(runbook, /On any other failure rerun steps 11 to 13 once at the same head[^.]*; stop on a second failure/);
   assert.match(runbook, /When it fails with `humanDecisionRequired` \(exit 1\), stop at once at the human spec decision/);
   assert.match(usageOf("scripts/loop/judge-pass.mjs").text, /humanDecisionRequired/);
-  assert.match(runbook, /PREV=<latest of the prior heads the dev-loop coordinator passes in the dispatch arguments; none on round 1>; PRIORS=<all of those prior heads>/);
+  assert.match(runbook, /PJ="\$\(dev-loops-run --repo-root "\$W" cli\/index\.mjs gate prior-heads --repo "\$R" --pr "\$N" --gate "\$GATE" --head-sha "\$H"\)"/);
+  assert.match(runbook, /PRIORS="\$\(jq -r '\.priorHeads\[\]' <<<"\$PJ"\)"; PREV="\$\(jq -r '\.priorHeads\[-1\] \/\/ empty' <<<"\$PJ"\)"/);
+  assert.match(runbook, /fan-in exits non-zero; gate prior-heads exits non-zero;/);
+  assert.doesNotMatch(runbook, /dispatch arguments/);
   assert.match(runbook, /--prior-approvals "\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-<head>\/approvals\.json"` for the latest head in `\$PRIORS` whose file exists\. When none exists \(fresh approval chain\) omit it and the `--changed-paths`\/`--coverage-map` pair/);
   assert.match(runbook, /`--changed-paths <file> --coverage-map <file>` together/);
   assert.match(runbook, /changed-paths --base <approvals head> --head "\$H"`/);
@@ -369,9 +372,7 @@ test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
   for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);
   }
-  assert.match(runbook, /named file whose `round` is absent or differs: stop, hand back the conflict/);
   assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 3);
-  assert.doesNotMatch(runbook, /decision file/);
-  const variables = runbook.slice(runbook.indexOf("## Variables"), runbook.indexOf("Operator focus (GATE-EXEC"));
-  assert.match(variables, /\nFOCUS=<operator file, else "\$F\/focus.json" holding \{ "round": "<text>" \} for round text/);
+  assert.doesNotMatch(runbook, /decision file|focus\.json|hand back the conflict/);
+  assert.match(runbook, /\nFOCUS=<operator focus file from the round arguments, else unset>\n/);
 });
