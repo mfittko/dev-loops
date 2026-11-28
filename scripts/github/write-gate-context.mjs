@@ -2363,14 +2363,24 @@ export function actSetHeld({ logs, effective, cap }) {
  * The act fingerprints a cap stop names (the latest closed round's set unioned with the effective latest, as operatorClearsCapStop decides them) and whether
  * no focus file can clear it (the set is held, see {@link actSetHeld}).
  */
-export async function capStopFacts(options, { repoRoot, prBase, cap }) {
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot });
-  if (closed.length === 0) return { fingerprints: [], notClearable: false };
+export async function capStopFacts(options, { repoRoot, prBase, cap, requireActItems = false }) {
+  const closed = decisiveBasis(await readClosedPriorRoundLogs(options, { repoRoot }), requireActItems);
+  if (!closed || closed.length === 0) return { fingerprints: [], notClearable: false };
   const effective = await effectiveRounds(closed, { prBase, repoRoot });
   return {
     fingerprints: [...new Set([...actFingerprintSet(closed.at(-1)), ...actFingerprintSet(effective.at(-1))])],
     notClearable: actSetHeld({ logs: closed, effective, cap }),
   };
+}
+
+/**
+ * The closed logs whose latest round decides a cap stop. With `requireActItems` and an act-free latest round, the logs up to the most recent earlier round with act items (the cap round's items);
+ * null when no round holds act items. Otherwise `closed` itself.
+ */
+function decisiveBasis(closed, requireActItems) {
+  if (!requireActItems || closed.length === 0 || actFingerprintSet(closed.at(-1)).length > 0) return closed;
+  const idx = closed.findLastIndex((log) => actFingerprintSet(log).length > 0);
+  return idx < 0 ? null : closed.slice(0, idx + 1);
 }
 
 /** {@link actSetHeld} over the closed round logs of `options`. */
@@ -2399,14 +2409,10 @@ export async function operatorClearsCapStop(options, { repoRoot, logs, effective
 async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, includeLiveCurrentHead = false, requireActItems = false }) {
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
   if (closed.length === 0) return null;
-  // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round); an over-budget fix has no such exit.
-  // With requireActItems and a clean latest round, the most recent earlier round with act items decides (the cap round's items, decided by the operator).
-  let basis = closed;
-  if (requireActItems && actFingerprintSet(closed.at(-1)).length === 0) {
-    const idx = closed.findLastIndex((log) => actFingerprintSet(log).length > 0);
-    if (idx < 0) return null;
-    basis = closed.slice(0, idx + 1);
-  }
+  // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round).
+  // With requireActItems (an over-budget fix) and a clean latest round, the most recent earlier round with act items decides (the cap round's items); with none, only the smaller fix or a larger budget exits.
+  const basis = decisiveBasis(closed, requireActItems);
+  if (!basis) return null;
   if (actFingerprintSet(basis.at(-1)).length > 0) {
     const effective = await effectiveRounds(basis, { prBase, repoRoot });
     if (actSetHeld({ logs: basis, effective, cap })) return null;
@@ -2468,7 +2474,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   let decision = decideCapRound({ round, cap, fixBudget });
   if (decision.action === "operator" && ["round_cap_reached", "cap_fix_over_budget"].includes(decision.reason)) {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens one more scoped round, once per distinct act-item set.
-    // An over-budget fix needs act items to decide: with none, only a smaller fix or a larger budget exits.
+    // An over-budget fix needs act items to decide (the earlier cap round's when the latest is clean); with none, only a smaller fix or a larger budget exits.
     const overBudget = decision.reason === "cap_fix_over_budget";
     const cleared = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: overBudget });
     if (cleared && overBudget) return cleared;
@@ -2477,7 +2483,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
       decision = decideCapRound({ round: cap + 1, cap, fixBudget: { ...clearedFacts, maxLines: fixBudget.maxLines } });
       // The operator decision clears an over-budget fix at round cap+2 as it clears round_cap_reached.
       if (decision.action === "scoped_final_round") return cleared;
-      // An act-free latest round has nothing to decide, so only decided act items clear the over-budget fix.
+      // Only decided act items (the earlier cap round's when the latest is clean) clear the over-budget fix.
       if (decision.reason === "cap_fix_over_budget") {
         const decided = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: true });
         if (decided) return decided;
@@ -2487,7 +2493,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   if (decision.action === "operator") {
     // The refusal names the open act items of the latest closed round; an over-budget fix also keeps its smaller-fix and raised-budget exits.
     // A base-merge-forced latest round needs the union of its own and the effective latest set decided (operatorClearsCapStop), so the refusal names the union.
-    const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap });
+    const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap, requireActItems: decision.reason === "cap_fix_over_budget" });
     const clear = "the operator clears it with an operator focus item whose decision names the act items by fingerprint";
     const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file, or the operator raises gates.capFixMaxLines`;
     const clearedBy = decision.reason !== "cap_fix_over_budget" ? clear : fingerprints.length > 0 ? `${clear}; or ${shrink}` : shrink;

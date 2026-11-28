@@ -12303,6 +12303,8 @@ test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean s
     const undecided = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
     assert.equal(undecided.exitCode, 1);
     assert.match(undecided.out, /cap_fix_over_budget/);
+    assert.ok(undecided.out.includes(`Open act items: ${fingerprintFinding(act)}`), undecided.out);
+    assert.match(undecided.out, /the operator clears it with an operator focus item/);
     const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-78");
     await mkdir(planDir, { recursive: true });
     const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
@@ -12311,9 +12313,27 @@ test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean s
     assert.notEqual(cleared.exitCode, 1, cleared.out);
     const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `draft_gate-${newHead}.json`), "utf8"));
     assert.equal(artifact.scope.closureRound.fromHead, baseSha);
-    // AC2 (an over-budget code fix after a clean round without a decision stays refused) is the undecided assertion above and the pr 76 case of the AC2/AC9 test.
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
+  }
+  // AC2: a code fix over 60 logic LOC (no added file) after the same clean round, undecided, stays refused.
+  const big = await makeBaseDiffRepo();
+  try {
+    git(big.repoRoot, ["update-ref", "refs/remotes/origin/main", big.baseSha]);
+    await writeFile(path.join(big.repoRoot, "src/changed.mjs"), Array.from({ length: 70 }, (_, i) => `export const v${i} = ${i};\n`).join(""), "utf8");
+    git(big.repoRoot, ["add", "-A"]);
+    git(big.repoRoot, ["commit", "-q", "-m", "big fix"]);
+    const bigHead = git(big.repoRoot, ["rev-parse", "HEAD"]).trim();
+    const capHead = "1".repeat(40);
+    await seedClosedRounds(big.repoRoot, 79, [capHead, big.baseSha]);
+    const dir = path.join(big.repoRoot, "tmp", "gate-findings", "owner-repo", "pr-79");
+    await writeFile(path.join(dir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [{ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" }] }), "utf8");
+    await writeFile(path.join(dir, `draft_gate-${big.baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: big.baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
+    const refused = await runPreApprovalContext(big.repoRoot, 79, bigHead, big.baseSha, "draft_gate");
+    assert.equal(refused.exitCode, 1, refused.out);
+    assert.match(refused.out, /cap_fix_over_budget/);
+  } finally {
+    await rm(big.repoRoot, { recursive: true, force: true });
   }
 });
 
