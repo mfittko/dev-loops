@@ -27,7 +27,10 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
     for (const key of ["repo", "pr", "gate", "head-sha"]) if (!values[key]) throw parseError(`--${key} is required`);
     if (!/^[1-9]\d*$/u.test(values.pr)) throw parseError("--pr must be a positive integer");
-    const tmpRoot = path.resolve(cwd, values["tmp-root"] ?? resolveGateArtifactTmpRoot(cwd));
+    if (!/^[^/\s]+\/[^/\s]+$/u.test(values.repo)) throw parseError("--repo must be <owner/name>");
+    if (!["draft_gate", "pre_approval_gate", "review"].includes(values.gate)) throw parseError("--gate must be draft_gate, pre_approval_gate or review");
+    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/iu.test(values["head-sha"])) throw parseError("--head-sha must be a full 40 or 64 hex character sha");
+    const tmpRoot =path.resolve(cwd, values["tmp-root"] ?? resolveGateArtifactTmpRoot(cwd));
     let logs;
     try {
       logs = await readClosedPriorRoundLogs({ repo: values.repo, pr: Number(values.pr), gate: values.gate, headSha: values["head-sha"], tmpRoot }, { repoRoot: cwd });
@@ -38,7 +41,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     }
     // A head may have several rounds: keep its last, so the latest closed round is the last entry.
     const heads = new Map();
-    for (const { headSha } of logs) { heads.delete(headSha); heads.set(headSha, true); }
+    for (const { headSha } of logs) { const key = String(headSha).trim().toLowerCase(); heads.delete(key); heads.set(key, true); }
     return emitResult({ ok: true, priorHeads: [...heads.keys()] }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n${USAGE}\n`);

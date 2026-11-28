@@ -56,6 +56,27 @@ test("a missing --head-sha prints the usage and exits 1", async () => {
   assert.match(err, /Usage: dev-loops gate prior-heads/);
 });
 
+test("a malformed --head-sha prints the usage and exits 1", async () => {
+  const { code, err } = await run(root(), "not-a-sha");
+  assert.equal(code, 1);
+  assert.match(err, /Usage: dev-loops gate prior-heads/);
+});
+
+test("a malformed --gate prints the usage and exits 1", async () => {
+  let err = "";
+  const code = await main(["--repo", "o/r", "--pr", "7", "--gate", "bogus", "--head-sha", sha("d"), "--tmp-root", root()], { stdout: { write() {} }, stderr: { write: (s) => { err += s; } } });
+  assert.equal(code, 1);
+  assert.match(err, /Usage: dev-loops gate prior-heads/);
+});
+
+test("a head re-logged after a later head moves to the end", async () => {
+  const r = root();
+  await writeLog(r, "a", "2026-01-01T00:00:00Z");
+  await writeLog(r, "b", "2026-01-02T00:00:00Z");
+  await writeLog(r, "a", "2026-01-03T00:00:00Z");
+  assert.deepEqual(JSON.parse((await run(r, sha("d"))).out).priorHeads, [sha("b"), sha("a")]);
+});
+
 test("a tampered sealed ledger refuses with the out-of-band recovery", async () => {
   const r = root();
   const file = await writeLog(r, "a", "2026-01-01T00:00:00Z");
