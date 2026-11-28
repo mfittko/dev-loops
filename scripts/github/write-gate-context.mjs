@@ -3946,7 +3946,9 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
       retiredRound = stale.retiredRound;
       state.retiredRound = retiredRound;
-      const { names: stillLive } = await scanLiveSentinels();
+      const { names: scanned } = await scanLiveSentinels();
+      // A body-only retirement keeps the other units' sentinels: only an unfinished one is still live.
+      const stillLive = stale.bodyOnlyScopes && scanned.length > 0 ? await findUnfinishedSentinels({ repo: options.repo, pr: options.pr, gate: options.gate, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, names: scanned }) : scanned;
       if (stillLive.length > 0) {
         // AC2: name the in-flight head and point at the reviewers already briefed on the prior bytes (their sentinel files + the recorded hash they carry).
         const recovery = await liveRoundRecovery(stillLive);

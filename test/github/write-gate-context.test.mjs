@@ -10774,7 +10774,7 @@ test("readCompletedAnglesForHead drops findings_present body-reading angles when
 });
 
 // A posted pre_approval_gate round whose body edit also changes the prefix bytes (the PR body is the spec): the writer retires it only for PR-body act items (#3684).
-async function postedPreApprovalRound(item) {
+async function postedPreApprovalRound(item, sentinelUnits = []) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-posted-body-"));
   const input = (prBody, issueBody) => {
     const base = bodyRerunInput(prBody);
@@ -10785,6 +10785,8 @@ async function postedPreApprovalRound(item) {
   await mkdir(reviews, { recursive: true });
   // The dispatch record of the body-reading unit marks the round as dispatched; it has no live sentinel.
   await writeFile(path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-pre-approval-gate-group-process-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+  for (const unit of sentinelUnits) await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-${unit}-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+  if (sentinelUnits.length > 0) await new Promise((r) => setTimeout(r, 20)); // an artifact must be newer than its sentinel
   for (const angle of BODY_RERUN_ANGLES) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
   const ledger = path.resolve(repoRoot, buildLogPath({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, tmpRoot: "tmp" }));
   await mkdir(path.dirname(ledger), { recursive: true });
@@ -10799,6 +10801,31 @@ test("a posted pre_approval_gate round of PR-body act items retires on a body ed
     const second = await rebuild();
     assert.notEqual(second.prefixHash, first.prefixHash);
     assert.ok(!existsSync(ledger), "the posted ledger moved to a retained round");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a posted body-only round keeps a finished non-body sentinel out of the live check (#3684)", async () => {
+  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+  const { repoRoot, first, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic", "renderer-security"]);
+  try {
+    const second = await rebuild();
+    assert.notEqual(second.prefixHash, first.prefixHash);
+    assert.ok(existsSync(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`)));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("a posted body-only round still refuses while a non-body sentinel is unfinished (#3684)", async () => {
+  const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
+  const { repoRoot, rebuild } = await postedPreApprovalRound(bodyItem, ["holistic"]);
+  try {
+    // A sentinel newer than the holistic artifact means that reviewer is still running.
+    await new Promise((r) => setTimeout(r, 20));
+    await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-pre-approval-gate-holistic-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
+    await assert.rejects(rebuild(), /may still be running/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
