@@ -12286,6 +12286,37 @@ test("a draft_gate operator decision naming every act item by fingerprint clears
   }
 });
 
+test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean scoped round, an undecided one stays refused", async () => {
+  const { repoRoot, baseSha } = await makeBaseDiffRepo();
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
+    git(repoRoot, ["add", "-A"]);
+    git(repoRoot, ["commit", "-q", "-m", "add a file"]);
+    const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    const capHead = "1".repeat(40);
+    const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
+    await seedClosedRounds(repoRoot, 78, [capHead, baseSha]);
+    const ledgerDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-78");
+    await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [act] }), "utf8");
+    await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
+    const undecided = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
+    assert.equal(undecided.exitCode, 1);
+    assert.match(undecided.out, /cap_fix_over_budget/);
+    const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-78");
+    await mkdir(planDir, { recursive: true });
+    const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
+    await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
+    const cleared = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
+    assert.notEqual(cleared.exitCode, 1, cleared.out);
+    const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `draft_gate-${newHead}.json`), "utf8"));
+    assert.equal(artifact.scope.closureRound.fromHead, baseSha);
+    // AC2 (an over-budget code fix after a clean round without a decision stays refused) is the undecided assertion above and the pr 76 case of the AC2/AC9 test.
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("a draft_gate operator decision clears cap_fix_over_budget at round cap+2 as it clears round_cap_reached", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
