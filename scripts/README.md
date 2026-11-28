@@ -255,7 +255,7 @@ Optional:
   `detect-reviewer-loop-state.mjs --local-state` use
 
 Contract:
-- reads a merged reviewer result JSON file (for example output derived from `mergeReviewerResults`)
+- reads a merged reviewer result JSON file
 - builds a deterministic pending-review payload pinned to the review package `headSha`
 - posts the pending review to `repos/<owner>/<name>/pulls/<pr>/reviews` without an `event` field so GitHub keeps it pending
 - returns the draft review id/url/commit sha
@@ -338,7 +338,6 @@ Required:
 
 Optional:
 - `--timeout <seconds>` (non-negative number, fractions allowed; default `1800`, i.e. 30 minutes)
-- `--timeout-ms <n>` is a deprecated alias: it warns on stderr and converts to seconds. Passing both flags fails closed.
 
 Contract:
 - captures a baseline snapshot, then performs a bounded number of follow-up polls
