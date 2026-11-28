@@ -12371,6 +12371,43 @@ test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean s
   }
 });
 
+test("issue 3682: at round cap+2 after a clean scoped round, a decided cap round clears an ADR-only fix and still refuses a code file", async () => {
+  const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
+  for (const [pr, relPath, content, adrOnly] of [[81, "docs/decisions/0999-record.md", "# ADR\n", true], [82, "src/new.mjs", "export const added = 1;\n", false]]) {
+    const { repoRoot, baseSha } = await makeBaseDiffRepo();
+    try {
+      git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+      await mkdir(path.dirname(path.join(repoRoot, relPath)), { recursive: true });
+      await writeFile(path.join(repoRoot, relPath), content, "utf8");
+      git(repoRoot, ["add", "-A"]);
+      git(repoRoot, ["commit", "-q", "-m", "add a file"]);
+      const newHead = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+      const capHead = "2".repeat(40);
+      // Round 1, cap round 2 (the decided act item), clean round 3; the new head is round 4 = cap+2.
+      await seedClosedRounds(repoRoot, pr, ["1".repeat(40), capHead, baseSha]);
+      const ledgerDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", `pr-${pr}`);
+      const ledger = (headSha, verdict, loggedAt, findings) => JSON.stringify({ repo: "owner/repo", pr, gate: "draft_gate", headSha, verdict, loggedAt, findings });
+      await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), ledger(capHead, "findings_present", "2026-11-02T00:00:00.000Z", [act]), "utf8");
+      await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), ledger(baseSha, "clean", "2026-11-03T00:00:00.000Z", []), "utf8");
+      const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${pr}`);
+      await mkdir(planDir, { recursive: true });
+      const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
+      await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
+      const result = await runPreApprovalContext(repoRoot, pr, newHead, baseSha, "draft_gate");
+      if (adrOnly) {
+        assert.notEqual(result.exitCode, 1, result.out);
+        const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `draft_gate-${newHead}.json`), "utf8"));
+        assert.equal(artifact.scope.closureRound.fromHead, baseSha);
+      } else {
+        assert.equal(result.exitCode, 1, result.out);
+        assert.match(result.out, /cap_fix_over_budget/);
+      }
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  }
+});
+
 test("a draft_gate operator decision clears cap_fix_over_budget at round cap+2 as it clears round_cap_reached", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
