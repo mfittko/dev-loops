@@ -1,8 +1,24 @@
-import { jest, onTestFinished, test } from "bun:test";
+import { afterAll, beforeAll, jest, onTestFinished, test } from "bun:test";
 import assert from "node:assert/strict";
+import { mkdir, mkdtemp, rm } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
 
-import { runWatchCycle } from "../../scripts/loop/run-watch-cycle.mjs";
-import { runIdFreeEnv } from "../_helpers.mjs";
+import { runWatchCycle as runWatchCycleAtCwd } from "../../scripts/loop/run-watch-cycle.mjs";
+import { runIdFreeEnv, withLaneRunContext } from "../_helpers.mjs";
+
+// runWatchCycle defaults `cwd` to process.cwd() and resolves the run id from the lane's
+// run-context file there. Run in an isolated checkout so a claimed lane worktree cannot
+// leak its run id into these cases.
+let isolatedCheckout;
+const runWatchCycle = (options, deps = {}) => runWatchCycleAtCwd(options, { cwd: isolatedCheckout, ...deps });
+beforeAll(async () => {
+  isolatedCheckout = await mkdtemp(path.join(os.tmpdir(), "dev-loops-lease-heartbeat-checkout-"));
+  await mkdir(path.join(isolatedCheckout, ".git"));
+});
+afterAll(async () => {
+  if (isolatedCheckout) await rm(isolatedCheckout, { recursive: true, force: true });
+});
 
 // These cycles run in-process, so an omitted `env` defaults to `process.env`. Under a Pi
 // async-subagent session that env carries the native pi-subagents >= 0.65 markers, which
@@ -156,6 +172,26 @@ test(
     assert.equal(result.watchStatus, "idle");
   },
 );
+
+test("runWatchCycle heartbeats the lease while the process cwd holds a lane run context", async () => {
+  await withLaneRunContext(async () => {
+    let ownershipCalls = 0;
+    const result = await runWatchCycle(
+      { repo: "owner/repo", pr: 17 },
+      sessionActiveDeps({
+        env: SINGLE_RUNNER_ENV,
+        watchWorkflowRunImpl: async () => ({ status: "completed" }),
+        ensureOwnershipImpl: async () => {
+          ownershipCalls += 1;
+          return { ok: true, status: "owner_confirmed" };
+        },
+      }),
+    );
+
+    assert.ok(ownershipCalls >= 2, `expected >= 2 heartbeats, got ${ownershipCalls}`);
+    assert.equal(result.watchStatus, "idle");
+  });
+});
 
 test("runWatchCycle treats a workflow-watch heartbeat failure as non-fatal", async () => {
   const result = await runWatchCycle(
