@@ -21,4 +21,4 @@ The templates under `skills/dev-loop/templates/` bootstrap the same layering in 
 
 ## Consequences
 
-A fresh agent in this repository reads `AGENTS.md` and the startup `requiredReads`, and no longer meets a stale phase snapshot. The `AGENTS.md` rule "Implement one phase at a time" stays for work that uses phase docs. A reader of ADR 0001 must treat its `PLAN.md` and state-file text as guidance for consumer repos.
+A fresh agent in this repository reads `AGENTS.md` and the startup `requiredReads`, and no longer meets a stale phase snapshot. The `AGENTS.md` rule "Implement one phase at a time" stays for work that uses phase docs. A reader of ADR 0001 must treat its `PLAN.md` and state-file text as guidance for consumer repos. A `local_implementation` lane in this repository runs tracker-backed, takes the linked issue as its plan, and does not create `PLAN.md`, `docs/IMPLEMENTATION_STATE.md` or `docs/IMPLEMENTATION_WORKFLOW.md` from the bootstrap templates.
