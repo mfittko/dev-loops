@@ -2320,7 +2320,8 @@ export async function capFixBudgetFacts({ fromHead, headSha, prBase, repoRoot, r
   const added = await runGit(["diff", "--name-status", "--diff-filter=A", `${from}..${headSha}`, "--", ...own.changedFiles], { repoRoot });
   // runGitCommand resolves on a nonzero exit: an unmeasured added-file count refuses like an unproven PR-own delta, never reads as zero.
   if (added.code !== 0) throw new Error(`closure_delta_added_files_unmeasured: git diff --diff-filter=A since ${fromHead} exited ${added.code} (${String(added.stderr ?? "").trim()}); the fix budget cannot be measured (GATE-EXEC-CAP-BRAKES).`);
-  return { logicLoc: wholeLogicLoc, addedFiles: added.stdout.split("\n").filter(Boolean).length };
+  const addedPaths = added.stdout.split("\n").filter(Boolean).map((line) => line.split("\t").at(-1));
+  return { logicLoc: wholeLogicLoc, addedFiles: addedPaths.length, addedPaths };
 }
 
 /** Sorted fingerprints of the acted clusters of one round ledger: the act list's unit (capRoundActList), the only fingerprints the emitter binds a focus item to. */
@@ -2368,14 +2369,24 @@ export function actSetHeld({ logs, effective, cap }) {
  * The act fingerprints a cap stop names (the latest closed round's set unioned with the effective latest, as operatorClearsCapStop decides them) and whether
  * no focus file can clear it (the set is held, see {@link actSetHeld}).
  */
-export async function capStopFacts(options, { repoRoot, prBase, cap }) {
-  const closed = await readClosedPriorRoundLogs(options, { repoRoot });
-  if (closed.length === 0) return { fingerprints: [], notClearable: false };
+export async function capStopFacts(options, { repoRoot, prBase, cap, requireActItems = false }) {
+  const closed = decisiveBasis(await readClosedPriorRoundLogs(options, { repoRoot }), requireActItems);
+  if (!closed || closed.length === 0) return { fingerprints: [], notClearable: false };
   const effective = await effectiveRounds(closed, { prBase, repoRoot });
   return {
     fingerprints: [...new Set([...actFingerprintSet(closed.at(-1)), ...actFingerprintSet(effective.at(-1))])],
     notClearable: actSetHeld({ logs: closed, effective, cap }),
   };
+}
+
+/**
+ * The closed logs whose latest round decides a cap stop. With `requireActItems` and an act-free latest round, the logs up to the most recent earlier round with act items (the cap round's items);
+ * null when no round holds act items. Otherwise `closed` itself.
+ */
+function decisiveBasis(closed, requireActItems) {
+  if (!requireActItems || closed.length === 0 || actFingerprintSet(closed.at(-1)).length > 0) return closed;
+  const idx = closed.findLastIndex((log) => actFingerprintSet(log).length > 0);
+  return idx < 0 ? null : closed.slice(0, idx + 1);
 }
 
 /** {@link actSetHeld} over the closed round logs of `options`. */
@@ -2395,21 +2406,34 @@ export async function operatorClearsCapStop(options, { repoRoot, logs, effective
   return operatorDecidedLatestRound(options, { repoRoot, latest: last, last: [...new Set([...fingerprints, ...actFingerprintSet(effective.at(-1))])] });
 }
 
+/** Whether the fix since the clean round is within the logic budget and adds only docs/decisions/*.md files: the one fix the clean-round fallback clears. */
+async function fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines }) {
+  const facts = await capFixBudgetFacts({ fromHead: closureFromHeadOf(closed), headSha: options.headSha, prBase, repoRoot });
+  return facts.logicLoc <= maxLines && (facts.addedPaths ?? []).every((p) => /^docs\/decisions\/[^/]+\.md$/.test(p));
+}
+
 /**
  * The operator clear of a draft_gate or pre_approval_gate round past the scoped round (GATE-EXEC-CAP-BRAKES). The latest closed round's act items count as cleared when the direct
  * operator focus file or the issued fixer plan (bound to that round's head, to `options.gate` and to its digest) holds an operator focus decision for each fingerprint. A set already held by an
  * earlier round from the round after the effective cap round on was re-opened once: it stays with the operator.
  * Returns the scoped round input `{ fromHead, priorActItems }`, or null.
  */
-async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, includeLiveCurrentHead = false, requireActItems = false }) {
+async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, includeLiveCurrentHead = false, requireActItems = false, maxLines = 0 }) {
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
   if (closed.length === 0) return null;
-  // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round); an over-budget fix has no such exit.
-  if (actFingerprintSet(closed.at(-1)).length > 0) {
-    const effective = await effectiveRounds(closed, { prBase, repoRoot });
-    if (actSetHeld({ logs: closed, effective, cap })) return null;
-    if (!(await operatorClearsCapStop(options, { repoRoot, logs: closed, effective }))) return null;
-  } else if (requireActItems) return null;
+  // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round).
+  // With requireActItems (an over-budget fix) and a clean latest round, the most recent earlier round with act items decides (the cap round's items); with none, only the smaller fix or a larger budget exits.
+  const basis = decisiveBasis(closed, requireActItems);
+  if (!basis) return null;
+  // The fallback past a clean latest round clears only an ADR record: a fix within the logic budget whose added files are all docs/decisions/*.md (an over-budget code fix still refuses).
+  if (basis !== closed) {
+    if (!(await fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines }))) return null;
+  }
+  if (actFingerprintSet(basis.at(-1)).length > 0) {
+    const effective = await effectiveRounds(basis, { prBase, repoRoot });
+    if (actSetHeld({ logs: basis, effective, cap })) return null;
+    if (!(await operatorClearsCapStop(options, { repoRoot, logs: basis, effective }))) return null;
+  }
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
 
@@ -2466,18 +2490,18 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   let decision = decideCapRound({ round, cap, fixBudget });
   if (decision.action === "operator" && ["round_cap_reached", "cap_fix_over_budget"].includes(decision.reason)) {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens one more scoped round, once per distinct act-item set.
-    // An over-budget fix needs act items to decide: with none, only a smaller fix or a larger budget exits.
+    // An over-budget fix needs act items to decide (the earlier cap round's when the latest is clean); with none, only a smaller fix or a larger budget exits.
     const overBudget = decision.reason === "cap_fix_over_budget";
-    const cleared = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: overBudget });
+    const cleared = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: overBudget, maxLines: fixBudget.maxLines });
     if (cleared && overBudget) return cleared;
     if (cleared) {
       const clearedFacts = await capFixBudgetFacts({ fromHead: cleared.fromHead, headSha: options.headSha, prBase, repoRoot });
       decision = decideCapRound({ round: cap + 1, cap, fixBudget: { ...clearedFacts, maxLines: fixBudget.maxLines } });
       // The operator decision clears an over-budget fix at round cap+2 as it clears round_cap_reached.
       if (decision.action === "scoped_final_round") return cleared;
-      // An act-free latest round has nothing to decide, so only decided act items clear the over-budget fix.
+      // Only decided act items (the earlier cap round's when the latest is clean) clear the over-budget fix.
       if (decision.reason === "cap_fix_over_budget") {
-        const decided = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: true });
+        const decided = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: true, maxLines: fixBudget.maxLines });
         if (decided) return decided;
       }
     }
@@ -2485,12 +2509,16 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   if (decision.action === "operator") {
     // The refusal names the open act items of the latest closed round; an over-budget fix also keeps its smaller-fix and raised-budget exits.
     // A base-merge-forced latest round needs the union of its own and the effective latest set decided (operatorClearsCapStop), so the refusal names the union.
-    const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap });
+    const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap, requireActItems: decision.reason === "cap_fix_over_budget" });
     const clear = "the operator clears it with an operator focus item whose decision names the act items by fingerprint";
     const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file, or the operator raises gates.capFixMaxLines`;
-    const clearedBy = decision.reason !== "cap_fix_over_budget" ? clear : fingerprints.length > 0 ? `${clear}; or ${shrink}` : shrink;
+    // Past a clean latest round the operator clear succeeds only for an ADR-only fix within budget (resolveOperatorClearedRound), so any other fix offers only the shrink exits.
+    const closed = decision.reason === "cap_fix_over_budget" ? await readClosedPriorRoundLogs(options, { repoRoot }) : [];
+    const fellBack = closed.length > 0 && decisiveBasis(closed, true) !== closed;
+    const clearable = decision.reason !== "cap_fix_over_budget" || (fingerprints.length > 0 && (!fellBack || await fallbackFixIsAdrOnly(options, { repoRoot, prBase, closed, maxLines: fixBudget.maxLines })));
+    const clearedBy = clearable ? (decision.reason === "cap_fix_over_budget" ? `${clear}; or ${shrink}` : clear) : shrink;
     const named = fingerprints.length > 0 ? ` Open act items: ${fingerprints.join(", ")}.` : "";
-    throw Object.assign(new Error(`${describeCapStop(decision, { clearable: decision.reason !== "cap_fix_over_budget" || fingerprints.length > 0 })}.${named} Report blocked with blockedOn operator_decision.`), { recovery: `stop: report_blocked with blockedOn operator_decision (${decision.reason}); ${clearedBy} (GATE-EXEC-CAP-BRAKES)` });
+    throw Object.assign(new Error(`${describeCapStop(decision, { clearable })}.${named} Report blocked with blockedOn operator_decision.`), { recovery: `stop: report_blocked with blockedOn operator_decision (${decision.reason}); ${clearedBy} (GATE-EXEC-CAP-BRAKES)` });
   }
   return decision.action === "scoped_final_round" ? closure : null;
 }
