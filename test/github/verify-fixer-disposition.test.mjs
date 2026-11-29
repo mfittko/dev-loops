@@ -1917,7 +1917,7 @@ for (const hasCheckpoint of [false, true]) for (const [name, setup, expected] of
 
 for (const [name, change, compare, expected] of [
   ["foreign target", (order) => { order.target.pr++; }, null, null],
-  ["commit_only", (order) => { order.phase = "commit_only"; }, null, null],
+  ["commit_only", (order) => { order.phase = "commit_only"; }, null, /unverified_active_fixer: active fixer plan is not a full-phase/],
   ["unrelated head", (order) => { order.headSha = FIX_SHA; }, "diverged", null],
   ["uncertain containment", (order) => { order.headSha = FIX_SHA; }, "unknown", /unexpected compare status/],
   ["contained order head", (order) => { order.headSha = FIX_SHA; }, "ahead", /result_missing/],
