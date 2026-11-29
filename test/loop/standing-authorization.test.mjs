@@ -221,7 +221,7 @@ test("a record whose grantedAt is after today refuses (not yet valid)", () => {
   assert.match(r.detail, /not yet valid/);
 });
 
-test("resolveDefaultBranch reads the full symbolic ref, so a default branch with a slash keeps its full name", () => {
+test("resolveDefaultBranch reads the full symbolic ref, so a local origin/<branch> branch cannot make it return null (--short would disambiguate to remotes/origin/<branch>)", () => {
   const calls = [];
   const git = (args) => { calls.push(args); return "refs/remotes/origin/release/2026\n"; };
   assert.equal(resolveDefaultBranch({ repoRoot: "/nonexistent", git }), "release/2026");
