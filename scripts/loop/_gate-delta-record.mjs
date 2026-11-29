@@ -10,10 +10,72 @@
  * `<tmp-root>/gate-cover/<capHead>-<ref hash>.json` and is a second exception under the same rule: it counts as the ADR 0208 evidence of its act ref
  * only through its sealed reader `readSealedCoverRecord`, and a result run writes it and never a baseline record.
  */
-import { createHash } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { createHash, randomUUID } from "node:crypto";
+import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import { DELTA_MAX_INVOCATIONS, deltaCoverageBinding, deltaFixerFindings } from "@dev-loops/core/loop/pre-push-delta-review";
+
+/**
+ * Runs `fn` holding a lock per baseline head, taken sorted and released in reverse. The cap-round chain tool serializes its record reads and writes on it.
+ * ponytail: a mkdir lock with an owner token file; every removal is a compare-and-delete on that token (release, and the `.steal` lock's release with its own token). A stale lock is stolen under a separate `.steal` mkdir lock: re-check the age, read the owner token, rename the lock to a unique name, and delete the renamed directory only when its mtime is still older than `staleMs` and its token equals the one read (a missing owner file equals only a missing owner file and still needs the stale mtime); otherwise it is renamed back. A stale `.steal` directory is reclaimed by the same rename-and-verify step. Every retry sleeps 25 ms after the deadline check.
+ * Ceilings: a holder that stalls past `staleMs` while a live contender exists can still overlap a stealer; a holder that dies blocks for at most `staleMs`; a fresh holder that acquires between the stealer's read and its rename loses the path until the rename-back, and if a contender took the path in that window the two overlap (the renamed directory is left on disk, never deleted); a stealer that dies holding the `.steal` lock blocks stealing for at most `staleMs`, after which the next contender reclaims that directory.
+ */
+export async function withSequenceLock(tmpRoot, baselineHeads, fn, { staleMs = 60000, waitMs = 10000, beforeStealRename, afterStealLock, beforeStealLockRename, sleep: sleepFn = sleep, now = () => Date.now() } = {}) {
+  const held = [];
+  const readOwner = (dir) => { try { return readFileSync(path.join(dir, "owner"), "utf8"); } catch { return null; } };
+  const removeIfOwned = (dir, token) => { if (readOwner(dir) === token) rmSync(dir, { recursive: true, force: true }); };
+  // Reclaims a directory that looked stale: read its owner, rename it away, then delete only when the renamed directory is still stale and carries the same owner (a missing owner is equal only to a missing owner AND needs a stale mtime). Otherwise rename it back.
+  const reclaim = async (dir, beforeRename) => {
+    let ownerBefore;
+    try { if (now() - statSync(dir).mtimeMs <= staleMs) return; ownerBefore = readOwner(dir); } catch { return; } // released meanwhile
+    await beforeRename?.(dir);
+    const moved = `${dir}.stale-${randomUUID()}`;
+    try { renameSync(dir, moved); } catch { return; } // released or replaced: the caller retries
+    let unchanged = false;
+    try { unchanged = now() - statSync(moved).mtimeMs > staleMs && readOwner(moved) === ownerBefore; } catch { /* vanished: nothing to delete */ }
+    if (unchanged) rmSync(moved, { recursive: true, force: true });
+    else { try { renameSync(moved, dir); } catch { /* ponytail: a contender took the path meanwhile; the renamed fresh directory stays on disk and its holder's token check still protects release */ } }
+  };
+  try {
+    for (const head of [...new Set(baselineHeads)].sort()) {
+      const lock = path.join(tmpRoot, "gate-delta", `${head}.sequence-lock`);
+      mkdirSync(path.dirname(lock), { recursive: true });
+      for (const deadline = now() + waitMs; ;) {
+        // Every retry goes through backoff (deadline check, then a 25 ms sleep), so a persistent stat, mkdir or rename failure refuses SEQUENCE_LOCK_BUSY instead of spinning.
+        const backoff = async () => {
+          if (now() >= deadline) throw Object.assign(new Error(`the sequence lock ${lock} is held by a concurrent run; rerun once it finishes`), { code: "SEQUENCE_LOCK_BUSY" });
+          await sleepFn(25);
+        };
+        try { mkdirSync(lock); const token = randomUUID(); writeFileSync(path.join(lock, "owner"), token); held.push({ lock, token }); break; } catch (error) {
+          if (error?.code !== "EEXIST") throw error;
+          let age = 0;
+          try { age = now() - statSync(lock).mtimeMs; } catch { await backoff(); continue; } // released meanwhile: retry
+          if (age > staleMs) {
+            // Stealers serialize on a steal lock with its own owner token; a stale steal lock is reclaimed by the same rename-and-verify step as a stale lock.
+            const stealLock = `${lock}.steal`;
+            const stealToken = randomUUID();
+            let stealing = false;
+            try { mkdirSync(stealLock); stealing = true; } catch (mkdirError) {
+              if (mkdirError?.code === "EEXIST") await reclaim(stealLock, beforeStealLockRename);
+            }
+            if (stealing) {
+              try {
+                writeFileSync(path.join(stealLock, "owner"), stealToken);
+                await afterStealLock?.(lock);
+                await reclaim(lock, beforeStealRename);
+              } finally { removeIfOwned(stealLock, stealToken); }
+            }
+          }
+          await backoff();
+        }
+      }
+    }
+    return await fn();
+  } finally {
+    for (const { lock, token } of held.reverse()) removeIfOwned(lock, token);
+  }
+}
 
 /** The next steps that authorize the committed candidate to be pushed. */
 export const DELTA_CLEARING_NEXT_STEPS = Object.freeze(["push", "push_to_gate"]);

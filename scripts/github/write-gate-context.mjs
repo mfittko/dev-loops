@@ -2713,7 +2713,7 @@ export const capRoundCovers = (capRound, tmpRoot, bound) => (record, bridge, lin
 };
 
 /**
- * Issue 3443: the act refs of a non-clean cap round may be split across the sealed clearing chain that starts at `record` (a commit_only fixer record, then an act-list record keyed by the act ref of an escalated item at a later baseline),
+ * Issue 3443: the act refs of a non-clean cap round may be split across the sealed clearing chain that starts at `record` (a fixer record, then an act-list record keyed by the act ref of an escalated item at a later baseline),
  * so the union of every clearing record on the chain counts, across the `bridge` link from a chain end to its proven base-only merge. Each link's baseline is the previous link's candidate head or a proven base-only merge of it (the bridge), so it is an ancestor of the head the chain reaches or that merge.
  * Only the start record counts every item it names: a later link (a bridged merge record included) counts a resolved item only.
  * A thread-route record names its items by thread id and covers no act ref: thread text is never trusted to map a thread to an act ref, so an escalated item fixed in the PR is covered only by a record keyed by its act ref.

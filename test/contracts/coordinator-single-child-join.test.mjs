@@ -34,7 +34,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(contract, /after one `timeout` outcome of the fixer join, the coordinator ends its turn once to receive the fixer's completion notification\. It treats the final completion notification as the join, re-runs the same `--artifact` join once with `--timeout 0`/);
   assert.match(contract, /Only when no report exists does it act on the hand-back text or typed code the notification carries \(for example `ci_failed`, `ci_pending`, `ci_unknown`\)\. It does not repeat the wait/);
   assert.match(contract, /re-runs the same `--artifact` join once with `--timeout 0` and acts on the published report when it returns `all_done`\. Only when no report exists does it act on the hand-back text or typed code/);
-  assert.match(contract, /for a delta reviewer or a `commit_only` fixer, re-run the original command with its original `--timeout`, never the last `reissue`\. After three consecutive `timeout` outcomes every `--artifact` join except the full-phase fixer \(a ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`[^)]*\) stops and returns the typed observation `units_stalled`/);
+  assert.match(contract, /for a delta reviewer, re-run the original command with its original `--timeout`, never the last `reissue`\. After three consecutive `timeout` outcomes every `--artifact` join except the full-phase fixer \(a ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`[^)]*\) stops and returns the typed observation `units_stalled`/);
   assert.match(contract, /Pi: no fallback is needed\. The child call blocks/);
   assert.match(contract, /An interim or "has not reported yet" notification is not the join: the coordinator ends its turn again and runs the `--timeout 0` join only after the final completion notification/);
   assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` after one `timeout`/);
@@ -80,13 +80,13 @@ test("each routed --artifact join command carries the --after reference", () => 
 });
 
 test("the routed fixer and delta reviewer dispatch prose names the --artifact join command", () => {
-  for (const file of ["skills/docs/gate-review-sub-loop-contract.md", "skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-review-sub-loop-contract.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
     assert.ok(read(file).includes(JOIN), file);
   }
 });
 
 test("each routed sentence that gives the --artifact join carries the Claude Code qualifier", () => {
-  for (const file of ["skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md", ".claude/skills/dev-loop/SKILL.md", ".claude/agents/dev-loop.md"]) {
+  for (const file of ["skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md", ".claude/skills/dev-loop/SKILL.md", ".claude/agents/dev-loop.md"]) {
     const text = read(file);
     let at = text.indexOf(JOIN);
     assert.ok(at >= 0, file);
@@ -107,7 +107,7 @@ test("the harness-join bullet and the dev-loop agent no longer join the fixer th
 
 test("the delta reviewer is told to write its result to the absolute --result path", () => {
   const sentence = /[Tt]he delta reviewer writes its `DeltaPrePushReviewResult` (?:\(copying `runId` from `input\.resultShape` unchanged\) )?to that path with the file-write tool/;
-  for (const file of ["skills/docs/pre-pr-review-contract.md", "skills/docs/gate-review-sub-loop-contract.md"]) {
+  for (const file of ["skills/docs/gate-review-sub-loop-contract.md"]) {
     assert.match(read(file), sentence, file);
   }
 });

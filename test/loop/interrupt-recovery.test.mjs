@@ -10,9 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
 import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { addLocalOrigin, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
@@ -189,7 +187,7 @@ test("fan-in refuses an unreadable carry-forward plan file", async () => {
 
 // A fix pass whose CI turns red after the push is interrupted at the verifier step: the CI-fix emission that follows
 // must keep the thread reply and resolve obligations of the unfinished thread-route plan. The fixture is the
-// smallest real emitter run: a commit_only thread plan, then a ci-failure emission at the same head.
+// smallest real emitter run: a full-phase thread plan, then a ci-failure emission at the same head.
 async function emitOverUnfinishedPlan() {
   const root = await makeRoot();
   const wt = path.join(root, "tmp", "worktrees", "wt");
@@ -198,19 +196,12 @@ async function emitOverUnfinishedPlan() {
   const head = runGitFixture(wt, ["rev-parse", "HEAD"]).trim();
   const src = path.join(root, "tmp", "src");
   await mkdir(src, { recursive: true });
-  const act = { severity: "high", angle: "correctness", summary: "null deref", file: "src/a.mjs", line: 3, judgeDisposition: "act", siteQuery: "git grep -n deref -- src" };
-  act.fingerprint = fingerprintFinding(act);
   const threads = path.join(src, "threads.json");
   await writeFile(threads, JSON.stringify({ ok: true, repo: "o/r", pr: 7, threads: [{ trusted: true, threadId: "T1", commentId: 1, body: "fix", isResolved: false, isOutdated: false, path: "src/a.mjs", line: 3 }] }));
-  await mkdir(path.join(root, "tmp", "gate-delta"), { recursive: true });
-  await writeFile(path.join(root, "tmp", "gate-delta", `${head}.json`), JSON.stringify({
-    reviewBaselineHead: head, candidateHead: head, actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: [act] }).actSetId, invocation: 1,
-    outcome: "locally_clear", nextStep: "push", items: [{ ref: "T1", status: "resolved" }],
-  }));
   const reviews = ["draft_gate", "pre_approval_gate"].map((gate, id) => ({ id: id + 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
     body: [`Gate review: ${gate}`, `Reviewed head SHA: ${head}`, "Verdict: clean", "Findings summary: no issues found", "Next action: mark ready for review"].join("\n") }));
   const common = { repo: "o/r", pr: 7, headSha: head, cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchVerdictMarkers: async ({ headSha }) => summarizeGateReviewCommentMarkers(reviews, { headSha }) };
-  await emitFixerWorkOrder({ ...common, phase: "commit_only", threadsFile: threads, executionIdentity: "f1790000000000-0000abcd" });
+  await emitFixerWorkOrder({ ...common, phase: "full", threadsFile: threads, executionIdentity: "f1790000000000-0000abcd" });
   const ci = path.join(src, "ci.json");
   await writeFile(ci, JSON.stringify({ ok: true, status: "failure", ciStatus: "failure", settled: true, headSha: head, failedChecks: [{ name: "build (24)", conclusion: "failure" }] }));
   return () => emitFixerWorkOrder({ ...common, phase: "full", ciFile: ci, executionIdentity: "f1790000000001-0000abcd" });

@@ -25,12 +25,12 @@ import {
   FIXER_COMMIT_CLAIM_KINDS,
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_KIND,
+  fullPhaseEmitCommand,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "@dev-loops/core/loop/fixer-disposition";
 import { deltaCoverageBinding, isDeltaBodyItem, isDeltaResultFresh, startDeltaSequence, toDeltaActItems, validateDeltaResult } from "@dev-loops/core/loop/pre-push-delta-review";
 import { DELTA_CLEARING_NEXT_STEPS, listGateDeltaRecords, readGateDeltaRecord } from "../loop/_gate-delta-record.mjs";
-import { fullPhaseEmitCommand } from "@dev-loops/core/loop/fix-push-authority";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
 import { assertFixerReviewBaseline } from "@dev-loops/core/loop/work-order-digest";
@@ -101,8 +101,8 @@ Required:
                         may precede live --head-sha H only after containment and
                         per-commit historical thread-site checks; a proven
                         base-only merge passes; other uncertainty names
-                        pre_approval_gate (ready PR) or gate close-sequence plus the
-                        next draft_gate round (draft PR) with --known-findings.
+                        pre_approval_gate (ready PR) or the next draft_gate round
+                        (draft PR) with --known-findings.
 Optional:
   --construct                 Construct the full worker's canonical report (ACT: from
                                authenticated completion input; THREAD: from the threads
@@ -784,7 +784,7 @@ export async function assertDescendantThreadSites({ repo, pr, candidateHead, hea
     } catch { return false; }
   })();
   for (const entry of handoff.dispositions.filter((entry) => entry.threadId && FIXER_COMMIT_CLAIM_KINDS.includes(entry.disposition))) {
-    const refuse = (reason, changed = false) => { throw new Error(`thread_site_${changed ? "changed" : "unverifiable"}: ${entry.threadId} (${candidateHead} -> ${headSha}): ${reason}; on a ready PR run pre_approval_gate with this open thread in --known-findings; on a draft PR run gate close-sequence for the plan's reviewed baseline, then the next draft_gate round with this thread in --known-findings`); };
+    const refuse = (reason, changed = false) => { throw new Error(`thread_site_${changed ? "changed" : "unverifiable"}: ${entry.threadId} (${candidateHead} -> ${headSha}): ${reason}; on a ready PR run pre_approval_gate with this open thread in --known-findings; on a draft PR run the next draft_gate round with this thread in --known-findings`); };
     const git = async (...args) => {
       const result = await runChild("git", ["-C", repoRoot, "--literal-pathspecs", ...args], gitEnv).catch(() => refuse("history unavailable"));
       if (result.code !== 0) refuse("history unavailable");
@@ -916,7 +916,7 @@ async function verifyFixerDispositionCore(
     assertActItemThreadsDisposed(actList, handoff, initialSnapshot, gateLogin, deltaStatuses, completion, operatorFocus);
   }
   if (handoff.headSha !== options.headSha) {
-    if (source === "act-list" && !completion) throw new Error("thread_site_unverifiable: descendant ACT delivery needs authenticated completion input; on a ready PR run pre_approval_gate with the open threads in --known-findings; on a draft PR run gate close-sequence for the plan's reviewed baseline, then the next draft_gate round with the threads in --known-findings");
+    if (source === "act-list" && !completion) throw new Error("thread_site_unverifiable: descendant ACT delivery needs authenticated completion input; on a ready PR run pre_approval_gate with the open threads in --known-findings; on a draft PR run the next draft_gate round with the threads in --known-findings");
     const contained = await isCommitContainedByHead({ repo: options.repo, commitSha: handoff.headSha, headSha: options.headSha }, runtime);
     if (!contained.contained) throw new Error(`candidate is not contained by the observed head: ${contained.reason}; run a full gate round`);
     await assertDescendantThreadSites({ ...options, baseRef, candidateHead: handoff.headSha, handoff, parsed: initialSnapshot, repoRoot }, runtime);

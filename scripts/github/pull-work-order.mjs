@@ -13,7 +13,7 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { EXECUTION_IDENTITY_RE, WorkOrderRefusal, executionIndexPath, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mjs";
 import { buildGateEmitPlanPath } from "./write-gate-context.mjs";
-import { fixerPlanPath, keyedFixerPlanPathForRef } from "../loop/emit-fixer-work-order.mjs"; // also registers the fixer role adapter
+import { fixerPlanPath } from "../loop/emit-fixer-work-order.mjs"; // also registers the fixer role adapter
 import { TOOLCHAIN_ROOT, isOtherDevLoopsCheckout, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot } from "../loop/_repo-root-resolver.mjs";
 import "../loop/emit-judge-work-order.mjs"; // registers the judge role adapter
 import "../loop/emit-coordinator-work-order.mjs"; // registers the coordinator role adapter
@@ -30,8 +30,7 @@ are searched (default: tmp/ of every checkout of this repo, current checkout fir
 Refusals (stdout JSON, exit 1): dispatch_reference_mismatch (retryable: a caller that
 passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME unit
 with its canonical reference), dispatch_identity_mismatch,
-stale_dispatch, sequence_lock_busy (fixer pulls only; retryable: re-run the same
-pull), unknown_role, invalid_work_order, semantic_identity_mismatch,
+stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure.
 Exit codes: 0 pulled, 1 refused, 2 usage/IO error.`;
 
@@ -98,9 +97,7 @@ function fixerAuthorityWorktree(tmpRoot, execution, mainRoot) {
     const { workOrderRef, workOrderDigest: indexedDigest } = JSON.parse(readFileSync(executionIndexPath(tmpRoot, execution), "utf8"));
     const canonical = fixerPlanPath(workOrderRef, tmpRoot);
     if (!canonical) return null;
-    // A keyed plan (issue 3111) lives beside the canonical plan; the ref names which one this execution belongs to.
-    let plan = JSON.parse(readFileSync(canonical, "utf8"));
-    if (plan.workOrderRef !== workOrderRef) plan = JSON.parse(readFileSync(keyedFixerPlanPathForRef(workOrderRef, tmpRoot), "utf8"));
+    const plan = JSON.parse(readFileSync(canonical, "utf8"));
     // The ref carries no digest: authenticate the plan's order against the indexed digest before trusting its branch.
     if (plan.workOrderRef !== workOrderRef || workOrderDigest(plan.workOrder) !== indexedDigest) return null;
     const branch = plan.workOrder?.mutationAuthority?.branch;

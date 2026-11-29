@@ -256,7 +256,7 @@ test("the contract and the fixer state that a gate fix pass pushes in the full p
 
 test("delta mode states the decision record, the full-phase refusal and the fixed-reply refusal", () => {
   const doc = readRepo(CONTRACT).replace(/\s+/g, " ");
-  for (const text of ["<tmp-root>/gate-delta/<reviewBaselineHead>.json", "The run without `--result` writes only the cumulative patch", "refuses `--phase full`", "`--phase commit_only` first", "A fixed reply", "`not_resolved` or `cannot_verify`", "`threadId` or by the fingerprint"]) {
+  for (const text of ["<tmp-root>/gate-delta/<reviewBaselineHead>.json", "The run without `--result` writes only the cumulative patch", "A fixed reply", "`not_resolved` or `cannot_verify`", "`threadId` or by the fingerprint"]) {
     assert.ok(doc.includes(text), `contract must state: ${text}`);
   }
 });
@@ -264,7 +264,6 @@ test("delta mode states the decision record, the full-phase refusal and the fixe
 test("the Copilot follow-up skill emits the thread fix pass in the full phase with no delta review", () => {
   const skill = readRepo("skills/copilot-pr-followup/SKILL.md");
   assert.match(skill, /--phase full --threads-file/);
-  assert.doesNotMatch(skill, /--phase commit_only --threads-file/);
   assert.doesNotMatch(skill, /PRE-PUSH-DELTA-TRIGGER/);
   assert.match(skill, /`fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment` \(they return before the disposition read\): the fixer disposition is incomplete/);
 });
@@ -285,7 +284,6 @@ test("every verify-fixer-disposition.mjs invocation under skills/ shows the full
 test("bounded_out residual threads are handed off as deferred, never tackled", () => {
   // evaluateFixerDisposition blocks the gate on a tackled-but-unresolved thread.
   const residual = /MUST NOT mark these\s+residual threads `tackled`; its handoff disposition records them as\s+`deferred`/;
-  assert.match(readRepo(CONTRACT), residual);
   assert.match(readRepo("agents/fixer.agent.md"), residual);
 });
 
