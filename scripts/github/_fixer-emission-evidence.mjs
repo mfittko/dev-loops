@@ -17,11 +17,12 @@ export const promptEndsWithWorkOrder = (prompt, order) => {
 };
 
 // Historical prose is authenticated by its actual pull, never by the current renderer.
+// The phase allowlist keeps the legacy commit_only plans of pre-upgrade emissions; D4 (issue 2937) removes that entry.
 export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, read = readFile }) {
   const order = plan.workOrder;
   const { executionIdentity, workOrderRef, workOrderDigest: digest } = plan;
   if (!/^f\d+-[a-f0-9]{8}$/.test(executionIdentity ?? "") || order?.role !== "fixer"
-    || typeof order.phase !== "string" || workOrderDigest(order) !== digest
+    || !["full", "commit_only"].includes(order.phase) || workOrderDigest(order) !== digest
     || workOrderRef !== `fixer:${order.target?.repo}#${order.target?.pr}:${order.headSha}:${executionIdentity}`
     || canonical !== path.join(emissionTmpRoot, "gate-fixer", repoSlugFor(order.target.repo), `pr-${order.target.pr}`, "fixer-emit-plan.json")) refuse("original identity or semantic digest mismatch");
   const prompt = await read(path.join(path.dirname(canonical), "work-orders", `${executionIdentity}.md`));

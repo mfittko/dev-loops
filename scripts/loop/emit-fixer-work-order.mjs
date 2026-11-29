@@ -9,7 +9,7 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { readFile, readdir, rename } from "node:fs/promises";
+import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -77,7 +77,6 @@ Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2
 const FIXER_REF_RE = /^fixer:([^/\s#]+\/[^/\s#]+)#(\d+):([0-9a-f]{40}|[0-9a-f]{64}):(f(\d+)-[0-9a-f]{8})$/;
 const FIXER_PHASES = ["full"];
 const PLAN_FILE = "fixer-emit-plan.json";
-const keyedFixerPlanPath = (dir, executionIdentity) => path.join(dir, `fixer-emit-plan.${executionIdentity}.json`);
 // Pinned fixer contracts: the work order digest changes when one changes.
 const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
@@ -887,12 +886,6 @@ export function fixerPlanPath(ref, tmpRoot) {
   return match ? path.join(buildFixerDir({ repo: match[1], pr: match[2], tmpRoot }), PLAN_FILE) : null;
 }
 
-/** The keyed plan path (issue 3111) for a fixer ref under `tmpRoot`, or null when the ref is not a fixer ref. */
-export function keyedFixerPlanPathForRef(ref, tmpRoot) {
-  const match = FIXER_REF_RE.exec(ref);
-  return match ? keyedFixerPlanPath(buildFixerDir({ repo: match[1], pr: match[2], tmpRoot }), match[4]) : null;
-}
-
 // One plan read: only an absent file is absent; invalid JSON is an integrity refusal, any other I/O error rethrows.
 const readPlanFile = (planPath) => readJson(planPath).catch((err) => {
   if (!(err instanceof SyntaxError)) throw err;
@@ -913,19 +906,12 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots }) {
     if (!newest || emittedAt(plan.executionIdentity) > emittedAt(newest.executionIdentity)) newest = plan;
     if (plan.workOrderRef === ref) own ??= { plan, planPath };
   }
-  // A no-commit emission (issue 3111) lives in its own keyed plan and never supersedes the current plan.
-  let keyed = false;
-  if (!own) for (const tmpRoot of tmpRoots) {
-    const planPath = keyedFixerPlanPath(buildFixerDir({ repo, pr, tmpRoot }), executionIdentity);
-    const plan = await readPlanFile(planPath);
-    if (plan?.workOrderRef === ref) { own = { plan, planPath }; keyed = true; break; }
-  }
   if (!own) {
     return newest && emittedAt(executionIdentity) <= emittedAt(newest.executionIdentity)
       ? { stale: `fixer ref ${ref} was superseded by ${newest.workOrderRef}` } : null;
   }
   const { plan, planPath } = own;
-  if (!keyed && newest.workOrderRef !== ref) return { stale: `fixer ref ${ref} was superseded by ${newest.workOrderRef}` };
+  if (newest.workOrderRef !== ref) return { stale: `fixer ref ${ref} was superseded by ${newest.workOrderRef}` };
   const order = plan.workOrder ?? {};
   if (order.operation === "complete") {
     const error = completeAdmissionError(order);
@@ -960,21 +946,7 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots }) {
     execFileSync("git", ["merge-base", "--is-ancestor", headSha, `refs/heads/${branch}`], { cwd, stdio: "ignore", env: gitEnvNoDirOverrides() });
     contained = true;
   } catch { /* missing branch or head, or a reset/rewritten branch: stale authority */ }
-  const parentId = keyed ? plan.parentExecutionIdentity : null;
-  // One current keyed unit per parent: a newer keyed plan with the same parent supersedes this one.
-  let newerKeyed = null;
-  if (keyed) for (const name of await readdir(path.dirname(planPath)).catch(() => [])) {
-    const id = /^fixer-emit-plan\.(f\d+-[0-9a-f]{8})\.json$/.exec(name)?.[1];
-    if (!id || emittedAt(id) <= emittedAt(executionIdentity)) continue;
-    // A newer sibling that does not parse fails closed: it counts as superseding, and its own locate still refuses with the integrity failure.
-    const sibling = await readPlanFile(path.join(path.dirname(planPath), name)).catch((err) => (err instanceof WorkOrderRefusal ? null : Promise.reject(err)));
-    if (!sibling || sibling.parentExecutionIdentity === parentId) newerKeyed = id;
-  }
-  const parentStale = keyed && (!parentId || newest?.executionIdentity !== parentId
-    ? `keyed fixer ref ${ref} is orphaned: its parent execution ${parentId} is no longer the current plan`
-    : newerKeyed && `keyed fixer ref ${ref} was superseded by a newer keyed plan ${newerKeyed} for the same parent`);
-  const stale = parentStale
-    || (changed.length > 0 && `required fixer source(s) ${changed.join(", ")} changed or vanished since emission; re-emit against current authority`)
+  const stale = (changed.length > 0 && `required fixer source(s) ${changed.join(", ")} changed or vanished since emission; re-emit against current authority`)
     || (retired && `fixer execution ${executionIdentity} belongs to a ${order.gate} round at ${headSha} retired as ${retired}`)
     || (!contained && `authority branch ${branch} no longer contains head ${headSha}; refresh the PR state and re-emit`);
   // The integrity hash is recomputed from the order, never the plan's copied field (as the judge adapter does).
