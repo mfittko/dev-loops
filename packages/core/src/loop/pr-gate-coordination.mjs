@@ -1105,21 +1105,21 @@ function evaluateWithTitleGuard(input = {}) {
 
   const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
   if (unsettledReviewResult) {
-    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft, input });
+    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft });
   }
 
   const prTitle = typeof input.prTitle === "string" ? input.prTitle : "";
   // Draft PRs may legitimately carry a WIP title; the marker only blocks once
   // the PR has left draft and is at a pre-approval/final-approval boundary.
   if (prDraft || !result || typeof result !== "object") {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
   if (!TITLE_MARKER_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
   const markers = findBlockingTitleMarkers(prTitle);
   if (markers.length === 0) {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
 
   return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
@@ -1132,7 +1132,7 @@ function evaluateWithTitleGuard(input = {}) {
     conflictFiles: result.conflictFiles ?? [],
     markers,
     refinementArtifact: result.refinementArtifact ?? null,
-  }), { prDraft, input });
+  }), { prDraft });
 }
 
 /**

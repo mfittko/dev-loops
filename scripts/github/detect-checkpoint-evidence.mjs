@@ -52,15 +52,12 @@ const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <n
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
 closed (exit 1) unless both requirements hold: the draft requirement is met by a
-clean draft_gate comment for the one-time draft boundary, or by the
-cap-round-fixed state (GATE-EXEC-ROUND-CAP: the GitHub-visible round=<cap>
-header with resolved round threads, or the sealed proof read with
---base-ref-name); and a clean current-head pre_approval_gate comment exists.
+clean draft_gate comment for the one-time draft boundary; and a clean current-head pre_approval_gate comment exists.
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
 Optional:
-  --base-ref-name <name>  PR base branch; lets a sealed cap-round-fixed proof stand in for the clean draft_gate comment
+  --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated

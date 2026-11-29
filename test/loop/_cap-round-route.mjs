@@ -1,4 +1,4 @@
-// Shared driver for the cap-round tests (issue 3122, ADR 0255): the REAL extend-cap-round-chain tool and the REAL evaluatePrGateCoordination.
+// Shared driver for the cap-round tests (ADR 0255): the REAL extend-cap-round-chain tool and the REAL evaluatePrGateCoordination.
 // Only the network seams (gh PR state, git fetch) are injected.
 import { evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { DISPOSITION, STATE } from "@dev-loops/core/loop/copilot-loop-state";

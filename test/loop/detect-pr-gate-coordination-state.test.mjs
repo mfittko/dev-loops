@@ -5152,6 +5152,7 @@ for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, 
   { name: "ready with clean evidence", isDraft: false, seal: false, verdict: "clean", satisfied: true },
   { name: "ready with clean evidence and open gate threads", isDraft: false, seal: false, verdict: "clean", threads: 1, satisfied: true },
   { name: "ready with clean evidence and an unreadable thread count (-1)", isDraft: false, seal: false, verdict: "clean", threads: -1, satisfied: true },
+  { name: "ready with a valid sealed chain (cap round fixed) and no clean evidence", isDraft: false, seal: true, verdict: "blocked", satisfied: false },
   { name: "ready with a cap round reached and no clean evidence", isDraft: false, seal: false, verdict: "blocked", satisfied: false, fixture: { record: "none" } },
   { name: "ready with no cap-round ledger (below the cap, no failure)", isDraft: false, seal: true, verdict: "blocked", seed: false, satisfied: false },
 ]) {

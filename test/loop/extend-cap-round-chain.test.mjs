@@ -167,7 +167,7 @@ test("a logic commit refuses even with diff.relative set and the worktree in a s
     const L = await commit(root, { "src/b.mjs": "export const b = 1;\n" }, "logic");
     const refused = await extend(path.join(root, "docs"), L);
     assert.equal(refused.reason, "logic_commit_in_range");
-    assert.match(refused.detail, /node <dev-loops-package-root>\/cli\/index\.mjs loop gate-coordination --repo owner\/repo --pr 70/);
+    assert.match(refused.detail, /restart on a replacement PR: Condition baseline_orphaned/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }

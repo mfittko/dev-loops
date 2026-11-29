@@ -4,7 +4,7 @@
 
 Accepted — 2026-11-25 ([issue 3464](https://github.com/mfittko/dev-loops/issues/3464), slice 2 of the cap brakes). Amends ADR 0322, ADR 0320 and ADR 0208.
 
-Slice 1 of [issue 3461](https://github.com/mfittko/dev-loops/issues/3461): deletes the readers that item 3 keeps until issue 3524 (the ready-PR fold in coordination, the merge-time `githubCapFixed` path, the `--post-sealed-cap-round` post, the cap-round catch-up post and `GATE-EXEC-ROUND-CAP-CATCH-UP-POST`), without the issue 3524 repair. Draft-gate satisfaction is clean `draft_gate` evidence alone on every reader. The records of the chain stay in force until slice 2 deletes the last chain code and flips them to `Superseded by ADR 0324 (issue 3461)`: ADR 0218, ADR 0224, ADR 0225, ADR 0250, ADR 0254, ADR 0255, ADR 0287 and ADR 0317 in full, and the chain and reviewer-only clauses of ADR 0261, ADR 0265 and ADR 0313.
+Slice 1 of [issue 3461](https://github.com/mfittko/dev-loops/issues/3461): deletes the readers that item 3 keeps until issue 3524 (the ready-PR fold in coordination, the merge-time `githubCapFixed` path and the readers of the chain walkers), and deletes the two cap-round post modes (the `--post-sealed-cap-round` post and the cap-round catch-up post, with `GATE-EXEC-ROUND-CAP-CATCH-UP-POST`) alongside, which are not item 3, without the issue 3524 repair. Draft-gate satisfaction is clean `draft_gate` evidence alone on every reader. The records of the chain stay in force until slice 2 deletes the last chain code and flips them to `Superseded by ADR 0324 (issue 3461)`: ADR 0218, ADR 0224, ADR 0225, ADR 0250, ADR 0254, ADR 0255, ADR 0287 and ADR 0317 in full, and the chain and reviewer-only clauses of ADR 0261, ADR 0265 and ADR 0313.
 
 ## Context
 
