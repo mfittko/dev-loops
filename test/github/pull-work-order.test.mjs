@@ -14,7 +14,7 @@ import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { findRetirementAfter, main as pullMain, pullDelegationTarget, shouldRetryFixerPullLocally } from "../../scripts/github/pull-work-order.mjs";
 import { keyedFixerPlanPathForRef } from "../../scripts/loop/emit-fixer-work-order.mjs";
-import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 import { buildGateEmitPlanPath } from "../../scripts/github/write-gate-context.mjs";
 import { decideFixerWriteGuard } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot, resolveMainWorktreeRoot } from "../../scripts/loop/_repo-root-resolver.mjs";

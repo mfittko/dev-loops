@@ -10,6 +10,8 @@
  * network, no state held across calls.
  */
 
+import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
+
 /**
  * Dev-loop harnesses this bound recognizes. It does not branch on harness,
  * it only carries the label through caller-supplied gateContext.
@@ -132,35 +134,6 @@ export const PROHIBITED_REVIEWER_OPERATIONS = Object.freeze([
 
 /** Private O(1)-membership mirror of PROHIBITED_REVIEWER_OPERATIONS. */
 const PROHIBITED_REVIEWER_OPERATIONS_SET = new Set(PROHIBITED_REVIEWER_OPERATIONS);
-
-/** @param {unknown} value @returns {boolean} */
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-/**
- * Recursively freeze a plain object/array value's own nested plain
- * objects/arrays. A shallow Object.freeze leaves nested values mutable;
- * the gate context must be genuinely immutable, not just its top level.
- *
- * Recurses into children even when the current container is already frozen
- * (an already-frozen container can still hold mutable grandchildren — an
- * early return on Object.isFrozen would skip them). A WeakSet cycle guard
- * prevents infinite recursion on a cyclic object graph.
- * @param {unknown} value
- * @param {WeakSet<object>} [seen]
- * @returns {unknown} the same value, deep-frozen.
- */
-function deepFreeze(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== "object" || seen.has(value)) {
-    return value;
-  }
-  seen.add(value);
-  for (const key of Object.keys(value)) {
-    deepFreeze(value[key], seen);
-  }
-  return Object.freeze(value);
-}
 
 /**
  * Validate + normalize a reviewer unit at the trust boundary. Fails closed

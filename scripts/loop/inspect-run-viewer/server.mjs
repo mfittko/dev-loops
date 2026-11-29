@@ -391,17 +391,6 @@ export function createInspectRunViewerServer(options, deps = {}) {
     cachedInboxSignals.set(key, value);
   }
 
-  function gateStateFromSnapshot(snapshot) {
-    return snapshot
-      ? {
-        currentHeadSha: snapshot.currentHeadSha || null,
-        ciStatus: snapshot.ciStatus || null,
-        unresolvedThreadCount: typeof snapshot.unresolvedThreadCount === "number" ? snapshot.unresolvedThreadCount : 0,
-        copilotRoundCount: typeof snapshot.copilotRoundCount === "number" ? snapshot.copilotRoundCount : 0,
-      }
-      : {};
-  }
-
   // Returns the ENTRY, not the envelope: a target whose envelope legitimately
   // resolves to null must still count as a hit, or the 5-minute cache never
   // suppresses anything and every handoff-tab open re-spawns the resolver.
@@ -411,17 +400,6 @@ export function createInspectRunViewerServer(options, deps = {}) {
       return null;
     }
     return entry;
-  }
-
-  // One source of gate state for every envelope representation: the HTML
-  // fragment and `/handoff-envelope.json` must not describe the same target's
-  // head SHA and CI status differently.
-  async function loadGateState(target) {
-    try {
-      return gateStateFromSnapshot(await adapter.loadSnapshot(target, { ...adapterOptions, includeLoopIterations: false }));
-    } catch {
-      return {};
-    }
   }
 
   function writeCachedHandoffEnvelope(target, envelope) {
@@ -488,7 +466,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
     if (typeof adapter.loadHandoffEnvelope === "function") {
       return adapter.loadHandoffEnvelope(target, snapshot, adapterOptions);
     }
-    return warmHandoffEnvelope(target, snapshot === null ? {} : gateStateFromSnapshot(snapshot));
+    return warmHandoffEnvelope(target, {});
   }
 
   const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
@@ -737,7 +715,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
             writeJson(response, 500, { ok: false, target: requestTarget, error: { message: "Dev-loop config has validation errors; handoff envelope unavailable." } });
             return;
           }
-          const envelope = buildDevLoopHandoffEnvelope(resolverResult, devLoopConfig, await loadGateState(requestTarget));
+          const envelope = buildDevLoopHandoffEnvelope(resolverResult, devLoopConfig, {});
           writeJson(response, 200, envelope);
         } catch (error) {
           writeJson(response, 500, jsonErrorPayload(requestTarget, error));

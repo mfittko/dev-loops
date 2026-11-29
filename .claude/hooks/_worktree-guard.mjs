@@ -12,6 +12,11 @@ import { execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 
+/** realpath of `p`, or `p` itself when it cannot be resolved. */
+function realpathOr(p) {
+  try { return realpathSync(p); } catch { return p; }
+}
+
 // ---------------------------------------------------------------------------
 // Worktree path helpers
 // ---------------------------------------------------------------------------
@@ -55,12 +60,8 @@ export function parseMainWorktreePath(worktreeListOutput) {
  */
 export function isMainCheckout(cwd, mainWorktreePath) {
   if (!mainWorktreePath) return false;
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  let resolvedMain;
-  try { resolvedMain = realpathSync(mainWorktreePath); } catch { resolvedMain = mainWorktreePath; }
-  const normalizedCwd = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
-  const normalizedMain = resolvedMain.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedCwd = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedMain = realpathOr(mainWorktreePath).replace(/\\/g, "/").replace(/\/+$/u, "");
   return normalizedCwd === normalizedMain || normalizedCwd.startsWith(normalizedMain + "/");
 }
 
@@ -101,13 +102,9 @@ export function parseAllWorktreePaths(worktreeListOutput) {
  * @returns {boolean}
  */
 export function isListedWorktree(cwd, worktreePaths) {
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  const normalized = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalized = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
   return worktreePaths.some((p) => {
-    let resolvedP;
-    try { resolvedP = realpathSync(p); } catch { resolvedP = p; }
-    const normalizedP = resolvedP.replace(/\\/g, "/").replace(/\/+$/u, "");
+    const normalizedP = realpathOr(p).replace(/\\/g, "/").replace(/\/+$/u, "");
     // Only match worktree paths that are under tmp/worktrees/ (exclude main checkout).
     if (!isUnderWorktreePath(normalizedP)) return false;
     // Accept exact match or cwd is a subdirectory of a listed worktree root.
@@ -133,14 +130,10 @@ export function isListedWorktree(cwd, worktreePaths) {
  * @returns {string | null} The worktree root path, or null when `cwd` is not inside a listed worktree.
  */
 export function resolveContainingWorktreeRoot(cwd, worktreePaths) {
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  const normalizedCwd = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedCwd = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
   let best = null;
   for (const p of worktreePaths) {
-    let resolvedP;
-    try { resolvedP = realpathSync(p); } catch { resolvedP = p; }
-    const normalizedP = resolvedP.replace(/\\/g, "/").replace(/\/+$/u, "");
+    const normalizedP = realpathOr(p).replace(/\\/g, "/").replace(/\/+$/u, "");
     if (normalizedCwd === normalizedP || normalizedCwd.startsWith(normalizedP + "/")) {
       if (best === null || normalizedP.length > best.length) best = normalizedP;
     }

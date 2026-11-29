@@ -91,7 +91,6 @@ export function parseUiReviewDiagnoseCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.driveResult) throw parseError("Missing required --drive-result");
   return options;

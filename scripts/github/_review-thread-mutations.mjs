@@ -1,10 +1,9 @@
-import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
-import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { fetchPrHeadRefOid } from "../lib/head-sha.mjs";
 import { isCopilotLogin, parseReviewThreads, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
 import { gateDeltaRecordPath, listGateDeltaRecords } from "../loop/_gate-delta-record.mjs";
-import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 export const MIN_DISMISSAL_REASON_LENGTH = 30;
 export function hasCommitShaReference(text) {
@@ -47,17 +46,12 @@ export function assertReplyDisposition(value, label = "--disposition") {
 export async function assertFixedReplyShas(
   bodies,
   { repo, pr },
-  { env = process.env, ghCommand = "gh", runChild = runChildWithInput } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
   if (bodies.length === 0) return;
-  const gitEnv = { ...env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete gitEnv[key];
-  const view = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid"], env);
-  let head = null;
-  try { head = JSON.parse(view.stdout).headRefOid; } catch { /* handled below */ }
-  if (view.code !== 0 || typeof head !== "string" || head.length === 0) {
-    throw new Error(`Cannot read the head commit of ${repo}#${pr} to check the fixed reply SHA`);
-  }
+  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_INDEX_FILE: undefined };
+  const head = await fetchPrHeadRefOid({ repo, pr }, { env, ghCommand, runChild })
+    .catch(() => { throw new Error(`Cannot read the head commit of ${repo}#${pr} to check the fixed reply SHA`); });
   for (const body of bodies) {
     const fullShas = body.match(FULL_SHA_PATTERN) ?? [];
     if (fullShas.length === 0) {
@@ -104,7 +98,7 @@ async function deltaRecordCoversCommit(record, sha, { gitEnv, runChild }) {
 export async function findDeltaBlockedFixedReply(
   replies,
   { repo, pr, parsed = null, tmpRoot },
-  { env = process.env, ghCommand = "gh", runChild = runChildWithInput } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
   let root = tmpRoot;
   try { root ??= resolveGateArtifactTmpRoot(process.cwd()); } catch { return null; /* not in a checkout: no record to read */ }
@@ -147,38 +141,6 @@ export async function assertFixedRepliesNotDeltaBlocked(replies, target, deps) {
   }
 }
 
-export function runChildWithInput(command, args, env, stdinText) {
-  const attempt = async () => {
-    if (command === "gh") await takeGhSlot({ env });
-    return spawnChild(command, args, env, stdinText);
-  };
-  return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
-}
-function spawnChild(command, args, env, stdinText) {
-  return new Promise((resolve, reject) => {
-    const child = spawnRecorded(command, args, {
-      env,
-      stdio: ["pipe", "pipe", "pipe"],
-    });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => {
-      stdout += String(chunk);
-    });
-    child.stderr.on("data", (chunk) => {
-      stderr += String(chunk);
-    });
-    if (stdinText === undefined) {
-      child.stdin.end();
-    } else {
-      child.stdin.end(stdinText);
-    }
-    child.on("error", reject);
-    child.on("close", (code) => {
-      resolve({ code, stdout, stderr });
-    });
-  });
-}
 function parseJson(text) {
   try {
     return JSON.parse(text);
@@ -244,7 +206,7 @@ export async function validateReplyTarget(
 }
 export async function postReply(
   { repo, pr, commentId, body },
-  { env = process.env, ghCommand = "gh", runChild = runChildWithInput } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
   const result = await runChild(
     ghCommand,
@@ -259,13 +221,10 @@ export async function postReply(
     env,
     `${JSON.stringify({ body })}\n`,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   return parseJson(result.stdout);
 }
-export async function resolveThread(threadId, { env = process.env, ghCommand = "gh", runChild = runChildWithInput } = {}) {
+export async function resolveThread(threadId, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const result = await runChild(
     ghCommand,
     [
@@ -278,10 +237,7 @@ export async function resolveThread(threadId, { env = process.env, ghCommand = "
     ],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
+  assertGhSuccess(result);
   const payload = parseJson(result.stdout);
   return payload?.data?.resolveReviewThread?.thread;
 }

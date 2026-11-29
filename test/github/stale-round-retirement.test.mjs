@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 import fsp from "node:fs/promises";
 import { mock, test } from "bun:test";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { parseWriteGateContextCliArgs, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
@@ -63,8 +64,8 @@ test("a round with a posted verdict at the head is refused with a recovery and l
     const result = await retireStaleRound({ ...KEY, tmpRoot });
     assert.equal(result.retiredRound, undefined);
     assert.match(result.refusal.recovery, /dev-loops-run scripts\/github\/retire-gate-round\.mjs/);
-    assert.ok(result.refusal.recovery.includes(`--tmp-root '${tmpRoot}'`));
-    assert.ok(result.refusal.recovery.includes(`--findings-dir '${buildGateReviewsDir({ ...KEY, tmpRoot })}'`));
+    assert.ok(result.refusal.recovery.includes(`--tmp-root ${shellQuote(tmpRoot)}`));
+    assert.ok(result.refusal.recovery.includes(`--findings-dir ${shellQuote(buildGateReviewsDir({ ...KEY, tmpRoot }))}`));
     assert.doesNotMatch(result.refusal.recovery, /<why>/);
     assert.equal(existsSync(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-coverage-${HEAD}.json`)), true);
   });
@@ -284,7 +285,7 @@ test("an unreadable tmp root (ENOTDIR) is not treated as an empty round", async 
 
 test("buildRetireCommand single-quotes a path so the shell keeps $, backticks and quotes literal (issue 3416)", () => {
   const command = (tmpRoot) => buildRetireCommand({ gate: "draft_gate", headSha: HEAD, tmpRoot, repo: "o/r", pr: 1, reason: "why not" });
-  assert.ok(command("/work/proj/tmp").includes("--tmp-root '/work/proj/tmp'"));
+  assert.ok(command("/work/proj/tmp").includes("--tmp-root /work/proj/tmp"));
   assert.ok(command("/work/my proj/tmp").includes("--tmp-root '/work/my proj/tmp'"));
   assert.ok(command("/work/$proj/tmp").includes("--tmp-root '/work/$proj/tmp'"));
   assert.ok(command("/work/o'brien/tmp").includes("--tmp-root '/work/o'\\''brien/tmp'"));

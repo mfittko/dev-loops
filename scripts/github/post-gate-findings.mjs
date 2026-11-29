@@ -692,11 +692,6 @@ export function flattenPaginatedSlurp(payload) {
   return Array.isArray(payload) ? payload : [];
 }
 
-// Re-exported so sibling GitHub scripts (close-gate-findings.mjs,
-// _gate-finding-surface.mjs) can keep importing `runGhJson` from here without
-// changing their imports.
-export { runGhJson };
-
 export async function listIssueComments({ repo, pr }, { env, ghCommand, runChild: run }) {
   const payload = await runGhJson(
     ["api", "--paginate", "--slurp", `repos/${repo}/issues/${pr}/comments?per_page=100`],

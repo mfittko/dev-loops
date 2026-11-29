@@ -2,9 +2,14 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePositiveInteger, requireTokenValue, runCommand } from "../_cli-primitives.mjs";
+import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+async function runGit(command, args, env, cwd) {
+  const result = await runChild(command, args, env, undefined, { cwd });
+  if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
+  return result.stdout;
+}
 const DEFAULT_MAX_LINES = 1000;
 const DEFAULT_DUPLICATE_WINDOW_LINES = 4;
 const DEFAULT_BRANCH_THRESHOLD = 25;
@@ -192,7 +197,7 @@ async function resolveRepoRoot(options, { cwd, env, gitCommand }) {
   if (typeof options.root === "string") {
     return path.resolve(cwd, options.root);
   }
-  const { stdout } = await runCommand(gitCommand, ["rev-parse", "--show-toplevel"], { cwd, env });
+  const stdout = await runGit(gitCommand, ["rev-parse", "--show-toplevel"], env, cwd);
   const repoRoot = stdout.trim();
   if (repoRoot.length === 0) {
     throw new Error("Unable to resolve repo root");
@@ -223,7 +228,7 @@ async function expandTrackedFiles(requestedPaths, { repoRoot, env, gitCommand })
       seenRequestedPaths.add(normalizedPath);
       normalizedRequestedPaths.push(normalizedPath);
     }
-    const { stdout } = await runCommand(gitCommand, ["ls-files", "--", normalizedPath], { cwd: repoRoot, env });
+    const stdout = await runGit(gitCommand, ["ls-files", "--", normalizedPath], env, repoRoot);
     const trackedFiles = stdout
       .split(/\r?\n/u)
       .map((entry) => entry.trim())

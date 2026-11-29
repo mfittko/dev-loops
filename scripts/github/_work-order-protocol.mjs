@@ -13,7 +13,7 @@
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";

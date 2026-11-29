@@ -3083,8 +3083,8 @@ test("--out rejects a whitespace-only value at parse time", () => {
 // items, mixed nested+flat) is a different failure class entirely and must
 // propagate, not be silently reported as an over-budget round — which would
 // otherwise degrade a malformed-input defect to a withheld/marker-collapsed
-// round that still exits 0 (see buildBudgetMarkedFindingsJson's tier-4
-// (withheld) --out deletion).
+// round that still exits 0 (see the withheld-round
+// --out deletion in consolidate-fanin).
 test("fitsRenderBudget rethrows a non-length-bound error instead of misreporting it as over budget", () => {
   const shapeInvalid = [
     { angle: "correctness", verdict: "findings_present", findings: [] },
@@ -3368,7 +3368,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
 // shortened — never a synthetic "N omitted — in ledger"/"N finding(s) omitted
 // from this comment (...) — in the disposition ledger" marker sentence, at
 // any severity. Calibrated to fit (no commentBudgetExceeded) purely by
-// fitFindingsToRenderBudget's own shrink loop, never buildBudgetMarkedFindingsJson's
+// fitFindingsToRenderBudget's own shrink loop, never the
 // withheld floor — proving the "shortens text" tier is reachable on its own,
 // distinct from the "withholds the whole round" tier proven below.
 test("a moderately over-budget round shortens every finding's real summary instead of degrading to a marker", async () => {
@@ -3402,7 +3402,7 @@ test("a moderately over-budget round shortens every finding's real summary inste
 // and its verbose "N finding(s) omitted from this comment (...) — in the
 // disposition ledger" sibling, must never appear ANYWHERE in a rendered
 // candidate, at any round size — this is what buildAngleMarker used to emit
-// and buildBudgetMarkedFindingsJson has since removed entirely.
+// and the withheld-round path has since removed entirely.
 test("no rendered findingsJson ever contains the retired omitted-count marker sentence, at any round size", async () => {
   for (const [angleCount, findingsPerAngle] of [[1, 15], [3, 10], [14, 30], [25, 30]]) {
     const files = wideAngleFiles({ angleCount, findingsPerAngle });

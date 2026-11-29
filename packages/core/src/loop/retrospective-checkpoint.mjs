@@ -244,19 +244,16 @@ export function evaluateRetrospectiveGate({ checkpointState, proposedRouting } =
     return proposedRouting;
   }
 
-  // No qualifying completion, or retrospective satisfied — pass through.
+  // No qualifying completion, retrospective satisfied, or missing — routes
+  // normally. A missing checkpoint is reported as `pendingRetrospectives` and
+  // enforced fail-closed at merge by merge-pr's `retrospective_checkpoint`
+  // precondition (ADR 0125).
   if (
     checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.NONE ||
     checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.COMPLETE ||
-    checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.SKIPPED
+    checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.SKIPPED ||
+    checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.MISSING
   ) {
-    return proposedRouting;
-  }
-
-  // Missing retrospective checkpoint — routes normally. The obligation is
-  // reported as `pendingRetrospectives` and enforced fail-closed at merge by
-  // merge-pr's `retrospective_checkpoint` precondition (ADR 0125).
-  if (checkpointState === RETROSPECTIVE_CHECKPOINT_STATE.MISSING) {
     return proposedRouting;
   }
 

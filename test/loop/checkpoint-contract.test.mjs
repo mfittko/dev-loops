@@ -495,6 +495,22 @@ test("resolveCheckpointRepoRoot: falls back to cwd itself outside any git repo",
   }
 });
 
+test("resolveCheckpointRepoRoot: an ambient GIT_DIR resolves the checkout under test, not the foreign repository", async () => {
+  const mainDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-ambient-"));
+  const foreignDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-foreign-"));
+  const saved = process.env.GIT_DIR;
+  try {
+    initGitFixture(mainDir);
+    initGitFixture(foreignDir);
+    process.env.GIT_DIR = path.join(foreignDir, ".git");
+    assert.equal(realpathSync(resolveCheckpointRepoRoot(mainDir)), realpathSync(mainDir));
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = saved;
+    await rm(mainDir, { recursive: true, force: true });
+    await rm(foreignDir, { recursive: true, force: true });
+  }
+});
+
 test("resolveCheckpointRepoRoot: resolves the main checkout from inside a linked worktree", async () => {
   const mainDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-main-"));
   const worktreeParent = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-wt-parent-"));

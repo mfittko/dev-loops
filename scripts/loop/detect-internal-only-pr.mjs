@@ -17,7 +17,6 @@ Required:
   --pr <number>         Pull request number
 Optional:
   --config <path>       Path to .devloops (default: auto-detect .devloops at repo root)
-  --label-check         Also check for explicit "internal_only" label on the PR
 Output (stdout, JSON):
   { "ok": true, "internalOnly": true|false, "files": ["path1", "path2", ...],
     "reason": "...", "repo": "...", "pr": N }
@@ -120,7 +119,6 @@ export function parseCliArgs(argv) {
     repo: undefined,
     pr: undefined,
     config: undefined,
-    labelCheck: false,
   };
   const { tokens } = parseArgs({
     args: [...argv],
@@ -129,7 +127,6 @@ export function parseCliArgs(argv) {
       repo: { type: "string" },
       pr: { type: "string" },
       config: { type: "string" },
-      "label-check": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -159,10 +156,6 @@ export function parseCliArgs(argv) {
       options.config = requireTokenValue(token, parseError).trim();
       continue;
     }
-    if (token.name === "label-check") {
-      options.labelCheck = true;
-      continue;
-    }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
@@ -189,19 +182,6 @@ async function fetchPrFiles({ repo, pr }, { env = process.env, ghCommand = "gh",
   }
   const paths = result.stdout.trim().split("\n").filter(Boolean);
   return paths;
-}
-
-async function fetchPrLabels({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "labels", "--jq", ".labels[].name"],
-    env,
-  );
-  if (result.code !== 0) {
-    return []; // Best-effort: label check failure is not fatal
-  }
-  const labels = result.stdout.trim().split("\n").filter(Boolean);
-  return labels;
 }
 
 /**
@@ -239,14 +219,6 @@ export async function detectInternalOnly(options, { env = process.env, ghCommand
       repo: options.repo,
       pr: options.pr,
     };
-  }
-
-  // Check for explicit internal_only label if requested (confirmation only)
-  if (options.labelCheck) {
-    const labels = await fetchPrLabels(options, { env, ghCommand, runChild });
-    if (labels.includes("internal_only")) {
-      // Label confirms — path check already passed
-    }
   }
 
   return {

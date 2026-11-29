@@ -16,7 +16,7 @@ import { assertWritableBody } from "../github/issue-ops.mjs";
  *
  * - Unknown options/positionals throw `Unknown argument: <raw>`.
  * - A string option whose value is missing or looks like another flag throws
- *   `Missing value for <--flag>` (matching {@link requireOptionValue}).
+ *   `Missing value for <--flag>`.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -81,19 +81,10 @@ function toCliError(message, parseError) {
   return new Error(message);
 }
 
-export function requireOptionValue(args, flag, parseError = null, { flagPattern = /^--/u } = {}) {
-  const value = args.shift();
-  if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
-    throw toCliError(`Missing value for ${flag}`, parseError);
-  }
-  return value;
-}
-
 /**
- * Token-based equivalent of {@link requireOptionValue} for callers that have
- * migrated to node:util parseArgs with `tokens: true`. Validates the value
- * attached to a parsed option token, rejecting missing or flag-like values with
- * the same `Missing value for <--flag>` message the legacy parsers emitted.
+ * Validates the value attached to a parsed node:util parseArgs option token
+ * (`tokens: true`), rejecting missing or flag-like values with
+ * `Missing value for <--flag>`.
  *
  * @param {{ value?: string, rawName?: string }} token - a parseArgs option token
  * @param {(message: string) => Error} [parseError]
@@ -160,19 +151,20 @@ export function parseAllowedRefsCsv(value, flag, parseError = null) {
 // Every default-runner `gh` call takes a gh-throttle slot first.
 // A secondary rate limit or pre-send transport failure backs off once, retakes a slot and retries; a second secondary limit throws RATE_LIMITED, and a second transport failure returns the failed result unchanged.
 // `sleep` is a test seam. gh-throttle and gh are imported lazily to avoid an import cycle.
-export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep } = {}) {
+// `cwd` is optional: it sets the child's working directory and the checkout the gh slot is taken for.
+export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep, cwd } = {}) {
   const once = async () => {
-    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env });
-    return spawnChild(command, args, env, stdinText, timeoutMs);
+    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd });
+    return spawnChild(command, args, env, stdinText, timeoutMs, cwd);
   };
   if (command !== "gh") return once();
   return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep });
 }
 
-function spawnChild(command, args, env, stdinText, timeoutMs) {
+function spawnChild(command, args, env, stdinText, timeoutMs, cwd) {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
-    const child = spawn(command, args, { env, timeout: timeoutMs, killSignal: "SIGKILL", stdio: [stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, env, timeout: timeoutMs, killSignal: "SIGKILL", stdio: [stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
@@ -218,27 +210,21 @@ export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, al
   return content;
 }
 
-// Same gh pacing and one-retry secondary-limit and transport backoff as runChild; `sleep` is the only test seam.
-export async function runCommand(command, args, { cwd = process.cwd(), env = process.env, sleep } = {}) {
-  const once = async () => {
-    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd });
-    return spawnCommand(command, args, cwd, env);
-  };
-  if (command !== "gh") return once();
-  return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep });
+// POSIX single-quote a value so a pasted command reproduces the exact bytes; a value of only safe characters stays bare.
+export const shellQuote = (value) => {
+  const text = String(value);
+  return /^[\w./:=@-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+};
+
+export function assertPlausibleRef(ref, label, onError = (message) => new Error(message)) {
+  if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
+    throw onError(`${label} must be a plausible git ref (no leading '-', no '..')`);
+  }
 }
 
-function spawnCommand(command, args, cwd, env) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
-    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) { resolve({ stdout, stderr }); return; }
-      reject(new Error(stderr.trim().length > 0 ? stderr.trim() : `${command} exited with code ${code}`));
-    });
-  });
+/** One assertion for every gh invocation that returns a runChild result. */
+export function assertGhSuccess(result) {
+  if (result.code !== 0) {
+    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+  }
 }

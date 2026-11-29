@@ -136,38 +136,37 @@ async function main(argv) {
   // timed out, or crashed) — deterministically release every coordination claim
   // this run still owns so a dead run never leaves a leaky lock. Best-effort
   // and non-fatal; the driver's exit status is never altered by a failed sweep.
-  if (!opts.dryRun) {
-    try {
-      const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot });
-      // Surface a failed or partially-failed exit-claim sweep on
-      // stderr so leaked claims stay diagnosable, while keeping the sweep
-      // non-fatal — the driver's exit status is never altered by sweep failure.
-      if (sweep?.status === "scan_failed" || (sweep?.failed?.length ?? 0) > 0) {
-        process.stderr.write(
-          JSON.stringify({
-            ok: false,
-            warning: "exit-claim sweep encountered failures",
-            status: sweep.status,
-            failed: sweep.failed,
-          }) + "\n",
-        );
-      }
-    } catch (error) {
-      // swallow; never let a failed sweep change the driver exit status
+  try {
+    const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot });
+    // Surface a failed or partially-failed exit-claim sweep on
+    // stderr so leaked claims stay diagnosable, while keeping the sweep
+    // non-fatal — the driver's exit status is never altered by sweep failure.
+    if (sweep?.status === "scan_failed" || (sweep?.failed?.length ?? 0) > 0) {
       process.stderr.write(
         JSON.stringify({
           ok: false,
-          warning: "exit-claim sweep failed",
-          error: error instanceof Error ? error.message : String(error),
+          warning: "exit-claim sweep encountered failures",
+          status: sweep.status,
+          failed: sweep.failed,
         }) + "\n",
       );
     }
+  } catch (error) {
+    // swallow; never let a failed sweep change the driver exit status
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        warning: "exit-claim sweep failed",
+        error: error instanceof Error ? error.message : String(error),
+      }) + "\n",
+    );
   }
   return res.status ?? 1;
 }
 
 main(process.argv.slice(2)).then((code) => {
   process.exit(code ?? 1);
-}).catch(() => {
+}).catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 });

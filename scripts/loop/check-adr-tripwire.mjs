@@ -60,7 +60,7 @@ import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
 import { classifyWaiverReason } from "./adr-waiver-markers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
@@ -141,7 +141,6 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["gates", "fanout", "sizeTiers"],
 ]);
 const COMMIT_MSG_GUARD_FIELD_PATH = Object.freeze(["worktree", "commitMsgGuard", "requireClaudeSession"]);
-export const WAIVER_MARKER = "adr-tripwire:allow";
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */
@@ -502,12 +501,6 @@ function runGit(args, { repoRoot, env }) {
   // miss (path absent at that ref) must not leak git's fatal text onto our
   // caller's stderr — both enforcement paths emit JSON there.
   return execFileSync("git", args, { cwd: repoRoot, env, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).toString();
-}
-
-function assertPlausibleRef(ref, label) {
-  if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
-    throw new Error(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
 }
 
 /**

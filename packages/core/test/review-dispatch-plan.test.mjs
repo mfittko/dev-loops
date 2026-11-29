@@ -18,8 +18,8 @@ import {
   classifyDiffFileExclusion,
   filterDiffForInline,
   splitDiffIntoParts,
-  matchesDiffExcludeGlob,
 } from "../src/loop/review-dispatch-plan.mjs";
+import { matchesGlob } from "../src/analysis/diff-analyzer.mjs";
 
 describe("normalizeHarnessCapabilities — explicit capability model (Section D)", () => {
   test("claude default posture is explicit, fixed TTL, telemetry available", () => {
@@ -703,21 +703,21 @@ describe("verifyPromptLeadingAlignment — GATE-EXEC-BRIEFING-PREFIX layout chec
   });
 });
 
-describe("matchesDiffExcludeGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
+describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
   test("literal filename pattern matches only that exact path", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "package-lock.json"), false);
+    assert.equal(matchesGlob("package-lock.json", "package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "package-lock.json"), false);
   });
 
   test("**/ prefix matches the same basename at any depth, including the root", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "**/package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
   });
 
   test("a single * matches within one path segment only", () => {
-    assert.equal(matchesDiffExcludeGlob("dist/foo.js", "dist/*.js"), true);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/*.js"), false);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/**"), true);
+    assert.equal(matchesGlob("dist/foo.js", "dist/*.js"), true);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/*.js"), false);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/**"), true);
   });
 
   test("classifyDiffFileExclusion: DEFAULT_DIFF_EXCLUDE_GLOBS covers common lockfiles + generated trees", () => {

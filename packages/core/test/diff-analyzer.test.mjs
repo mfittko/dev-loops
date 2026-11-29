@@ -383,6 +383,23 @@ test("analyzeT0: empty input", () => {
   assert.equal(result.allDocs, false);
 });
 
+test("analyzeT0: a name-status line without a tab is skipped, not thrown on", () => {
+  const result = analyzeT0("garbage-line\nM\tsrc/foo.mjs");
+  assert.deepEqual(result.files, ["src/foo.mjs"]);
+  assert.deepEqual(analyzeT0("garbage-line").files, []);
+  assert.equal(analyzeT0("garbage-line").allDocs, false);
+  assert.equal(analyzeT0("garbage-line").renameOnly, false);
+});
+
+test("diffHasSecuritySeam: a `+++ x` line inside a hunk is content and keeps the current file", () => {
+  const diff =
+    "diff --git a/scripts/loop/driver.mjs b/scripts/loop/driver.mjs\n" +
+    "--- a/scripts/loop/driver.mjs\n" +
+    "+++ b/scripts/loop/driver.mjs\n" +
+    "@@ -1,1 +1,3 @@\n const y = 1;\n+++ x\n+  await page.goto(appUrl);\n";
+  assert.equal(diffHasSecuritySeam(diff), true);
+});
+
 test("analyzeT0: single modified file", () => {
   const result = analyzeT0("M\tsrc/foo.mjs");
   assert.deepEqual(result.files, ["src/foo.mjs"]);

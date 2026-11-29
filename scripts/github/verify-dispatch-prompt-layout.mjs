@@ -3,6 +3,7 @@ import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { verifyPromptLeadingAlignment, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { validateBriefingPrefixPath } from "./record-dispatch-prompt-layout.mjs";
 
@@ -59,7 +60,6 @@ Exit codes:
      longer names a real on-disk gate-context record
   2  Usage or internal error, or invalid --jq filter`.trim();
 
-const HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const RECORD_PREFIX = "checkpoint-dispatch-prompt-";
 const parseError = buildParseError(USAGE);
 
@@ -319,7 +319,7 @@ export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(p
     return 0;
   }
   const headShaArg = resolveFlagValue(argv, "--head-sha");
-  if (headShaArg === null || headShaArg === "" || !HEAD_SHA_RE.test(headShaArg)) {
+  if (headShaArg === null || headShaArg === "" || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
     process.stderr.write(`${formatCliError(parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`))}\n`);
     return 2;
   }

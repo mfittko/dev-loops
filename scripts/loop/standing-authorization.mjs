@@ -65,8 +65,9 @@ export function evaluateStandingAuthorizationRecord(record, now = new Date()) {
 /** Default branch name from `refs/remotes/origin/HEAD`, else null (never a guessed name). */
 export function resolveDefaultBranch({ repoRoot = process.cwd(), git = defaultGit } = {}) {
   try {
-    const ref = git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], { repoRoot }).trim();
-    return ref.startsWith("origin/") && ref.length > "origin/".length ? ref.slice("origin/".length) : null;
+    const prefix = "refs/remotes/origin/";
+    const ref = git(["symbolic-ref", "refs/remotes/origin/HEAD"], { repoRoot }).trim();
+    return ref.startsWith(prefix) && ref.length > prefix.length ? ref.slice(prefix.length) : null;
   } catch {
     return null;
   }

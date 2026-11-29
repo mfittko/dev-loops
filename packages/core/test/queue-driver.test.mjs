@@ -463,6 +463,38 @@ test("runQueue records fallback board transition on failure", async () => {
   }
 });
 
+test("runQueue re-syncs the implementation column after a failure move to Backlog (stale lastSyncedColumn)", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "queue-driver-board-resync-"));
+  try {
+    await writeFile(path.join(dir, ".devloops"), "tracker:\n  board:\n    number: 7\n");
+    await writeQueue(dir, { version: 1, entries: [createEntry(103, "issue")] });
+
+    const moves = [];
+    let calls = 0;
+    await runQueue(dir, "test/repo", {
+      reDispatchMaxRetries: 3,
+      mergeAuthorized: false,
+      runEntry: async () => {
+        calls++;
+        if (calls === 1) throw new Error("timeout waiting for review");
+        return { ok: true, pr: 10 };
+      },
+      queueBoardSyncDependencies: {
+        moveQueueItem: async (args) => {
+          moves.push({ ...args });
+          return { ok: true, item: { newColumn: args.toColumn } };
+        },
+        listQueueItems: async () => ({ ok: true, items: [{ issueNumber: 103 }] }),
+      },
+    });
+
+    assert.equal(calls, 2);
+    assert.deepEqual(moves.slice(0, 3).map((m) => m.toColumn), ["In Progress", "Backlog", "In Progress"]);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 // ── #913: adapter must not fabricate `done` without an orchestrator ──
 
 test("runQueue with no orchestrator is a no-op: no entry marked done, board unchanged (#913)", async () => {

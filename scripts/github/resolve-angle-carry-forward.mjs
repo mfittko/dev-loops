@@ -24,7 +24,7 @@
  * post-convergence head bump is a pure doc/prose bump, so it need not force a
  * fresh blocking Copilot round.
  */
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { readSealed } from "./_gate-artifact-seal.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -48,7 +48,7 @@ import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
-import { normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
+import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -99,9 +99,6 @@ ${JQ_OUTPUT_USAGE}
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
-
-const normalizeGate = normalizeGateShared;
-const normalizeHeadSha = normalizeHeadShaShared;
 
 export function parseResolveAngleCarryForwardCliArgs(argv) {
   const { tokens } = parseArgs({
