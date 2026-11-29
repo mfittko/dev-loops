@@ -9,5 +9,7 @@ export {
   parseIssueNumber,
   resolveBodyOrFile,
   runChild,
-  runCommand,
+  shellQuote,
+  assertPlausibleRef,
+  assertGhSuccess,
 } from "@dev-loops/core/cli/primitives";

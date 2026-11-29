@@ -51,6 +51,7 @@ import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktre
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
+import { DEVLOOPS_CONFIG_VARIANTS } from "@dev-loops/core/loop/bash-command-classify";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -562,7 +563,7 @@ function installGuard(gitCommand, root, explicitBase) {
 function readRequireClaudeSession(gitCommand, root) {
   const repoDefault = guardedBranches(gitCommand, root, null).repoDefault;
   if (!repoDefault) return false;
-  for (const name of [".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]) {
+  for (const name of DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`)) {
     const ref = `refs/remotes/origin/${repoDefault}:${name}`;
     try {
       runGit(gitCommand, ["cat-file", "-e", ref], root);

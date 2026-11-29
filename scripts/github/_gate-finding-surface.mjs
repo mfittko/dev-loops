@@ -18,7 +18,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue } from "@dev-loops/core/github/issue-ops";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
@@ -836,14 +836,6 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
 // ---------------------------------------------------------------------------
 // gh plumbing
 // ---------------------------------------------------------------------------
-
-/** One assertion for every gh invocation in the gate finding-surface paths. */
-function assertGhSuccess(result) {
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-}
 
 // The one spelling of the reviews endpoint every reader shares (the path is
 // exported separately for callers that also need a REST fallback URL).

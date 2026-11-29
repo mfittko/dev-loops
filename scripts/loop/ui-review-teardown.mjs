@@ -18,7 +18,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mjs";
@@ -274,8 +274,7 @@ async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
   // POSIX single-quote the cwd — it is interpolated into a shell `cd`, and a
   // git-branch-derived worktree path may carry `$()`/backtick command-
   // substitution chars that would otherwise execute during a confirmed teardown.
-  const quotedCwd = `'${cwd.replace(/'/g, "'\\''")}'`;
-  const res = await run("sh", ["-c", `cd ${quotedCwd} && ${deleteCommand}`], env);
+  const res = await run("sh", ["-c", `cd ${shellQuote(cwd)} && ${deleteCommand}`], env);
   if (res.code === 0) {
     // `dropped` is the number of manifested mutating steps requested for deletion,
     // not a confirmed DB-row count — the by-session deleteCommand returns none.

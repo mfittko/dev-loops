@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -14,7 +15,9 @@ import {
   requireTokenValue,
   resolveBodyOrFile,
   runChild,
-  runCommand,
+  assertGhSuccess,
+  assertPlausibleRef,
+  shellQuote,
 } from "../../scripts/_cli-primitives.mjs";
 
 test("buildParseError attaches usage to returned errors", () => {
@@ -168,25 +171,46 @@ test("runChild captures stdout and stderr", async () => {
   assert.equal(result.stderr, "warn");
 });
 
-test("runCommand resolves stdout/stderr with cwd and env", async () => {
-  const result = await runCommand(
-    (Bun.which("node") ?? "node"),
-    [
-      "-e",
-      "process.stdout.write(process.cwd()); process.stderr.write(process.env.TEST_TOKEN);",
-    ],
-    { cwd: process.cwd(), env: { ...process.env, TEST_TOKEN: "seen" } },
-  );
-
-  assert.equal(result.stdout, process.cwd());
-  assert.equal(result.stderr, "seen");
+test("runChild runs the child in the cwd option", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "primitives-cwd-"));
+  try {
+    const result = await runChild(
+      (Bun.which("node") ?? "node"),
+      ["-e", "process.stdout.write(process.cwd()); process.stderr.write(process.env.TEST_TOKEN);"],
+      { ...process.env, TEST_TOKEN: "seen" },
+      undefined,
+      { cwd: dir },
+    );
+    assert.equal(result.code, 0);
+    assert.equal(realpathSync(result.stdout), realpathSync(dir));
+    assert.equal(result.stderr, "seen");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test("runCommand rejects with stderr detail on non-zero exit", async () => {
-  await assert.rejects(
-    () => runCommand((Bun.which("node") ?? "node"), ["-e", "process.stderr.write('boom'); process.exit(4);"]),
-    /boom/,
-  );
+test("runChild returns the exit code and stderr on a non-zero exit", async () => {
+  const result = await runChild((Bun.which("node") ?? "node"), ["-e", "process.stderr.write('boom'); process.exit(4);"]);
+  assert.equal(result.code, 4);
+  assert.equal(result.stderr, "boom");
+});
+
+test("shellQuote keeps a safe value bare, single-quotes an unsafe one and escapes an apostrophe", () => {
+  assert.equal(shellQuote("/a/b-c.d"), "/a/b-c.d");
+  assert.equal(shellQuote("a b"), "'a b'");
+  assert.equal(shellQuote("it's"), "'it'\\''s'");
+});
+
+test("assertPlausibleRef rejects a non-string, empty, dashed or dotted ref and takes an error factory", () => {
+  for (const bad of [undefined, "", "-x", "a..b"]) assert.throws(() => assertPlausibleRef(bad, "--base"), /--base must be a plausible git ref/);
+  assert.doesNotThrow(() => assertPlausibleRef("origin/main", "--base"));
+  assert.throws(() => assertPlausibleRef("-x", "--base", (message) => new TypeError(message)), TypeError);
+});
+
+test("assertGhSuccess throws the stderr, or the exit code when stderr is empty", () => {
+  assert.doesNotThrow(() => assertGhSuccess({ code: 0, stdout: "", stderr: "" }));
+  assert.throws(() => assertGhSuccess({ code: 1, stdout: "", stderr: "bad\n" }), /gh command failed: bad$/);
+  assert.throws(() => assertGhSuccess({ code: 7, stdout: "", stderr: "" }), /exit code 7/);
 });
 
 test("resolveBodyOrFile refuses null and empty bodies unless allowEmptyBody", async () => {

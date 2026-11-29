@@ -1,5 +1,6 @@
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
 import { isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
@@ -40,7 +41,6 @@ export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAng
 const shortDigest = (digest) => String(digest).replace(/^sha256:/, "").slice(0, 12);
 
 // POSIX single quotes keep $, backticks and ! literal; an embedded single quote closes, escapes and reopens the quoting.
-const shellQuote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`;
 
 /**
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path

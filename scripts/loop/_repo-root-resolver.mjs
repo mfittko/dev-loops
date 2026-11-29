@@ -21,7 +21,7 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
 
 // Scrub GIT_DIR/GIT_WORK_TREE for every git call in this module: an inherited
@@ -30,8 +30,8 @@ import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, 
 // operation — mis-anchoring the ledger for the writer AND letting the merge-time
 // reader (resolveLedgerCheckouts) enumerate the wrong repo and report missing
 // provenance. Mirrors write-gate-context.mjs's gitEnvWithoutDirOverrides.
-export function gitEnvNoDirOverrides() {
-  return { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+export function gitEnvNoDirOverrides(env = process.env) {
+  return { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined };
 }
 
 export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {

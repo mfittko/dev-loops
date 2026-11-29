@@ -8,7 +8,7 @@ import { test } from "bun:test";
 import { withSequenceLock } from "@dev-loops/core/loop/fix-push-authority";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { CAP_ROUND_REFUSAL, replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
-import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 import { resolveCapRoundFixed } from "../../scripts/github/write-gate-context.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";

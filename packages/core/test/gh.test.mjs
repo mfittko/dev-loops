@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeEach, describe, test } from "bun:test";
 
-import { runChild, runCommand } from "../src/cli/primitives.mjs";
+import { runChild } from "../src/cli/primitives.mjs";
 import { ghCommandFailed, ghJson, ghGraphql, isGhTransportError, isRateLimitError, isSecondaryRateLimitError, rateLimitedResult, resolveOwner, SECONDARY_RATE_LIMIT_BACKOFF_MS, withGraphqlRateLimitWait, withSecondaryLimitBackoff } from "../src/github/gh.mjs";
 import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "../src/loop/policy-constants.mjs";
 
@@ -548,7 +548,7 @@ describe("secondary rate limit backoff", () => {
     }
   });
 
-  describe("default runChild and runCommand (a gh stub that always hits the secondary limit)", () => {
+  describe("default runChild (a gh stub that always hits the secondary limit)", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "issue-3340-limit-"));
     const countFile = path.join(dir, "count");
     writeFileSync(path.join(dir, "gh"), `#!/bin/sh\necho run >> "${countFile}"\necho "You have exceeded a secondary rate limit" >&2\nexit 1\n`, { mode: 0o755 });
@@ -565,12 +565,6 @@ describe("secondary rate limit backoff", () => {
       assert.equal(sleeps.length, 1);
     });
 
-    test("runCommand retries once, then rejects with RATE_LIMITED", async () => {
-      const { sleep } = seams();
-      await assert.rejects(() => runCommand("gh", ["x"], { env, sleep }), { code: "RATE_LIMITED" });
-      assert.equal(runs(), 2);
-    });
-
     test("ghJson on the default runner runs exactly twice on two limits and keeps its own prefix", async () => {
       const { sleep } = seams();
       await assert.rejects(() => ghJson(["x"], { env, sleep, label: "probe" }), { code: "RATE_LIMITED", message: /^probe failed: You have exceeded/ });
@@ -578,7 +572,7 @@ describe("secondary rate limit backoff", () => {
     });
   });
 
-  describe("default runChild and runCommand (a gh stub that fails once with a dial timeout, then succeeds)", () => {
+  describe("default runChild (a gh stub that fails once with a dial timeout, then succeeds)", () => {
     const dir = mkdtempSync(path.join(os.tmpdir(), "issue-3619-transport-"));
     const countFile = path.join(dir, "count");
     writeFileSync(path.join(dir, "gh"), `#!/bin/sh\necho run >> "${countFile}"\nif [ "$(wc -l < "${countFile}")" -le 1 ]; then echo "dial tcp 1.2.3.4:443: i/o timeout" >&2; exit 1; fi\necho ok\n`, { mode: 0o755 });
@@ -595,12 +589,6 @@ describe("secondary rate limit backoff", () => {
       assert.equal(sleeps.length, 1);
     });
 
-    test("runCommand retries the message-only transport rejection once and succeeds", async () => {
-      const sleeps = [];
-      await runCommand("gh", ["x"], { env, sleep: async (ms) => { sleeps.push(ms); } });
-      assert.equal(runs(), 2);
-      assert.equal(sleeps.length, 1);
-    });
   });
 
   test("isTransportFailed accepts message-only timeouts and rejects other failures", async () => {

@@ -10,6 +10,7 @@ import { main as resolveMain } from "../../scripts/github/resolve-angle-carry-fo
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { latestQuarantineMs } from "../../scripts/github/_gate-quarantine-cutoff.mjs";
 import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
 
 const REPO = "o/r";
@@ -338,4 +339,10 @@ test("resolve-angle-carry-forward surfaces the typed code for a seal-mismatched 
     }
     assert.equal(JSON.parse(errs.join("").trim().split("\n").pop()).code, "gate_artifact_out_of_band_write");
   });
+});
+
+test("an unsafe repo slug throws in the quarantine dir and in buildLogPath", async () => {
+  const unsafe = "owner/..";
+  await assert.rejects(() => latestQuarantineMs({ repo: unsafe, pr: 1, gate: "draft_gate", tmpRoot: "tmp" }), /--repo segment/);
+  assert.throws(() => buildLogPath({ repo: unsafe, pr: 1, gate: "draft_gate", headSha: "a".repeat(40), tmpRoot: "tmp" }), /--repo segment/);
 });

@@ -1,5 +1,4 @@
-// POSIX single-quote an argument so a pasted hint reproduces the exact bytes.
-export const shellQuote = (arg) => (/^[\w./:=@-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`);
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 
 // CLI-CHECKOUT-DELEGATION refusal: the installed CLI exits 1 instead of running stale code when the checkout CLI does not start.
 export function checkoutDelegationRefusal({ installed, checkoutVersion, root, code, argv }) {

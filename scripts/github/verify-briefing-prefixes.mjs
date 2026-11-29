@@ -4,6 +4,7 @@ import { createHash } from "node:crypto";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX as SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 
@@ -65,7 +66,6 @@ head, retire-gate-round.mjs is the sanctioned path that moves them aside.`.trim(
 // Full 40- or 64-char SHA required: sentinel filenames embed the full `git rev-parse
 // HEAD` value, so a short prefix would glob zero sentinels and read as a
 // vacuous pass — fail closed on anything shorter instead.
-const HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const SHA256_RE = /^[0-9a-f]{64}$/;
 
 const parseError = buildParseError(USAGE);
@@ -386,7 +386,7 @@ export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(p
     return 0;
   }
   const headShaArg = resolveFlagValue(argv, "--head-sha");
-  if (headShaArg === null || headShaArg === "" || !HEAD_SHA_RE.test(headShaArg)) {
+  if (headShaArg === null || headShaArg === "" || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
     process.stderr.write(`${formatCliError(
       parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA (short prefixes would match zero sentinels and pass vacuously)${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`)
     )}\n`);

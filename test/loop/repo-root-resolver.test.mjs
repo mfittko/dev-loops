@@ -6,7 +6,7 @@ import path from "node:path";
 import { runInNewContext } from "node:vm";
 import { test } from "bun:test";
 
-import { TOOLCHAIN_ROOT, isDevLoopsCheckout, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides, isDevLoopsCheckout, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { initGitFixture } from "../_helpers.mjs";
 
 function git(cwd, args) {
@@ -104,6 +104,12 @@ test("resolveLedgerCheckouts returns [dir] when git is unavailable (exec failure
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
+});
+
+test("gitEnvNoDirOverrides unsets GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR and keeps the rest of the supplied env", () => {
+  const env = gitEnvNoDirOverrides({ GIT_DIR: "/x", GIT_WORK_TREE: "/y", GIT_COMMON_DIR: "/z", KEEP: "1" });
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) assert.equal(env[key], undefined, key);
+  assert.equal(env.KEEP, "1");
 });
 
 test("strict worktree listing preserves caller native bounds and scrubbed environment", async () => {

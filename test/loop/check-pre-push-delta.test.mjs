@@ -21,7 +21,7 @@ import { capRoundActList } from "../../scripts/github/write-gate-context.mjs";
 import { decidePiToolCall } from "../../extension/readonly-role-gate.ts";
 import { replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 // RECOVERY-COMMAND-REQUIRED: the fetch recovery acts on the resolved worktree, never the caller cwd (issue 3443 round 4).
 const fetchIn = (repo, sha) => `git -C ${shellQuote(path.resolve(repo.dir))} fetch origin ${sha}`;

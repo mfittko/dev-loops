@@ -1,7 +1,9 @@
 // Typed coordinator hand-back check (COORDINATOR-ROUND-BOUNDARY-HANDBACK, issue 3069).
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+
 const FIELD_CHECKS = {
   pr: (v) => Number.isInteger(v) && v > 0,
-  head: (v) => typeof v === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(v),
+  head: (v) => typeof v === "string" && FULL_HEAD_SHA_RE.test(v),
   nextAction: (v) => typeof v === "string" && v.trim() !== "",
   workerRunning: (v) => typeof v === "boolean",
 };

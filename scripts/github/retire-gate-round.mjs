@@ -4,6 +4,7 @@ import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
 import { parsePrNumber } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
 import { buildGateReviewsDir } from "./_gate-artifact-paths.mjs";
@@ -90,7 +91,6 @@ Exit codes:
      (partial retirement is reported as above)
   2  Invalid --jq filter`.trim();
 
-const HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i;
 const VALID_GATES = new Set(GATE_NAMES);
 const parseError = buildParseError(USAGE);
 
@@ -117,7 +117,7 @@ export function parseRetireGateRoundArgs(argv) {
     throw parseError("Missing required argument: --head-sha <sha>");
   }
   const headSha = headShaRaw.trim().toLowerCase();
-  if (!HEAD_SHA_RE.test(headSha)) {
+  if (!FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
     throw parseError("--head-sha must be the FULL 40- or 64-char hex head SHA the sentinels are keyed by (a short prefix would match nothing and read as a vacuous success)");
   }
   const reason = resolveFlagValue(argv, "--reason");
@@ -172,7 +172,7 @@ export async function retireGateRound({ gate, headSha, reason, findingsDir = nul
   if (!VALID_GATES.has(gate)) {
     throw new Error(`Unknown gate ${JSON.stringify(gate)} — must be draft_gate or pre_approval_gate`);
   }
-  if (typeof headSha !== "string" || !HEAD_SHA_RE.test(headSha)) {
+  if (typeof headSha !== "string" || !FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
     throw new Error(`headSha must be the FULL 40- or 64-char hex head SHA, got ${JSON.stringify(headSha)}`);
   }
   // Normalize for artifact filename matches: names embed the lowercase

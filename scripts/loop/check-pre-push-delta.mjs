@@ -62,7 +62,7 @@ import { assertPlanSourceHasNoThreads, fixerPlanPath, locateFixerUnit } from "./
 import { capRoundActList, capRoundChainCoverage, capRoundChainStarts, clearingChainWalk, coverRunReachesHead, isCleanCapRound } from "../github/write-gate-context.mjs";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { prBodySha256 } from "../github/write-gate-context.mjs";
