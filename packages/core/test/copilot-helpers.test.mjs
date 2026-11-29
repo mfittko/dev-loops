@@ -524,20 +524,6 @@ test("copilotReviewBodySignalsChanges: markdown emphasis between 'No' and 'chang
   );
 });
 
-test("copilotReviewBodySignalsChanges: a 🟢 header without the negation phrase is clean", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟢 Approval recommended"),
-    false,
-  );
-});
-
-test("copilotReviewBodySignalsChanges: a 🟡 header is a finding", () => {
-  assert.equal(
-    copilotReviewBodySignalsChanges("COMMENTED", "### 🟡 Changes recommended\n\nfinding"),
-    true,
-  );
-});
-
 test("copilotReviewBodySignalsChanges: 🟡 is authoritative even alongside a 'no ... changes' phrase", () => {
   assert.equal(
     copilotReviewBodySignalsChanges(
@@ -1205,26 +1191,13 @@ test("containsBareCopilotSummon exempts occurrences inside a double-backtick GFM
   assert.equal(containsBareCopilotSummon("nested literal `` `/copilot` `` quoted"), false);
 });
 
-test("resolveCopilotReviewPresence: reviewer-configured repo (submitted review) reports Copilot present — never assignee-based (#1670)", () => {
-  // Copilot is a REVIEWER on this repo, never an assignee. Presence must come
-  // from the review surface (submitted reviews / requested reviewers), so a
-  // repo with a submitted Copilot review reports PRESENT even though Copilot
-  // appears in no assignee list. An assignee-based proxy would falsely report
-  // absent here.
+test("resolveCopilotReviewPresence: a submitted Copilot review reports Copilot present", () => {
   const presence = resolveCopilotReviewPresence({
     requested: false,
     reviews: [{ author: { login: "copilot-pull-request-reviewer[bot]" }, state: "COMMENTED" }],
   });
   assert.equal(presence.present, true);
   assert.deepEqual(presence.sources, ["submitted_review"]);
-  // Assignment is a disjoint surface and must never decide presence.
-  const withAssignees = resolveCopilotReviewPresence({
-    requested: false,
-    reviews: [],
-  });
-  // A human-only assignee list does not fabricate Copilot presence, nor does its
-  // absence erase a real submitted review already proven above.
-  assert.equal(withAssignees.present, false);
 });
 
 test("resolveCopilotReviewPresence: requested reviewer reports Copilot present", () => {

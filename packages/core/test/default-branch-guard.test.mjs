@@ -36,9 +36,9 @@ function git(cwd, args, env = {}) {
   });
 }
 
-async function repoFixture({ withRemote = false } = {}) {
+async function repoFixture({ withRemote = false, initialBranch = "main" } = {}) {
   const dir = await mkdtemp(path.join(tmpdir(), "default-branch-guard-"));
-  git(dir, ["init", "--quiet", "--initial-branch=main"]);
+  git(dir, ["init", "--quiet", `--initial-branch=${initialBranch}`]);
   git(dir, ["config", "user.email", "t@example.test"]);
   git(dir, ["config", "user.name", "Guard Test"]);
   fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
@@ -572,16 +572,8 @@ test("refuses to install when core.hooksPath points elsewhere — a guard that c
 // in: resolveBaseBranch falls back to the literal "main", and a hook guarding a
 // branch that does not exist protects nothing while reporting success.
 test("a hook baked with a branch that does not exist leaves the real default unguarded", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "default-branch-guard-trunk-"));
+  const { dir, gitDir } = await repoFixture({ initialBranch: "trunk" });
   try {
-    git(dir, ["init", "--quiet", "--initial-branch=trunk"]);
-    git(dir, ["config", "user.email", "t@example.test"]);
-    git(dir, ["config", "user.name", "Guard Test"]);
-    fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
-    git(dir, ["add", "seed.txt"]);
-    git(dir, ["commit", "--quiet", "--no-verify", "-m", "seed"]);
-    const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
-
     installDefaultBranchGuard({ gitDir, defaultBranches: "main" });
     assert.equal(
       commitAttempt(dir, "on-trunk.txt").blocked,

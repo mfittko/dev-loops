@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +15,7 @@ import {
   defaultReadPrTitle,
   classifyPackageSuites,
 } from "../../scripts/loop/run-gate-validation.mjs";
-import { initGitFixture, runNode } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode } from "../_helpers.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
@@ -24,7 +23,7 @@ process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
 
 function git(repoRoot, args) {
-  return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+  return runGitFixture(repoRoot, args);
 }
 
 // The CLI attests the worktree is checked out at the declared --head-sha before

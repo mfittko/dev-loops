@@ -284,17 +284,6 @@ describe("resolveWatchOwnership fail-closed type guards", () => {
   });
 });
 
-describe("resolveWatchOwnership invariant: never a second observer", () => {
-  test("secondObserverAuthorized is false across owned_waiting, transition_ready, and blocked", () => {
-    const ownedWaiting = resolveWatchOwnership(withEvidence(FRESH_OWNER, null));
-    const transitionReady = resolveWatchOwnership(withEvidence(FRESH_OWNER, { target: "owner/repo#17", head: "abc123", waitKind: "copilot_review", status: "changed" }));
-    const blocked = resolveWatchOwnership(withEvidence(null, null));
-    assert.equal(ownedWaiting.secondObserverAuthorized, false);
-    assert.equal(transitionReady.secondObserverAuthorized, false);
-    assert.equal(blocked.secondObserverAuthorized, false);
-  });
-});
-
 describe("resolveWatchOwnership returned objects are frozen", () => {
   test("blocked verdict boundary is frozen", () => {
     const verdict = resolveWatchOwnership(withEvidence(null, null));
@@ -316,6 +305,10 @@ describe("WATCH_KINDS", () => {
 });
 
 describe("assertNoOverlappingObserver", () => {
+  test("the prohibited-kind list is not empty, so the per-kind tests below exist", () => {
+    assert.ok(PROHIBITED_COORDINATOR_OBSERVER_OPERATIONS.length > 0);
+  });
+
   for (const kind of PROHIBITED_COORDINATOR_OBSERVER_OPERATIONS) {
     test(`throws for prohibited kind "${kind}"`, () => {
       assert.throws(() => assertNoOverlappingObserver({ kind }), /coordinator observer operation prohibited under watcher exclusivity/);

@@ -11,16 +11,12 @@
  */
 
 import { normalizeSeverity, resolveFindingFile } from "./gate-fanin.mjs";
+import { isNonEmptyString } from "./normalize.mjs";
 
 // NUL separates the three key components so a value inside one component
 // (e.g. a recommendation that happens to contain a colon or digits matching
 // another component) can never be misread as spanning a boundary.
 const ROOT_CAUSE_KEY_SEPARATOR = "\u0000";
-
-/** @param {unknown} value @returns {boolean} */
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
 
 /**
  * The canonical root-cause key for a finding: `(reviewed head, primary

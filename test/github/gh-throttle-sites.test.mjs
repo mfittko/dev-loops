@@ -9,7 +9,6 @@ import { afterEach, beforeEach, describe, test } from "bun:test";
 import { resetThrottleCache, ghExecFileSync } from "@dev-loops/core/github/gh-throttle";
 import { EventEmitter } from "node:events";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
-import { runChildWithInput } from "../../scripts/github/_review-thread-mutations.mjs";
 import { watchWorkflowRun } from "../../scripts/loop/run-watch-cycle.mjs";
 import { unresolveReviewThread } from "../../scripts/github/unresolve-review-thread.mjs";
 
@@ -43,8 +42,7 @@ afterEach(async () => {
 
 describe("direct gh call sites take a throttle slot", () => {
   test("async spawn site", async () => {
-    // A stdin-less child can exit before the write lands (EPIPE), so feed no input here.
-    await runChildWithInput("gh", ["api", "x"], process.env);
+    await runChild("gh", ["api", "x"], process.env);
     assert.ok(existsSync(slotFile()));
   });
 
@@ -80,7 +78,7 @@ describe("direct gh call sites take a throttle slot", () => {
   });
 
   test("a call env that attests a gh stub takes no slot at an async site", async () => {
-    await runChildWithInput("gh", ["api", "x"], { ...process.env, DEV_LOOPS_GH_STUB: "1" });
+    await runChild("gh", ["api", "x"], { ...process.env, DEV_LOOPS_GH_STUB: "1" });
     assert.ok(!existsSync(slotFile()));
   });
 
@@ -88,7 +86,7 @@ describe("direct gh call sites take a throttle slot", () => {
     const saved = process.env.NODE_ENV;
     process.env.NODE_ENV = "test";
     try {
-      await runChildWithInput("gh", ["api", "x"], process.env);
+      await runChild("gh", ["api", "x"], process.env);
       assert.ok(existsSync(slotFile()));
     } finally {
       process.env.NODE_ENV = saved;

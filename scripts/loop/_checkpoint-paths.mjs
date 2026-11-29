@@ -14,9 +14,6 @@ export function buildDefaultCheckpointDir(repo, pr) {
   const { owner, name } = splitRepo(repo);
   return path.join("tmp", "copilot-loop", owner, name, `pr-${pr}`);
 }
-export function buildLegacyDefaultCheckpointDir(pr) {
-  return path.join("tmp", "copilot-loop", `pr-${pr}`);
-}
 export function buildCheckpointFilePath(checkpointDir) {
   return path.join(checkpointDir, "outer-loop-state.json");
 }

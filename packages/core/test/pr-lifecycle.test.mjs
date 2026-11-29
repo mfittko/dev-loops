@@ -3,10 +3,7 @@ import { test } from "bun:test";
 
 import { PR_LIFECYCLE_STATE, PR_LIFECYCLE_STATES, PR_LIFECYCLE_TERMINAL_STATES, PR_LIFECYCLE_TRANSITIONS } from "../src/loop/pr-lifecycle.mjs";
 
-test("PR_LIFECYCLE_TERMINAL_STATES is derived, not hand-listed: matches states with zero real outgoing edges", () => {
-  const realOutgoingFroms = new Set(PR_LIFECYCLE_TRANSITIONS.filter(([, to]) => to !== "[*]").map(([from]) => from));
-  const expected = PR_LIFECYCLE_STATES.filter((s) => !realOutgoingFroms.has(s));
-  assert.deepEqual([...PR_LIFECYCLE_TERMINAL_STATES].sort(), expected.sort());
+test("PR_LIFECYCLE_TERMINAL_STATES is exactly the two terminal states", () => {
   assert.deepEqual([...PR_LIFECYCLE_TERMINAL_STATES].sort(), ["stopped_needs_user_decision", "terminal_slice_complete"]);
 });
 

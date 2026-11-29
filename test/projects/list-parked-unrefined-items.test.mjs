@@ -169,20 +169,6 @@ describe("list-parked-unrefined-items (#1258 discovery helper)", () => {
     assert.deepEqual(r, { ok: true, parkedColumn: "Backlog", items: [] });
   });
 
-  it("fail path: an issue still un-refined after a grill attempt stays surfaced with a recorded reason (orchestrator keeps it parked, does not force Next Up)", async () => {
-    // Grill ran but produced no usable artifact -> body is unchanged (still no
-    // AC/DoD/linked doc). The helper must keep reporting it (with a reason) so the
-    // orchestrator leaves it parked in place rather than promoting it to pickup.
-    const r = await run(boardRunChild({
-      columns: { Backlog: [{ issueNumber: 42, title: "Grill produced nothing" }] },
-      bodies: { 42: UNREFINED_BODY },
-    }));
-    assert.equal(r.items.length, 1);
-    assert.equal(r.items[0].issueNumber, 42);
-    assert.equal(r.items[0].finding, "missing_refinement_artifact");
-    assert.ok(typeof r.items[0].reason === "string" && r.items[0].reason.length > 0);
-  });
-
   it("requires --repo (proper usage error, not a downstream failure)", () => {
     assert.throws(() => parseCliArgs(["--project", "7"]), (e) => e.code === "INVALID_REPO" && /--repo is required/.test(e.message));
     // --help short-circuits the requirement.

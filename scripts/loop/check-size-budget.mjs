@@ -45,7 +45,7 @@ import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config"
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
 import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -556,12 +556,6 @@ export async function evaluatePrSizeBudget({
 export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
-}
-
-function assertPlausibleRef(ref, label, onError) {
-  if (ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
-    throw onError(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
 }
 
 export function parseCheckSizeBudgetCliArgs(argv) {

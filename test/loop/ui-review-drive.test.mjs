@@ -355,14 +355,18 @@ test("openServerLogTail: absent path is a no-op; missing file reads once created
   assert.match(await tail.read(), /boot line/);
 });
 
-test("openServerLogTail: a present-but-unreadable log is surfaced as a note, not silent empty", async () => {
-  if (typeof process.getuid === "function" && process.getuid() === 0) return; // root bypasses file perms
+// root bypasses file permissions, so the unreadable-file case cannot occur there
+test.skipIf(process.getuid?.() === 0)("openServerLogTail: a present-but-unreadable log is surfaced as a note, not silent empty", async () => {
   const p = path.join(tempDir(), "locked.log");
   writeFileSync(p, "ERROR 500 boom\n"); // present, with content a review would want
   chmodSync(p, 0o000); // now unreadable
   const notes = [];
-  const out = await openServerLogTail(p, { log: (m) => notes.push(m) }).read();
-  chmodSync(p, 0o600); // restore so temp cleanup can remove it
+  let out;
+  try {
+    out = await openServerLogTail(p, { log: (m) => notes.push(m) }).read();
+  } finally {
+    chmodSync(p, 0o600); // restore so temp cleanup can remove it
+  }
   assert.equal(out, "", "degrades to an empty tail (never throws)");
   assert.ok(notes.some((m) => /unreadable/.test(m)), "a genuinely unreadable log is surfaced, not silently treated as empty");
 });

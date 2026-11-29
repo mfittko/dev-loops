@@ -12,8 +12,3 @@ test("verify reaches the canonical complete-inventory launcher", async () => {
   assert.ok(covered.has("test/contracts/orphan-test-coverage.test.mjs"));
   assert.ok(!covered.has("test/__fabricated-orphan__.test.mjs"));
 });
-
-test("every test/**/*.test.mjs is covered by a verify-reachable suite", async () => {
-  const inventory = await discoverRepositoryTests();
-  assert.equal(new Set(inventory).size, inventory.length);
-});

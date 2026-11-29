@@ -78,7 +78,7 @@ import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { buildValidationResultsPath, capStopFacts, countCapRounds, isCleanCapRound, ledgerTmpRoot, prBodySha256, readGateContext, readReviewedBodySha256, refusesPastScopedRound, resolveCapRound, resolveDraftCapRoundFact } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 

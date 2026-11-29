@@ -1,6 +1,7 @@
 // Shared `--timeout <seconds>` parse for the wait/probe scripts (issue 2755).
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 
 const NON_NEGATIVE_NUMBER = /^\d+(?:\.\d+)?$/u;
@@ -40,7 +41,7 @@ export function capWait(requestedMs) {
   return requestedMs > WAIT_CAP_MS ? { timeoutMs: WAIT_CAP_MS, remainingMs: requestedMs - WAIT_CAP_MS } : { timeoutMs: requestedMs, remainingMs: 0 };
 }
 
-export const shellWord = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`);
+export const shellWord = (word) => (/^[\w@%+=:,./-]+$/u.test(word) ? word : shellQuote(word));
 
 /** The reissue launcher: the sanctioned `dev-loops-run --repo-root <checkout> <repo-relative script>` form (WORKTREE-SCRIPT-LAUNCHER-CWD), so the re-issue keeps the original checkout from any cwd. */
 export const scriptCommand = (importMetaUrl) => `dev-loops-run --repo-root ${shellWord(resolveRepoRoot(process.cwd()))} ${shellWord(path.relative(fileURLToPath(new URL("../..", import.meta.url)), fileURLToPath(importMetaUrl)))}`;

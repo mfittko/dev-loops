@@ -28,16 +28,7 @@ export const SPIKE_EXIT_DISPOSITION = Object.freeze({
   GRADUATE: "graduate",
 });
 
-/** Actions the exit decision can return (1:1 with the eligible dispositions). */
-export const SPIKE_EXIT_ACTION = Object.freeze({
-  DISCARD: "discard",
-  GRADUATE: "graduate",
-});
-
-const DISPOSITION_TO_ACTION = Object.freeze({
-  [SPIKE_EXIT_DISPOSITION.DISCARD]: SPIKE_EXIT_ACTION.DISCARD,
-  [SPIKE_EXIT_DISPOSITION.GRADUATE]: SPIKE_EXIT_ACTION.GRADUATE,
-});
+const DISPOSITIONS = Object.values(SPIKE_EXIT_DISPOSITION);
 
 /**
  * Pure exit-eligibility decision.
@@ -60,16 +51,11 @@ export function evaluateSpikeExit({ spikeIntakeState, disposition } = {}) {
     return { ok: false, reason: "not_ready_for_exit", spikeIntakeState: spikeIntakeState ?? null };
   }
 
-  // Own-property check: a bare index lookup would also match inherited
-  // Object.prototype keys (`toString`, `__proto__`, `constructor`), letting an
-  // unknown disposition resolve to a truthy value and bypass the fail-closed
-  // contract. Require a string that is an own key of the map.
-  if (typeof disposition !== "string" || !Object.hasOwn(DISPOSITION_TO_ACTION, disposition)) {
+  if (!DISPOSITIONS.includes(disposition)) {
     return { ok: false, reason: "unknown_disposition", spikeIntakeState };
   }
-  const action = DISPOSITION_TO_ACTION[disposition];
 
-  return { ok: true, action, spikeIntakeState };
+  return { ok: true, action: disposition, spikeIntakeState };
 }
 
 /**

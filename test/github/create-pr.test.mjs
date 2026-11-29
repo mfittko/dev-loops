@@ -396,13 +396,6 @@ test("create-pr fetches only the base before size/changelog, and fails closed on
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
 
-// #2062: create-pr now injects `--base <resolveBaseBranch(config)>` whenever the
-// caller gives no explicit --base/-B. For CLI runs that omit --base and do not
-// set a cwd, the child inherits this process's cwd, so the injected base is what
-// resolveBaseDefault resolves here — compute it once and assert against it
-// instead of hard-coding a branch name (robust across checkouts).
-const INHERITED_BASE_DEFAULT = await resolveBaseDefault(process.cwd());
-
 async function writeGhStub(tempDir, entries, options = {}) {
   const stub = await writeGhStubHelper(tempDir, entries, {
     repeatLastOnOverflow: true,
@@ -1310,13 +1303,13 @@ test("create-pr preserves an existing --draft without adding another copy", asyn
       "--draft",
       "--repo", "owner/repo",
       "--assignee", "@me",
-    ], { env });
+    ], { env, cwd: tempDir });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--base", INHERITED_BASE_DEFAULT, "--body", "",
+      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--base", await resolveBaseDefault(tempDir), "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1333,13 +1326,13 @@ test("create-pr appends --draft after --draft=false so draft-first still wins", 
       },
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env });
+    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env, cwd: tempDir });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
+      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", await resolveBaseDefault(tempDir), "--draft", "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1356,13 +1349,13 @@ test("create-pr re-appends --draft when a later token disables it", async () => 
       },
     ]);
 
-    const result = await runNode(["--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env });
+    const result = await runNode(["--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env, cwd: tempDir });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
+      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", await resolveBaseDefault(tempDir), "--draft", "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1379,13 +1372,13 @@ test("create-pr treats --draft=true as already supplied and avoids a duplicate",
       },
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=true"], { env });
+    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=true"], { env, cwd: tempDir });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=true", "--base", INHERITED_BASE_DEFAULT, "--body", "",
+      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=true", "--base", await resolveBaseDefault(tempDir), "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1423,13 +1416,13 @@ test("create-pr preserves gh stdout, stderr, and exit code on failure", async ()
       },
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me"], { env });
+    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me"], { env, cwd: tempDir });
 
     assert.equal(result.code, 3);
     assert.equal(result.stdout, "partial gh stdout\n");
     assert.equal(result.stderr, "gh create failed\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
+      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--base", await resolveBaseDefault(tempDir), "--draft", "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

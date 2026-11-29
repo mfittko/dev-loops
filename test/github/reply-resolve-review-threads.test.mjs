@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { execFileSync, spawn } from "node:child_process";
+import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { initGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import { parseReplyResolveThreadsCliArgs } from "../../scripts/github/reply-resolve-review-threads.mjs";
 
@@ -1137,10 +1138,18 @@ test("reply-resolve-review-threads sanitizes Copilot summon tokens in --message-
   }
 });
 
+// A throwaway git repo inside the test's temp dir keeps the batch SHA tests independent of the ambient checkout.
+function initHeadFixture(tempDir) {
+  const repoDir = path.join(tempDir, "repo");
+  mkdirSync(repoDir);
+  initGitFixture(repoDir);
+  return { repoDir, headSha: runGitFixture(repoDir, ["rev-parse", "HEAD"]) };
+}
+
 test("reply-resolve-review-threads refuses the whole call before any post when one mapped fixed reply lacks a full SHA", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-threads-fixed-sha-"));
   try {
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const { repoDir, headSha } = initHeadFixture(tempDir);
     const gh = await writeGhStub(tempDir, [
       {
         stdout: createReviewThreadsPayload([
@@ -1156,7 +1165,7 @@ test("reply-resolve-review-threads refuses the whole call before any post when o
       THREAD_2: { message: "Fixed the off-by-one in b08a862.", disposition: "fixed" },
     });
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--message-map", mapPath, "--resolve"], { env: gh.env });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--message-map", mapPath, "--resolve"], { env: gh.env, cwd: repoDir });
 
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /fixed_reply_missing_full_sha/);
@@ -1202,7 +1211,7 @@ test("reply-resolve-review-threads refuses the whole call before any post when a
 test("reply-resolve-review-threads checks a shared fixed --message for a full SHA", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-threads-shared-fixed-"));
   try {
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { encoding: "utf8" }).trim();
+    const { repoDir, headSha } = initHeadFixture(tempDir);
     const gh = await writeGhStub(tempDir, [
       {
         stdout: createReviewThreadsPayload([
@@ -1211,7 +1220,7 @@ test("reply-resolve-review-threads checks a shared fixed --message for a full SH
       },
       { stdout: `${JSON.stringify({ headRefOid: headSha })}\n` },
     ]);
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--disposition", "fixed", "--message", "Fixed the null check in b08a862."], { env: gh.env });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--disposition", "fixed", "--message", "Fixed the null check in b08a862."], { env: gh.env, cwd: repoDir });
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /fixed_reply_missing_full_sha/);
     assert.equal((await readFile(gh.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).length, 2);
@@ -1226,7 +1235,7 @@ async function runDeltaGuardedBatch({ items, rootBody = "note" }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-threads-delta-gh-"));
   try {
     initGitFixture(repoDir, { commit: "base" });
-    const git = (...args) => execFileSync("git", args, { cwd: repoDir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+    const git = (...args) => runGitFixture(repoDir, args);
     const baseline = git("rev-parse", "HEAD");
     git("commit", "-q", "--allow-empty", "-m", "fix");
     const fix = git("rev-parse", "HEAD");

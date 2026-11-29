@@ -29,7 +29,7 @@ import { requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/handoff-envelope";
 import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
-import { canonicalize } from "./_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -143,9 +143,9 @@ export function parseCleanupWorktreeCliArgs(argv) {
 const within = (child, parent) => child === parent || child.startsWith(parent + path.sep);
 
 function isUnderNamespace(target, repoRoot) {
-  const realRoot = canonicalize(repoRoot);
-  const nsRoot = canonicalize(path.join(repoRoot, WORKTREE_NAMESPACE));
-  const real = canonicalize(target);
+  const realRoot = realpathNearestExisting(repoRoot);
+  const nsRoot = realpathNearestExisting(path.join(repoRoot, WORKTREE_NAMESPACE));
+  const real = realpathNearestExisting(target);
   // Namespace must resolve inside the repo (refuses a symlinked-out namespace),
   // and the target must resolve inside that namespace.
   return within(nsRoot, realRoot) && within(real, nsRoot);
@@ -261,8 +261,8 @@ export function cleanupWorktree(
     };
   }
 
-  const realTarget = canonicalize(target);
-  const inside = protectedPaths.find((p) => within(canonicalize(p), realTarget));
+  const realTarget = realpathNearestExisting(target);
+  const inside = protectedPaths.find((p) => within(realpathNearestExisting(p), realTarget));
   if (inside !== undefined) {
     return { ok: true, removed: null, reason: `skipped: ${inside} is inside ${target}` };
   }

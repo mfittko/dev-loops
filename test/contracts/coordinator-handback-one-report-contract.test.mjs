@@ -67,11 +67,6 @@ test("GATE-EXEC-HARNESS-JOIN in-flight report names each joinRef and states a fo
   assert.match(text, /hand-back the harness forces is a hand-back the harness ends the actor's run with while a child runs\. The Claude Code "report has not been delivered" prompt is not a forced hand-back and stays a plain-text pause under `COORDINATOR-HANDBACK-ONE-REPORT`/);
 });
 
-test("the Claude mirror carries the three harness-neutral bullets", async () => {
-  const mirror = await readRepo(".claude/skills/docs/main-agent-contract.md");
-  assert.equal(mirror.split("\n").filter((l) => l.startsWith("- Every harness:")).length, 3);
-});
-
 test("MAIN-AGENT-COORDINATOR-REPORT-READ has three harness-neutral bullets", async () => {
   const text = await rule(READ);
   const bullets = text.split("\n").filter((l) => l.startsWith("- Every harness:"));

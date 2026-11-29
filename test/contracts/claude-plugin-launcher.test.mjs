@@ -459,8 +459,8 @@ test("--repo-root: a symlink, a relative path, or a trailing slash into a checko
   }
 });
 
-test("--repo-root: a directory that stats but cannot be entered exits 1 and names the spawn error", () => {
-  if (process.getuid?.() === 0) return; // root enters any directory
+// root enters any directory, so the precondition (an unenterable directory) cannot hold.
+test.skipIf(process.getuid?.() === 0)("--repo-root: a directory that stats but cannot be entered exits 1 and names the spawn error", () => {
   const root = realpathSync(mkdtempSync(path.join(tmpdir(), "dev-loops-run-reporoot-locked-")));
   const locked = path.join(root, "b", "locked");
   try {

@@ -3,10 +3,7 @@ import { describe, test } from "bun:test";
 
 import {
   CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-  CACHE_BOUNDARY_VALUES,
-  HARNESS_DEFAULT_CAPABILITIES,
   INHERIT_MODEL_KEY,
-  TTL_INTENT_VALUES,
   buildAngleRequestGroups,
   buildReviewDispatchPlan,
   cacheReuseVeracity,
@@ -21,8 +18,8 @@ import {
   classifyDiffFileExclusion,
   filterDiffForInline,
   splitDiffIntoParts,
-  matchesDiffExcludeGlob,
 } from "../src/loop/review-dispatch-plan.mjs";
+import { matchesGlob } from "../src/analysis/diff-analyzer.mjs";
 
 describe("normalizeHarnessCapabilities — explicit capability model (Section D)", () => {
   test("claude default posture is explicit, fixed TTL, telemetry available", () => {
@@ -108,15 +105,14 @@ describe("fingerprintRequestPrefix — complete observable prefix (Section A/AC-
     sharedArtifact: "tmp/gate-context/pre_approval_gate-abc.briefing-prefix.txt",
   };
 
-  test("covers model, tools, instructions, settings, blocks, bytes, ttl", () => {
+  test("returns a canonical sha256:<hex> fingerprint", () => {
     const { fingerprint } = fingerprintRequestPrefix(base);
     assert.match(fingerprint, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("is byte-deterministic: same input -> same fingerprint", () => {
-    const a = fingerprintRequestPrefix(base).fingerprint;
-    const b = fingerprintRequestPrefix({ ...base }).fingerprint;
-    assert.equal(a, b);
+  test("does not depend on the key order of the input", () => {
+    const reordered = Object.fromEntries(Object.entries(base).reverse());
+    assert.equal(fingerprintRequestPrefix(reordered).fingerprint, fingerprintRequestPrefix(base).fingerprint);
   });
 
   test("model change changes the fingerprint (heterogeneous routing is not conflated)", () => {
@@ -248,7 +244,7 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     capabilities: { harness: "claude" },
   });
 
-  test("records structure without duplicating briefing content", () => {
+  test("records the gate, head, shared prefix path, request groups and a plan hash", () => {
     assert.equal(plan.gate, "pre_approval_gate");
     assert.equal(plan.headSha, "abcdef1234567890");
     assert.ok(plan.sharedPrefixPath.endsWith("briefing-prefix.txt"));
@@ -257,17 +253,17 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     assert.match(plan.planHash, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("planHash is byte-deterministic", () => {
+  test("planHash does not depend on the key order of the input", () => {
     const b = buildReviewDispatchPlan({
-      gate: "pre_approval_gate",
-      headSha: "abcdef1234567890",
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      sharedPrefixHash: fp,
-      requestGroups: [
-        { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-        { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
-      ],
       capabilities: { harness: "claude" },
+      requestGroups: [
+        { angles: ["correctness", "security"], ttlIntent: "5m", cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, requestPrefixFingerprint: fp, model: "anthropic/claude-opus" },
+        { angles: ["docs"], ttlIntent: "1h", requestPrefixFingerprint: fp, model: "anthropic/claude-haiku" },
+      ],
+      sharedPrefixHash: fp,
+      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
+      headSha: "abcdef1234567890",
+      gate: "pre_approval_gate",
     });
     assert.equal(b.planHash, plan.planHash);
   });
@@ -707,21 +703,21 @@ describe("verifyPromptLeadingAlignment — GATE-EXEC-BRIEFING-PREFIX layout chec
   });
 });
 
-describe("matchesDiffExcludeGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
+describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
   test("literal filename pattern matches only that exact path", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "package-lock.json"), false);
+    assert.equal(matchesGlob("package-lock.json", "package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "package-lock.json"), false);
   });
 
   test("**/ prefix matches the same basename at any depth, including the root", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "**/package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
   });
 
   test("a single * matches within one path segment only", () => {
-    assert.equal(matchesDiffExcludeGlob("dist/foo.js", "dist/*.js"), true);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/*.js"), false);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/**"), true);
+    assert.equal(matchesGlob("dist/foo.js", "dist/*.js"), true);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/*.js"), false);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/**"), true);
   });
 
   test("classifyDiffFileExclusion: DEFAULT_DIFF_EXCLUDE_GLOBS covers common lockfiles + generated trees", () => {

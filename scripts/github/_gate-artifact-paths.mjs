@@ -76,16 +76,7 @@ export function buildGateFaninLedgerPath({ repo, pr, gate, headSha, tmpRoot = "t
 // `fixer-disposition`, and its readers derive only the DIRECTORY from the
 // sample path, so a safe non-hex headSha label must still resolve.
 export function buildLogPath({ repo, pr, gate, headSha, tmpRoot }) {
-  const parts = repo.split("/");
-  if (parts.length !== 2 || parts.some(p => p.length === 0)) {
-    throw new Error(`--repo must be in owner/name format, got: ${JSON.stringify(repo)}`);
-  }
-  for (const p of parts) {
-    if (p === "." || p === ".." || /[\s\\]/.test(p)) {
-      throw new Error(`--repo segment ${JSON.stringify(p)} contains unsafe characters (dots, whitespace, or backslashes)`);
-    }
-  }
-  const repoSlug = parts.join("-");
+  const repoSlug = repoSlugFor(repo);
   const safePr = assertSafeSegment("pr", pr);
   const safeGate = assertSafeSegment("gate", gate);
   const safeSha = assertSafeSegment("head-sha", headSha);

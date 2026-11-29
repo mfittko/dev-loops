@@ -4,7 +4,7 @@ import { join, posix } from "node:path";
 import { parse as parseYaml } from "yaml";
 import { matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ValidationConfig } from "../config/config.mjs";
-import { verificationCommandSegments } from "./bash-command-classify.mjs";
+import { DEVLOOPS_CONFIG_VARIANTS, verificationCommandSegments } from "./bash-command-classify.mjs";
 
 const COMPONENT_SUITES = new Set(["test:core", "test:scripts", "test:assets", "test:extension", "test:dev-loop", "test:pack", "test:docs", "test:workflows"]);
 const FULL_SUITES = ["test:all", "test:docs", "test:workflows"];
@@ -48,8 +48,8 @@ export function classifyValidationCommand(command) {
   return targeted ? "targeted" : "non-validation";
 }
 
-// The `.devloops` family in loader order (the list DEVLOOPS_CONFIG_PATHS holds in scripts/loop/check-adr-tripwire.mjs; core cannot import scripts).
-const DEVLOOPS_FAMILY = [".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"];
+// The `.devloops` family in loader order.
+const DEVLOOPS_FAMILY = DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`);
 const SAFE_PATH = /^[A-Za-z0-9._/-]+$/;
 
 /**

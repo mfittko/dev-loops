@@ -13,6 +13,7 @@
 import path from "node:path";
 
 import { isOpenActItem, resolveFindingFile } from "./gate-fanin.mjs";
+import { escapeRegExp } from "./normalize.mjs";
 
 /** Act items on one surface in this many counted rounds escalate. */
 const ESCALATION_THRESHOLD = 3;
@@ -25,10 +26,6 @@ const BACKTICKED = /`([A-Za-z_$][\w$-]*)(?:\(\))?`/g;
 function recurrenceFile(finding) {
   const file = resolveFindingFile(finding);
   return file ? path.posix.normalize(file.replaceAll("\\", "/")) : null;
-}
-
-function escapeRegExp(value) {
-  return value.replace(/[.*+?^${}()|[\]\\-]/g, "\\$&");
 }
 
 /** Backticked identifiers in a summary, in order of appearance, without repeats. */

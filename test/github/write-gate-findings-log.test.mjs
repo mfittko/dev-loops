@@ -997,7 +997,7 @@ test("writeGateFindingsLog rejects repo with dot segment", async () => {
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with double-dot segment", async () => {
@@ -1010,7 +1010,7 @@ test("writeGateFindingsLog rejects repo with double-dot segment", async () => {
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with whitespace in segment", async () => {
@@ -1023,7 +1023,7 @@ test("writeGateFindingsLog rejects repo with whitespace in segment", async () =>
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with backslash in segment", async () => {
@@ -1036,7 +1036,7 @@ test("writeGateFindingsLog rejects repo with backslash in segment", async () => 
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects empty-string disposition", async () => {

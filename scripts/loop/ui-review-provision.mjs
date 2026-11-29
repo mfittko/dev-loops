@@ -104,7 +104,6 @@ export function parseUiReviewProvisionCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (options.pr === undefined) throw parseError("Missing required --pr");
   return options;

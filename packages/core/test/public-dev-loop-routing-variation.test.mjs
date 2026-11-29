@@ -111,7 +111,9 @@ test("mode=durable_auto on inspect_state preserves inspect routing with authorit
 });
 
 test("mode=durable_auto explicit parameter beats the default bounded_handoff mode", () => {
-  const withDefault = evaluatePublicDevLoopRouting({
+  // targetPreference keeps both calls on the routed path, so the gate and strategy checks compare
+  // real routes and not two fail-closed reconcile results.
+  const base = {
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
@@ -120,24 +122,18 @@ test("mode=durable_auto explicit parameter beats the default bounded_handoff mod
       status: DEV_LOOP_STATUS.ACTIVE,
       authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
     },
-  });
-
-  const withExplicitMode = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-  });
+    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
+  };
+  const withDefault = evaluatePublicDevLoopRouting(base);
+  const withExplicitMode = evaluatePublicDevLoopRouting({ ...base, mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO });
 
   assert.equal(withDefault.executionMode, DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF);
   assert.equal(withExplicitMode.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(withDefault.selectedGate, withExplicitMode.selectedGate);
-  assert.equal(withDefault.selectedStrategy, withExplicitMode.selectedStrategy);
+  assert.equal(withExplicitMode.publicEntrypoint, PUBLIC_DEV_LOOP_ENTRYPOINT); // "auto dev loop" translation
+  for (const result of [withDefault, withExplicitMode]) {
+    assert.equal(result.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
+    assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
+  }
 });
 
 test("mode=durable_auto for waiting states sets auto_healthy_wait semantics", () => {
@@ -402,26 +398,6 @@ test("unrecognized targetPreference value fails closed", () => {
 });
 
 // Representative translation: formerly name-shaped intent → parameterized dev-loop form
-test("representative translation: 'auto dev loop' → mode=durable_auto with continue_current", () => {
-  // "auto dev loop" → dev-loop --mode durable_auto
-  const result = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
-  });
-
-  assert.equal(result.publicEntrypoint, PUBLIC_DEV_LOOP_ENTRYPOINT);
-  assert.equal(result.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(result.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
-});
-
 test("representative translation: 'auto dev loop on issue 112' → auto_continue_current on issue with durable_auto", () => {
   // "auto dev loop on issue 112" → dev-loop --intent auto_continue_current (issue-scoped authoritative state)
   const result = evaluatePublicDevLoopRouting({

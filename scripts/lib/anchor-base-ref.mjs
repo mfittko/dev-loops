@@ -1,4 +1,5 @@
 import { spawnSync } from "node:child_process";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
 
 /** Strip one leading `refs/remotes/origin/`, `refs/heads/` or `origin/`; any other value is returned unchanged. */
 export function normalizeBaseBranch(base) {
@@ -16,10 +17,7 @@ export function isBranchName(base, { allowSlash = false } = {}) {
 /** Prefer the remote counterpart only for a bare branch, never a revision expression. */
 export function anchorBaseRef(base, { repoRoot = process.cwd(), env = process.env } = {}) {
   if (!isBranchName(base)) return base;
-  const gitEnv = { ...env };
-  delete gitEnv.GIT_DIR;
-  delete gitEnv.GIT_WORK_TREE;
-  delete gitEnv.GIT_COMMON_DIR;
+  const gitEnv = gitEnvNoDirOverrides(env);
   const probe = spawnSync("git", ["rev-parse", "--verify", "--quiet", `refs/remotes/origin/${base}^{commit}`], {
     cwd: repoRoot, env: gitEnv, encoding: "utf8",
   });

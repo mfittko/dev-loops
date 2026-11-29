@@ -135,9 +135,10 @@ test("runQueue respects dependency ordering", async () => {
     const queue = {
       version: 1,
       entries: [
-        createEntry(1, "issue"),
-        createEntry(2, "issue", [1]),
-        createEntry(3, "issue", [2]),
+        // Listed against dependency order, so only dependency ordering yields [3, 2, 1].
+        createEntry(3, "issue"),
+        createEntry(1, "issue", [2]),
+        createEntry(2, "issue", [3]),
       ],
     };
     await writeQueue(dir, queue);
@@ -151,7 +152,7 @@ test("runQueue respects dependency ordering", async () => {
       },
     });
 
-    assert.deepEqual(processed, [1, 2, 3]);
+    assert.deepEqual(processed, [3, 2, 1]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -457,6 +458,38 @@ test("runQueue records fallback board transition on failure", async () => {
     assert.equal(moves[0].toColumn, "In Progress");
     assert.equal(moves[1].toColumn, "Backlog");
     assert.equal(result.results[0].boardSync.length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("runQueue re-syncs the implementation column after a failure move to Backlog (stale lastSyncedColumn)", async () => {
+  const dir = await mkdtemp(path.join(tmpdir(), "queue-driver-board-resync-"));
+  try {
+    await writeFile(path.join(dir, ".devloops"), "tracker:\n  board:\n    number: 7\n");
+    await writeQueue(dir, { version: 1, entries: [createEntry(103, "issue")] });
+
+    const moves = [];
+    let calls = 0;
+    await runQueue(dir, "test/repo", {
+      reDispatchMaxRetries: 3,
+      mergeAuthorized: false,
+      runEntry: async () => {
+        calls++;
+        if (calls === 1) throw new Error("timeout waiting for review");
+        return { ok: true, pr: 10 };
+      },
+      queueBoardSyncDependencies: {
+        moveQueueItem: async (args) => {
+          moves.push({ ...args });
+          return { ok: true, item: { newColumn: args.toColumn } };
+        },
+        listQueueItems: async () => ({ ok: true, items: [{ issueNumber: 103 }] }),
+      },
+    });
+
+    assert.equal(calls, 2);
+    assert.deepEqual(moves.slice(0, 3).map((m) => m.toColumn), ["In Progress", "Backlog", "In Progress"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -788,29 +821,6 @@ test("runQueue auto-merges an escalated PR once a human APPROVED review with zer
     const states = transitions.map((t) => t.state);
     assert.deepEqual(states, ["running", "waiting_review", "gates_passing", "merging", "done"]);
     assert.equal(result.queue.entries[0].status, "done");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("runQueue merge is unaffected when the orchestrator never evaluates the size budget (no sizeBudget field, back-compat)", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "queue-driver-size-budget-absent-"));
-  try {
-    const queue = {
-      version: 1,
-      entries: [createEntry(559, "issue")],
-    };
-    await writeQueue(dir, queue);
-
-    let transitions = [];
-    const result = await runQueue(dir, "test/repo", {
-      mergeAuthorized: true,
-      runEntry: async () => ({ ok: true, pr: 91 }),
-      onTransition: (state, entry) => transitions.push({ state, target: entry.target }),
-    });
-
-    const states = transitions.map((t) => t.state);
-    assert.deepEqual(states, ["running", "waiting_review", "gates_passing", "merging", "done"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

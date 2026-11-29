@@ -48,7 +48,8 @@ async function fixture(extraScripts = {}, pinnedBunVersion = bunVersion) {
 
 // Publish HEAD as origin/main (the trusted base the validation block is read from).
 function addOrigin(repoRoot) {
-  const remote = `${repoRoot}-origin.git`;
+  // Kept inside .git so removing the fixture repo removes the remote too.
+  const remote = path.join(repoRoot, ".git", "fake-origin.git");
   execFileSync("git", ["init", "-q", "--bare", remote]);
   execFileSync("git", ["remote", "add", "origin", remote], { cwd: repoRoot });
   execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/main"], { cwd: repoRoot });

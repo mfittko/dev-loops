@@ -43,20 +43,20 @@ function inboxSignalEmoji(signal) {
 function describeInboxSignal(signal) {
   switch (signal) {
     case "attention":
-      return { label: "Needs attention", shortLabel: "Attention" };
+      return { label: "Needs attention" };
     case "pending":
-      return { label: "CI pending", shortLabel: "CI" };
+      return { label: "CI pending" };
     case "gate":
-      return { label: "Gate review required", shortLabel: "Gate" };
+      return { label: "Gate review required" };
     case "ready":
-      return { label: "Ready", shortLabel: "Ready" };
+      return { label: "Ready" };
     case "closed":
-      return { label: "Closed", shortLabel: "Closed" };
+      return { label: "Closed" };
     case "unknown":
-      return { label: "State unavailable", shortLabel: "Unknown" };
+      return { label: "State unavailable" };
     case "waiting":
     default:
-      return { label: "Waiting", shortLabel: "Waiting" };
+      return { label: "Waiting" };
   }
 }
 
@@ -73,7 +73,6 @@ function summarizeInboxRow(snapshot, fallbackSignal = "unknown") {
       signalLabel: describeInboxSignal(signal),
       statusClass: null,
       trustLabel: null,
-      needsAttention: signal === "attention",
       headline: null,
     };
   }
@@ -83,7 +82,6 @@ function summarizeInboxRow(snapshot, fallbackSignal = "unknown") {
     signalLabel: describeInboxSignal(signal),
     statusClass: formatStateToken(snapshot.statusClass, "unknown"),
     trustLabel: renderSnapshotStateLabel(snapshot),
-    needsAttention: snapshot.needsAttention === true,
     headline: summarizeCurrentPrStatus(snapshot).headline,
   };
 }
@@ -121,20 +119,6 @@ function buildInboxHref(target, { scopeFilter = null, updatedWithinDays = DEFAUL
   const params = new URLSearchParams();
   appendInboxViewParams(params, { selectedTarget: target, scopeFilter, updatedWithinDays, state, mode, page });
   return `/?${params.toString()}`;
-}
-
-export function buildSnapshotHref(target, scopeFilter = null) {
-  if (!target) {
-    return null;
-  }
-  const params = new URLSearchParams();
-  appendInboxViewParams(params, { selectedTarget: target, scopeFilter, updatedWithinDays: DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state: DEFAULT_INBOX_PR_STATE, mode: DEFAULT_INBOX_MODE, page: DEFAULT_INBOX_PAGE });
-  params.delete("scope");
-  params.delete("updated");
-  params.delete("limit");
-  params.delete("state");
-  params.delete("mode");
-  return `/snapshot.json?${params.toString()}`;
 }
 
 function renderInboxFilterHref(selectedTarget, { scopeFilter = null, updatedWithinDays = DEFAULT_INBOX_UPDATED_WITHIN_DAYS, state = DEFAULT_INBOX_PR_STATE, mode = DEFAULT_INBOX_MODE, page = DEFAULT_INBOX_PAGE } = {}) {

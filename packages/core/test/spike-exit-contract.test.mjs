@@ -5,7 +5,6 @@ import {
   evaluateSpikeExit,
   buildGraduatedPlanBody,
   SPIKE_EXIT_DISPOSITION,
-  SPIKE_EXIT_ACTION,
 } from "../src/loop/spike-exit-contract.mjs";
 import { SPIKE_INTAKE_STATE } from "../src/loop/spike-intake-contract.mjs";
 import { validatePlanFile } from "../../../scripts/refine/validate-plan-file.mjs";
@@ -19,7 +18,7 @@ describe("evaluateSpikeExit (pure)", () => {
       disposition: SPIKE_EXIT_DISPOSITION.DISCARD,
     });
     assert.equal(result.ok, true);
-    assert.equal(result.action, SPIKE_EXIT_ACTION.DISCARD);
+    assert.equal(result.action, SPIKE_EXIT_DISPOSITION.DISCARD);
   });
 
   test("graduate from ready state is eligible with the graduate action", () => {
@@ -28,7 +27,7 @@ describe("evaluateSpikeExit (pure)", () => {
       disposition: SPIKE_EXIT_DISPOSITION.GRADUATE,
     });
     assert.equal(result.ok, true);
-    assert.equal(result.action, SPIKE_EXIT_ACTION.GRADUATE);
+    assert.equal(result.action, SPIKE_EXIT_DISPOSITION.GRADUATE);
   });
 
   test("fail closed on an unknown disposition", () => {

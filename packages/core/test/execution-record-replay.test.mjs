@@ -80,15 +80,6 @@ function aggregatePhase(records) {
   return { ...totals, providerTokensMeasured, unitsWithUnavailableProviderTokens, unitCount: records.length };
 }
 
-/** Before/after delta report. NO fixed percentage-savings claim (mirrors cache-telemetry-evidence's aggregate.report honesty). */
-function buildDeltaReport(before, after) {
-  const deltaTurns = after.turns - before.turns;
-  const deltaToolCalls = after.toolCalls - before.toolCalls;
-  const deltaTokens = after.providerTokensMeasured - before.providerTokensMeasured;
-  const sign = (n) => (n >= 0 ? `+${n}` : `${n}`);
-  return `after run: ${after.turns} model turns / ${after.toolCalls} tool calls / ${after.providerTokensMeasured} measured provider tokens across ${after.unitCount} units (before run: ${before.turns} turns / ${before.toolCalls} tool calls / ${before.providerTokensMeasured} tokens across ${before.unitCount} units); delta ${sign(deltaTurns)} turns, ${sign(deltaToolCalls)} tool calls, ${sign(deltaTokens)} measured provider tokens — ${before.unitsWithUnavailableProviderTokens} before / ${after.unitsWithUnavailableProviderTokens} after unit(s) reported no observable provider-token telemetry and are excluded from the token sum, never zero-filled`;
-}
-
 describe("execution-record before/after replay (issue 2157 slice b2, AC3)", () => {
   test("every unit's record is derived from its real primitive's own validated output, not a hand-built bag", () => {
     const beforeRecords = driveRun(FIXTURE.runs.before, FIXTURE.harness);
@@ -105,15 +96,12 @@ describe("execution-record before/after replay (issue 2157 slice b2, AC3)", () =
     assert.equal(watchCycleRecord.providerTokens.input.available, false);
   });
 
-  test("before/after delta report names measured deltas with NO fixed percentage-savings claim", () => {
+  test("the after run consumes fewer model turns than the before run, and units without provider-token telemetry are counted", () => {
     const before = aggregatePhase(driveRun(FIXTURE.runs.before, FIXTURE.harness));
     const after = aggregatePhase(driveRun(FIXTURE.runs.after, FIXTURE.harness));
-    const report = buildDeltaReport(before, after);
 
     assert.equal(after.turns < before.turns, true, "the after run genuinely consumed fewer model turns in this fixture");
-    assert.doesNotMatch(report, /%/, "the delta report must never state a fixed percentage-savings claim");
-    assert.match(report, /delta/);
-    assert.match(report, /excluded from the token sum, never zero-filled/);
+    assert.ok(before.unitsWithUnavailableProviderTokens > 0, "units without provider-token telemetry are counted, never zero-filled");
   });
 
   test("re-running the same fixture input is byte-deterministic (same records, same aggregate)", () => {

@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { CAP_ROUND_REFUSAL, replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
-import { shellQuote } from "../../scripts/lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 import { startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
 import { capRoundActList, resolveCapRoundFixed } from "../../scripts/github/write-gate-context.mjs";

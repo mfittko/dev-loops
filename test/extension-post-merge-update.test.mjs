@@ -923,7 +923,7 @@ test("gh pr ready later in a shell chain passes through", async () => {
   assert.equal(calls.length, 0);
 });
 
-test("gh pr ready passes through when -R targets non-target repo", async () => {
+test("gh pr ready passes through when -R or --repo targets non-target repo", async () => {
   const calls = [];
   const hook = createPostMergeUpdateHook({
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
@@ -934,25 +934,10 @@ test("gh pr ready passes through when -R targets non-target repo", async () => {
   });
   const { ctx } = createUiCalls();
 
-  // User is in target repo checkout but targets a different repo via -R
-  const result = await hook.onUserBash({ command: "gh pr ready 42 -R other/repo", cwd: "/repo" }, ctx);
-  assert.equal(result, undefined);
-  assert.equal(calls.length, 0);
-});
-
-test("gh pr ready passes through when --repo targets non-target repo", async () => {
-  const calls = [];
-  const hook = createPostMergeUpdateHook({
-    resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
-    runCommand: async ({ command, cwd }) => {
-      calls.push({ command, cwd });
-      return { code: 0, stdout: "ok", stderr: "", killed: false };
-    },
-  });
-  const { ctx } = createUiCalls();
-
-  const result = await hook.onUserBash({ command: "gh pr ready 42 --repo other/repo", cwd: "/repo" }, ctx);
-  assert.equal(result, undefined);
+  // User is in target repo checkout but targets a different repo via -R or --repo
+  for (const command of ["gh pr ready 42 -R other/repo", "gh pr ready 42 --repo other/repo"]) {
+    assert.equal(await hook.onUserBash({ command, cwd: "/repo" }, ctx), undefined, command);
+  }
   assert.equal(calls.length, 0);
 });
 
@@ -971,25 +956,15 @@ test("gh pr ready still intercepts when -R targets same repo (case-insensitive)"
   });
   const { ctx } = createUiCalls();
 
-  // Exact match
-  let result = await hook.onUserBash({ command: `gh pr ready 42 -R ${TARGET_REPO_SLUG}`, cwd: "/repo" }, ctx);
-  assert.notEqual(result, undefined);
-
-  // Case-insensitive match
-  const calls2 = [];
-  const hook2 = createPostMergeUpdateHook({
-    resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
-    runCommand: async ({ command, cwd }) => {
-      calls2.push({ command, cwd });
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
-        return { code: 0, stdout: JSON.stringify({ ok: true, draftGateSatisfied: true }), stderr: "", killed: false };
-      }
-      return { code: 0, stdout: "ok", stderr: "", killed: false };
-    },
-  });
-  const upperSlug = TARGET_REPO_SLUG.toUpperCase();
-  const result2 = await hook2.onUserBash({ command: `gh pr ready 42 -R ${upperSlug}`, cwd: "/repo" }, ctx);
-  assert.notEqual(result2, undefined);
+  // Exact match, then case-insensitive match: each runs the gate script and then the command.
+  for (const slug of [TARGET_REPO_SLUG, TARGET_REPO_SLUG.toUpperCase()]) {
+    calls.length = 0;
+    const command = `gh pr ready 42 -R ${slug}`;
+    const result = await hook.onUserBash({ command, cwd: "/repo" }, ctx);
+    assert.equal(result.result.exitCode, 0, slug);
+    assert.ok(calls[0].command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs"), slug);
+    assert.equal(calls.length, 2, slug);
+  }
 });
 
 test("gh pr ready blocks when draft-gate script fails", async () => {

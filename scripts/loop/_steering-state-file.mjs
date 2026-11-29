@@ -1,12 +1,9 @@
 import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import process from "node:process";
-import { parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
+import { parseRepoSlugParts, tryNormalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 const STATE_FILE_LOCK_TIMEOUT_MS = 5000;
 const STATE_FILE_LOCK_RETRY_MS = 50;
-function normalizeRepoSlug(repo) {
-  return typeof repo === "string" ? repo.trim().toLowerCase() : "";
-}
 function assertSafeRepoSlug(repo) {
   return parseRepoSlugParts(repo, {
     errorMessage: `Invalid repo slug for steering target path: ${JSON.stringify(repo)}`,
@@ -31,15 +28,15 @@ export function validateSteeringStateTarget(steeringState, { repo, pr, runId }) 
     };
   }
   const target = steeringState.target;
-  const expectedRepo = normalizeRepoSlug(repo);
-  if (expectedRepo.length > 0) {
+  const expectedRepo = tryNormalizeRepoSlug(repo);
+  if (expectedRepo !== null) {
     if (!target || typeof target !== "object") {
       return {
         ok: false,
         reason: "steering state target metadata is missing",
       };
     }
-    const actualRepo = normalizeRepoSlug(target.repo);
+    const actualRepo = tryNormalizeRepoSlug(target.repo);
     const actualPr = typeof target.pr === "number" ? target.pr : Number(target.pr);
     if (actualRepo !== expectedRepo || actualPr !== pr) {
       return {

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
 import {
   findLatestSession,
-  collectTranscriptFiles,
+  collectTranscriptFilesWithMetadata,
   parseTranscriptFile,
   deriveSessionRole,
   auditPiSession,
@@ -15,9 +15,16 @@ import {
 import { runAuditCli } from "../../scripts/loop/audit-pi-session.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
 
+// Every temp dir is removed once the suite ends, also when a test fails or skips its own cleanup.
+const tempDirs = [];
 function createTempDir(prefix = "pi-audit-test-") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
 }
+afterAll(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function captureStream() {
   return {
@@ -283,7 +290,7 @@ describe("audit-pi-session unit & integration", () => {
   });
 
   it("handles missing files gracefully", () => {
-    assert.throws(() => collectTranscriptFiles("/non/existent/path/xyz"), /Path does not exist/);
+    assert.throws(() => collectTranscriptFilesWithMetadata("/non/existent/path/xyz"), /Path does not exist/);
   });
 
   it("calculates context snowball metrics and cache hit ratios correctly", async () => {
@@ -1263,7 +1270,7 @@ describe("audit-pi-session unit & integration", () => {
     assert.equal(parentAudit.totalFilesExamined, 1);
     assert.equal(parentAudit.summary.totalTurns, 1);
     assert.equal(parentAudit.sessions[0].role, "fixer");
-    assert.deepEqual(collectTranscriptFiles(tmpDir), [transcriptFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tmpDir).files, [transcriptFile]);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1274,7 +1281,7 @@ describe("audit-pi-session unit & integration", () => {
     fs.mkdirSync(tasksDir, { recursive: true });
     fs.writeFileSync(path.join(tasksDir, "bg-task.output"), "Task completed successfully\nExit code: 0\n");
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), []);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, []);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1451,7 +1458,7 @@ describe("audit-pi-session unit & integration", () => {
     fs.writeFileSync(path.join(tasksDir, "code.output"), "42\nDone\n");
     fs.writeFileSync(path.join(tasksDir, "null.output"), "null\nDone\n");
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), []);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, []);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1478,7 +1485,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputFile = path.join(tasksDir, "task-1.output");
     fs.writeFileSync(outputFile, `${largeFirstRecord}\n`);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);
@@ -1509,7 +1516,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputFile = path.join(tasksDir, "task-unicode.output");
     fs.writeFileSync(outputFile, `${largeFirstRecord}\n`);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);
@@ -1526,7 +1533,7 @@ describe("audit-pi-session unit & integration", () => {
       { id: "msg_plain", requestId: "req_plain", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
     ]);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.harness, "claude");
@@ -1562,7 +1569,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputSymlink = path.join(tasksDir, "task-2.output");
     fs.symlinkSync(transcriptFile, outputSymlink);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputSymlink]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputSymlink]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);

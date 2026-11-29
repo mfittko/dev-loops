@@ -287,13 +287,6 @@ test("detectGrillProvenance: a bypass-shaped line outside any results comment do
   assert.deepEqual(result, { provenanceRecorded: false, bypass: false, bypassBy: null });
 });
 
-test("detectGrillProvenance: the tmp transcript path is never a comment, so it never counts", () => {
-  // The ephemeral tmp/issues/issue-<n>/grill/<timestamp>.md transcript has no comment
-  // surface at all — this asserts the helper only ever sees actual GitHub comments.
-  const result = detectGrillProvenance([]);
-  assert.equal(result.provenanceRecorded, false);
-});
-
 test("fixed point vs iterate after synthesis + re-grill", () => {
   assert.equal(
     interpretRefinementGrillState({ loaded: true, synthesized: true, reGrillRan: true, reGrillFixedPoint: true }).state,

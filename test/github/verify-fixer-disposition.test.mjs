@@ -26,13 +26,22 @@ import { selectActThreadBinding } from "../../scripts/github/_fixer-act-thread-b
 import { DELIVERY_WAIT_SECONDS, fixerReportPath, materializationHash, pullReceiptPath, pullWorkOrder, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitFixerWorkOrder, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { writeGateDeltaRecord } from "../../scripts/loop/_gate-delta-record.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
 import { sealDeltaFixture } from "../loop/_seal-fixture.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import * as legacyOwner from "../../scripts/github/_legacy-fixer-revalidation.mjs";
 import { main as buildGateContext, readGateContext } from "../../scripts/github/write-gate-context.mjs";
+
+// Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
+// The archived prior emitter reads the process env itself, so the variable is removed for the whole file.
+const gitEnvNoDirOverrides = () => ({ ...gitEnvNoDirOverridesBase(), GIT_INDEX_FILE: undefined });
+const ambientGitIndexFile = process.env.GIT_INDEX_FILE;
+delete process.env.GIT_INDEX_FILE;
+afterAll(() => {
+  if (ambientGitIndexFile !== undefined) process.env.GIT_INDEX_FILE = ambientGitIndexFile;
+});
 
 const REPO = "owner/repo";
 const PR = 1975;
@@ -76,8 +85,8 @@ async function initPristineGitFixture(root, site = false) {
     initGitFixture(history.root, { branch: "issue-1" });
     if (text) {
       await writeFile(path.join(history.root, "site.txt"), text);
-      execFileSync("git", ["-C", history.root, "add", "site.txt"]);
-      execFileSync("git", ["-C", history.root, "commit", "-qm", "site"]);
+      execFileSync("git", ["-C", history.root, "add", "site.txt"], { env: gitEnvNoDirOverrides() });
+      execFileSync("git", ["-C", history.root, "commit", "-qm", "site"], { env: gitEnvNoDirOverrides() });
     }
     history.head = execFileSync("git", ["-C", history.root, "rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(), encoding: "utf8" }).trim();
   })();
@@ -919,18 +928,13 @@ for (const defect of ["directorySymlink", "outputSymlink", "notDirectory"]) test
 for (const cleanupFails of [false, true]) for (const [failed, operation] of [["report", "writeFile"], ["report", "close"], ["marker", "writeFile"], ["marker", "close"], ["report", "link"]]) test(`construction ${failed} ${operation} failure ${cleanupFails ? "cannot become delivery evidence even when cleanup fails" : "leaves no marker and permits retry"}`, async () => {
   await withRepoRoot(async (root) => {
     const f = await threadConstructFixture(root);
-    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mjs", import.meta.url), "utf8");
-    const start = source.indexOf("  if (options.construct) {\n    await mkdir");
-    const end = source.indexOf("\n  if (source) {", start);
-    assert.ok(start >= 0 && end > start);
-    await assert.rejects(runInNewContext(`(async () => { ${source.slice(start, end)} })()`, {
-      options: { construct: true }, path, mkdir, mkdtemp, lstat, handoffPath: f.output, constructMarkPath: (file) => `${file}.constructed`, sha256Hex,
+    const failing = {
+      ...f.runtimeFor([threadsCallEntry([])]).deps,
       link: async (...args) => {
         if (operation === "link") throw Object.assign(new Error("injected publication failure"), { code: "EIO" });
         await link(...args);
       },
       rm: async (...args) => { if (cleanupFails) throw new Error("injected cleanup failure"); return rm(...args); },
-      constructedReport: { headSha: f.head, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: f.head, disposition: "tackled" }] },
       open: async (file, flags) => {
         const handle = await open(file, flags);
         const invoke = async (method, args) => {
@@ -940,7 +944,8 @@ for (const cleanupFails of [false, true]) for (const [failed, operation] of [["r
         };
         return { stat: () => handle.stat(), close: () => invoke("close", []), writeFile: (...args) => invoke("writeFile", args) };
       },
-    }), (error) => error.code === "FIXER_CONSTRUCTION_FAILED" && error.cause.code === "EIO");
+    };
+    await assert.rejects(verifyFixerDisposition({ ...f.options, construct: true }, failing), (error) => error.code === "FIXER_CONSTRUCTION_FAILED" && error.cause.code === "EIO");
     assert.equal(existsSync(f.output), false);
     await assert.rejects(verifyFixerDisposition({ ...f.options, check: true }, f.runtimeFor([]).deps), /result_missing/);
     if (!cleanupFails) {
@@ -954,15 +959,10 @@ for (const cleanupFails of [false, true]) for (const [failed, operation] of [["r
 for (const foreign of ["report", "marker"]) test(`construction publication failure preserves a competing ${foreign}`, async () => {
   await withRepoRoot(async (root) => {
     const f = await threadConstructFixture(root);
-    const source = await readFile(new URL("../../scripts/github/verify-fixer-disposition.mjs", import.meta.url), "utf8");
-    const start = source.indexOf("  if (options.construct) {\n    await mkdir");
-    const end = source.indexOf("\n  if (source) {", start);
-    assert.ok(start >= 0 && end > start);
     const saved = path.join(root, "foreign-marker");
     await writeFile(saved, "foreign bytes");
-    await assert.rejects(runInNewContext(`(async () => { ${source.slice(start, end)} })()`, {
-      options: { construct: true }, path, mkdir, mkdtemp, lstat, open, rm, handoffPath: f.output,
-      constructMarkPath: (file) => `${file}.constructed`, sha256Hex, constructedReport: { headSha: f.head, dispositions: [] },
+    const failing = {
+      ...f.runtimeFor([threadsCallEntry([])]).deps,
       link: async () => {
         if (foreign === "marker") {
           await rm(`${f.output}.constructed`);
@@ -970,7 +970,8 @@ for (const foreign of ["report", "marker"]) test(`construction publication failu
         } else await writeFile(f.output, "foreign bytes");
         throw Object.assign(new Error("injected publication failure"), { code: "EIO" });
       },
-    }), (error) => error.code === "FIXER_CONSTRUCTION_FAILED" && error.cause.code === "EIO");
+    };
+    await assert.rejects(verifyFixerDisposition({ ...f.options, construct: true }, failing), (error) => error.code === "FIXER_CONSTRUCTION_FAILED" && error.cause.code === "EIO");
     assert.equal(await readFile(foreign === "report" ? f.output : `${f.output}.constructed`, "utf8"), "foreign bytes");
     if (foreign === "report") assert.equal(existsSync(`${f.output}.constructed`), false);
     else assert.equal(existsSync(f.output), false);
@@ -1688,7 +1689,7 @@ test("the checkpoint and receipt root default to the main worktree's tmp/ and a 
     await mkdir(main);
     initGitFixture(main);
     const linked = path.join(main, "tmp/worktrees/dev-loops/issue-1");
-    execFileSync("git", ["worktree", "add", "-q", "-b", "issue-1", linked], { cwd: main, stdio: "ignore", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+    execFileSync("git", ["worktree", "add", "-q", "-b", "issue-1", linked], { cwd: main, stdio: "ignore", env: gitEnvNoDirOverrides() });
     const fixerPlan = await deliver(main, []);
     const { deps } = runtime([threadsCallEntry([])], linked);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
@@ -2410,7 +2411,7 @@ const LEGACY_FORMS = [
   "not_configured with missing or invalid trusted absence provenance",
 ];
 async function legacyFixture(repoRoot) {
-  const git = (...args) => execFileSync("git", ["-C", repoRoot, ...args], { env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined,
+  const git = (...args) => execFileSync("git", ["-C", repoRoot, ...args], { env: { ...gitEnvNoDirOverrides(),
     GIT_CONFIG_PARAMETERS: undefined, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "grep.column", GIT_CONFIG_VALUE_0: "false" }, encoding: "utf8" });
   legacyHistory.ready ??= (async () => {
     legacyHistory.root = await mkdtemp(path.join(os.tmpdir(), "fixer-legacy-history-"));

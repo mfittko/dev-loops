@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import {
   parseReviewThreads,
 } from "../src/github/review-threads.mjs";
 
-const fixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
+const fixturePath = fileURLToPath(new URL("./fixtures/github/review-threads/mixed-threads.json", import.meta.url));
 
 async function loadFixture() {
   return JSON.parse(await readFile(fixturePath, "utf8"));

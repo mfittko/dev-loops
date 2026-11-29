@@ -194,25 +194,6 @@ describe("comment-id-guard (#1731 no-issue/PR-ids-in-comments)", () => {
     assert.deepEqual(extractIssuePrIds("see &amp;#35;123 there"), ["35"]);
   });
 
-  test("a generated gate verdict body (the production render) contains no issue/PR id", () => {
-    // Representative of renderGateReviewCommentBody output for a clean gate:
-    // gate name, head SHA (hex), verdict, severity/angle labels — never a #digit.
-    const verdictBody = [
-      "### Gate review: `draft_gate`",
-      "**Reviewed head SHA:** `deb5837b21440cc757c2ae67430363584125d7d7`",
-      "**Verdict:** clean",
-      "**Execution mode:** fanout_fanin",
-      "- `correctness` → `clean`",
-      "**Next action:** ready-for-review",
-    ].join("\n");
-    assert.deepEqual(extractIssuePrIds(verdictBody), []);
-    // Guard passes it through without throwing.
-    assert.equal(
-      guardCommentBodyNoIssuePrIds(verdictBody, { ref: "gate verdict body" }),
-      verdictBody,
-    );
-  });
-
   test("neutralizeBareIssuePrIds strips the leading # from bare refs (#1922)", () => {
     // The whole point: a neutralized body no longer trips the guard.
     const raw = "duplicates #1807 and ##1584 behavior";

@@ -236,10 +236,10 @@ export function summarizeHeadScopedCheckRunsSignal(payload) {
   }
 
   if (hasFailure) return { status: "failure", unsupportedCompleted: hasUnsupportedCompleted, allQueued, failureDetails };
-  if (hasPending) return { status: "pending", unsupportedCompleted: hasUnsupportedCompleted, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  if (hasUnsupportedCompleted) return { status: "none", unsupportedCompleted: true, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  if (hasSuccess) return { status: "success", unsupportedCompleted: false, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  return { status: "none", unsupportedCompleted: false, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
+  if (hasPending) return { status: "pending", unsupportedCompleted: hasUnsupportedCompleted, allQueued };
+  if (hasUnsupportedCompleted) return { status: "none", unsupportedCompleted: true, allQueued };
+  if (hasSuccess) return { status: "success", unsupportedCompleted: false, allQueued };
+  return { status: "none", unsupportedCompleted: false, allQueued };
 }
 
 /**

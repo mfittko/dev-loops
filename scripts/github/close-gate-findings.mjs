@@ -3,7 +3,8 @@ import { parseArgs } from "node:util";
 import { parseAllowedRefsCsv, requireTokenValue } from "../_cli-primitives.mjs";
 import { containsBareCopilotSummon, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { listIssueComments, resolveAuthenticatedLogin, runGhJson, escapeProse } from "./post-gate-findings.mjs";
+import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mjs";
+import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import {
   FINDING_MARKER_RE,
   countUnresolvedGateAuthoredThreads,

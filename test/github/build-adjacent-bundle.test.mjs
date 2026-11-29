@@ -214,13 +214,13 @@ test("resolveSafeRepoPath rejects absolute, parent-escaping, and out-of-root pat
 });
 
 test("buildAdjacentBundle skips an unsafe changed path and records it in stripped", async () => {
-  const root = await mkdtemp(path.join(os.tmpdir(), "adj-bundle-"));
+  const sandbox = await mkdtemp(path.join(os.tmpdir(), "adj-bundle-"));
+  const root = path.join(sandbox, "repo");
   try {
-    // Stash a file OUTSIDE the repo root that an unsafe relPath would reach.
-    const outside = path.join(root, "..", `secret-${path.basename(root)}.mjs`);
-    await writeFile(outside, "export const SECRET = 1;\n");
+    // Stash a file OUTSIDE the repo root, but inside the sandbox, that an unsafe relPath would reach.
     await writeFiles(root, { "src/kept.mjs": "export const k = 1;\n" });
-    const unsafe = `../secret-${path.basename(root)}.mjs`;
+    await writeFile(path.join(sandbox, "secret.mjs"), "export const SECRET = 1;\n");
+    const unsafe = "../secret.mjs";
     const bundle = await buildAdjacentBundle({
       changedFiles: [unsafe, "src/kept.mjs"],
       repoRoot: root,
@@ -234,9 +234,8 @@ test("buildAdjacentBundle skips an unsafe changed path and records it in strippe
     const entry = bundle.stripped.find((s) => s.path === unsafe);
     assert.ok(entry, "unsafe path recorded in stripped manifest");
     assert.equal(entry.reason, "unsafe-path");
-    await rm(outside, { force: true });
   } finally {
-    await rm(root, { recursive: true, force: true });
+    await rm(sandbox, { recursive: true, force: true });
   }
 });
 

@@ -25,6 +25,7 @@ import { isCopilotLogin, classifyCopilotReviewBodyDisposition, COPILOT_DISPOSITI
 import { findBlockingTitleMarkers } from "./pr-title-markers.mjs";
 import { resolveSizeBudgetHumanApprovalRequired } from "./size-budget-merge-gate.mjs";
 import { deriveLoopCiStatusFromRollup } from "./copilot-ci-status.mjs";
+import { escapeRegExp } from "./normalize.mjs";
 
 // A GitHub login: 1-39 chars, alphanumeric or single internal hyphens, never
 // leading/trailing hyphen. This rejects a bare boolean, empty/whitespace, and
@@ -62,10 +63,6 @@ export function resolveMergeClass({ sizeOutcome = null, touchesT1 = false, stabl
   if (sizeOutcome === "escalate" || sizeOutcome === "block") return MERGE_CLASS.ESCALATED;
   if (touchesT1 === true) return MERGE_CLASS.ESCALATED;
   return MERGE_CLASS.DRAIN;
-}
-
-function escapeRegex(value) {
-  return String(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 }
 
 function reviewLogin(entry) {
@@ -164,14 +161,14 @@ export function verifyFreshHumanApproval({ approvedBy, currentHeadSha, currentPa
   // unanchored `approve merge <head>` would also match `disapprove merge <head>`
   // and `not approve merge <head>` — a fail-open on the merge-authorization
   // path. The trailing `(?:\b|$)` keeps `<head>abc` from matching `<head>`.
-  const markerRe = new RegExp(`^[ \\t>*-]*approve[ \\t]+merge[ \\t]+${escapeRegex(head)}(?:\\b|$)`, "im");
+  const markerRe = new RegExp(`^[ \\t>*-]*approve[ \\t]+merge[ \\t]+${escapeRegExp(head)}(?:\\b|$)`, "im");
   // Patch-id form (ADR 0279): `approve merge <any 40-hex sha> patch-id <currentPatchId>`
   // survives a base-only head change; the caller supplies currentPatchId only when
   // the head contains the base tip.
   const patchId = typeof currentPatchId === "string" && /^[0-9a-f]{40}$/i.test(currentPatchId.trim()) ? currentPatchId.trim() : null;
   const patchMarkerRe = patchId === null
     ? null
-    : new RegExp(`^[ \\t>*-]*approve[ \\t]+merge[ \\t]+[0-9a-f]{40}[ \\t]+patch-id[ \\t]+${escapeRegex(patchId)}(?:\\b|$)`, "im");
+    : new RegExp(`^[ \\t>*-]*approve[ \\t]+merge[ \\t]+[0-9a-f]{40}[ \\t]+patch-id[ \\t]+${escapeRegExp(patchId)}(?:\\b|$)`, "im");
   let patchMatch = false;
   for (const entry of Array.isArray(comments) ? comments : []) {
     const login = reviewLogin(entry);

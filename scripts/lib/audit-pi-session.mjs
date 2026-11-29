@@ -243,7 +243,7 @@ export function findLatestSession(
  * @param {string} targetPath
  * @returns {{ files: string[] }}
  */
-function collectTranscriptFilesWithMetadata(targetPath) {
+export function collectTranscriptFilesWithMetadata(targetPath) {
   if (!fs.existsSync(targetPath)) {
     throw new Error(`Path does not exist: ${targetPath}`);
   }
@@ -346,14 +346,6 @@ function collectTranscriptFilesWithMetadata(targetPath) {
   // Fork snapshots remain in the audit. parseTranscriptFile removes their inherited
   // replay prefix while retaining the fork's own continuation.
   return { files: dedupedByRealPath.sort() };
-}
-
-/**
- * @param {string} targetPath
- * @returns {string[]}
- */
-export function collectTranscriptFiles(targetPath) {
-  return collectTranscriptFilesWithMetadata(targetPath).files;
 }
 
 function extractToolCalls(msg, blockType, cwd) {
@@ -719,13 +711,13 @@ export function deriveSessionRole(filePath, parsed) {
   }
   if (parsed.agent) return parsed.agent;
   const basename = path.basename(filePath);
-  if (basename.includes("_review_") || basename.includes("review")) return "review";
-  if (basename.includes("_fixer_") || basename.includes("fixer")) return "fixer";
-  if (basename.includes("_judge_") || basename.includes("judge")) return "judge";
-  if (basename.includes("_developer_") || basename.includes("developer")) return "developer";
-  if (basename.includes("_quality_") || basename.includes("quality")) return "quality";
-  if (basename.includes("_docs_") || basename.includes("docs")) return "docs";
-  if (basename.includes("_refiner_") || basename.includes("refiner")) return "refiner";
+  if (basename.includes("review")) return "review";
+  if (basename.includes("fixer")) return "fixer";
+  if (basename.includes("judge")) return "judge";
+  if (basename.includes("developer")) return "developer";
+  if (basename.includes("quality")) return "quality";
+  if (basename.includes("docs")) return "docs";
+  if (basename.includes("refiner")) return "refiner";
   return "coordinator";
 }
 

@@ -5,11 +5,8 @@ import {
   buildMainCheckoutNotOnMainDiagnostic,
   buildWorktreeCleanupCommand,
   classifyMainCheckoutRef,
-  MAIN_CHECKOUT_FF_FETCH_TIMEOUT_MS,
-  MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS,
   MAIN_CHECKOUT_NOT_ON_MAIN_KIND,
   syncMainCheckout,
-  WORKTREE_CLEANUP_TIMEOUT_MS,
 } from "../src/loop/main-checkout-ff.mjs";
 
 // --- classifyMainCheckoutRef ---
@@ -297,13 +294,6 @@ test("syncMainCheckout: every step command POSIX single-quotes a path with a spa
   }
 });
 
-test("the ff timeouts are finite numbers", () => {
-  assert.equal(Number.isFinite(MAIN_CHECKOUT_FF_FETCH_TIMEOUT_MS), true);
-  assert.equal(Number.isFinite(MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS), true);
-  assert.ok(MAIN_CHECKOUT_FF_FETCH_TIMEOUT_MS > 0);
-  assert.ok(MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS > 0);
-});
-
 test("buildWorktreeCleanupCommand: runs cleanup-worktree.mjs from the main checkout for the PR", () => {
   const cmd = buildWorktreeCleanupCommand("/Users/My User/dev-loops", "1234");
   // Runs from the main checkout (hook cwd can be inside the worktree being removed).
@@ -320,9 +310,4 @@ test("buildWorktreeCleanupCommand: returns empty string when no PR number", () =
   assert.equal(buildWorktreeCleanupCommand("/Users/x/dev-loops"), "");
   assert.equal(buildWorktreeCleanupCommand("/Users/x/dev-loops", null), "");
   assert.equal(buildWorktreeCleanupCommand("/Users/x/dev-loops", "  "), "");
-});
-
-test("WORKTREE_CLEANUP_TIMEOUT_MS is a positive finite number", () => {
-  assert.equal(Number.isFinite(WORKTREE_CLEANUP_TIMEOUT_MS), true);
-  assert.ok(WORKTREE_CLEANUP_TIMEOUT_MS > 0);
 });

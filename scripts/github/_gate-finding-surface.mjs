@@ -18,7 +18,7 @@ import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-hel
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue } from "@dev-loops/core/github/issue-ops";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
@@ -28,7 +28,8 @@ import {
   summarizeGateReviewComments,
 } from "../_core-helpers.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, runGhJson, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { ghJson } from "@dev-loops/core/github/gh";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
@@ -285,7 +286,7 @@ export async function resolveDeferralCommentTarget(
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
   if (trackerProvider !== "github") return pr;
-  const view = await runGhJson(
+  const view = await ghJson(
     ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences"],
     { env, ghCommand, runChild: run },
   );
@@ -836,14 +837,6 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
 // gh plumbing
 // ---------------------------------------------------------------------------
 
-/** One assertion for every gh invocation in the gate finding-surface paths. */
-function assertGhSuccess(result) {
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-}
-
 // The one spelling of the reviews endpoint every reader shares (the path is
 // exported separately for callers that also need a REST fallback URL).
 export const prReviewsApiPath = (repo, pr) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
@@ -851,11 +844,11 @@ export const prReviewsApiArgs = (repo, pr) => ["api", "--paginate", "--slurp", p
 
 /** The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review. */
 export async function listRestPrReviews({ repo, pr }, runtime) {
-  return flattenPaginatedSlurp(await runGhJson(prReviewsApiArgs(repo, pr), runtime));
+  return flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), runtime));
 }
 
 export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   // A PENDING (unsubmitted) review must never feed round resolution or
   // fingerprint suppression any more than it may feed verdict evidence.
   return flattenPaginatedSlurp(payload)
@@ -917,7 +910,7 @@ export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, 
   let reviewSurfaceRead = false;
   let rawReviews = [];
   try {
-    rawReviews = flattenPaginatedSlurp(await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
+    rawReviews = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
     reviewSurfaceRead = true;
   } catch {
     // Non-fatal: continue on the issue-comment stream alone.
@@ -1122,7 +1115,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
       // become the strict current-head marker.
       const carried = await carryFromPostedVerdict(candidate, {
         gate: "draft_gate", repo, pr, currentHeadSha: headSha, repoRoot: gh.repoRoot ?? resolveRepoRoot(process.cwd()), env: gh.env,
-        runJson: (args) => runGhJson(args, { env: gh.env, ghCommand: gh.ghCommand, runChild: gh.runChild }), comments: [...comments],
+        runJson: (args) => ghJson(args, { env: gh.env, ghCommand: gh.ghCommand, runChild: gh.runChild }), comments: [...comments],
       });
       if (carried.carriedFrom) draftGateMarker = carried;
     }
@@ -1169,7 +1162,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
 }
 
 export async function fetchPrFiles({ repo, pr }, { env, ghCommand, runChild }) {
-  const payload = await runGhJson(
+  const payload = await ghJson(
     ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/files?per_page=100`],
     { env, ghCommand, runChild },
   );
@@ -1275,7 +1268,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
 const REVIEW_GATE_PENDING_HEADER_RE = /^###[ \t]+Gate review:[ \t]*`review`[ \t]*(?:\r?\n|$)/;
 
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   const match = flattenPaginatedSlurp(payload).find((r) =>
     r?.state === "PENDING"
     && Number.isInteger(r?.id)
@@ -1297,7 +1290,7 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
  * that `buildDraftReviewBody` wrote (the UI review's head-pinned draft). Returns `null` when none.
  */
 export async function findOwnPendingDraft({ repo, pr }, gh) {
-  const match = flattenPaginatedSlurp(await runGhJson(prReviewsApiArgs(repo, pr), gh))
+  const match = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), gh))
     .find((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
   if (!match) return null;
   return { id: match.id, isToolDraft: typeof match.body === "string" && match.body.startsWith("Reviewer-loop draft verdict:") };
@@ -1320,7 +1313,7 @@ export async function findOwnPendingDraft({ repo, pr }, gh) {
  * Returns `{ id, body, commentUrl }` or `null`.
  */
 export async function findOwnSubmittedReview({ repo, pr, headSha }, gh) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), gh);
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), gh);
   const candidates = flattenPaginatedSlurp(payload).filter((r) =>
     r?.state !== "PENDING"
     && Number.isInteger(r?.id)

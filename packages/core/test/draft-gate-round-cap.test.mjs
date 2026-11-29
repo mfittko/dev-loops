@@ -24,7 +24,7 @@ describe("draft_gate round cap", () => {
     const blockerReasons = (findings, c) => pastCapBlockers(findings, c).map((b) => b.reason);
     const sd = ["severity_disagreement"];
 
-    test("medium, low, nit and unknown-severity act items never block, with or without judgeFix, new or resurfaced", () => {
+    test("medium, low, nit and unrecognized-severity act items never block (with or without judgeFix, new or resurfaced); a missing or blank severity blocks as severity_disagreement", () => {
       for (const round of [4, 5]) {
         for (const severity of ["medium", "low", "nit", "critical"]) {
           assert.deepEqual(pastCapBlockers([act(severity), act(severity, fix), act(severity, { resurfaces: "abcd" })], at(round)), [], `${severity} round ${round}`);

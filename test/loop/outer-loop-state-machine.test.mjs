@@ -13,6 +13,17 @@ import {
   writeGitStub,
   writeJson,
 } from "./outer-loop-test-helpers.mjs";
+// In-process runs resolve the config from process.cwd(); run them from a temp dir so they never read the checkout's .devloops.
+async function inCwd(dir, fn) {
+  const previous = process.cwd();
+  process.chdir(dir);
+  try {
+    return await fn();
+  } finally {
+    process.chdir(previous);
+  }
+}
+
 // ---------------------------------------------------------------------------
 // CLI: false-positive prevention — wait wakeup with no state change → still continue_wait
 // ---------------------------------------------------------------------------
@@ -54,21 +65,21 @@ test("outer-loop: wait cycles accumulate correctly across multiple re-detect run
     ];
 
     // First run: waitCycles should be 1
-    const run1 = await runNode(baseArgs, { env });
+    const run1 = await runNode(baseArgs, { env, cwd: tempDir });
     assert.equal(run1.code, 0);
     const out1 = JSON.parse(run1.stdout);
     assert.equal(out1.outerAction, "continue_wait");
     assert.equal(out1.checkpoint.waitCycles, 1);
 
     // Second run (same state, state still unchanged): waitCycles should be 2
-    const run2 = await runNode(baseArgs, { env });
+    const run2 = await runNode(baseArgs, { env, cwd: tempDir });
     assert.equal(run2.code, 0);
     const out2 = JSON.parse(run2.stdout);
     assert.equal(out2.outerAction, "continue_wait");
     assert.equal(out2.checkpoint.waitCycles, 2);
 
     // Third run (still same): waitCycles should be 3
-    const run3 = await runNode(baseArgs, { env });
+    const run3 = await runNode(baseArgs, { env, cwd: tempDir });
     assert.equal(run3.code, 0);
     const out3 = JSON.parse(run3.stdout);
     assert.equal(out3.outerAction, "continue_wait");
@@ -265,141 +276,6 @@ test("outer-loop: wait cycles reset to 1 when head changes but outer action stay
   }
 });
 
-test("outer-loop: legacy default checkpoint fallback is used only for matching repo/pr", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "pi-outer-legacy-fallback-"));
-
-  try {
-    const copilotSnapshotPath = path.join(tempDir, "copilot-snapshot.json");
-    const reviewerSnapshotPath = path.join(tempDir, "reviewer-snapshot.json");
-    const legacyCheckpointPath = path.join(tempDir, "tmp", "copilot-loop", "pr-47", "outer-loop-state.json");
-
-    await writeJson(copilotSnapshotPath, {
-      prExists: true,
-      prNumber: 47,
-      prDraft: false,
-      prMerged: false,
-      prClosed: false,
-      copilotReviewRequestStatus: "requested",
-      copilotReviewPresent: false,
-      unresolvedThreadCount: 0,
-      actionableThreadCount: 0,
-      ciStatus: "success",
-    });
-    await writeJson(reviewerSnapshotPath, {
-      prExists: true,
-      prNumber: 47,
-      prHeadSha: "abc123",
-    });
-    await mkdir(path.dirname(legacyCheckpointPath), { recursive: true });
-    await writeJson(legacyCheckpointPath, {
-      pr: 47,
-      repo: "owner/repo",
-      outerAction: "continue_wait",
-      copilotState: "waiting_for_copilot_review",
-      reviewerState: "waiting_for_author_followup",
-      reason: null,
-      timestamp: "2026-05-17T10:00:00Z",
-      waitCycles: 2,
-      headSha: "abc123",
-    });
-
-    const env = await writeGitStub(tempDir, { porcelainOutput: "", headRef: "main" });
-    const run1 = await runNode([
-      "--repo", "owner/repo", "--pr", "47",
-      "--copilot-input", copilotSnapshotPath,
-      "--reviewer-input", reviewerSnapshotPath,
-    ], { env, cwd: tempDir });
-    assert.equal(JSON.parse(run1.stdout).checkpoint.waitCycles, 3);
-
-    await writeJson(legacyCheckpointPath, {
-      pr: 47,
-      repo: "other/repo",
-      outerAction: "continue_wait",
-      copilotState: "waiting_for_copilot_review",
-      reviewerState: "waiting_for_author_followup",
-      reason: null,
-      timestamp: "2026-05-17T10:00:00Z",
-      waitCycles: 9,
-      headSha: "abc123",
-    });
-
-    const repoQualifiedPath = path.join(tempDir, "tmp", "copilot-loop", "owner", "repo", "pr-47", "outer-loop-state.json");
-    await rm(repoQualifiedPath, { force: true });
-
-    const run2 = await runNode([
-      "--repo", "owner/repo", "--pr", "47",
-      "--copilot-input", copilotSnapshotPath,
-      "--reviewer-input", reviewerSnapshotPath,
-    ], { env, cwd: tempDir });
-    assert.equal(JSON.parse(run2.stdout).checkpoint.waitCycles, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("outer-loop: prefers repo-qualified checkpoint when both new and legacy checkpoints exist", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "pi-outer-prefer-repo-qualified-"));
-
-  try {
-    const copilotSnapshotPath = path.join(tempDir, "copilot-snapshot.json");
-    const reviewerSnapshotPath = path.join(tempDir, "reviewer-snapshot.json");
-    const legacyCheckpointPath = path.join(tempDir, "tmp", "copilot-loop", "pr-47", "outer-loop-state.json");
-    const repoQualifiedPath = path.join(tempDir, "tmp", "copilot-loop", "owner", "repo", "pr-47", "outer-loop-state.json");
-
-    await writeJson(copilotSnapshotPath, {
-      prExists: true,
-      prNumber: 47,
-      prDraft: false,
-      prMerged: false,
-      prClosed: false,
-      copilotReviewRequestStatus: "requested",
-      copilotReviewPresent: false,
-      unresolvedThreadCount: 0,
-      actionableThreadCount: 0,
-      ciStatus: "success",
-    });
-    await writeJson(reviewerSnapshotPath, {
-      prExists: true,
-      prNumber: 47,
-      prHeadSha: "abc123",
-    });
-    await mkdir(path.dirname(legacyCheckpointPath), { recursive: true });
-    await mkdir(path.dirname(repoQualifiedPath), { recursive: true });
-    await writeJson(legacyCheckpointPath, {
-      pr: 47,
-      repo: "owner/repo",
-      outerAction: "continue_wait",
-      copilotState: "waiting_for_copilot_review",
-      reviewerState: "waiting_for_author_followup",
-      reason: null,
-      timestamp: "2026-05-16T10:00:00Z",
-      waitCycles: 9,
-      headSha: "abc123",
-    });
-    await writeJson(repoQualifiedPath, {
-      pr: 47,
-      repo: "owner/repo",
-      outerAction: "continue_wait",
-      copilotState: "waiting_for_copilot_review",
-      reviewerState: "waiting_for_author_followup",
-      reason: null,
-      timestamp: "2026-05-17T10:00:00Z",
-      waitCycles: 2,
-      headSha: "abc123",
-    });
-
-    const env = await writeGitStub(tempDir, { porcelainOutput: "", headRef: "main" });
-    const run = await runNode([
-      "--repo", "owner/repo", "--pr", "47",
-      "--copilot-input", copilotSnapshotPath,
-      "--reviewer-input", reviewerSnapshotPath,
-    ], { env, cwd: tempDir });
-    assert.equal(JSON.parse(run.stdout).checkpoint.waitCycles, 3);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
 test("outer-loop: wait cycles reset to 0 when outer action changes from continue_wait to reenter_copilot_loop", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "pi-outer-wait-reset-"));
 
@@ -433,7 +309,7 @@ test("outer-loop: wait cycles reset to 0 when outer action changes from continue
       "--copilot-input", copilotSnapshotPath,
       "--reviewer-input", reviewerSnapshotPath,
       "--checkpoint-dir", tempDir,
-    ], { env });
+    ], { env, cwd: tempDir });
     assert.equal(JSON.parse(run1.stdout).checkpoint.waitCycles, 1);
 
     // Second run: copilot has review, unresolved threads → reenter_copilot_loop; waitCycles resets to 0
@@ -455,7 +331,7 @@ test("outer-loop: wait cycles reset to 0 when outer action changes from continue
       "--copilot-input", copilotSnapshotPath,
       "--reviewer-input", reviewerSnapshotPath,
       "--checkpoint-dir", tempDir,
-    ], { env });
+    ], { env, cwd: tempDir });
     assert.equal(run2.code, 0);
     const out2 = JSON.parse(run2.stdout);
     assert.equal(out2.outerAction, "reenter_copilot_loop");
@@ -498,7 +374,7 @@ test("outer-loop: PR merged → done (terminal state, takes precedence)", async 
       "--copilot-input", copilotSnapshotPath,
       "--reviewer-input", reviewerSnapshotPath,
       "--checkpoint-dir", tempDir,
-    ], { env });
+    ], { env, cwd: tempDir });
 
     assert.equal(result.code, 0, `stderr: ${result.stderr}`);
 
@@ -548,7 +424,7 @@ test("outer-loop: copilot blocked_needs_user_decision → stop / copilot_blocked
       "--copilot-input", copilotSnapshotPath,
       "--reviewer-input", reviewerSnapshotPath,
       "--checkpoint-dir", tempDir,
-    ], { env });
+    ], { env, cwd: tempDir });
 
     assert.equal(result.code, 0, `stderr: ${result.stderr}`);
 
@@ -601,7 +477,7 @@ test("outer-loop: checkpoint file is created at default location under --checkpo
       "--copilot-input", copilotSnapshotPath,
       "--reviewer-input", reviewerSnapshotPath,
       "--checkpoint-dir", checkpointDir,
-    ], { env });
+    ], { env, cwd: tempDir });
 
     assert.equal(result.code, 0);
 
@@ -631,10 +507,10 @@ test("outer-loop: rejects when no Pi-managed async context markers are present",
     await writeJson(copilotInputPath, MINIMAL_COPILOT_SNAPSHOT);
 
     // Provide only copilot-input (not snapshot mode) with empty env — no Pi markers
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
       { env: {}, ghCommand: "false", gitCommand: "false" },
-    );
+    ));
 
     assert.equal(result.ok, false);
     assert.equal(result.asyncStartContract, "rejected");
@@ -656,7 +532,7 @@ test("outer-loop CLI: async-start rejection exits non-zero and writes JSON error
       "--pr", "47",
       "--copilot-input", copilotInputPath,
       "--checkpoint-dir", tempDir,
-    ], { env: { PATH: process.env.PATH } });
+    ], { env: { PATH: process.env.PATH }, cwd: tempDir });
 
     assert.equal(result.code, 1, `stdout=${result.stdout} stderr=${result.stderr}`);
     assert.equal(result.stdout.trim(), "");
@@ -677,10 +553,10 @@ test("outer-loop: rejects when no run-id marker is set (non-snapshot mode)", asy
     const env = {};
 
     // copilot-input only — not snapshot mode; no run-id marker is not sufficient evidence
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
       { env, ghCommand: "false", gitCommand: "false" },
-    );
+    ));
 
     assert.equal(result.ok, false);
     assert.equal(result.asyncStartContract, "rejected");
@@ -699,10 +575,10 @@ test("outer-loop: proceeds when DEVLOOPS_RUN_ID is set (non-snapshot mode)", asy
     const ghEnv = await writeGhStub(tempDir, { repo: "owner/repo", pr: 47 });
     const env = { ...gitEnv, ...ghEnv, DEVLOOPS_RUN_ID: "run-123" };
 
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
       { env, gitCommand: path.join(tempDir, "git") },
-    );
+    ));
 
     assert.equal(result.ok, true);
     assert.ok(result.outerAction);
@@ -726,9 +602,9 @@ test("outer-loop resolves native Codex evidence before non-snapshot startup", as
     const env = { ...await writeGitStub(root), ...await writeGhStub(root, { repo: "owner/repo", pr: 47 }),
       CODEX_HOME: root, CODEX_THREAD_ID: id, CLAUDECODE: undefined, DEVLOOPS_RUN_ID: "inherited" };
     const options = { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: root };
-    assert.equal((await runOuterLoop(options, { env, gitCommand: path.join(root, "git") })).ok, true);
+    assert.equal((await inCwd(root, () => runOuterLoop(options, { env, gitCommand: path.join(root, "git") }))).ok, true);
     await rm(file);
-    assert.equal((await runOuterLoop(options, { env })).asyncStartContract, "rejected");
+    assert.equal((await inCwd(root, () => runOuterLoop(options, { env }))).asyncStartContract, "rejected");
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
@@ -814,10 +690,10 @@ test("outer-loop: snapshot mode (both inputs provided) bypasses async-start chec
     const gitEnv = await writeGitStub(tempDir);
 
     // No Pi markers, no bypass — but both inputs provided = snapshot mode
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, reviewerInputPath, checkpointDir: tempDir },
       { env: gitEnv, gitCommand: path.join(tempDir, "git") },
-    );
+    ));
 
     assert.equal(result.ok, true);
     assert.ok(result.outerAction);

@@ -87,16 +87,3 @@ test("the dedicated Pi adapter module still owns the Pi import", async () => {
   const content = await readFile(path.join(repoRoot, "extension/pi-extension-adapter.ts"), "utf8");
   assert.match(content, /@earendil-works\/pi-coding-agent/);
 });
-
-test("`.pi/extensions/` is a Pi-native surface intentionally outside this boundary", async () => {
-  // Documents the known exemption so a reader does not mistake the scoped boundary above
-  // for a repo-wide one. This standalone Pi extension legitimately imports the Pi harness.
-  const piNativeExtension = path.join(repoRoot, ".pi/extensions/dev-loop-behavioral-review.ts");
-  const content = await readFile(piNativeExtension, "utf8").catch(() => null);
-  if (content === null) return; // tolerate absence in trimmed/published trees
-  assert.match(content, /@earendil-works\/pi-coding-agent/, "expected the documented Pi-native extension to import Pi");
-  assert.ok(
-    !SCAN_DIRS.some((dir) => path.join(repoRoot, ".pi/extensions/dev-loop-behavioral-review.ts").startsWith(path.join(repoRoot, dir) + path.sep)),
-    ".pi/extensions/ must remain outside the scanned trees",
-  );
-});

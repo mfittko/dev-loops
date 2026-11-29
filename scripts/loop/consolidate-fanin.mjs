@@ -398,7 +398,7 @@ export function fitsRenderBudget(findingsJson) {
 
 // Calibration knob: the minimum a finding's summary is truncated to before a
 // round is declared unrenderable — there is no marker tier to fall back to
-// (see buildBudgetMarkedFindingsJson below). truncateFindingText still
+// (the round is withheld to the ledger instead). truncateFindingText still
 // appends " …", so 16 chars still leaves a few real words legible.
 const MIN_FINDING_SUMMARY_CAP = 16;
 
@@ -420,23 +420,6 @@ function fitFindingsToRenderBudget(findingsJson) {
     }
   }
   return fitsRenderBudget(findingsJson);
-}
-
-// Floor reached and still over budget: fitFindingsToRenderBudget has already
-// hard-truncated every finding's summary to MIN_FINDING_SUMMARY_CAP. There is
-// no marker tier to degrade to — a synthetic omitted-count/ledger-pointer
-// marker is invisible to a GitHub reader (the disposition ledger it would
-// name lives only on the runner's disk), so it can never replace real finding
-// text. Withhold to the durable ledger instead (--ledger-out is already
-// complete by the time this runs).
-// ponytail: absolute structural floor — hundreds of angles exceed any single
-// comment even hard-truncated. Upgrade path: paginate the verdict across
-// multiple comments if this ever fires in practice.
-function buildBudgetMarkedFindingsJson(findingsJson) {
-  if (!fitsRenderBudget(findingsJson)) {
-    return { commentFindingsJson: [], withheldOut: true };
-  }
-  return { commentFindingsJson: findingsJson, withheldOut: false };
 }
 
 // Bound to write-gate-findings-log.mjs's own carriedFromHead validation
@@ -1599,8 +1582,8 @@ export async function consolidateGateFanin(options) {
 
   // --ledger-out is the durable, always-complete audit trail and must land on
   // disk before any throw-capable step runs against it — not just --out's own
-  // I/O, but also the render-budget computation below: fitFindingsToRenderBudget/
-  // buildBudgetMarkedFindingsJson call fitsRenderBudget, which deliberately
+  // I/O, but also the render-budget computation below: fitFindingsToRenderBudget
+  // calls fitsRenderBudget, which deliberately
   // rethrows any non-length-bound error. "findings" is final at this point
   // (the blocked-verdict guard above already ran), so writing here is the
   // latest point that still precedes every remaining throw in this function.
@@ -1692,7 +1675,12 @@ export async function consolidateGateFanin(options) {
         `fan-in round (${findingsJson.length} angles) is over the gate-comment render budget and would degrade "findingsJson"/--out, but --ledger-out was not given — re-run with --ledger-out <path> so the round's findings are not lost`,
       );
     }
-    ({ commentFindingsJson, withheldOut } = buildBudgetMarkedFindingsJson(findingsJson));
+    // Floor reached and still over budget: withhold to the durable ledger.
+    // ponytail: absolute structural floor — hundreds of angles exceed any
+    // single comment even hard-truncated. Upgrade path: paginate the verdict
+    // across multiple comments if this ever fires in practice.
+    commentFindingsJson = [];
+    withheldOut = true;
   }
 
   // GATE-COMMENT-REVIEWER-STYLE: flag reviewer filler as a non-blocking
