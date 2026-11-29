@@ -1,9 +1,16 @@
 import assert from "node:assert/strict";
-import test from "node:test";
+import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import test, { after } from "node:test";
 import { parseHandoffCliArgs, runHandoff } from "../../scripts/loop/copilot-pr-handoff.mjs";
 import { makeGhMock } from "../_helpers.mjs";
 
-const repoRoot = process.cwd();
+// Config-hermeticity (issue 3341): the handoff reads the Copilot round cap from repoRoot, so the fixture
+// owns a .devloops mirror with maxCopilotRounds pinned to 0 instead of the ambient cap.
+const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-gate-preflight-cap-"));
+await writeFile(path.join(repoRoot, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
+after(() => rm(repoRoot, { recursive: true, force: true }));
 const head = "a".repeat(40);
 const options = { repo: "owner/repo", pr: 42, codexReviewerSpawnUnavailable: true };
 
