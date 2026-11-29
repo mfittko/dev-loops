@@ -90,7 +90,7 @@ test("runCli: an internal scanner error (not a git repo) rejects", async () => {
   try {
     const out = { write: () => {} };
     const err = { write: () => {} };
-    await assert.rejects(() => runCli([], { stdout: out, stderr: err, cwd: nonRepoDir, env: BASE_GIT_ENV }), /usage: git diff --no-index|not a git repository/);
+    await assert.rejects(() => runCli([], { stdout: out, stderr: err, cwd: nonRepoDir, env: { ...BASE_GIT_ENV, LC_ALL: "C" } }), /usage: git diff --no-index|not a git repository/);
   } finally {
     await rm(nonRepoDir, { recursive: true, force: true });
   }

@@ -130,6 +130,8 @@ test("threshold: 2 non-doc files each below 20 lines → true (files>=2 arm)", a
 test("additions/deletions fallback aggregates when file.changes is non-finite", async () => {
   // changes absent → sum additions+deletions = 25 ≥ 20 → true
   assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [{ filename: "a.mjs", additions: 15, deletions: 10 }] }) }), true);
+  // changes absent → sum additions+deletions = 4 < 20 → false
+  assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [{ filename: "a.mjs", additions: 3, deletions: 1 }] }) }), false);
 });
 
 // --- content-aware significance filter (#1137) ---
