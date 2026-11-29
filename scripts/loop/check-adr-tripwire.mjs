@@ -141,7 +141,6 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["gates", "fanout", "sizeTiers"],
 ]);
 const COMMIT_MSG_GUARD_FIELD_PATH = Object.freeze(["worktree", "commitMsgGuard", "requireClaudeSession"]);
-export const WAIVER_MARKER = "adr-tripwire:allow";
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */

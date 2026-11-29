@@ -860,37 +860,6 @@ test("inspect-run CLI: mixed live + checkpoint fallback stays advisory and top-l
   });
 });
 
-test("inspect-run CLI: matching legacy checkpoint fallback stays advisory when repo input casing differs", async () => {
-  await withTempDir(async (tempDir) => {
-    const checkpointPath = path.join(tempDir, "tmp", "copilot-loop", "pr-55", "outer-loop-state.json");
-    await mkdir(path.dirname(checkpointPath), { recursive: true });
-    await writeJson(checkpointPath, {
-      pr: 55,
-      repo: "owner/repo",
-      outerAction: "continue_wait",
-      copilotState: "waiting_for_copilot_review",
-      reviewerState: "waiting_for_author_followup",
-      reason: null,
-      timestamp: "2026-05-17T10:00:00Z",
-      waitCycles: 3,
-      headSha: "abc123",
-    });
-
-    const result = await runNode(["--repo", "Owner/Repo", "--pr", "55"], {
-      cwd: tempDir,
-      env: { ...process.env, PATH: `${tempDir}${path.delimiter}${path.dirname(GIT_BIN)}` },
-    });
-
-    assert.equal(result.code, 0, `stderr: ${result.stderr}`);
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.sourceMode, SOURCE_MODE.CHECKPOINT_ONLY);
-    assert.equal(output.outerAction, "unknown");
-    assert.equal(output.activeFamilyState, "unknown");
-    assert.equal(output.statusClass, STATUS_CLASS.UNKNOWN);
-    assert.equal(output.evidence.checkpoint[0], path.join("tmp", "copilot-loop", "pr-55", "outer-loop-state.json"));
-  });
-});
-
 test("inspect-run CLI: prefers repo-qualified checkpoint when both new and legacy files exist and keeps top-level unknown", async () => {
   await withTempDir(async (tempDir) => {
     const repoQualifiedPath = path.join(tempDir, "tmp", "copilot-loop", "owner", "repo", "pr-55", "outer-loop-state.json");

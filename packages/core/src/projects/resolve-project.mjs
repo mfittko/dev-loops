@@ -86,13 +86,6 @@ function parseProjectRef(raw) {
   if (Number.isInteger(asNum) && asNum > 0 && String(asNum) === trimmed) {
     return { kind: "number", value: asNum };
   }
-  // Reject bare "0" — valid node ID character but not a meaningful project reference
-  if (trimmed === "0") {
-    throw Object.assign(
-      new Error(`--project must be a positive integer, a node ID, or a board URI, got "${raw}"`),
-      { code: "INVALID_PROJECT" },
-    );
-  }
   if (NODE_ID_RE.test(trimmed)) {
     return { kind: "id", value: trimmed };
   }
@@ -119,9 +112,6 @@ function parseItemRef(raw, label = "--item") {
   const asNum = Number(trimmed);
   if (Number.isInteger(asNum) && asNum > 0 && String(asNum) === trimmed) {
     return { kind: "number", value: asNum };
-  }
-  if (trimmed === "0") {
-    throw Object.assign(new Error(`${label} must be a positive integer or an item node ID, got "${raw}"`), { code: "INVALID_ITEM" });
   }
   if (NODE_ID_RE.test(trimmed)) {
     return { kind: "id", value: trimmed };

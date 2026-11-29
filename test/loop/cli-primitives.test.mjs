@@ -11,7 +11,6 @@ import {
   parseNonNegativeInteger,
   parsePositiveInteger,
   parsePrNumber,
-  requireOptionValue,
   requireTokenValue,
   resolveBodyOrFile,
   runChild,
@@ -59,18 +58,6 @@ test("formatCliError stringifies a non-Error thrown value without a hint", () =>
   const payload = JSON.parse(formatCliError("plain string error"));
 
   assert.deepEqual(payload, { ok: false, error: "plain string error" });
-});
-
-test("requireOptionValue returns next value", () => {
-  const args = ["abc"];
-  assert.equal(requireOptionValue(args, "--repo"), "abc");
-});
-
-test("requireOptionValue uses provided parseError", () => {
-  assert.throws(
-    () => requireOptionValue([], "--repo", (message) => Object.assign(new Error(message), { usage: "usage" })),
-    (error) => error.message === "Missing value for --repo" && error.usage === "usage",
-  );
 });
 
 // ── requireTokenValue / parseCliTokens (node:util.parseArgs adapters, #808) ──
@@ -135,14 +122,6 @@ test("parseCliTokens keeps positionals when allowed and rejects flag-like option
   assert.throws(
     () => parseCliTokens(["--repo", "--json"], options),
     (e) => e.message === "Missing value for --repo",
-  );
-});
-
-test("requireOptionValue can reject short flag-like values when configured", () => {
-  const parseError = buildParseError("usage");
-  assert.throws(
-    () => requireOptionValue(["-h"], "--branch", parseError, { flagPattern: /^-/u }),
-    (error) => error.message === "Missing value for --branch" && error.usage === "usage",
   );
 });
 

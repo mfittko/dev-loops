@@ -14,7 +14,7 @@ import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCa
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
-import { canonicalize } from "../loop/_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
   evaluateMergePreconditions,
@@ -679,8 +679,8 @@ function originMismatchReason({ mainCheckout, repo, env }) {
 // In test mode the default steps only touch a main checkout under the OS tmp dir.
 function testModeSkipReason(mainCheckout) {
   if (process.env.NODE_ENV !== "test") return null;
-  const tmp = canonicalize(tmpdir());
-  if (canonicalize(mainCheckout).startsWith(tmp + path.sep)) return null;
+  const tmp = realpathNearestExisting(tmpdir());
+  if (realpathNearestExisting(mainCheckout).startsWith(tmp + path.sep)) return null;
   return `skipped: test mode and the main checkout ${mainCheckout} is outside ${tmp}`;
 }
 

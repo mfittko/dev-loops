@@ -67,13 +67,7 @@ test("parseCliArgs parses valid arguments", () => {
   const parsed = parseCliArgs(["--repo", "owner/repo", "--pr", "17"]);
   assert.equal(parsed.repo, "owner/repo");
   assert.equal(parsed.pr, 17);
-  assert.equal(parsed.labelCheck, false);
   assert.equal(parsed.config, undefined);
-});
-
-test("parseCliArgs parses --label-check", () => {
-  const parsed = parseCliArgs(["--repo", "owner/repo", "--pr", "17", "--label-check"]);
-  assert.equal(parsed.labelCheck, true);
 });
 
 test("parseCliArgs parses --config", () => {

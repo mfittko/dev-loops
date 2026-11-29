@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
-import { parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
+import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
 import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
@@ -23,13 +23,9 @@ export const RUNNER_OWNERSHIP_ERROR = Object.freeze({
   WATCH_HEAD_REQUIRED: "watch_head_required",
   WATCH_KIND_INVALID: "watch_kind_invalid",
 });
-function normalizeRepoSlug(repo) {
-  const { owner, name } = parseRepoSlugParts(repo, {
-    errorMessage: `Invalid repo slug for coordination target path: ${JSON.stringify(repo)}`,
-    lowercase: true,
-  });
-  return `${owner}/${name}`;
-}
+const normalizeRepoSlug = (repo) => coreNormalizeRepoSlug(repo, {
+  errorMessage: `Invalid repo slug for coordination target path: ${JSON.stringify(repo)}`,
+});
 function normalizePr(pr) {
   const number = typeof pr === "number" ? pr : Number(pr);
   if (!Number.isInteger(number) || number <= 0) {

@@ -50,7 +50,7 @@ import { provisionWorktree } from "./provision-worktree.mjs";
 import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
-import { canonicalize } from "./_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -186,7 +186,6 @@ export function parseEnsureWorktreeCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr].filter((v) => v !== undefined);
   if (selectors.length === 0) throw parseError("One of --issue or --pr is required");
@@ -672,8 +671,8 @@ export async function ensureWorktree(
 
   // Idempotency / conflict check BEFORE any mutation.
   const list = parseWorktreeList(runGit(gitCommand, ["worktree", "list", "--porcelain"], root));
-  const canonicalTarget = canonicalize(target);
-  const existing = list.find((e) => canonicalize(e.path) === canonicalTarget);
+  const canonicalTarget = realpathNearestExisting(target);
+  const existing = list.find((e) => realpathNearestExisting(e.path) === canonicalTarget);
   if (existing) {
     if (existing.branch && existing.branch !== wantBranch) {
       // Hard conflict — never clobber an unrelated worktree at our path.

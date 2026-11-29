@@ -163,6 +163,47 @@ test("createInspectRunViewerServer spawns the resolver only from the handoff fra
   }
 });
 
+test("createInspectRunViewerServer builds the handoff envelope JSON with an empty gate state", async () => {
+  const adapter = {
+    async loadSnapshot() {
+      return makeSnapshot({ currentHeadSha: "a".repeat(40), ciStatus: "success", unresolvedThreadCount: 3, copilotRoundCount: 2 });
+    },
+    async listAssignedPullRequests() {
+      return [{ target: { repo: "owner/repo", pr: 55 }, title: "PR", updatedAt: null, signal: "waiting" }];
+    },
+  };
+  const server = createInspectRunViewerServer({ host: "127.0.0.1", port: 0 }, {
+    adapter,
+    runResolverForTargetImpl: async () => ({
+      bundleKind: "resolved",
+      selectedStrategy: "copilot_pr_followup",
+      routeKind: "route",
+      selectedGate: null,
+      executionMode: "async_subagent",
+      nextAction: "continue",
+      repo: "owner/repo",
+      activeArtifact: { kind: "pr", pr: 55 },
+    }),
+    loadDevLoopConfigImpl: async () => ({ config: {}, errors: [] }),
+  });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+
+  try {
+    const address = server.address();
+    const response = await requestOnce(`http://127.0.0.1:${address.port}/handoff-envelope.json?repo=owner%2Frepo&pr=55`);
+    assert.equal(response.statusCode, 200, response.body);
+    const { gateState } = JSON.parse(response.body);
+    assert.equal(gateState.currentHeadSha, null);
+    assert.equal(gateState.ciStatus, null);
+    assert.equal(gateState.unresolvedThreadCount, 0);
+    assert.equal(gateState.copilotRoundCount, 0);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
+
 test("createInspectRunViewerServer coalesces concurrent handoff fragment requests into one resolver spawn", async () => {
   let resolverSpawns = 0;
   let releaseResolver;

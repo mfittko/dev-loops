@@ -68,39 +68,10 @@ test("readExistingCheckpoint: normalizes repo slug to lowercase when reading pre
 // readExistingCheckpoint: legacy path fallback
 // ---------------------------------------------------------------------------
 
-test("readExistingCheckpoint: falls back to legacy path when repo+pr match", async () => {
+test("readExistingCheckpoint: ignores the legacy path", async () => {
   await withTempDir(async (tempDir) => {
     const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    const data = { pr: 42, repo: "owner/repo", outerAction: "stop" };
-    await writeJson(legacyPath, data);
-
-    process.chdir(tempDir);
-    const { checkpoint, filePath } = await readExistingCheckpoint("owner/repo", 42);
-
-    assert.deepEqual(checkpoint, data);
-    assert.equal(filePath, path.join("tmp", "copilot-loop", "pr-42", "outer-loop-state.json"));
-  });
-});
-
-test("readExistingCheckpoint: ignores legacy path when repo does not match", async () => {
-  await withTempDir(async (tempDir) => {
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    const data = { pr: 42, repo: "other/repo", outerAction: "stop" };
-    await writeJson(legacyPath, data);
-
-    process.chdir(tempDir);
-    const { checkpoint, filePath } = await readExistingCheckpoint("owner/repo", 42);
-
-    assert.equal(checkpoint, null);
-    assert.equal(filePath, null);
-  });
-});
-
-test("readExistingCheckpoint: ignores legacy path when pr does not match", async () => {
-  await withTempDir(async (tempDir) => {
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    const data = { pr: 99, repo: "owner/repo", outerAction: "stop" };
-    await writeJson(legacyPath, data);
+    await writeJson(legacyPath, { pr: 42, repo: "owner/repo", outerAction: "stop" });
 
     process.chdir(tempDir);
     const { checkpoint, filePath } = await readExistingCheckpoint("owner/repo", 42);
@@ -124,19 +95,6 @@ test("readExistingCheckpoint: prefers repo-qualified path over legacy when both 
 
     assert.deepEqual(checkpoint, preferredData);
     assert.equal(filePath, path.join("tmp", "copilot-loop", "owner", "repo", "pr-42", "outer-loop-state.json"));
-  });
-});
-
-test("readExistingCheckpoint: normalizes repo when matching legacy checkpoint", async () => {
-  await withTempDir(async (tempDir) => {
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    const data = { pr: 42, repo: "owner/repo", outerAction: "stop" };
-    await writeJson(legacyPath, data);
-
-    process.chdir(tempDir);
-    // Repo passed with different casing → should still match after normalization
-    const { checkpoint } = await readExistingCheckpoint("Owner/Repo", 42);
-    assert.deepEqual(checkpoint, data);
   });
 });
 
@@ -239,33 +197,15 @@ test("readExistingCheckpoint: explicit checkpointDir failSilently=true returns n
 });
 
 
-test("readExistingCheckpoint: legacy fallback failSilently=false throws on non-ENOENT error", async () => {
+test("readExistingCheckpoint: default path throws on a non-ENOENT error unless failSilently", async () => {
   await withTempDir(async (tempDir) => {
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    await mkdir(legacyPath, { recursive: true });
+    const preferredPath = path.join(tempDir, "tmp", "copilot-loop", "owner", "repo", "pr-42", "outer-loop-state.json");
+    await mkdir(preferredPath, { recursive: true });
 
     process.chdir(tempDir);
-    await assert.rejects(
-      () => readExistingCheckpoint("owner/repo", 42),
-      (err) => {
-        assert.ok(err instanceof Error);
-        assert.ok(err.message.includes("Failed to read checkpoint"), `Unexpected message: ${err.message}`);
-        assert.ok(err.message.includes(path.join("tmp", "copilot-loop", "pr-42", "outer-loop-state.json")));
-        return true;
-      },
-    );
-  });
-});
-
-test("readExistingCheckpoint: legacy fallback failSilently=true returns null on non-ENOENT error", async () => {
-  await withTempDir(async (tempDir) => {
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    await mkdir(legacyPath, { recursive: true });
-
-    process.chdir(tempDir);
-    const { checkpoint, filePath } = await readExistingCheckpoint("owner/repo", 42, { failSilently: true });
-
-    assert.equal(checkpoint, null);
-    assert.equal(filePath, null);
+    await assert.rejects(() => readExistingCheckpoint("owner/repo", 42), /Failed to read checkpoint/);
+    const silent = await readExistingCheckpoint("owner/repo", 42, { failSilently: true });
+    assert.equal(silent.checkpoint, null);
+    assert.equal(silent.filePath, null);
   });
 });

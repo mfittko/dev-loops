@@ -424,7 +424,7 @@ import { createModel } from "./assets/simulator-model.mjs";
 
 
   // ---------- engine ----------
-  let S, hist, viewPath = null, showCT = true, deep = true;
+  let S, hist, viewPath = null, showCT = true;
   function reset(){ S = fresh(); hist = []; viewPath = null; render(); }
   const gst = g => S.gs[g] || (S.gs[g] = {ran:[], out:{}, taken:[]});
   const edgeOf = (g, a, b) => GR[g].edges.find(e => e[0] === a && e[1] === b);
@@ -435,8 +435,7 @@ import { createModel } from "./assets/simulator-model.mjs";
   function step(){
     if (S.done) return;
     hist.push(clone(S)); viewPath = null;
-    // ponytail: top-level mode runs sub-loop steps silently until the next lifecycle step
-    let g = 0; do { micro(); } while (!deep && !S.done && S.act.g !== "life" && g++ < 400);
+    micro();
     render();
   }
   function micro(){

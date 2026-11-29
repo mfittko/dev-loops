@@ -16,7 +16,7 @@ import { assertWritableBody } from "../github/issue-ops.mjs";
  *
  * - Unknown options/positionals throw `Unknown argument: <raw>`.
  * - A string option whose value is missing or looks like another flag throws
- *   `Missing value for <--flag>` (matching {@link requireOptionValue}).
+ *   `Missing value for <--flag>`.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -81,19 +81,10 @@ function toCliError(message, parseError) {
   return new Error(message);
 }
 
-export function requireOptionValue(args, flag, parseError = null, { flagPattern = /^--/u } = {}) {
-  const value = args.shift();
-  if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
-    throw toCliError(`Missing value for ${flag}`, parseError);
-  }
-  return value;
-}
-
 /**
- * Token-based equivalent of {@link requireOptionValue} for callers that have
- * migrated to node:util parseArgs with `tokens: true`. Validates the value
- * attached to a parsed option token, rejecting missing or flag-like values with
- * the same `Missing value for <--flag>` message the legacy parsers emitted.
+ * Validates the value attached to a parsed node:util parseArgs option token
+ * (`tokens: true`), rejecting missing or flag-like values with
+ * `Missing value for <--flag>`.
  *
  * @param {{ value?: string, rawName?: string }} token - a parseArgs option token
  * @param {(message: string) => Error} [parseError]
