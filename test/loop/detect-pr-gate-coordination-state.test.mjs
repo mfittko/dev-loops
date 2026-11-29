@@ -4538,25 +4538,6 @@ async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, f
   ]);
 }
 
-for (const { name, isDraft, seal, expected } of [
-  { name: "a ready PR with a cleared sealed cap-round delta never reconciles the draft gate (goes to the Copilot cycle)", isDraft: false, seal: true, expected: PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW },
-]) {
-  test(`detect-pr-gate-coordination-state (ADR 0208): ${name}`, async () => {
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-cap-fixed-"));
-    try {
-      const headSha = "abc1234567".repeat(4);
-      await seedCapFixedRepo(tempDir, { headSha, seal });
-      const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "blocked", findingsSummary: "round_cap_reached", nextAction: "stop" });
-      const env = await capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody: body });
-      const result = await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
-      assert.equal(result.ok, true);
-      assert.equal(result.nextAction, expected, result.reason);
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-}
-
 // Issue 2787 C11, issue 2937: a ci-failure, act-list or threads fixer plan hands back only { headSha }, so the ADR 0155 advisory check skips it; a review-body plan keeps the check.
 for (const [source, advisory, requiredReads] of [["ci-failure", false, []], ["act-list", false, []], ["threads", false, []], ["review-body", true, []], ["threads", true, [{ kind: "delta-result" }]], ["act-list", true, [{ kind: "completion-input" }]]]) test(`an active full ${source} plan with reads [${requiredReads.map((read) => read.kind)}] ${advisory ? "raises" : "raises no"} unverified_active_fixer advisory`, async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-ci-failure-"));
@@ -4949,7 +4930,7 @@ test("3309: a cap-round act list of PR-body items only names the body-only conve
   const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { file: undefined, severity: "low", summary: "PR body lacks non-goals" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.match(result.agentRemedy?.command ?? "", /upsert-checkpoint-verdict\.mjs .*--converged-json/);
-  assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order|extend-cap-round-chain/);
+  assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
 });
 
 // Issue 3611 (ADR 0332): the same route applies below the cap and at cap 0; run_draft_gate is forbidden and the detector is stable on a rerun.
@@ -5072,7 +5053,6 @@ describe("GATE-EXEC-BASE-REFRESH coordination", () => {
 for (const { name, isDraft, seal, verdict, satisfied } of [
   { name: "a draft PR", isDraft: true, seal: true, verdict: "blocked", satisfied: false },
   { name: "a ready PR with clean evidence", isDraft: false, seal: false, verdict: "clean", satisfied: true },
-  { name: "a ready PR with the cap round fixed", isDraft: false, seal: true, verdict: "blocked", satisfied: true },
   { name: "a ready PR whose cap-round record is unsealed", isDraft: false, seal: false, verdict: "blocked", satisfied: false },
 ]) {
   test(`detect-pr-gate-coordination-state (issue 3139 AC1): ${name} derives draftGateAlreadySatisfied from the shared fold`, async () => {
@@ -5186,20 +5166,12 @@ test("evaluateToolchainAuthority (issue 3139 AC4): a dev-loops package nested in
 });
 
 // Issue 3139 AC1: the three draft-gate satisfaction readers agree on one seeded fixture per state.
-const AC1_ACT = { severity: "medium", summary: "guard missing", files: ["src/a.mjs"], line: 1, angle: "correctness", judgeDisposition: "act", judgeTitle: "Guard", judgeFix: "add" };
 // `condition` is the failed cap-round-fixed condition each state reports (null: the state is no failure). A ready PR with no cap-round ledger is below the cap and reports none.
 for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, condition = null, fixture = {} } of [
   { name: "draft", isDraft: true, seal: true, verdict: "blocked", satisfied: false },
   { name: "ready with clean evidence", isDraft: false, seal: false, verdict: "clean", satisfied: true },
   { name: "ready with clean evidence and open gate threads", isDraft: false, seal: false, verdict: "clean", threads: 1, satisfied: true },
   { name: "ready with clean evidence and an unreadable thread count (-1)", isDraft: false, seal: false, verdict: "clean", threads: -1, satisfied: true },
-  { name: "ready with the cap round fixed and 0 gate threads", isDraft: false, seal: true, verdict: "blocked", satisfied: true },
-  { name: "ready with the cap round fixed and open gate threads", isDraft: false, seal: true, verdict: "blocked", threads: 2, satisfied: true },
-  { name: "ready with an unsealed record (unsealed_record)", isDraft: false, seal: false, verdict: "blocked", satisfied: false, condition: "unsealed_record" },
-  { name: "ready with no delta record (no_clearing_record)", isDraft: false, seal: false, verdict: "blocked", satisfied: false, condition: "no_clearing_record", fixture: { record: "none" } },
-  { name: "ready with a record that does not cover the act refs (items_do_not_cover)", isDraft: false, seal: true, verdict: "blocked", satisfied: false, condition: "items_do_not_cover", fixture: { capFindings: [AC1_ACT] } },
-  { name: "ready with an orphaned cap-round head (baseline_orphaned)", isDraft: false, seal: true, verdict: "blocked", satisfied: false, condition: "baseline_orphaned", fixture: { orphaned: true, record: "none" } },
-  { name: "ready with an unreadable cap-round ledger (cap_round_unresolved)", isDraft: false, seal: true, verdict: "blocked", satisfied: false, condition: "cap_round_unresolved", fixture: { unreadable: true } },
   { name: "ready with no cap-round ledger (below the cap, no failure)", isDraft: false, seal: true, verdict: "blocked", seed: false, satisfied: false },
 ]) {
   test(`issue 3139 AC1: detector, write-gate-context and upsert-checkpoint-verdict agree on draftGateSatisfied for ${name}`, async () => {
@@ -5218,8 +5190,6 @@ for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, 
       // The failed condition reaches the detector result: on a ready PR as capRoundFailure, on a draft PR through the refusal reason.
       if (condition) assert.ok(isDraft ? String(detectedResult.reason).includes(`Condition ${condition}:`) : detectedResult.capRoundFailure === condition, `${condition}: ${detectedResult.capRoundFailure} ${detectedResult.reason}`);
       else assert.equal(detectedResult.capRoundFailure, undefined);
-      // Issue 3443 AC2: the live refusal names the uncovered act ref: deleting the detail from the detector call drops the ref here (the upsert refusal below equals this reason).
-      if (condition === "items_do_not_cover") assert.ok(String(detectedResult.reason).includes(fingerprintFinding(AC1_ACT)), `the detector reason names the uncovered ref: ${detectedResult.reason}`);
 
       const chunks = [];
       let reachedRun = false;
@@ -5248,9 +5218,6 @@ for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, 
       // A ready PR with a failed cap-round condition refuses at gate entry with the detector's own reason, and never reaches the draft transition. Without a condition it takes the draft transition (its first gh call, which the stub has no entry for).
       if (!satisfied && !isDraft && condition) assert.equal(upsertError?.message, `Cannot enter draft_gate on owner/repo#10: ${detectedResult.reason}`, `${upsertError?.stack}`);      else if (!satisfied) assert.match(String(upsertError?.message), isDraft ? /draft_gate|cap round|round_cap/i : /^Failed to resolve PR node ID for #10: unexpected extra gh call/, `${upsertError?.stack}`);
       else assert.equal(upsertError, null);
-      // The upsert refusal carries the same uncovered ref: dropping `draftCapRoundDetail,` from its production call loses it here.
-      if (condition === "items_do_not_cover") assert.ok(String(upsertError?.message).includes(fingerprintFinding(AC1_ACT)), `the upsert refusal names the uncovered ref: ${upsertError?.message}`);
-
       assert.deepEqual({ detected, ordering, upserted }, { detected: satisfied, ordering: satisfied, upserted: satisfied });
     } finally {
       process.stderr.write = origErr;

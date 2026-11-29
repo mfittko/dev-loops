@@ -34,7 +34,7 @@ import {
 import { isBlockedActItem, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
-import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound, resolveCapRoundFixed, resolveDraftCapRoundFact } from "../github/write-gate-context.mjs";
+import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound, resolveDraftCapRoundFact } from "../github/write-gate-context.mjs";
 import { deferredFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
@@ -1766,7 +1766,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   // ADR 0208: only a ready PR reads the cap-round-fixed proof (the ready-PR fold); a draft PR goes ready on clean current-head draft_gate evidence (ADR 0324).
   const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure, failureDetail: draftCapRoundDetail } = context.prData?.isDraft === true
     ? { capRoundFixed: false, failure: null }
-    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapRoundFixed ?? resolveCapRoundFixed, trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
+    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapFixed,trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
   const draftRoundRefused = context.prData?.isDraft === true

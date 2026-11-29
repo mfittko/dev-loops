@@ -4927,13 +4927,13 @@ test("a ready PR without clean draft evidence names reconcile_draft_gate alone w
     assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
     assert.deepEqual({ on: result.blockedOn, remedy: result.agentRemedy, failure: result.capRoundFailure }, { on: undefined, remedy: undefined, failure: undefined });
   }
-  const command = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "no_clearing_record" });
+  const command = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "clean_cap_verdict_unposted" });
   assert.equal(command.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.deepEqual(command.allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
   assert.ok(command.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE));
-  assert.equal(command.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
+  assert.equal(command.agentRemedy.command, "dev-loops gate upsert-verdict --repo o/r --pr 9 --gate draft_gate --post-sealed-cap-round");
   assert.equal(command.blockedOn, undefined);
-  const operator = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "baseline_orphaned" });
+  const operator = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "cap_round_unresolved" });
   assert.deepEqual({ next: operator.nextAction, on: operator.blockedOn, remedy: operator.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
 });
 
@@ -4942,11 +4942,11 @@ test("a ready PR with clean pre_approval evidence but no clean draft evidence ta
   const none = evaluatePrGateCoordination(base);
   assert.equal(none.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
   assert.equal(none.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
-  const failed = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "no_clearing_record" });
+  const failed = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "clean_cap_verdict_unposted" });
   assert.equal(failed.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
   assert.equal(failed.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(failed.capRoundFailure, "no_clearing_record");
-  assert.equal(failed.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
+  assert.equal(failed.capRoundFailure, "clean_cap_verdict_unposted");
+  assert.equal(failed.agentRemedy.command, "dev-loops gate upsert-verdict --repo o/r --pr 9 --gate draft_gate --post-sealed-cap-round");
   assert.ok(failed.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE));
 });
 

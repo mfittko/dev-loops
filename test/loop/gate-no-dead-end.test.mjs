@@ -12,7 +12,6 @@ import {
 import { hasRunnableCommand, isTyped, isTypedOrKnownGap, KNOWN_GAPS } from "../../packages/core/src/loop/gate-no-dead-end.mjs";
 import { DISPOSITION, STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { parseExtendCapRoundChainCliArgs } from "../../scripts/loop/extend-cap-round-chain.mjs";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // Issue 3105 slice 1: no-dead-end invariant. Every report_blocked result names who decides
@@ -195,7 +194,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <repo> --pr <n> --timeout 600",
     "dev-loops loop startup --pr <n>",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr 7",
-    "dev-loops gate extend-cap-round-chain --head <40-hex>",
+    "dev-loops gate resolve-validation --head <40-hex>",
     "",
     "   ",
   ];
@@ -232,13 +231,13 @@ test("every draft cap-round block is typed: the operator decision, never a chain
     assert.ok(hasRunnableCommand(command), command);
     const [, group, sub, ...args] = command.split(" ");
     assert.ok(SUBCOMMAND_ROUTES[group]?.[sub], `${command} is not a CLI command`);
-    assert.doesNotThrow(() => (sub === "upsert-verdict" ? parseUpsertCheckpointVerdictCliArgs : parseExtendCapRoundChainCliArgs)(args), command);
+    assert.doesNotThrow(() => parseUpsertCheckpointVerdictCliArgs(args), command);
   }
   assert.equal(commands, 0, "a draft cap block names the operator decision, never a chain-extension command (ADR 0324)");
 });
 
 test("the remedy texts of the cap-round tools name only CLI commands that exist", () => {
-  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs", "scripts/loop/extend-cap-round-chain.mjs"]) {
+  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs"]) {
     const source = readFileSync(path.join(import.meta.dir, "..", "..", file), "utf8");
     const seen = [...source.matchAll(COMMAND_PATTERN)].map((m) => `${m[1]} ${m[2]}`);
     assert.ok(seen.length > 0, file);

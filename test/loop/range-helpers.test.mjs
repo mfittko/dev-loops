@@ -11,8 +11,8 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 setDefaultTimeout(30000); // each case seeds a real git repo
 
 // The PR 3087 state. The baseline B1, a fix commit, then a base refresh merged in.
-function reviewerOnlyRepo({ conflictOnly = false, nonBaseOnlyMerge = false, evilMerge = false, octopus = false, overlap = false } = {}) {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "reviewer-only-"));
+function mergeRepo({ conflictOnly = false, nonBaseOnlyMerge = false, evilMerge = false, octopus = false, overlap = false } = {}) {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "range-helpers-"));
   initGitFixture(dir, { branch: "main", commit: null });
   const git = (...args) => runGitFixture(dir, args);
   git("config", "commit.gpgsign", "false");
@@ -64,7 +64,7 @@ function reviewerOnlyRepo({ conflictOnly = false, nonBaseOnlyMerge = false, evil
 const cleanup = (repo) => fs.rmSync(repo.dir, { recursive: true, force: true });
 
 test("AC3: the stale-surface diff keeps a removed gitlink line under diff.ignoreSubmodules=all", () => {
-  const repo = reviewerOnlyRepo();
+  const repo = mergeRepo();
   try {
     const git = (...args) => runGitFixture(repo.dir, args);
     git("config", "diff.ignoreSubmodules", "all"); git("config", "diff.submodule", "log");
@@ -80,7 +80,7 @@ test("AC3: the stale-surface diff keeps a removed gitlink line under diff.ignore
 });
 
 test("identifiers removed by a base-only merge are excluded from the stale-surface scan", () => {
-  const repo = reviewerOnlyRepo();
+  const repo = mergeRepo();
   try {
     assert.ok(gitStaleSurfaceHits(repo.dir, repo.baseline, repo.head).hits.length > 0, "the plain range sees the base removal");
     assert.deepEqual(gitStaleSurfaceHits(repo.dir, repo.baseline, repo.head, ["a.mjs"]).hits, []);
@@ -140,25 +140,25 @@ test("gitStaleSurfaceHits runs from the top level and ignores diff.relative and 
 });
 
 test("AC11: countPrOwnCommits is 0 for a base-only merge range and counts PR-own commits, with baseline and head in that order", async () => {
-  const repo = reviewerOnlyRepo();
+  const repo = mergeRepo();
   const deps = { fetchBase: () => {} };
   try {
     assert.equal(await countPrOwnCommits(repo.dir, repo.fix, repo.head, "main", deps), 0, "fix..head holds only the base-only merge");
     assert.equal(await countPrOwnCommits(repo.dir, repo.baseline, repo.head, "main", deps), 1, "baseline..head holds the fix commit");
-    const overlap = reviewerOnlyRepo({ overlap: true });
+    const overlap = mergeRepo({ overlap: true });
     try { assert.equal(await countPrOwnCommits(overlap.dir, overlap.fix, overlap.mergeHead, "main", deps), 1, "an overlapping clean merge counts as one PR-own commit"); } finally { cleanup(overlap); }
     await assert.rejects(countPrOwnCommits(repo.dir, repo.head, repo.baseline, "main", deps), /own_commit_in_range: .* does not descend/, "swapped arguments name a non-descendant head");
     await assert.rejects(countPrOwnCommits(repo.dir, repo.baseline, repo.head, "gone", deps), /origin\/gone does not exist/);
   } finally { cleanup(repo); }
-  const merged = reviewerOnlyRepo({ nonBaseOnlyMerge: true });
+  const merged = mergeRepo({ nonBaseOnlyMerge: true });
   try {
     assert.equal(await countPrOwnCommits(merged.dir, merged.mergeHead, merged.head, "main", deps), 1, "a clean non-base-only merge resolves nothing, so only its side commit counts");
   } finally { cleanup(merged); }
-  const evil = reviewerOnlyRepo({ evilMerge: true });
+  const evil = mergeRepo({ evilMerge: true });
   try {
     assert.equal(await countPrOwnCommits(evil.dir, evil.mergeHead, evil.head, "main", deps), 2, "the side commit plus the resolved merge");
   } finally { cleanup(evil); }
-  const conflict = reviewerOnlyRepo({ conflictOnly: true });
+  const conflict = mergeRepo({ conflictOnly: true });
   try {
     assert.equal(await countPrOwnCommits(conflict.dir, conflict.fix, conflict.head, "main", deps), 1, "the conflict resolution is the only change and counts");
   } finally { cleanup(conflict); }
@@ -188,14 +188,14 @@ test("countPrOwnCommits is 1 for a clean merge whose base commit touches a PR-ch
 });
 
 test("countPrOwnCommits fails closed on an octopus merge in the range", async () => {
-  const repo = reviewerOnlyRepo({ octopus: true });
+  const repo = mergeRepo({ octopus: true });
   try {
     await assert.rejects(countPrOwnCommits(repo.dir, repo.baseline, repo.head, "main", { fetchBase: () => {} }), /non_base_only_merge: .*octopus merge/);
   } finally { cleanup(repo); }
 });
 
 test("countPrOwnCommits fails closed when the base fetch throws", async () => {
-  const repo = reviewerOnlyRepo();
+  const repo = mergeRepo();
   try {
     await assert.rejects(countPrOwnCommits(repo.dir, repo.baseline, repo.head, "main", { fetchBase: () => { throw new Error("offline"); } }), /git fetch origin main failed/);
   } finally { cleanup(repo); }

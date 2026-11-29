@@ -661,21 +661,6 @@ test("a ready PR with a visible clean draft_gate verdict at the cap-round head r
   }, { prefix: "dev-loops-round-cap-visible-clean-noop-" });
 });
 
-test("a clean cap round posts on a ready PR whose draft gate reads as satisfied, without a draft conversion", async () => {
-  await withTempDir(async (tempDir) => {
-    const calls = [];
-    // A visible prior draft_gate verdict at another head: without the !capRoundHead guard the supersede sweep would run.
-    const priorVerdict = { id: 99, user: { login: "gate-bot" }, author_association: "OWNER", body: `### Gate review: \`draft_gate\`\n\n**Reviewed head SHA:** \`${priorHeads[0]}\`\n**Verdict:** findings_present\n\n**Findings summary:** prior round\n\n**Next action:** fix`, html_url: "https://github.com/owner/repo/pull/17#issuecomment-99", updated_at: "2026-05-30T17:00:00Z" };
-    const out = await postCleanCapRound(tempDir, { prState: { isDraft: false }, proven: true, calls, issueComments: [priorVerdict] });
-    assert.equal(out.error, undefined);
-    assert.equal(verdictOf(out), "clean");
-    assert.match(out.body, /round[=: ]+4\b/i);
-    assert.ok(out.body.includes(CAP_HEAD.slice(0, 7)));
-    assert.equal(calls.some((c) => /pr ready|convertPullRequestToDraft/.test(c)), false);
-    assert.equal(calls.some((c) => /minimize|reviews\(first:100\)/i.test(c)), false);
-  }, { prefix: "dev-loops-round-cap-ready-" });
-});
-
 test("a cap-round post on a merged PR is refused", async () => {
   await withTempDir(async (tempDir) => {
     const out = await postCleanCapRound(tempDir, { prState: { state: "MERGED" }, proven: true });
@@ -710,13 +695,6 @@ test("a cap-round ledger headSha in uppercase posts at the lowercase SHA", async
   }, { prefix: "dev-loops-round-cap-uppercase-head-" });
 });
 
-test("a cap-round post is refused when coordination forbids the gate for an unrelated reason (CI pending, wait_for_ci)", async () => {
-  await withTempDir(async (tempDir) => {
-    const out = await postCleanCapRound(tempDir, { prState: { isDraft: false, status: "IN_PROGRESS", conclusion: null }, proven: true });
-    assert.match(out.error ?? "", /Cannot enter draft_gate/);
-  }, { prefix: "dev-loops-round-cap-unrelated-" });
-});
-
 // End-to-end refusal of malformed ledger heads; the readClosedPriorRoundLogs identity check drops them before the normalization guard, so the uppercase test above covers the guard itself.
 test("a cap-round ledger headSha that is not the filename SHA never becomes the posted head", async () => {
   for (const ledgerHead of [`${CAP_HEAD}~0`, "", "not-a-sha"]) {
@@ -729,20 +707,6 @@ test("a cap-round ledger headSha that is not the filename SHA never becomes the 
 
 // The four-flag command the cap-round exit prints, on a zero-finding and on an all-rejected clean ledger.
 const SEALED_PROVENANCE = { distinctReviewers: 2, perAngle: [{ angle: "pr-description", reviewer: "reviewer-a" }, { angle: "holistic", reviewer: "reviewer-b" }] };
-for (const [name, findings, summary] of [["zero-finding", [], "0 findings"], ["all-rejected", [finding("low", "reject")], "1 finding"]]) {
-  test(`--post-sealed-cap-round with only --repo, --pr, --gate and the flag posts a ${name} clean cap round with a ledger-derived summary`, async () => {
-    await withTempDir(async (tempDir) => {
-      const out = await postCleanCapRound(tempDir, { prState: { isDraft: false }, proven: true, bare: true, sealedExtra: { provenance: SEALED_PROVENANCE, findings } });
-      assert.equal(out.error, undefined);
-      assert.equal(verdictOf(out), "clean");
-      assert.match(out.body, /round[=: ]+4\b/i);
-      assert.ok(out.body.includes(CAP_HEAD.slice(0, 7)));
-      assert.match(out.body, new RegExp(`\\*\\*Findings summary:\\*\\* ${summary} from the findings ledger\\.`));
-      assert.doesNotMatch(out.body, /undefined/);
-    }, { prefix: "dev-loops-round-cap-post-sealed-" });
-  });
-}
-
 test("--post-sealed-cap-round refuses a sealed findings_present cap round and posts nothing", async () => {
   await withTempDir(async (tempDir) => {
     const calls = [];

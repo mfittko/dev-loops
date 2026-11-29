@@ -23,23 +23,6 @@ test("a ready PR with a fixed cap round and a stale blocked draft marker opens p
   assert.equal(ready({ draftCapRoundFixed: false }).nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE, "without the proof the evidence guard still reconciles");
 });
 
-// Issue 3443 AC2 (review): the ready-PR report_blocked reason carries the same detail, so a revert to the bare CAP_ROUND_REFUSAL text drops the uncovered ref and fails here.
-test("a ready PR with items_do_not_cover names the uncovered act ref and the records, or the unresolved history", () => {
-  const ready = (overrides = {}) => evaluatePrGateCoordination({
-    pr: 10, repo: "o/r", currentHeadSha: "fedcba987654", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true, ciStatus: "success", draftGate: marker("blocked"), draftGateMarker: marker("blocked"),
-    preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false }, draftCapRoundFixed: false, draftCapRoundFailure: "items_do_not_cover", ...overrides,
-  });
-  const draftCapRoundDetail = { uncovered: ["ref-escalated"], records: [{ baseline: "a".repeat(40), candidate: "b".repeat(40), refs: ["ref-one"] }] };
-  const named = ready({ draftCapRoundDetail });
-  assert.equal(named.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.match(named.reason, /Uncovered act refs: ref-escalated\. Records on the chain: aaaaaaa\.\.bbbbbbb \[ref-one\]\./);
-  assert.ok(!ready().reason.includes("Uncovered act refs"), "no detail, no suffix");
-  const unresolved = ready({ draftCapRoundDetail: { ...draftCapRoundDetail, unresolved: ["c".repeat(40)] } });
-  assert.match(unresolved.reason, new RegExp(`git fetch origin ${"c".repeat(40)}`, "u"));
-  assert.ok(!unresolved.reason.includes("Uncovered act refs"), "an unreadable history proves no ref uncovered");
-});
-
 test("no source file contains the catch-all 'legacy unsealed delta record' refusal text", () => {
   const grep = spawnSync("git", ["grep", "-l", "legacy unsealed delta record", "--", "*.mjs", "*.js", "*.ts"], { encoding: "utf8", cwd: fileURLToPath(new URL("../../..", import.meta.url)) });
   assert.ok(grep.status === 0 || grep.status === 1, "git grep ran"); // status 1 = no hits
