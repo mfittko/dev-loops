@@ -4575,6 +4575,22 @@ for (const [source, advisory, requiredReads] of [["ci-failure", false, []], ["ac
   }
 });
 
+test("an active non-headOnly canonical plan with an unknown phase raises the unverified_active_fixer advisory instead of skipping the veto", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-bogus-phase-"));
+  try {
+    initGitFixture(tempDir);
+    const head = "a".repeat(40);
+    const fixerDir = path.join(tempDir, "tmp", "gate-fixer", "owner-repo", "pr-9");
+    await mkdir(path.join(fixerDir, "f1-0000abcd"), { recursive: true });
+    const workOrder = { role: "fixer", phase: "bogus", source: "review-body", target: { repo: "owner/repo", pr: 9 }, headSha: head, outputRefs: [], requiredReads: [] };
+    await writeFile(path.join(fixerDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder), executionIdentity: "f1-0000abcd" }));
+    const result = await resolveFixerDispositionInput({ repo: "owner/repo", pr: 9, currentHeadSha: head, parsedThreads: { threads: [], comments: [] } }, { repoRoot: tempDir });
+    assert.match(result.incomplete[0].failedStep, /^unverified_active_fixer/);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledger at the cap round counts toward the round refusal", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-live-round-"));
   try {

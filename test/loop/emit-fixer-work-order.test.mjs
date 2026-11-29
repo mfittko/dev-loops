@@ -1659,6 +1659,15 @@ test("F5: a cwd in another repo cannot make an in-repo target look like scratch;
     await writeFile(movedPlan, await readFile(unit.planPath));
     await writeFile(receiptPath, JSON.stringify({ ...receipt, subject: { ...receipt.subject, planPath: movedPlan } }));
     assert.equal(hook(wt, path.join(wt, "src", "x.mjs")), "deny");
+    // A keyed plan next to the canonical one (accepted: fixer-emit-plan.json; rejected: fixer-emit-plan.<id>.json, original-fixer-emit-plan.json) grants nothing.
+    for (const name of ["fixer-emit-plan.f1795980000000-abcdef12.json", "original-fixer-emit-plan.json"]) {
+      const keyedPlan = path.join(path.dirname(unit.planPath), name);
+      await writeFile(keyedPlan, await readFile(unit.planPath));
+      await writeFile(receiptPath, JSON.stringify({ ...receipt, subject: { ...receipt.subject, planPath: keyedPlan } }));
+      assert.equal(hook(wt, path.join(wt, "src", "x.mjs")), "deny", name);
+    }
+    await writeFile(receiptPath, JSON.stringify(receipt));
+    assert.equal(hook(wt, path.join(wt, "src", "x.mjs")), "allow", "the canonical plan still grants");
   });
 });
 

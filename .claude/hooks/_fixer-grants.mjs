@@ -179,7 +179,8 @@ export function loadFixerGrants(mainRoot, agentId, checkoutRoots) {
       const receipt = JSON.parse(readFileSync(path.join(receiptsDir, name), "utf8"));
       if (receipt?.role !== "fixer" || !boundTo(mainRoot, receipt, agentId)) continue;
       const planPath = realpathSync(receipt.subject.planPath);
-      if (!planPath.startsWith(`${planRoot}/`)) continue;
+      // Only the canonical plan, as locateFixerUnit reads: a keyed plan is never overwritten, so its supersession is undetectable here.
+      if (!planPath.startsWith(`${planRoot}/`) || path.basename(planPath) !== "fixer-emit-plan.json") continue;
       const plan = JSON.parse(readFileSync(planPath, "utf8"));
       if (plan.workOrderRef !== receipt.workOrderRef || plan.workOrderDigest !== receipt.workOrderDigest || plan.executionIdentity !== receipt.executionIdentity) continue;
       // An in-place edited plan no longer reproduces its digest and grants nothing.
