@@ -1,3 +1,3 @@
 ### Changed
 
-- Deleted or repaired about 130 redundant, cannot-fail and stale tests in `test/loop`, `test/github`, `test/contracts` and `packages/core/test`; refusal assertions now name the expected error, and `test:extension` runs the two extension test files it omitted (#3478)
+- Deleted or repaired about 130 redundant and cannot-fail tests in test/ and packages/core/test; refusal asserts name the expected error; test:extension runs two more files (#3478)
