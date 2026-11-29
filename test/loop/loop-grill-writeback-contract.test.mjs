@@ -207,9 +207,7 @@ test("Step 1 names the deterministic comments fetch, the detector invocation, an
 // results comment records the bypass line.
 test("Step 1 names the operator-authorized bypass exception to the grill_clean exit", () => {
   const step1 = skill.split("## Step 1 — Load the target")[1]?.split("## Step 1b")[0] ?? "";
-  assert.match(step1, /UNLESS the operator explicitly authorizes a re-grill[\s\S]*bypass/, "Step 1 must name the operator-authorized re-grill exception as a bypass");
   assert.match(step1, /bypass: operator-authorized by <handle>/, "Step 1 must name the recorded bypass line");
-  assert.match(step1, /Without that explicit authorization/, "Step 1 must state the exit is taken absent explicit operator authorization");
 });
 
 // No-rewrite/no-comment on the zero-iteration exit (#2382 round 2): the

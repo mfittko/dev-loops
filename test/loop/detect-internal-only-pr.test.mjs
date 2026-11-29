@@ -101,8 +101,13 @@ test("findRepoRoot returns null when no .git found", () => {
 // ---------------------------------------------------------------------------
 
 test("loadInternalPathPatterns returns shipped defaults when no config found", () => {
-  const patterns = loadInternalPathPatterns(undefined);
-  assert.deepEqual(patterns, SHIPPED_DEFAULT_PATTERNS);
+  const savedCwd = process.cwd();
+  process.chdir(emptyRepo);
+  try {
+    assert.deepEqual(loadInternalPathPatterns(undefined), SHIPPED_DEFAULT_PATTERNS);
+  } finally {
+    process.chdir(savedCwd);
+  }
 });
 
 test("loadInternalPathPatterns loads flat array from --config path (settings.yaml)", async () => {
