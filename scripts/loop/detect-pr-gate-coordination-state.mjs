@@ -935,8 +935,7 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
         || (Number.isInteger(order.target?.pr) && order.target.pr !== pr);
       // A ci-failure plan, or an act-list or threads plan with no delta or completion input (ADR 0235, ADR 0337), writes only { headSha }: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
       const headOnly = order.source === "ci-failure" || ["act-list", "threads"].includes(order.source) && !order.requiredReads?.some((read) => ["delta-result", "completion-input"].includes(read.kind));
-      // Legacy commit_only plans stay skipped until D4 deletes commit_only; any other non-full phase throws below.
-      if (!foreign && !headOnly && order.phase !== "commit_only") {
+      if (!foreign && !headOnly) {
         if (order.phase !== "full" || order.role !== "fixer" || order.target?.repo !== repo || order.target?.pr !== pr || !order.headSha) {
           throw new Error("active fixer plan is not a full-phase fixer work order for this PR");
         }
