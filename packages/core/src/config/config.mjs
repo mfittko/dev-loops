@@ -6,12 +6,11 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath } from "../analysis/diff-analyzer.mjs";
+import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mjs";
 import { trimmedOrNull } from "../loop/normalize.mjs";
-import { matchesDiffExcludeGlob } from "../loop/review-dispatch-plan.mjs";
 
 // ============================================================================
 // Sub-schemas
@@ -2560,7 +2559,7 @@ export const GATE_REDUCED_LABEL = "gate:reduced";
  *  - hook: repo/CI hook wiring that runs on every commit or tool call.
  *  - release: publish/tag machinery, release CI workflows, and package
  *    publication metadata.
- * Glob subset (see {@link matchesDiffExcludeGlob}): `**\/` matches
+ * Glob subset (see {@link matchesGlob}): `**\/` matches
  * zero-or-more whole path segments, a lone `**` matches any suffix, a single
  * `*` matches within one path segment only.
  */
@@ -2625,9 +2624,10 @@ export const SCOPE_COUNT_EXCLUDE_GLOBS = Object.freeze([
 ]);
 
 export function isScopeCountExcluded(path) {
-  // No backslash rewrite: git emits "/" separators, so a literal backslash is a
-  // filename character and must not widen the exclusion (fail closed).
-  return SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesDiffExcludeGlob(String(path), pattern));
+  // matchesGlob rewrites backslashes, but git emits "/" separators, so a literal
+  // backslash is a filename character and must not widen the exclusion (fail closed).
+  const p = String(path);
+  return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
 
 /**
@@ -2645,7 +2645,7 @@ export function touchesRiskPath(changedFiles, extraDenylist = []) {
   const denylist = [...RISK_PATH_DENYLIST_DEFAULT, ...(Array.isArray(extraDenylist) ? extraDenylist : [])];
   return changedFiles.some((f) => {
     const posix = String(f).replace(/\\/g, "/");
-    return denylist.some((pattern) => matchesDiffExcludeGlob(posix, pattern));
+    return denylist.some((pattern) => matchesGlob(posix, pattern));
   });
 }
 

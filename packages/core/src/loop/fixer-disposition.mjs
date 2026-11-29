@@ -7,6 +7,7 @@
 
 import { guardCommentBodyNoIssuePrIds } from "../github/comment-id-guard.mjs";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mjs";
+import { isNonEmptyString } from "./normalize.mjs";
 
 /** Disposition values a handoff entry may carry. "tackled" and "partially_fixed"
  * entries are auto-disposed by evaluateFixerDisposition, as is a "deferred" or
@@ -100,10 +101,6 @@ export const FIXER_DISPOSITION_FORBIDDEN_ACTIONS = Object.freeze([
   "await_final_human_approval",
   "declare_merge_ready",
 ]);
-
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
 
 const SITE_STATUS = Object.freeze({ FIXED: "fixed", SKIPPED: "skipped" });
 

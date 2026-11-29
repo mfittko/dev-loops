@@ -444,8 +444,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
   //   - not clean WITH an in-flight request: fall through to the normal
   //     fix/reply-resolve/wait routing below (no forced clean fallback).
   const maxRounds = refinementConfig?.maxCopilotRounds;
-  const reviewInFlight = s.copilotReviewRequestStatus === "requested"
-    || s.copilotReviewRequestStatus === "already-requested";
+  const reviewInFlight = ACTIVE_REQUEST_STATUSES.has(s.copilotReviewRequestStatus);
   // Clean at the cap except for an earlier-head body-only finding. That finding
   // blocks the clean fallback, but a significant post-convergence change still
   // opens a new Copilot cycle, whose review supersedes it.
@@ -478,7 +477,7 @@ export function interpretLoopState(snapshot, refinementConfig) {
     } else if (unresolvedFeedback) {
       // Unresolved feedback exists — do not wait; enter fix/reply-resolve handling
       state = STATE.UNRESOLVED_FEEDBACK_PRESENT;
-    } else if (s.copilotReviewRequestStatus === "requested" || s.copilotReviewRequestStatus === "already-requested") {
+    } else if (ACTIVE_REQUEST_STATUSES.has(s.copilotReviewRequestStatus)) {
       // A current-head Copilot request is still active/pending and must settle before gate progression.
       state = STATE.WAITING_FOR_COPILOT_REVIEW;
     } else if (!s.copilotReviewOnCurrentHead && s.copilotErrorReviewCountOnCurrentHead >= 2) {
@@ -512,18 +511,14 @@ export function interpretLoopState(snapshot, refinementConfig) {
   }
 
 
-  // Low-signal heuristic: when configured and last Copilot round signal
-  // classification is mid or low (not high), suppress re-request.
-  // Falls back to actionableThreadCount heuristic when signal data is null.
+  // Low-signal heuristic: when configured and the last Copilot round signal
+  // is anything but high (including null, no signal data), suppress re-request.
   const lowSignalApplied =
     refinementConfig?.stopOnLowSignal === true
     && state === STATE.READY_TO_REREQUEST_REVIEW
     && s.copilotReviewRoundCount > (refinementConfig.lowSignalRoundThreshold ?? 3)
     && s.actionableThreadCount <= (refinementConfig.lowSignalMaxComments ?? 2)
-    && (
-      s.lastCopilotRoundMaxSignal === null
-      || s.lastCopilotRoundMaxSignal !== "high"
-    );
+    && s.lastCopilotRoundMaxSignal !== "high";
 
   if (lowSignalApplied) {
     state = STATE.LOW_SIGNAL_CONVERGED;

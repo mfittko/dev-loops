@@ -16,22 +16,22 @@
 
 import {
   DEV_LOOP_TARGET_KIND,
+  DEV_LOOP_EXECUTION_MODE,
   DEV_LOOP_ISSUE_LINKAGE_RESOLUTION,
   INTERNAL_DEV_LOOP_STRATEGY,
 } from "./public-dev-loop-routing-contract.mjs";
 import { normalizeRepoSlug } from "../github/repo-slug.mjs";
 import { COPILOT_REVIEW_WAIT_TIMEOUT_MS } from "./policy-constants.mjs";
 import { posix as posixPath, win32 as win32Path } from "node:path";
-import { trimmedOrNull } from "./normalize.mjs";
-import { resolveEffectiveAsyncStartMode } from "./async-start-contract.mjs";
+import { deepFreeze, trimmedOrNull } from "./normalize.mjs";
+import { ASYNC_START_MODE, resolveEffectiveAsyncStartMode } from "./async-start-contract.mjs";
 import { resolveGateAngleContract, resolveGateAngles, resolveGateConfig, resolveHumanMergeOnly } from "../config/config.mjs";
 
 // ---------------------------------------------------------------------------
 // Constants
 // ---------------------------------------------------------------------------
 
-const H_VER = 1;
-const ENVELOPE_HANDOFF_VERSION = H_VER;
+const ENVELOPE_HANDOFF_VERSION = 1;
 
 const WATCH_NEEDS_ATTENTION_MS = COPILOT_REVIEW_WAIT_TIMEOUT_MS; // matches external healthy wait budget (policy-constants)
 const WATCH_ACTIVE_NOTICE_MS = COPILOT_REVIEW_WAIT_TIMEOUT_MS; // matches external healthy wait budget (policy-constants)
@@ -754,19 +754,6 @@ function isSpikeRun(resolverOutput) {
 
 
 // ---------------------------------------------------------------------------
-// Deep freeze helper
-// ---------------------------------------------------------------------------
-
-function deepFreeze(obj) {
-  if (obj == null || typeof obj !== "object") return obj;
-  Object.freeze(obj);
-  for (const key of Object.keys(obj)) {
-    deepFreeze(obj[key]);
-  }
-  return obj;
-}
-
-// ---------------------------------------------------------------------------
 // Public API
 // ---------------------------------------------------------------------------
 
@@ -974,9 +961,9 @@ export function buildDevLoopHandoffEnvelope(resolverOutput, settings, gateState 
 // Consumer-side validation
 // ---------------------------------------------------------------------------
 
-const VALID_TARGET_KINDS = Object.freeze(["issue", "pr", "local_branch", "local_phase"]);
-const VALID_EXECUTION_MODES = Object.freeze(["bounded_handoff", "durable_auto"]);
-const VALID_ASYNC_START_MODES = Object.freeze(["required", "allowed"]);
+const VALID_TARGET_KINDS = Object.values(DEV_LOOP_TARGET_KIND);
+const VALID_EXECUTION_MODES = Object.values(DEV_LOOP_EXECUTION_MODE);
+const VALID_ASYNC_START_MODES = Object.values(ASYNC_START_MODE);
 
 /**
  * Validate a handoff envelope on the consumer side before reading requiredReads

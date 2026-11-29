@@ -230,6 +230,7 @@ export function analyzeT0(nameStatusOutput, rules) {
   let prosePresent = false;
 
   for (const line of lines) {
+    if (!line.includes("\t")) continue; // malformed name-status line: no path to read
     const parts = line.split("\t");
     const status = parts[0];
     const rawPath = parts.length >= 3 ? parts[2] : parts[1];
@@ -422,24 +423,23 @@ export function diffHasSecuritySeam(diffOutput, rules) {
   let currentFileIsCode = true;
   let fromPath = null;
   for (const line of diffOutput.split("\n")) {
-    if (line.startsWith("--- ")) {
+    // A file's header block ends the previous hunk run; inside a hunk every
+    // "---"/"+++" line is content (a removed "-- x" renders as "--- x").
+    if (line.startsWith("diff --git ")) { inHunk = false; continue; }
+    if (!inHunk && line.startsWith("--- ")) {
       const p = line.slice(4).trim().replace(/^a\//, "");
       fromPath = p === "/dev/null" ? null : p;
-      inHunk = false;
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!inHunk && line.startsWith("+++ ")) {
       const p = line.slice(4).trim().replace(/^b\//, "");
       const effective = p === "/dev/null" ? fromPath : p;
       currentFileIsCode = effective != null && classifyFile(effective, rules) === "code";
-      inHunk = false;
       continue;
     }
     if (line.startsWith("@@")) { inHunk = true; continue; }
     if (!inHunk || !currentFileIsCode) continue;
-    const isAdd = line.startsWith("+") && !line.startsWith("+++");
-    const isDel = line.startsWith("-") && !line.startsWith("---");
-    if (!isAdd && !isDel) continue;
+    if (!line.startsWith("+") && !line.startsWith("-")) continue;
     const content = line.slice(1).trim();
     if (isNonLogicLine(content)) continue;
     if (isSecuritySensitiveSeamLine(content)) return true;
@@ -472,7 +472,6 @@ export function analyzeT1(diffOutput, t0, rules) {
   let inHunk = false;
   let hasLogicChange = false;
   let hasAnyChangedLine = false;
-  let allChangedLinesAreNonLogic = true;
 
   for (const line of lines) {
     // A new file's header block ends the previous file's hunk run. Resetting
@@ -494,23 +493,11 @@ export function analyzeT1(diffOutput, t0, rules) {
     if (!inHunk) continue;
 
     // Track line stats and classify
-    if (line.startsWith("+")) {
-      added++;
-      hasAnyChangedLine = true;
-      const content = line.slice(1).trim();
-      if (!isNonLogicLine(content)) {
-        hasLogicChange = true;
-        allChangedLinesAreNonLogic = false;
-      }
-    } else if (line.startsWith("-")) {
-      deleted++;
-      hasAnyChangedLine = true;
-      const content = line.slice(1).trim();
-      if (!isNonLogicLine(content)) {
-        hasLogicChange = true;
-        allChangedLinesAreNonLogic = false;
-      }
-    }
+    const isAdd = line.startsWith("+");
+    if (!isAdd && !line.startsWith("-")) continue;
+    if (isAdd) added++; else deleted++;
+    hasAnyChangedLine = true;
+    if (!isNonLogicLine(line.slice(1).trim())) hasLogicChange = true;
   }
 
   // Build categories from T0 (shared with inferCategoriesFromT0) + hunk analysis.
@@ -526,7 +513,7 @@ export function analyzeT1(diffOutput, t0, rules) {
   for (const c of t0PresentSurfaceCategories(t0, rules)) categories.add(c);
 
   // COMMENT_ONLY: real diff, all changed lines non-logic, not a rename.
-  if (hunkCount > 0 && hasAnyChangedLine && allChangedLinesAreNonLogic && !t0.renameOnly) {
+  if (hunkCount > 0 && hasAnyChangedLine && !hasLogicChange &&!t0.renameOnly) {
     categories.add("COMMENT_ONLY");
   }
 

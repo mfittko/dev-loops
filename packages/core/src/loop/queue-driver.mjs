@@ -272,7 +272,7 @@ export async function runQueue(repoRoot, repo, options = {}) {
       }
     } catch (err) {
       const fallbackColumn = nonSuccessBoardColumn(repoRoot, "Backlog");
-      await recordBoardSync(syncBoardStatus(repo, repoRoot, entry.target, fallbackColumn, opts.env ?? process.env, boardSyncDeps));
+      await syncColumn(entry.target, fallbackColumn);
 
       const failureKind = classifyFailure(err);
       const recoverable = isRecoverable(failureKind);

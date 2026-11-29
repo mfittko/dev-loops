@@ -27,6 +27,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 
 import { HARNESS_VALUES } from "./reviewer-unit-bound.mjs";
+import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
 
 export const EXECUTION_RECORD_SCHEMA_VERSION = 1;
 
@@ -61,10 +62,6 @@ if (profileKeys.length !== harnessKeys.length || profileKeys.some((k, i) => k !=
 }
 
 /** @param {unknown} value @returns {boolean} */
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-/** @param {unknown} value @returns {boolean} */
 function isHexHeadSha(value) {
   return typeof value === "string" && /^[0-9a-f]{7,64}$/i.test(value.trim());
 }
@@ -92,18 +89,6 @@ function getHarnessProfile(harness) {
 /** @param {unknown} value @returns {boolean} rejects an empty string, a path separator, or a ".." traversal segment — a fail-closed guard for any value interpolated into a filesystem path. */
 function isSafePathSegment(value) {
   return typeof value === "string" && value.trim().length > 0 && !value.includes("/") && !value.includes("\\") && !value.includes("..");
-}
-
-/**
- * Recursively freeze a plain object/array's own nested plain objects/arrays.
- * Mirrors reviewer-unit-bound.mjs / watcher-exclusivity.mjs.
- * @param {unknown} value @param {WeakSet<object>} [seen] @returns {unknown}
- */
-function deepFreeze(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== "object" || seen.has(value)) return value;
-  seen.add(value);
-  for (const key of Object.keys(value)) deepFreeze(value[key], seen);
-  return Object.freeze(value);
 }
 
 /**

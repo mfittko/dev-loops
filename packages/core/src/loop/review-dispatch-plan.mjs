@@ -9,7 +9,7 @@
  * this module never claims a verified cache hit it cannot prove.
  */
 import { createHash } from "node:crypto";
-import { isDevLoopConfigSourcePath } from "../analysis/diff-analyzer.mjs";
+import { isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 
 /* ------------------------------------------------------------------ *
  * 1. Harness capability model
@@ -594,7 +594,7 @@ export function verifyPromptLeadingAlignment({ promptLeading, prefixBytes, prefi
  *
  * Glob subset: `**\/` matches zero-or-more whole path segments, a lone `**`
  * matches any suffix, a single `*` matches within one path segment only —
- * see {@link matchesDiffExcludeGlob}.
+ * see {@link matchesGlob}.
  */
 export const DEFAULT_DIFF_EXCLUDE_GLOBS = Object.freeze([
   // Lockfiles.
@@ -613,50 +613,6 @@ export const DEFAULT_DIFF_EXCLUDE_GLOBS = Object.freeze([
   "coverage/**", "**/coverage/**",
   "node_modules/**", "**/node_modules/**",
 ]);
-
-function escapeDiffGlobLiteral(ch) {
-  return /[.*+?^${}()|[\]\\]/.test(ch) ? `\\${ch}` : ch;
-}
-
-const diffGlobPatternCache = new Map();
-
-/**
- * Minimal shell-glob subset compiler (mirrors the established pattern used
- * elsewhere in this repo for config-driven path patterns): `**\/` matches
- * zero-or-more whole path segments, a lone `**` matches any suffix
- * (including `/`), a single `*` matches within one path segment only,
- * everything else is literal. No glob dependency is installed in this repo
- * and none of the callers need more than this subset.
- * @param {string} relPath — POSIX-normalized repo-relative path
- * @param {string} pattern
- * @returns {boolean}
- */
-export function matchesDiffExcludeGlob(relPath, pattern) {
-  if (typeof relPath !== "string" || typeof pattern !== "string" || pattern.length === 0) return false;
-  let compiled = diffGlobPatternCache.get(pattern);
-  if (!compiled) {
-    let re = "";
-    for (let i = 0; i < pattern.length; i++) {
-      const ch = pattern[i];
-      if (ch === "*" && pattern[i + 1] === "*") {
-        if (pattern[i + 2] === "/") {
-          re += "(?:.*/)?";
-          i += 2;
-        } else {
-          re += ".*";
-          i += 1;
-        }
-      } else if (ch === "*") {
-        re += "[^/]*";
-      } else {
-        re += escapeDiffGlobLiteral(ch);
-      }
-    }
-    compiled = new RegExp(`^${re}$`);
-    diffGlobPatternCache.set(pattern, compiled);
-  }
-  return compiled.test(relPath);
-}
 
 // Every file loadDevLoopConfig reads, plus each ancestor directory of those
 // files: a diff block for an ancestor directory is a symlink swap that
@@ -692,11 +648,11 @@ function isProtectedConfigPath(path) {
 export function classifyDiffFileExclusion(relPath, { excludeGlobs = [] } = {}) {
   const posix = String(relPath).replace(/\\/g, "/");
   for (const pattern of DEFAULT_DIFF_EXCLUDE_GLOBS) {
-    if (matchesDiffExcludeGlob(posix, pattern)) return "default";
+    if (matchesGlob(posix, pattern)) return "default";
   }
   if (isProtectedConfigPath(posix)) return null;
   for (const pattern of excludeGlobs) {
-    if (matchesDiffExcludeGlob(posix, pattern)) return "configured";
+    if (matchesGlob(posix, pattern)) return "configured";
   }
   return null;
 }
