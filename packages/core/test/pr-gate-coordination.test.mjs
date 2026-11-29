@@ -19,6 +19,8 @@ import { REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../src/loop/ui-e
 // the evaluator takes no registry parameter, so the tests take their artifact
 // paths from the exported registry instead of hard-coding a real deck name.
 const REGISTERED_DECK = REGISTERED_ARTIFACT_PATHS.find((p) => p.startsWith("docs/presentations/") && p.endsWith(".html"));
+assert.ok(REGISTERED_DECK, "the registry must list a docs/presentations deck");
+assert.ok(VIEWER_SOURCE_PATHS[0], "the registry must list a viewer source path");
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return {

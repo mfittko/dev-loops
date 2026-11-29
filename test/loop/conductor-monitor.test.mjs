@@ -1631,6 +1631,8 @@ test("selectLatestExitedRunForPr fails closed with multiple_candidate_runs when 
 
   const ordered = selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns: [exited("run-a", 5), exited("run-b", 6)], activeRuns: [] });
   assert.notEqual(ordered.kind, "manual_attention");
+  assert.equal(ordered.kind, "selected");
+  assert.equal(ordered.candidate.run.runId, "run-b");
 });
 
 test("conductor-monitor --auto-resume keeps a stale-worktree run resumable when artifact and session evidence are still present", async () => {

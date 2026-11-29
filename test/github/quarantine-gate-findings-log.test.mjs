@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdirSync } from "node:fs";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -237,12 +237,11 @@ test("the audit record is written through a temp sibling: a blocked temp path fa
     const { logPath } = await seed(dir);
     const auditDir = path.join(dir, "tmp", "quarantined-gate-findings", "o-r", `pr-${PR}`, `${GATE}-${PRIOR}-20261028000000000`);
     const realIso = Date.prototype.toISOString;
-    let calls = 0;
-    // The first call names the audit dir. The second runs after the dir exists and before the first record save:
-    // plant a directory at the temp sibling so a write through it fails.
+    const tmpSibling = path.join(auditDir, "quarantine.json.tmp");
+    // Plant a directory at the temp sibling on the first clock read after the audit dir exists
+    // (before the first record save), so a write through it fails.
     Date.prototype.toISOString = function toISOString() {
-      calls += 1;
-      if (calls === 2) mkdirSync(path.join(auditDir, "quarantine.json.tmp"));
+      if (existsSync(auditDir) && !existsSync(tmpSibling)) mkdirSync(tmpSibling);
       return "2026-10-28T00:00:00.000Z";
     };
     try {
