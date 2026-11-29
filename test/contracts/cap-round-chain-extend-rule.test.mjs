@@ -30,8 +30,9 @@ test("GATE-EXEC-ROUND-CAP-CHAIN-EXTEND describes the CI-failed cap-round path wi
   const rule = read("skills/docs/gate-review-sub-loop-contract.md").split("\n").find((line) => line.startsWith("`GATE-EXEC-ROUND-CAP-CHAIN-EXTEND`"));
   assert.match(rule, /CI-failed cap-round path \(issue 3437\)/);
   assert.match(rule, /`ci_failed`/);
-  // The MUST covers the plain reviewer-only run: the cover run starts at the cap-round head (issue 3443 delta review).
-  assert.match(rule, /The plain reviewer-only delta MUST start at that candidate, never at the cap-round head, because a plain run at the cap-round head refuses/);
+  // The reviewer-only run and the cover run are retired (slice D2 of issue 2937): the sentences are past tense.
+  assert.match(rule, /The plain reviewer-only delta \(retired with slice D2 of issue 2937; the replacement-PR restart is the recovery now\) started at that candidate, never at the cap-round head, because a plain run at the cap-round head refuses/);
+  assert.doesNotMatch(rule, /Its `recovery` is the cover run while/);
   assert.match(rule, /the cover run \(`--cover-uncovered`\) is the one reviewer-only run that starts at the cap-round head/);
   assert.match(rule, /`logic_commit_in_range` and `delta_range_mismatch` refusals return `recovery` naming the replacement-PR restart, as do `record_not_clearing` and the `no_cap_round_chain` cover-run cases/);
   assert.match(rule, /The reviewer-only route and the cover run left with the delta checker CLI in slice D2 of issue 2937, while issue 3461 deletes the rest of the cap-round chain/);
