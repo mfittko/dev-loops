@@ -10845,7 +10845,7 @@ test("a posted body-only round retires a finished sentinel outside the current p
   }
 });
 
-test("a body-only retirement names the part scopes of a configured group larger than the unit bound (#3684)", async () => {
+test("a whole-round body-only retirement sweeps every sentinel of a configured group larger than the unit bound (#3684)", async () => {
   const bodyItem = { angle: "scope", severity: "low", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" };
   const angles = ["scope", "pr-description", "gate-evidence", "acceptance-criteria", "pr-checklist", "renderer-security", "holistic"];
   const groups = [{ name: "process", angles }];
