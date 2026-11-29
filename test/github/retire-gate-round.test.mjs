@@ -359,6 +359,7 @@ test("retiring without --findings-dir proceeds when no canonical artifacts dir e
     await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
     const result = await retireGateRound({ gate: "draft_gate", headSha: HEAD_A, reason: "rebuilt", repo: "owner/repo", pr: 7, tmpRoot });
     assert.equal(result.retired, 1);
+    assert.equal(Object.hasOwn(result, "warning"), false);
   });
 });
 
