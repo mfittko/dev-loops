@@ -642,10 +642,10 @@ test("outer-loop: rejects when no Pi-managed async context markers are present",
     await writeJson(copilotInputPath, MINIMAL_COPILOT_SNAPSHOT);
 
     // Provide only copilot-input (not snapshot mode) with empty env — no Pi markers
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
       { env: {}, ghCommand: "false", gitCommand: "false" },
-    );
+    ));
 
     assert.equal(result.ok, false);
     assert.equal(result.asyncStartContract, "rejected");
@@ -667,7 +667,7 @@ test("outer-loop CLI: async-start rejection exits non-zero and writes JSON error
       "--pr", "47",
       "--copilot-input", copilotInputPath,
       "--checkpoint-dir", tempDir,
-    ], { env: { PATH: process.env.PATH } });
+    ], { env: { PATH: process.env.PATH }, cwd: tempDir });
 
     assert.equal(result.code, 1, `stdout=${result.stdout} stderr=${result.stderr}`);
     assert.equal(result.stdout.trim(), "");
@@ -688,10 +688,10 @@ test("outer-loop: rejects when no run-id marker is set (non-snapshot mode)", asy
     const env = {};
 
     // copilot-input only — not snapshot mode; no run-id marker is not sufficient evidence
-    const result = await runOuterLoop(
+    const result = await inCwd(tempDir, () => runOuterLoop(
       { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
       { env, ghCommand: "false", gitCommand: "false" },
-    );
+    ));
 
     assert.equal(result.ok, false);
     assert.equal(result.asyncStartContract, "rejected");

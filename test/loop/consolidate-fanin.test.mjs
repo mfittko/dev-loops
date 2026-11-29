@@ -2834,7 +2834,7 @@ test("--repo-root anchors config resolution regardless of process.cwd()", async 
         process.chdir(neutralCwd);
         const overridden = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate", repoRoot: configDir });
         assert.equal(overridden.overallVerdict, "findings_present", "--repo-root's config must be honored, not process.cwd()'s");
-        const usingCwd = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate" });
+        const usingCwd = await consolidateGateFaninAt({ findingsDir: dir, gate: "draft_gate" });
         assert.equal(usingCwd.overallVerdict, "clean", "omitting --repo-root falls back to process.cwd() (no .devloops there)");
       },
     );
