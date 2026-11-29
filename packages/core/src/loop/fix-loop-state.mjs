@@ -68,8 +68,6 @@ export function normalizeFixLoopSnapshot(raw) {
     stopped: Boolean(raw.stopped),
     // a commit the active order did not make landed (developer, CI fix, base merge, amend)
     headMoved: Boolean(raw.headMoved),
-    // the head is routed on to a full gate round
-    sequenceClosed: Boolean(raw.sequenceClosed),
     // a complete checkpoint carries to a descendant head (ahead only)
     dispositionCarried: Boolean(raw.dispositionCarried),
     fullGateStarted: Boolean(raw.fullGateStarted),
@@ -104,10 +102,10 @@ export function interpretFixLoopState(snapshot) {
       state = S.DISPOSITION_COMPLETE;
       reason = "descendant_carry";
     } else {
-      state = s.sequenceClosed ? S.FULL_GATE_ROUND : S.HEAD_MOVED;
+      state = S.HEAD_MOVED;
     }
   } else if (s.noCommit) {
-    state = s.sequenceClosed ? S.FULL_GATE_ROUND : S.NO_COMMIT;
+    state = S.NO_COMMIT;
   } else if (s.pushed) {
     if (s.ciStatus === "red") state = S.CI_RED;
     else if (s.ciStatus === "pending") state = S.PUSHED;

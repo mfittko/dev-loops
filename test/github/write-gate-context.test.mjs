@@ -8040,7 +8040,7 @@ for (const reason of ["thread_site_changed", "thread_site_unverifiable", "no_com
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     const { interpretFixLoopState } = await import("@dev-loops/core/loop/fix-loop-state");
-    const state = interpretFixLoopState({ headMoved: reason !== "no_commit", noCommit: reason === "no_commit", sequenceClosed: true });
+    const state = interpretFixLoopState({ headMoved: reason !== "no_commit", noCommit: reason === "no_commit", fullGateStarted: true });
     assert.equal(state.state, "full_gate_round");
     const capturePath = path.join(repoRoot, "open-thread.json"), id = { repo: "owner/repo", pr: 2787, headSha, gate: "pre_approval_gate" };
     await writeFile(capturePath, JSON.stringify({ threads: [{ id: "C19_OPEN", isResolved: false }], comments: [{ threadId: "C19_OPEN", trusted: true, author: { login: "gate" }, body: `${reason}: reassess this exact open thread` }] }));

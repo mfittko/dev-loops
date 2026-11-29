@@ -128,14 +128,9 @@ const boundTo = (mainRoot, receipt, agentId) => {
 
 const KEYED_PLAN_RE = /^fixer-emit-plan\.(f\d+-[0-9a-f]{8})\.json$/u;
 const emittedAtMs = (id) => Number(id.slice(1, id.indexOf("-")));
-const closureRecorded = (mainRoot, heads, executionIdentity) => heads.some((head) => {
-  try { readFileSync(path.join(mainRoot, "tmp", "gate-delta", `${head}.sequence-closed.${executionIdentity}.json`)); return true; } catch (error) { return error?.code !== "ENOENT"; }
-});
-
-// Mirrors the keyed-plan staleness of locateFixerUnit. A keyed plan file is never overwritten, so supersession
-// shows only here: the canonical plan no longer names the parent execution, a closure record exists for the
-// parent, or a newer same-parent keyed plan exists (an unparsable newer sibling counts, as in locate).
-function keyedPlanStale(mainRoot, planPath, plan, heads) {
+// A keyed plan file is never overwritten, so supersession shows only here: the canonical plan no longer
+// names the parent execution, or a newer same-parent keyed plan exists (an unparsable newer sibling counts).
+function keyedPlanStale(planPath, plan) {
   if (!KEYED_PLAN_RE.test(path.basename(planPath))) return false;
   const dir = path.dirname(planPath);
   const parentId = plan.parentExecutionIdentity;
@@ -147,7 +142,7 @@ function keyedPlanStale(mainRoot, planPath, plan, heads) {
     if (!id || emittedAtMs(id) <= emittedAtMs(plan.executionIdentity)) continue;
     try { if (JSON.parse(readFileSync(path.join(dir, name), "utf8")).parentExecutionIdentity === parentId) return true; } catch { return true; }
   }
-  return closureRecorded(mainRoot, heads, parentId);
+  return false;
 }
 
 // The pull's staleness predicate (locateFixerUnit), re-checked on every hook call: a required read
@@ -164,7 +159,7 @@ function isStale(mainRoot, checkoutRoots, order, executionIdentity, planPath, pl
     if (bytes === null || sha256(bytes) !== read.sha256) return true;
   }
   const baseline = assertFixerReviewBaseline(order, bytesByRead);
-  if (keyedPlanStale(mainRoot, planPath, plan, [order.headSha, ...(baseline ? [baseline.reviewBaselineHead] : [])])) return true;
+  if (keyedPlanStale(planPath, plan)) return true;
   if (order.source === "act-list") {
     const emittedAtMs = Number(executionIdentity.slice(1, executionIdentity.indexOf("-")));
     for (const head of new Set([order.headSha, ...(baseline ? [baseline.reviewBaselineHead] : [])])) {

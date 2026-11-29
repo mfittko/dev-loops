@@ -1119,9 +1119,7 @@ for (const [from, to] of realEdges(FIX_LOOP_DOC_TRANSITIONS)) {
   FIX_LOOP_TRANSITION_CHECKS.set(key, {
     status: "verified",
     verify: () => {
-      const closesSequence = to === FIX_LOOP_STATE.FULL_GATE_ROUND && [FIX_LOOP_STATE.HEAD_MOVED, FIX_LOOP_STATE.NO_COMMIT].includes(from);
-      const fixture = closesSequence ? { ...buildFromFixture(), sequenceClosed: true }
-        : to === FIX_LOOP_STATE.HEAD_MOVED ? { ...buildFromFixture(), headMoved: true } : buildFixture();
+      const fixture = to === FIX_LOOP_STATE.HEAD_MOVED ? { ...buildFromFixture(), headMoved: true } : buildFixture();
       const i = interpretFixLoopState(fixture);
       return {
         ok: i.state === to

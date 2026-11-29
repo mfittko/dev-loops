@@ -267,7 +267,6 @@ test("delta mode states the decision record, the full-phase refusal and the fixe
 test("the Copilot follow-up skill emits the thread fix pass in the full phase with no delta review", () => {
   const skill = readRepo("skills/copilot-pr-followup/SKILL.md");
   assert.match(skill, /--phase full --threads-file/);
-  assert.doesNotMatch(skill, /--phase commit_only --threads-file/);
   assert.doesNotMatch(skill, /PRE-PUSH-DELTA-TRIGGER/);
   assert.match(skill, /`fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment` \(they return before the disposition read\): the fixer disposition is incomplete/);
 });

@@ -64,12 +64,11 @@ Terminal states with no outgoing transitions: `full_gate_round`, `stopped`.
 
 `normalizeFixLoopSnapshot` canonicalizes booleans and enums:
 
-- exits: `stopped`, `headMoved`, `sequenceClosed`, `dispositionCarried`, `fullGateStarted`
+- exits: `stopped`, `headMoved`, `dispositionCarried`, `fullGateStarted`
 - sequence: `actPending`, `noCommit`
 - delivery: `fullEmitted`, `pushed`, `ciStatus` (`pending`|`green`|`red`), `reportStatus` (`none`|`complete`|`stale`|`superseded`)
 
-`interpretFixLoopState` returns `{ state, allowedTransitions, nextAction, reason }`. `reason` is `descendant_carry` or null. At green CI, `reportStatus` `none` is `ci_green` because the report is not yet constructed. Only `stale` or `superseded` reach `delivery_incomplete`. The missing-after-stop case (E11) gets its snapshot field in slice 5. Precedence: `stopped`, then a started full gate round, then `headMoved`, then `noCommit`, then the pushed branch (CI and report), then `fullEmitted`, then `actPending`. With no open order and no act items the head goes to `full_gate_round`, the fallback authority. A routed-on head (`sequenceClosed`) after `head_moved` or `no_commit` resolves to `full_gate_round`.
-
+`interpretFixLoopState` returns `{ state, allowedTransitions, nextAction, reason }`. `reason` is `descendant_carry` or null. At green CI, `reportStatus` `none` is `ci_green` because the report is not yet constructed. Only `stale` or `superseded` reach `delivery_incomplete`. The missing-after-stop case (E11) gets its snapshot field in slice 5. Precedence: `stopped`, then a started full gate round, then `headMoved`, then `noCommit`, then the pushed branch (CI and report), then `fullEmitted`, then `actPending`. With no open order and no act items the head goes to `full_gate_round`, the fallback authority.
 Contradictory snapshots resolve by that order. These winners are pinned by tests:
 
 - `fullGateStarted` wins over `headMoved`: the state is `full_gate_round`.

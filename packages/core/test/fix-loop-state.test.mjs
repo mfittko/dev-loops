@@ -30,11 +30,6 @@ for (const [state, snapshot] of CASES) {
   });
 }
 
-test("a closed sequence resolves head_moved and no_commit to full_gate_round", () => {
-  assert.equal(interpretFixLoopState({ headMoved: true, sequenceClosed: true }).state, S.FULL_GATE_ROUND);
-  assert.equal(interpretFixLoopState({ noCommit: true, sequenceClosed: true }).state, S.FULL_GATE_ROUND);
-});
-
 test("a descendant carry after head_moved is disposition_complete", () => {
   const out = interpretFixLoopState({ headMoved: true, dispositionCarried: true });
   assert.equal(out.state, S.DISPOSITION_COMPLETE);
@@ -47,7 +42,7 @@ for (const [from, snapshot] of CASES.filter(([state]) => [S.PUSHED, S.CI_RED, S.
     assert.ok(FIX_LOOP_TRANSITIONS[from].includes(S.HEAD_MOVED));
     const moved = { ...snapshot, headMoved: true };
     assert.equal(interpretFixLoopState(moved).state, S.HEAD_MOVED);
-    assert.equal(interpretFixLoopState({ ...moved, sequenceClosed: true }).state, S.FULL_GATE_ROUND);
+    assert.equal(interpretFixLoopState({ ...moved, fullGateStarted: true }).state, S.FULL_GATE_ROUND);
   });
 }
 
