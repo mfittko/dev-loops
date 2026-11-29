@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -228,6 +229,29 @@ test("the audit record is replaced atomically and leaves no temp file", async ()
     const result = await run(dir);
     assert.ok(!(await readdir(result.auditDir)).some((name) => name.endsWith(".tmp")));
     JSON.parse(await readFile(path.join(result.auditDir, "quarantine.json"), "utf8"));
+  });
+});
+
+test("the audit record is written through a temp sibling: a blocked temp path fails before anything moves", async () => {
+  await withRepo(async (dir) => {
+    const { logPath } = await seed(dir);
+    const auditDir = path.join(dir, "tmp", "quarantined-gate-findings", "o-r", `pr-${PR}`, `${GATE}-${PRIOR}-20261028000000000`);
+    const realIso = Date.prototype.toISOString;
+    let calls = 0;
+    // The first call names the audit dir. The second runs after the dir exists and before the first record save:
+    // plant a directory at the temp sibling so a write through it fails.
+    Date.prototype.toISOString = function toISOString() {
+      calls += 1;
+      if (calls === 2) mkdirSync(path.join(auditDir, "quarantine.json.tmp"));
+      return "2026-10-28T00:00:00.000Z";
+    };
+    try {
+      await assert.rejects(run(dir), (err) => err.code === "EISDIR");
+    } finally {
+      Date.prototype.toISOString = realIso;
+    }
+    assert.ok(await readFile(logPath, "utf8"), "the log must not have moved");
+    await assert.rejects(readFile(path.join(auditDir, "quarantine.json"), "utf8"));
   });
 });
 

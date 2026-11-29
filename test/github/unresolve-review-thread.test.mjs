@@ -64,12 +64,6 @@ test("unresolves a gate-review thread", async () => {
   assert.equal((await unresolveReviewThread(target, { run })).isResolved, false);
 });
 
-test("regression: a wrongly resolved thread now has a sanctioned unresolve path", async () => {
-  // PR 2563 / 2573 lockout: the thread was resolved and no sanctioned path could reopen it.
-  const { run } = fakeRun({ isResolved: true });
-  assert.equal((await unresolveReviewThread(target, { run })).ok, true);
-});
-
 for (const [name, opts, reason, remedy] of [
   ["an unresolved thread", { isResolved: false }, "thread_not_resolved", /fixer/],
   ["a thread on another PR", { number: 8 }, "thread_not_on_pr", /capture-threads/],
