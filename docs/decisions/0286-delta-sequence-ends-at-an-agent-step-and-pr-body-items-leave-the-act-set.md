@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-29 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
 Accepted, 2026-11-16 ([issue 2447](https://github.com/mfittko/dev-loops/issues/2447), slice 1 of 11; evidence: PR 3221 needed two manual marker deletions, and the targeted tests in `test/loop/close-gate-sequence.test.mjs`, `test/loop/emit-fixer-work-order.test.mjs`, `test/loop/seal-evidence.test.mjs` and `packages/core/test/pre-push-delta-review.test.mjs` pass).
 
 Amends [ADR 0219](./0219-sanctioned-close-of-an-abandoned-gate-fix-sequence.md) and [ADR 0229](./0229-close-sequence-admission-is-atomic-and-liveness-is-activity-based.md): the close conditions and the removed operator-delete remedy. Every other decision of those records stays in force, and both records stay unedited.

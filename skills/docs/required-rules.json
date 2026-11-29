@@ -897,14 +897,6 @@
       "enforcement": "runtime"
     },
     {
-      "id": "PRE-PUSH-DELTA-PUSH-AUTHORITY",
-      "enforcement": "runtime"
-    },
-    {
-      "id": "PRE-PUSH-DELTA-CLOSE-ADMISSION-ATOMIC",
-      "enforcement": "runtime"
-    },
-    {
       "id": "PRE-PUSH-DELTA-INPUT-CAP-CHAIN",
       "enforcement": "doc"
     },

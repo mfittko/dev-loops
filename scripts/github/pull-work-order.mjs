@@ -30,8 +30,7 @@ are searched (default: tmp/ of every checkout of this repo, current checkout fir
 Refusals (stdout JSON, exit 1): dispatch_reference_mismatch (retryable: a caller that
 passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME unit
 with its canonical reference), dispatch_identity_mismatch,
-stale_dispatch, sequence_lock_busy (fixer pulls only; retryable: re-run the same
-pull), unknown_role, invalid_work_order, semantic_identity_mismatch,
+stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure.
 Exit codes: 0 pulled, 1 refused, 2 usage/IO error.`;
 

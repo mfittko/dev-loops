@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-10-29 ([issue 2787](https://github.com/mfittko/dev-loops/issues/2787), slice 3a split approved on the issue).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-29 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-10-29 ([issue 2787](https://github.com/mfittko/dev-loops/issues/2787), slice 3a split approved on the issue). Slice D3 of issue 2937 deleted the pre-push closure.
 
 Amends ADR 0166, ADR 0155, ADR 0107, ADR 0131, ADR 0143 and ADR 0149. Accepted records remain unchanged.
 

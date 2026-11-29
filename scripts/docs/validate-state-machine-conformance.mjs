@@ -1077,11 +1077,8 @@ bindDocToCodeTable("fix-loop-state", FIX_LOOP_DOC_TRANSITIONS, tableEdges(FIX_LO
 
 const FIX_LOOP_TO_FIXTURE = new Map([
   [FIX_LOOP_STATE.ACT_PENDING, () => ({ actPending: true })],
-  [FIX_LOOP_STATE.COMMIT_ONLY_EMITTED, () => ({ markerWritten: true })],
-  [FIX_LOOP_STATE.NO_COMMIT, () => ({ markerWritten: true, noCommit: true })],
-  [FIX_LOOP_STATE.CANDIDATE_COMMITTED, () => ({ candidateCommitted: true })],
-  [FIX_LOOP_STATE.DELTA_REVIEW, () => ({ candidateCommitted: true, deltaReviewStarted: true, deltaVerdict: "clear" })],
-  [FIX_LOOP_STATE.FULL_EMITTED, () => ({ pushGranted: true })],
+  [FIX_LOOP_STATE.FULL_EMITTED, () => ({ fullEmitted: true })],
+  [FIX_LOOP_STATE.NO_COMMIT, () => ({ noCommit: true })],
   [FIX_LOOP_STATE.PUSHED, () => ({ pushed: true })],
   [FIX_LOOP_STATE.CI_RED, () => ({ pushed: true, ciStatus: "red" })],
   [FIX_LOOP_STATE.CI_GREEN, () => ({ pushed: true, ciStatus: "green" })],

@@ -4186,7 +4186,7 @@ test("detect-pr-gate-coordination-state behaves exactly as before when no fixer-
 
 // A full-phase fixer handoff delivered for the live head that lists a tackled thread, with no
 // verification checkpoint, means verify-fixer-disposition never completed: the boundary warns (advisory, ADR 0155).
-async function runNotVerifiedFixture({ phase = "full", handoffHead, handoffRaw, active, receiptMtime }, assertResult) {
+async function runNotVerifiedFixture({ handoffHead, handoffRaw, active, receiptMtime }, assertResult) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-fixer-not-verified-"));
   const REPO = "owner/repo";
   const PR = 3004;
@@ -4196,10 +4196,6 @@ async function runNotVerifiedFixture({ phase = "full", handoffHead, handoffRaw, 
     initGitFixture(tempDir);
     const fixerDir = path.join(tempDir, "tmp", "gate-fixer", "owner-repo", `pr-${PR}`);
     await mkdir(path.join(fixerDir, "f1-0000abcd"), { recursive: true });
-    if (phase === "commit_only") {
-      const workOrder = { role: "fixer", phase, target: { repo: REPO, pr: PR }, headSha: HEAD_SHA };
-      await writeFile(path.join(fixerDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }));
-    }
     await writeFile(path.join(fixerDir, "f1-0000abcd", "fixer-disposition.json"), handoffRaw ?? JSON.stringify({
       headSha: handoffHead ?? HEAD_SHA,
       dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: "fed9876543fed9876543fed9876543fed9876543", disposition: "tackled" }],
@@ -4306,14 +4302,6 @@ test("detect-pr-gate-coordination-state reports not_verified for a tackled revie
       else assert.equal(result.fixerDispositionWarning ?? null, null);
     });
   }
-});
-
-test("detect-pr-gate-coordination-state keeps not_verified after a later commit_only emission overwrote the plan", async () => {
-  await runNotVerifiedFixture({ phase: "commit_only" }, (result) => {
-    assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.COMPLETE_FIXER_DISPOSITION);
-    assert.match(result.fixerDispositionWarning.warning, /not_verified/);
-    assert(!result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
-  });
 });
 
 test("detect-pr-gate-coordination-state fails closed on a malformed delivered handoff", async () => {

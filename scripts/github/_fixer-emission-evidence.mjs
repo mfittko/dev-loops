@@ -21,7 +21,7 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   const order = plan.workOrder;
   const { executionIdentity, workOrderRef, workOrderDigest: digest } = plan;
   if (!/^f\d+-[a-f0-9]{8}$/.test(executionIdentity ?? "") || order?.role !== "fixer"
-    || !["commit_only", "full"].includes(order.phase) || workOrderDigest(order) !== digest
+    || typeof order.phase !== "string" || workOrderDigest(order) !== digest
     || workOrderRef !== `fixer:${order.target?.repo}#${order.target?.pr}:${order.headSha}:${executionIdentity}`
     || canonical !== path.join(emissionTmpRoot, "gate-fixer", repoSlugFor(order.target.repo), `pr-${order.target.pr}`, "fixer-emit-plan.json")) refuse("original identity or semantic digest mismatch");
   const prompt = await read(path.join(path.dirname(canonical), "work-orders", `${executionIdentity}.md`));

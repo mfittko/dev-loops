@@ -5,14 +5,11 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, stat, symlink, writeFile } from "node:fs/promises";
+import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
 import { afterAll, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { normalizeFixerDispositionHandoff, siteCoverageGaps } from "@dev-loops/core/loop/fixer-disposition";
-import { startDeltaSequence, toDeltaActItems } from "@dev-loops/core/loop/pre-push-delta-review";
 import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
@@ -21,27 +18,14 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, executionIndexPath, materializationHash, pullReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { readSequenceMarker } from "@dev-loops/core/loop/fix-push-authority";
-import { writeGateDeltaRecord } from "../../scripts/loop/_gate-delta-record.mjs";
-import { assertFixerDispatchPayload, buildFixerDispatchPayload, buildSiteCoverageSkeleton, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
 import { extendCapRoundChain } from "../../scripts/loop/extend-cap-round-chain.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
-import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { sealDeltaFixture } from "./_seal-fixture.mjs";
-import { coordinationAt } from "./_cap-round-route.mjs";
-
-// Seals a delta result file that exists and parses as an object with heads; fixtures that pin malformed results stay unsealed.
-const sealIfPresent = (tmpRoot, file) => {
-  let parsed;
-  try { parsed = file ? JSON.parse(readFileSync(file, "utf8")) : null; } catch (error) {
-    if (error?.code !== "ENOENT" && !(error instanceof SyntaxError)) throw error; // only an absent or unparsable fixture stays unsealed
-  }
-  if (parsed?.reviewBaselineHead) sealDeltaFixture(tmpRoot, file); // a seal failure surfaces
-};
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 const EMITTER = path.resolve("scripts/loop/emit-fixer-work-order.mjs");
 const PULL = path.resolve("scripts/github/pull-work-order.mjs");
@@ -83,20 +67,6 @@ const pull = (unit, cwd, over = {}) => {
   assert.equal(bash(cwd, pullLine(identity), over.agentId ?? AGENT), "allow");
   return spawnSync("node", [PULL, identity.executionIdentity], { cwd, encoding: "utf8", env: gitFreeEnv() });
 };
-// A real DeltaPrePushReviewResult for ACT reviewed against baseline `head`.
-const deltaResultFor = (head, over = {}) => ({
-  reviewBaselineHead: head,
-  candidateHead: "c".repeat(40),
-  actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: ACT }).actSetId,
-  actionableItems: [{ ref: ACT_REF, status: "not_resolved", evidence: ["deref still unguarded"] }],
-  newFindings: [],
-  widenedReads: [],
-  outcome: "bounded_out",
-  ...over,
-});
-const clearingDeltaFor = (head, over = {}) => deltaResultFor(head, {
-  actionableItems: [{ ref: ACT_REF, status: "resolved", evidence: ["guarded"] }], outcome: "locally_clear", ...over,
-});
 let clock = 1_790_000_000_000;
 const nextExecution = () => `f${clock++}-0000abcd`;
 
@@ -158,247 +128,58 @@ async function withFixture(fn) {
     const head = initialHistory.head;
     const src = path.join(root, "tmp", "src");
     await mkdir(src, { recursive: true });
-    const files = { actList: path.join(src, "act.json"), threads: path.join(src, "threads.json"), delta: path.join(src, "delta.json") };
+    const files = { actList: path.join(src, "act.json"), threads: path.join(src, "threads.json") };
     await writeFile(files.actList, JSON.stringify(ACT));
     await writeFile(files.threads, JSON.stringify(THREADS));
-    await writeFile(files.delta, JSON.stringify(clearingDeltaFor(head)));
-    // The thread-route delta record for `head` that a commit_only re-emission reads.
-    const recordPath = path.join(root, "tmp", "gate-delta", `${head}.json`);
-    const writeRecord = async (over = {}, { seal = false } = {}) => {
-      await mkdir(path.dirname(recordPath), { recursive: true });
-      const text = JSON.stringify({
-        reviewBaselineHead: head, candidateHead: head, actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: ACT }).actSetId, invocation: 1,
-        outcome: "locally_clear", nextStep: "push", items: [{ ref: "T1", status: "resolved" }], ...over,
-      });
-      await writeFile(recordPath, text);
-      if (seal) await writeFile(`${recordPath}.seal`, `${createHash("sha256").update(text).digest("hex")}\n`);
-      else await rm(`${recordPath}.seal`, { force: true });
-    };
-    await writeRecord();
-    // An act-list source gets the clearing --delta-result unless the test names one.
-    // On the act-list route the record's items default to the --delta-result's own pairs (the result the decision used);
-    // `keepRecord` leaves the record untouched so a test can pin a mismatch.
-    const syncRecordItems = async (over) => {
-      if (over.threadsFile || over.phase === "commit_only" || over.keepRecord || ("actListFile" in over && over.actListFile === undefined) || !existsSync(recordPath)) return async () => {};
-      const delta = JSON.parse(await readFile(over.deltaResult ?? files.delta, "utf8"));
-      const original = await readFile(recordPath, "utf8");
-      await writeFile(recordPath, JSON.stringify({ ...JSON.parse(original), items: (delta.actionableItems ?? []).map(({ ref, status }) => ({ ref, status })) }));
-      return () => writeFile(recordPath, original);
-    };
-    const emitRaw = (over = {}) => (sealIfPresent(over.tmpRoot ?? resolveGateArtifactTmpRoot(over.cwd ?? wt), "deltaResult" in over ? over.deltaResult : files.delta), emitFixerWorkOrder)({
-      repo: REPO, pr: PR, headSha: head, phase: "commit_only", actListFile: files.actList, gate: "draft_gate", cwd: wt,
-      ...(over.actListFile === undefined && "actListFile" in over || over.phase === "full" ? {} : { deltaResult: files.delta }),
+    const emit = (over = {}) => emitFixerWorkOrder({
+      repo: REPO, pr: PR, headSha: head, phase: "full", actListFile: files.actList, gate: "draft_gate", cwd: wt,
       fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchVerdictMarkers: verdictPostedAt(head), executionIdentity: nextExecution(), ...over,
     });
-    const emit = async (over = {}) => {
-      const restore = await syncRecordItems(over);
-      try { return await emitRaw(over); } finally { await restore(); }
-    };
-    // The full phase has no delta review: one full emission at the PR head.
+    // One full emission at the PR head.
     const prepareFull = async ({ allowedPaths = [], emitter = emit } = {}) => ({
       candidate: head,
-      full: (over = {}) => emitter({ phase: "full", deltaResult: undefined, allowedPaths, ...over }),
+      full: (over = {}) => emitter({ phase: "full", allowedPaths, ...over }),
     });
-    await fn({ root, wt, head, files, emit, recordPath, writeRecord, prepareFull });
+    await fn({ root, wt, head, files, emit, prepareFull });
   }, { prefix: "dev-loops-fixer-" });
 }
 
-test("a sequence closed as abandoned retires its execution: a late pull is stale_dispatch", async () => {
-  const { closeGateSequence } = await import("../../scripts/loop/close-gate-sequence.mjs");
-  const { readSequenceMarker } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
-    const unit = await emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-    const tmpRoot = path.join(root, "tmp");
-    const { branch } = readSequenceMarker(tmpRoot, head);
-    const closed = await closeGateSequence({ tmpRoot, head, repo: REPO, pr: PR, fetchPr: async () => ({ pr: { headRefOid: "b".repeat(40), headRefName: branch } }) });
-    assert.equal(closed.ok, true, closed.reason);
-    assert.equal(refusal(pull(unit, root)), "stale_dispatch");
-  });
-});
-
-const emitCommitOnly = (emit, files) => emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-const writeClosure = async (tmpRoot, head, identity) => {
-  const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-  const file = sequenceClosurePath(tmpRoot, head, identity);
-  await mkdir(path.dirname(file), { recursive: true });
-  await writeFile(file, "{}");
-};
-
-test("a closure record landing between locate and the receipt write refuses stale_dispatch and writes no receipt", async () => {
-  const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    const unit = await emitCommitOnly(emit, files);
-    const tmpRoot = path.join(root, "tmp");
-    const located = await locateFixerUnit({ ref: unit.workOrderRef, cwd: wt, tmpRoots: [tmpRoot] });
-    assert.equal(located.stale, undefined);
-    await writeClosure(tmpRoot, head, unit.executionIdentity); // lands after locate's check
-    let wrote = false;
-    await assert.rejects(WORK_ORDER_ROLES.get("fixer").admit(located, async () => { wrote = true; }), (error) => error.refusal === "stale_dispatch" && /never retarget/.test(error.message));
-    assert.equal(wrote, false);
-  });
-});
-
-test("a close and a pull admission, run in either order, end with exactly one winner: a closure record or a receipt", async () => {
-  const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
-  const { closeGateSequence } = await import("../../scripts/loop/close-gate-sequence.mjs");
-  const { sequenceClosurePath, readSequenceMarker } = await import("@dev-loops/core/loop/fix-push-authority");
-  for (const closeFirst of [true, false]) await withFixture(async ({ root, wt, head, files, emit }) => {
-    const unit = await emitCommitOnly(emit, files);
-    const tmpRoot = path.join(root, "tmp");
-    const { branch } = readSequenceMarker(tmpRoot, head);
-    const located = await locateFixerUnit({ ref: unit.workOrderRef, cwd: wt, tmpRoots: [tmpRoot] });
-    const receipt = pullReceiptPath(tmpRoot, unit.workOrderRef);
-    const writeReceipt = async () => { await mkdir(path.dirname(receipt), { recursive: true }); await writeFile(receipt, JSON.stringify({ executionIdentity: unit.executionIdentity, pulledAt: new Date().toISOString() })); };
-    const admit = () => WORK_ORDER_ROLES.get("fixer").admit(located, writeReceipt).then(() => "pulled", (error) => error.refusal ?? error.message);
-    const close = () => closeGateSequence({ tmpRoot, head, repo: REPO, pr: PR, fetchPr: async () => ({ pr: { headRefOid: "b".repeat(40), headRefName: branch } }) }).then((r) => (r.ok ? "closed" : r.refusal));
-    // Sequential on purpose: closeGateSequence awaits fetchPr before it locks and admit locks synchronously, so concurrent starts always make the pull win and never exercise close-wins.
-    let closeResult, pullResult;
-    if (closeFirst) { closeResult = await close(); pullResult = await admit(); } else { pullResult = await admit(); closeResult = await close(); }
-    const closed = existsSync(sequenceClosurePath(tmpRoot, head, unit.executionIdentity));
-    const pulled = existsSync(receipt);
-    assert.notEqual(closed, pulled, `closure ${closed}, receipt ${pulled}: ${closeResult} / ${pullResult}`);
-    if (closeFirst) assert.deepEqual([closed, pulled, closeResult, pullResult], [true, false, "closed", "stale_dispatch"]);
-    else assert.deepEqual([closed, pulled, pullResult], [false, true, "pulled"]);
-  });
-});
-
-test("a held sequence lock refuses the pull as retryable sequence_lock_busy and writes no receipt", async () => {
-  const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    const unit = await emitCommitOnly(emit, files);
-    const tmpRoot = path.join(root, "tmp");
-    const located = await locateFixerUnit({ ref: unit.workOrderRef, cwd: wt, tmpRoots: [tmpRoot] });
-    await mkdir(path.join(tmpRoot, "gate-delta", `${head}.sequence-lock`), { recursive: true });
-    const admit = WORK_ORDER_ROLES.get("fixer").admit(located, async () => { throw new Error("receipt written under a held lock"); });
-    const realNow = Date.now;
-    Date.now = () => realNow() + 11_000; // past the wait deadline, inside the stale age
-    try {
-      await assert.rejects(admit, (error) => error.refusal === "sequence_lock_busy" && error.retryable === true && /re-run the same pull/.test(error.message));
-    } finally { Date.now = realNow; }
-  });
-});
-
-test("pullWorkOrder admits through the head lock: a held lock refuses sequence_lock_busy and writes no receipt", async () => {
-  const { pullWorkOrder } = await import("../../scripts/github/_work-order-protocol.mjs");
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    const unit = await emitCommitOnly(emit, files);
-    const tmpRoot = path.join(root, "tmp");
-    const lock = path.join(tmpRoot, "gate-delta", `${head}.sequence-lock`);
-    await mkdir(lock, { recursive: true });
-    const future = new Date(Date.now() + 86_400_000);
-    utimesSync(lock, future, future); // never stale
-    const realNow = Date.now;
-    let clock = realNow();
-    Date.now = () => (clock += 2_000); // each read advances, so the 10 second wait expires
-    try {
-      await assert.rejects(pullWorkOrder({ ref: unit.workOrderRef, digest: unit.workOrderDigest, execution: unit.executionIdentity, cwd: wt, tmpRoots: [tmpRoot], receiptTmpRoot: tmpRoot }), (error) => error.refusal === "sequence_lock_busy" && error.retryable === true);
-    } finally { Date.now = realNow; }
-    assert.equal(existsSync(pullReceiptPath(tmpRoot, unit.workOrderRef)), false);
-  });
-});
-
-test("a commit_only emit under a held head lock refuses sequence_lock_busy and leaves no current plan and no marker", async () => {
-  const { sequenceMarkerPath } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
-    const tmpRoot = path.join(root, "tmp");
-    const lock = path.join(tmpRoot, "gate-delta", `${head}.sequence-lock`);
-    await mkdir(lock, { recursive: true });
-    const future = new Date(Date.now() + 86_400_000);
-    utimesSync(lock, future, future); // never stale
-    const realNow = Date.now;
-    let clock = realNow();
-    Date.now = () => (clock += 2_000); // each read advances, so the 10 second wait expires
-    try {
-      await assert.rejects(emitCommitOnly(emit, files), (error) => error.refusal === "sequence_lock_busy" && error.retryable === true && /no work order was made current/.test(error.message));
-    } finally { Date.now = realNow; }
-    assert.equal(existsSync(sequenceMarkerPath(tmpRoot, head)), false);
-    assert.equal((await readdir(tmpRoot, { recursive: true })).some((f) => /fixer-emit-plan\.json$/.test(f)), false);
-  });
-});
-
-test("a zero-thread threads emit refuses without an operator focus round and writes no marker; with one it emits in the full phase with no marker", async () => {
-  const { sequenceMarkerPath } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
+test("a zero-thread threads emit refuses without an operator focus round; with one it emits in the full phase", async () => {
+  await withFixture(async ({ root, files, emit }) => {
     await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [] }));
-    const base = { actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined };
-    for (const phase of ["commit_only", "full"]) {
-      await assert.rejects(emit({ ...base, phase }), (error) => /no unresolved thread needs an --operator-focus-file with a round/.test(error.message) && /Pass --operator-focus-file/.test(error.recovery));
-      assert.equal(existsSync(sequenceMarkerPath(path.join(root, "tmp"), head)), false);
-    }
+    const base = { actListFile: undefined, gate: undefined, threadsFile: files.threads };
+    await assert.rejects(emit(base), (error) => /no unresolved thread needs an --operator-focus-file with a round/.test(error.message) && /Pass --operator-focus-file/.test(error.recovery));
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ round: "tighten the cap-round summary wording" }));
-    const full = await emit({ ...base, phase: "full", operatorFocusFile: focusFile });
+    const full = await emit({ ...base, operatorFocusFile: focusFile });
     assert.equal(full.workOrder.phase, "full");
     assert.equal(full.workOrder.operatorFocus.round, "tighten the cap-round summary wording");
-    assert.equal(existsSync(sequenceMarkerPath(path.join(root, "tmp"), head)), false);
   });
 });
 
-test("a zero-thread commit_only emit whose only thread is trust-incomplete names that cause and writes no marker", async () => {
-  const { sequenceMarkerPath } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
+test("a zero-thread emit whose only thread is trust-incomplete names that cause", async () => {
+  await withFixture(async ({ files, emit }) => {
     await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], trustIncomplete: true }] }));
-    await assert.rejects(emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined }), /every thread is trust-incomplete/);
-    assert.equal(existsSync(sequenceMarkerPath(path.join(root, "tmp"), head)), false);
+    await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }), /every thread is trust-incomplete/);
   });
 });
 
-test("a commit_only emit for an all-body act list refuses delta_body_only_act_set and writes no marker", async () => {
-  const { sequenceMarkerPath } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "PR body claims an unshipped route", judgeDisposition: "act" })]));
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (error) => error.refusal === "delta_body_only_act_set" && /edit-pr\.mjs/.test(error.message));
-    assert.equal(existsSync(sequenceMarkerPath(path.join(root, "tmp"), head)), false);
-  });
-});
-
-test("a commit_only emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
+test("an emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "x", judgeDisposition: "defer" })]));
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (error) => error.refusal !== "delta_body_only_act_set" && /judgeDisposition/.test(error.message));
+    await assert.rejects(emit({}), (error) => error.refusal !== "delta_body_only_act_set" && /judgeDisposition/.test(error.message));
   });
 });
 
-test("after a close of execution A, a new execution B on the same head stays pullable", async () => {
-  const { closeGateSequence } = await import("../../scripts/loop/close-gate-sequence.mjs");
-  const { readSequenceMarker } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async ({ root, head, files, emit }) => {
-    const first = await emitCommitOnly(emit, files);
-    const tmpRoot = path.join(root, "tmp");
-    const { branch } = readSequenceMarker(tmpRoot, head);
-    const closed = await closeGateSequence({ tmpRoot, head, repo: REPO, pr: PR, fetchPr: async () => ({ pr: { headRefOid: "b".repeat(40), headRefName: branch } }) });
-    assert.equal(closed.ok, true, closed.reason);
-    const second = await emitCommitOnly(emit, files);
-    assert.notEqual(second.executionIdentity, first.executionIdentity);
-    assert.equal(refusal(pull(first, root)), "stale_dispatch");
-    assert.equal(pull(second, root).status, 0);
+test("a phase other than full is refused by the phase check", async () => {
+  await withFixture(async ({ emit }) => {
+    await assert.rejects(emit({ phase: "unpushed" }), /--phase must be one of full, got unpushed/);
   });
 });
 
-test("an unreadable closure record fails closed as stale_dispatch", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const unit = await emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    await mkdir(sequenceClosurePath(path.join(root, "tmp"), head, unit.workOrderRef.split(":").at(-1)), { recursive: true });
-    assert.equal(refusal(pull(unit, root)), "stale_dispatch");
-  });
-});
-
-test("a closure record at the head retires a full emission", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const unit = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    const file = sequenceClosurePath(path.join(root, "tmp"), head, unit.executionIdentity);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{}");
-    assert.equal(refusal(pull(unit, root)), "stale_dispatch");
-  });
-});
-
-
-for (const phase of ["commit_only", "full"]) test(`capture preserves genuine ${phase} delivery before replacement without granting archive authority`, async () => {
+test("capture preserves genuine full delivery before replacement without granting archive authority", async () => {
   await withFixture(async ({ root, wt, emit }) => {
-    const old = await emit({ phase });
+    const old = await emit({ phase: "full" });
     assert.equal(pull(old, root).status, 0);
     const tmp = path.join(root, "tmp");
     await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
@@ -407,7 +188,7 @@ for (const phase of ["commit_only", "full"]) test(`capture preserves genuine ${p
     const before = await Promise.all(files.map((file) => readFile(file)));
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     git(wt, "commit", "-q", "--allow-empty", "-m", "next");
-    await emit({ phase: "commit_only" });
+    await emit({ phase: "full" });
     assert.deepEqual(await readFile(archive), before[0]);
     assert.deepEqual(await Promise.all(files.slice(1).map((file) => readFile(file))), before.slice(1));
     assert.equal(JSON.parse(before[3]).subject.planPath, old.planPath);
@@ -419,7 +200,7 @@ for (const phase of ["commit_only", "full"]) test(`capture preserves genuine ${p
 
 for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${field} override and requires the canonical fixer receipt`, async () => {
   await withFixture(async ({ root, emit }) => {
-    const old = await emit({ phase: "commit_only" });
+    const old = await emit({ phase: "full" });
     assert.equal(pull(old, root).status, 0);
     const tmp = path.join(root, "tmp");
     const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
@@ -436,16 +217,13 @@ for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${fie
     await writeFile(receiptPath, JSON.stringify(receipt));
     await writeFile(old.planPath, JSON.stringify(plan));
     const active = await readFile(old.planPath);
-    const markerDir = path.join(tmp, "gate-delta");
-    const markers = await Promise.all((await readdir(markerDir)).map(async (file) => [file, await readFile(path.join(markerDir, file))]));
     const authenticate = () => authenticateOriginalPlan({ plan, canonical: old.planPath, receiptTmpRoot: tmp, requireReceipt: true });
     await assert.rejects(authenticate(), /original pull receipt failed: (digest|role)_mismatch/);
-    await assert.rejects(emit({ phase: "commit_only" }), /original pull receipt failed: (digest|role)_mismatch/);
+    await assert.rejects(emit({ phase: "full" }), /original pull receipt failed: (digest|role)_mismatch/);
     assert.deepEqual(await readFile(old.planPath), active);
-    for (const [file, bytes] of markers) assert.deepEqual(await readFile(path.join(markerDir, file)), bytes);
     await writeFile(receiptPath, genuine);
     assert.deepEqual(await authenticate(), plan.workOrder);
-    await emit({ phase: "commit_only" });
+    await emit({ phase: "full" });
     assert.deepEqual(await readFile(path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), active);
     assert.deepEqual(await readFile(receiptPath), genuine);
   });
@@ -453,12 +231,12 @@ for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${fie
 
 test("unpulled capture and equal archive reentry preserve bytes without inventing a receipt", async () => {
   await withFixture(async ({ root, emit }) => {
-    const old = await emit({ phase: "commit_only" });
+    const old = await emit({ phase: "full" });
     const bytes = await readFile(old.planPath);
     const archive = path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json");
     await mkdir(path.dirname(archive), { recursive: true });
     await writeFile(archive, bytes);
-    await emit({ phase: "commit_only" });
+    await emit({ phase: "full" });
     assert.deepEqual(await readFile(archive), bytes);
     assert.equal(existsSync(pullReceiptPath(path.join(root, "tmp"), old.workOrderRef)), false);
   });
@@ -466,7 +244,7 @@ test("unpulled capture and equal archive reentry preserve bytes without inventin
 
 test("missing evidence tracks existing ancestors without creating directories", async () => {
   await withFixture(async ({ files, emit }) => {
-    const old = await emit({ phase: "commit_only" });
+    const old = await emit({ phase: "full" });
     const capture = await beginFixerEmission(path.dirname(old.planPath));
     try {
       const parent = path.dirname(files.actList);
@@ -483,14 +261,14 @@ test("missing evidence tracks existing ancestors without creating directories", 
 test.skipIf(process.platform !== "darwin")("capture accepts the macOS system /var spelling", async () => {
   await withFixture(async ({ files, emit }) => {
     assert.ok(files.actList.startsWith("/private/var/"));
-    await emit({ phase: "commit_only", actListFile: files.actList.replace(/^\/private\/var\//, "/var/") });
+    await emit({ phase: "full", actListFile: files.actList.replace(/^\/private\/var\//, "/var/") });
   });
 });
 
 for (const unsafe of ["unequal", "symlink", "hardlink", "directory", "ancestor", "lock", "active-link", "prompt-link", "receipt-ancestor", "index-ancestor", "missing-receipt-ancestor"])
-  test(`capture refuses ${unsafe} without replacing active plan or marker`, async () => {
+  test(`capture refuses ${unsafe} without replacing the active plan`, async () => {
     await withFixture(async ({ root, emit }) => {
-      const old = await emit({ phase: "commit_only" });
+      const old = await emit({ phase: "full" });
       const dir = path.dirname(old.planPath);
       const archive = path.join(dir, old.executionIdentity, "original-fixer-emit-plan.json");
       await mkdir(path.dirname(archive), { recursive: true });
@@ -516,26 +294,23 @@ for (const unsafe of ["unequal", "symlink", "hardlink", "directory", "ancestor",
         await rename(parent, `${parent}-elsewhere`);
         await symlink(`${parent}-elsewhere`, parent);
       }
-      const markerDir = path.join(root, "tmp", "gate-delta");
-      const markers = await Promise.all((await readdir(markerDir)).map(async (file) => [file, await readFile(path.join(markerDir, file))]));
       await assert.rejects(emit({ phase: "full" }), /fixer emission|archive|regular|link|lock|different/i);
       assert.deepEqual(await readFile(old.planPath), bytes);
-      for (const [file, content] of markers) assert.deepEqual(await readFile(path.join(markerDir, file)), content);
       if (unsafe === "lock") assert.equal(await readFile(path.join(dir, ".fixer-emission.lock"), "utf8"), "other owner");
     });
   });
 
-for (const changed of ["active", "source", "delta", "decision", "prompt", "report", "receipt", "directory", "receipt-directory", "index-directory", "missing-receipt-directory"])
+for (const changed of ["active", "source", "prompt", "report", "receipt", "directory", "receipt-directory", "index-directory", "missing-receipt-directory"])
   test(`capture detects ${changed} identity changes across authority await`, async () => {
-    await withFixture(async ({ root, head, files, emit, recordPath }) => {
-      const old = await emit({ phase: "commit_only" });
+    await withFixture(async ({ root, head, files, emit }) => {
+      const old = await emit({ phase: "full" });
       if (changed !== "missing-receipt-directory") assert.equal(pull(old, root).status, 0);
       else await mkdir(path.join(root, "tmp", "work-order-receipts"));
       await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
       await writeFile(old.workOrder.outputRefs[0], "report");
       const active = await readFile(old.planPath);
-      const file = { active: old.planPath, source: files.actList, delta: files.delta, decision: recordPath, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef) }[changed];
-      await assert.rejects(emit({ phase: "commit_only", fetchPr: async () => {
+      const file = { active: old.planPath, source: files.actList, prompt: old.promptPath, report: old.workOrder.outputRefs[0], receipt: pullReceiptPath(path.join(root, "tmp"), old.workOrderRef) }[changed];
+      await assert.rejects(emit({ phase: "full", fetchPr: async () => {
         if (changed.endsWith("-directory")) {
           const dir = path.join(root, "tmp", changed === "index-directory" ? "work-order-executions" : "work-order-receipts");
           await rename(dir, `${dir}-moved`);
@@ -557,18 +332,18 @@ for (const changed of ["active", "source", "delta", "decision", "prompt", "repor
 
 test("participating concurrent emitters refuse contention and release only their own lock", async () => {
   await withFixture(async ({ head, emit }) => {
-    const old = await emit({ phase: "commit_only" });
+    const old = await emit({ phase: "full" });
     let entered;
     const ready = new Promise((resolve) => { entered = resolve; });
     let release;
     const wait = new Promise((resolve) => { release = resolve; });
-    const running = emit({ phase: "commit_only", fetchPr: async () => { entered(); await wait; return { headRefName: "issue-1", headRefOid: head }; } });
+    const running = emit({ phase: "full", fetchPr: async () => { entered(); await wait; return { headRefName: "issue-1", headRefOid: head }; } });
     await ready;
-    try { await assert.rejects(emit({ phase: "commit_only" }), /lock|EEXIST/i); }
+    try { await assert.rejects(emit({ phase: "full" }), /lock|EEXIST/i); }
     finally { release(); await running; }
     const lock = path.join(path.dirname(old.planPath), ".fixer-emission.lock");
     assert.equal(existsSync(lock), false);
-    await assert.rejects(emit({ phase: "commit_only", fetchPr: async () => {
+    await assert.rejects(emit({ phase: "full", fetchPr: async () => {
       await rename(lock, `${lock}-original`);
       await writeFile(lock, "replacement owner");
       throw new Error("authority failed");
@@ -581,17 +356,17 @@ test("participating concurrent emitters refuse contention and release only their
 // F1 — the briefing is derived by tooling from typed sources
 // ---------------------------------------------------------------------------
 
-test("F1: real act-list, threads and delta inputs resolve into the work order under the main checkout", async () => {
+test("F1: real act-list and threads inputs resolve into the work order under the main checkout", async () => {
   await withFixture(async ({ root, head, files, emit }) => {
-    const act = await emit({ deltaResult: files.delta });
+    const act = await emit();
     assert.ok(act.planPath.startsWith(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`)), act.planPath);
-    assert.deepEqual(act.workOrder.requiredReads.map((read) => read.kind), ["act-list", "delta-result"]);
+    assert.deepEqual(act.workOrder.requiredReads.map((read) => read.kind), ["act-list"]);
     assert.equal(act.workOrder.source, "act-list");
     assert.equal(act.workOrder.gate, "draft_gate");
     assert.deepEqual(act.workOrder.mutationAuthority, { repo: REPO, pr: PR, branch: "issue-1", allowedPaths: ["."] });
     assert.equal(act.workOrder.headSha, head);
     const threads = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, allowedPaths: ["src/", "test/a.test.mjs"] });
-    assert.deepEqual(threads.workOrder.requiredReads.map((read) => read.kind), ["threads", "delta-result"]);
+    assert.deepEqual(threads.workOrder.requiredReads.map((read) => read.kind), ["threads"]);
     assert.equal(threads.workOrder.gate, undefined);
     assert.deepEqual(threads.workOrder.mutationAuthority.allowedPaths, ["src", "test/a.test.mjs"]);
   });
@@ -705,20 +480,18 @@ test("ADR 0238: a threads file holding a thread without the trusted marker refus
 const LONG_BODY = `${"The problem statement runs long. ".repeat(20)}End.`;
 const CAPTURE = (source = { type: "github", repo: REPO, pr: PR }) => ({ ok: true, source, summary: {}, skippedUntrusted: [], threads: [{ threadId: "T1", path: "src/a.mjs", line: 3, isOutdated: false, bodies: [LONG_BODY, "second comment"] }] });
 
-test("a capture-review-threads --unresolved --bodies file is accepted and its full bodies are pinned (commit_only and full)", async () => {
-  await withFixture(async ({ wt, head, files, emit, writeRecord }) => {
+test("a capture-review-threads --unresolved --bodies file is accepted and its full bodies are pinned", async () => {
+  await withFixture(async ({ wt, head, files, emit }) => {
     await writeFile(files.threads, JSON.stringify(CAPTURE()));
-    const unit = await emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
+    const unit = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
     const read = unit.workOrder.requiredReads.find((r) => r.kind === "threads");
     assert.equal(JSON.parse(await readFile(read.path)).threads[0].bodies[0], LONG_BODY);
     const prompt = await readFile(unit.promptPath, "utf8");
     assert.match(prompt, /Fix each thread from the full text in its `bodies` in that read/);
     assert.doesNotMatch(prompt, /excerpt of about 200/);
-    // The full phase accepts the same capture and renders the same shape sentence.
+    // A second full emission accepts the same capture and renders the same shape sentence.
     git(wt, "commit", "-q", "--allow-empty", "-m", "fix");
-    const candidate = git(wt, "rev-parse", "HEAD");
     await writeFile(files.threads, JSON.stringify({ ...CAPTURE(), threads: [{ ...CAPTURE().threads[0], threadId: "PRRT_T1" }] }));
-    await writeRecord({ candidateHead: candidate, items: [{ ref: "PRRT_T1", status: "resolved" }] });
     const full = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
     assert.equal(full.workOrder.phase, "full");
     assert.match(await readFile(full.promptPath, "utf8"), /Fix each thread from the full text in its `bodies` in that read/);
@@ -771,17 +544,6 @@ test("an operator focus pin on a trust-incomplete thread refuses as a thread out
   });
 });
 
-test("F1: a delta result that does not belong to this act list and head refuses before dispatch", async () => {
-  await withFixture(async ({ head, files, emit }) => {
-    await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: files.delta }), /--delta-result applies only to an --act-list-file source/);
-    // The emit helper seals each bad result (it carries heads), so the seal check passes and the membership check refuses it.
-    for (const bad of [deltaResultFor("b".repeat(40)), deltaResultFor(head, { actSetId: "0".repeat(16) }), { ...deltaResultFor(head), nextStep: "fix_and_rereview", actionableItems: [{ ref: 0, status: "not_resolved" }] }, { ...deltaResultFor(head), actionableItems: ACT }]) {
-      await writeFile(files.delta, JSON.stringify(bad));
-      await assert.rejects(emit({ deltaResult: files.delta }), /does not belong to this act list/, JSON.stringify(bad));
-    }
-  });
-});
-
 test("verdict_not_posted: an act-list order refuses without a posted verdict for the gate at the head; a threads order is unaffected", () => withoutClaudeCode(async () => {
   await withFixture(async ({ head, files, emit }) => {
     const refuse = (over) => assert.rejects(emit(over), /verdict_not_posted[^]*dev-loops gate upsert-verdict[^]*--head-sha[^]*--gate (draft_gate|pre_approval_gate)/);
@@ -802,10 +564,10 @@ test("verdict_not_posted: an act-list order refuses without a posted verdict for
     const markersFrom = (association) => ({ headSha }) => defaultFetchVerdictMarkers({ repo: REPO, pr: PR, headSha, runtime: { env: {}, ghCommand: "gh", runChild: async () => ({ code: 0, stderr: "", stdout: "[[]]" }) }, readReviews: async () => [{ ...verdictReviews(head, ["draft_gate"])[0], user: { login: "forger", type: "User" }, author_association: association }] });
     await refuse({ fetchVerdictMarkers: markersFrom("NONE") });
     assert.equal((await markersFrom("OWNER")({ headSha: head })).draft_gate?.verdict, "clean");
-    assert.equal((await emit({ deltaResult: undefined, phase: "commit_only" })).workOrder.gate, "draft_gate");
+    assert.equal((await emit({ deltaResult: undefined, phase: "full" })).workOrder.gate, "draft_gate");
     await writeFile(files.threads, JSON.stringify(THREADS));
     const neverCalled = async () => { throw new Error("threads source must not read verdicts"); };
-    assert.equal((await emit({ ...threadsOnly, phase: "commit_only", actListFile: undefined, threadsFile: files.threads, fetchVerdictMarkers: neverCalled })).workOrder.source, "threads");
+    assert.equal((await emit({ ...threadsOnly, phase: "full", actListFile: undefined, threadsFile: files.threads, fetchVerdictMarkers: neverCalled })).workOrder.source, "threads");
   });
 }));
 
@@ -816,7 +578,7 @@ test("F1: a judge-act finding below the inline floor still reaches the work orde
   await withFixture(async ({ files, emit }) => {
     const lowAct = [{ severity: "nit", angle: "naming", summary: "rename the local", file: "src/a.mjs", line: 3, judgeDisposition: "act" }].map(withFp);
     await writeFile(files.actList, JSON.stringify(lowAct));
-    const { workOrder } = await emit({ deltaResult: undefined, phase: "commit_only" });
+    const { workOrder } = await emit({ deltaResult: undefined, phase: "full" });
     assert.equal(workOrder.source, "act-list");
     const read = workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")), lowAct);
@@ -825,7 +587,7 @@ test("F1: a judge-act finding below the inline floor still reaches the work orde
 
 test("C15: the pinned act-list read is the emitter's own copy and survives an overwrite of the caller's file", async () => {
   await withFixture(async ({ files, emit }) => {
-    const { workOrder } = await emit({ deltaResult: undefined, phase: "commit_only" });
+    const { workOrder } = await emit({ deltaResult: undefined, phase: "full" });
     const read = workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.notEqual(path.resolve(read.path), path.resolve(files.actList));
     const pinned = await readFile(read.path);
@@ -850,10 +612,8 @@ test("C15: an overwrite of the caller's act list adds no act-list warning to the
   });
 });
 
-test("an act-list source and a threads source emit a full-phase order with no delta record, no marker and no delta step in the rendered order", async () => {
-  await withFixture(async ({ head, root, files, emit }) => {
-    const marker = path.join(root, "tmp", "gate-delta", `${head}.sequence`);
-    await rm(path.join(root, "tmp", "gate-delta"), { recursive: true, force: true });
+test("an act-list source and a threads source emit a full-phase order with no delta step in the rendered order", async () => {
+  await withFixture(async ({ files, emit }) => {
     const act = await emit({ phase: "full", deltaResult: undefined });
     const threads = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
     for (const [source, unit] of [["act-list", act], ["threads", threads]]) {
@@ -873,26 +633,13 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.match(text, /4\. Only when CI is green, write the handoff/);
       assert.doesNotMatch(text, /reply-resolve-review-thread/);
     }
-    assert.equal(existsSync(marker), false, "a full emission writes no sequence marker");
-    const state = existsSync(path.dirname(marker)) ? (await readdir(path.dirname(marker))).filter((name) => /\.(sequence|json|seal)$/.test(name)) : [];
-    assert.deepEqual(state, [], "and no delta record, seal or marker (the head lock is not delta state)");
   });
 });
 
-test("a full emission takes no --delta-result; an all-body act list refuses in the full phase", async () => {
+test("an all-body act list refuses in the full phase", async () => {
   await withFixture(async ({ files, emit }) => {
-    await assert.rejects(emit({ phase: "full", deltaResult: files.delta }), (error) => /applies only to --phase commit_only/.test(error.message) && /Re-run without --delta-result/.test(error.recovery));
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "PR body claims an unshipped route", judgeDisposition: "act" })]));
     await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (error) => error.refusal === "delta_body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
-  });
-});
-
-test("push authority: a custom --tmp-root still writes the marker under the canonical gate-artifact root", async () => {
-  await withFixture(async ({ head, root, emit }) => {
-    const custom = path.join(path.dirname(root), "custom-tmp");
-    await emit({ deltaResult: undefined, phase: "commit_only", tmpRoot: custom });
-    assert.deepEqual(stripExecution(JSON.parse(await readFile(path.join(root, "tmp", "gate-delta", `${head}.sequence`), "utf8"))), { baselineHead: head, fullGranted: false, branch: "issue-1" });
-    assert.equal(existsSync(path.join(custom, "gate-delta", `${head}.sequence`)), false);
   });
 });
 
@@ -900,7 +647,7 @@ test("custom-root capture authenticates the canonical receipt and preserves the 
   await withFixture(async ({ root, wt, emit }) => {
     const tmp = path.join(root, "tmp");
     const custom = path.join(path.dirname(root), "custom-tmp");
-    const old = await emit({ phase: "commit_only", tmpRoot: custom });
+    const old = await emit({ phase: "full", tmpRoot: custom });
     const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(pulled.status, 0, pulled.stderr);
     const receipt = pullReceiptPath(tmp, old.workOrderRef);
@@ -908,18 +655,18 @@ test("custom-root capture authenticates the canonical receipt and preserves the 
     const active = await readFile(old.planPath);
     const index = await readFile(executionIndexPath(custom, old.executionIdentity));
     await writeFile(receipt, JSON.stringify({ ...JSON.parse(original), role: "reviewer" }));
-    await assert.rejects(emit({ phase: "commit_only", tmpRoot: custom }), /original pull receipt failed: role_mismatch/);
+    await assert.rejects(emit({ phase: "full", tmpRoot: custom }), /original pull receipt failed: role_mismatch/);
     assert.deepEqual(await readFile(old.planPath), active);
     await writeFile(receipt, original);
-    await assert.rejects(emit({ phase: "commit_only", tmpRoot: custom, fetchPr: async () => {
+    await assert.rejects(emit({ phase: "full", tmpRoot: custom, fetchPr: async () => {
       await writeFile(receipt, original);
       return { headRefName: "issue-1", headRefOid: old.workOrder.headSha };
     } }), /changed source identity/);
-    await assert.rejects(emit({ phase: "commit_only", tmpRoot: custom, fetchPr: async () => {
+    await assert.rejects(emit({ phase: "full", tmpRoot: custom, fetchPr: async () => {
       await writeFile(executionIndexPath(custom, old.executionIdentity), index);
       return { headRefName: "issue-1", headRefOid: old.workOrder.headSha };
     } }), /changed source identity/);
-    await emit({ phase: "commit_only", tmpRoot: custom });
+    await emit({ phase: "full", tmpRoot: custom });
     assert.deepEqual(await readFile(path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), active);
     assert.deepEqual(await readFile(receipt), original);
     assert.deepEqual(await readFile(executionIndexPath(custom, old.executionIdentity)), index);
@@ -932,13 +679,13 @@ for (const alias of ["tmp", "var"]) test.skipIf(process.platform !== "darwin")(`
       : path.join(path.dirname(root), "custom-tmp").replace(/^\/private\/var\//, "/var/");
     try {
       assert.ok(custom.startsWith(`/${alias}/`));
-      const old = await emit({ phase: "commit_only", tmpRoot: custom });
+      const old = await emit({ phase: "full", tmpRoot: custom });
       const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
       assert.equal(pulled.status, 0, pulled.stderr);
       const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef), executionIndexPath(custom, old.executionIdentity)];
       const before = await Promise.all(preserved.map((file) => readFile(file)));
       assert.equal(JSON.parse(before[2]).subject.planPath, old.planPath);
-      await emit({ phase: "commit_only", tmpRoot: custom });
+      await emit({ phase: "full", tmpRoot: custom });
       assert.deepEqual(await readFile(path.join(path.dirname(old.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), before[0]);
       assert.deepEqual(await Promise.all(preserved.slice(1).map((file) => readFile(file))), before.slice(1));
     } finally { await rm(custom, { recursive: true, force: true }); }
@@ -949,28 +696,15 @@ test("custom emission root refuses a non-system directory alias", async () => {
   await withFixture(async ({ root, emit }) => {
     const custom = path.join(path.dirname(root), "custom-tmp");
     await symlink(path.join(root, "tmp"), custom);
-    await assert.rejects(emit({ phase: "commit_only", tmpRoot: custom }), /unsafe directory alias/);
+    await assert.rejects(emit({ phase: "full", tmpRoot: custom }), /unsafe directory alias/);
   });
 });
 
-test("an empty or truncated --delta-result refuses with the typed evidence_malformed reason and a producer-rerun remedy", async () => {
+test("a three-thread Copilot fix emits in the full phase", async () => {
   await withFixture(async ({ files, emit }) => {
-    for (const bad of ["", '{"outcome": "clea']) {
-      await writeFile(files.delta, bad);
-      await assert.rejects(emit({ deltaResult: files.delta, keepRecord: true }), /GATE-EXEC-EVIDENCE-SEALED\): evidence_malformed:[^]*re-run the producer/, JSON.stringify(bad));
-    }
-  });
-});
-
-test("a three-thread Copilot fix emits in the full phase with no delta record", async () => {
-  await withFixture(async ({ root, files, emit }) => {
     await writeFile(files.threads, JSON.stringify(THREE));
-    await rm(path.join(root, "tmp", "gate-delta"), { recursive: true, force: true });
     const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
     assert.deepEqual(unit.workOrder.requiredReads.map((read) => read.kind), ["threads"]);
-    const dir = path.join(root, "tmp", "gate-delta");
-    const state = existsSync(dir) ? (await readdir(dir)).filter((name) => /\.(sequence|json|seal)$/.test(name)) : [];
-    assert.deepEqual(state, []);
   });
 });
 
@@ -997,7 +731,7 @@ for (const [label, severities, setup, refuses] of [
     // The representative is the lowest-severity member; the other members only appear in clusterSeverities.
     await writeFile(files.actList, JSON.stringify([clusterAct(severities[0], severities)]));
     if (refuses) await assert.rejects(emit(), (e) => e.refusal === "low_floor");
-    else assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    else assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
   });
 });
 
@@ -1011,14 +745,14 @@ test("GATE-EXEC-CAP-BRAKES: a medium act list reaches the fixer below and at the
       await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict, findings: [] }));
     };
     // Round 1: below the cap.
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // Cap round (count equal to the cap, findings_present): emits.
     await prior("d", "findings_present");
     // Issue 3437: no cap round is closed yet (the shared resolveCapRound is null), so a head without its own ledger is the round being posted, not past the cap: it emits.
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     const currentLog = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`);
     await writeFile(currentLog, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [] }));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // The scoped final round (count cap+1) and a further round after a blocked ledger (blocked never counts): every act item goes to the operator (GATE-EXEC-CAP-BRAKES). The judged round's own ledger exists by then.
     await prior("e", "findings_present");
     await assert.rejects(emit(), (e) => e.refusal === "round_cap_reached");
@@ -1041,13 +775,13 @@ test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitte
     const extend = () => extendCapRoundChain({ repo: REPO, pr: PR, worktree: wt }, { detectOriginSlug: () => REPO, fetchPr: async () => ({ headRefOid: head, baseRefName: "main" }), fetchBaseBranch: () => {} });
     for (const sha of ["d", "e", "f"]) await closed(sha);
     assert.equal(await resolveCapRound({ repo: REPO, pr: PR, headSha: head }, { repoRoot: root }), null);
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     const notCap = await extend();
     assert.equal(notCap.reason, "no_cap_round_chain");
     assert.match(notCap.detail, /no resolved draft_gate cap round/);
     await closed("a");
     assert.notEqual(await resolveCapRound({ repo: REPO, pr: PR, headSha: head }, { repoRoot: root }), null);
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
+    await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
     assert.doesNotMatch((await extend()).detail ?? "", /no resolved draft_gate cap round/);
   });
 });
@@ -1073,10 +807,10 @@ for (const [name, setup] of [
       await ledger("e");
       await ledger("f", setup.unreadable ? "{ not json" : undefined);
       // Control: with readable ledgers and a clean posted verdict the round being posted still emits.
-      if (setup.blocked || setup.probeThrows || setup.otherTmpRoot) assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+      if (setup.blocked || setup.probeThrows || setup.otherTmpRoot) assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
       const blockedAt = async ({ headSha }) => summarizeGateReviewCommentMarkers(verdictReviews(head, ["draft_gate"]).map((r) => ({ ...r, body: r.body.replace("Verdict: clean", "Verdict: blocked") })), { headSha });
       const over = setup.blocked ? { fetchVerdictMarkers: blockedAt } : setup.probeThrows ? { fetchVerdictMarkers: async () => { throw new Error("gh read failed"); } } : setup.otherTmpRoot ? { tmpRoot: otherRoot } : {};
-      await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined, ...over }), (e) => e.refusal === "round_cap_reached" && /failing closed at the cap round/.test(e.message));
+      await assert.rejects(emit({ phase: "full", deltaResult: undefined, ...over }), (e) => e.refusal === "round_cap_reached" && /failing closed at the cap round/.test(e.message));
     });
   });
 }
@@ -1115,9 +849,9 @@ for (const [severity, refuses] of [["critical", false], ["HIGH", false], ["mediu
     await log("d".repeat(40));
     await log(head);
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity, judgeFix: "guard the deref" })]));
-    if (typeof refuses === "string") await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === refuses);
-    else if (refuses) await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), /not a non-empty judge-pass --out array/);
-    else assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    if (typeof refuses === "string") await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === refuses);
+    else if (refuses) await assert.rejects(emit({ phase: "full", deltaResult: undefined }), /not a non-empty judge-pass --out array/);
+    else assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
   });
 });
 
@@ -1125,10 +859,10 @@ test("GATE-EXEC-SOFT-CAP: pre_approval_gate keeps the VALID_SEVERITIES matcher (
   await withFixture(async ({ files, emit }) => {
     for (const severity of ["critical", "HIGH", "must-fix", " medium "]) {
       await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity, judgeFix: "guard the deref" })]));
-      await assert.rejects(emit({ gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined }), /not a non-empty judge-pass --out array/);
+      await assert.rejects(emit({ gate: "pre_approval_gate", phase: "full", deltaResult: undefined }), /not a non-empty judge-pass --out array/);
     }
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    assert.equal((await emit({ gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ gate: "pre_approval_gate", phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
   });
 });
 
@@ -1155,20 +889,20 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     await writeFile(files.actList, JSON.stringify([medium]));
     // A medium act item with a judgeFix alone emits at the cap round.
     await current([medium]);
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // A failOpen finding the judge rejected in the same round blocks it.
     await current([medium, { severity: "low", angle: "x", summary: "fail open", judgeDisposition: "reject", judgeReason: "n/a", failOpen: true }]);
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached" && /no fixer order follows/.test(e.message));
+    await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached" && /no fixer order follows/.test(e.message));
     // A question-severity act item blocks.
     await current([]);
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "ask" })]));
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
+    await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
     // An unreadable current-head log fails closed.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), "{not json");
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
+    await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached");
     // A malformed finding in the current-head log is refused by the shared ledger reader.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [{ summary: "no severity" }] }));
-    await assert.rejects(emit({ phase: "commit_only", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached" && /malformed/.test(e.message));
+    await assert.rejects(emit({ phase: "full", deltaResult: undefined }), (e) => e.refusal === "round_cap_reached" && /malformed/.test(e.message));
   });
 });
 
@@ -1183,12 +917,12 @@ test("GATE-EXEC-ROUND-CAP: the cap round with a string pr (the CLI form) and a m
       findings: [medium, { severity: "medium", angle: "x", summary: "later", judgeDisposition: "defer", followUpIssueNumber }] }));
     await writeFile(files.actList, JSON.stringify([medium]));
     await current(99);
-    assert.equal((await emit({ pr: String(PR), phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ pr: String(PR), phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     await current(PR);
-    assert.equal((await emit({ pr: String(PR), phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ pr: String(PR), phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // A medium defer with no target emits; a high defer and a high reject refuse; a medium reject with a judgeReason emits.
     const closed = (extra) => writeCurrentLog(path.join(root, "tmp"), head, [medium, { severity: "medium", angle: "x", summary: "later", ...extra }]);
-    const run = () => emit({ pr: String(PR), phase: "commit_only", deltaResult: undefined });
+    const run = () => emit({ pr: String(PR), phase: "full", deltaResult: undefined });
     await closed({ judgeDisposition: "defer" });
     assert.equal((await run()).workOrder.source, "act-list");
     await closed({ severity: "high", judgeDisposition: "defer", followUpIssueNumber: 99 });
@@ -1218,11 +952,11 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "nit" })]));
     await assert.rejects(emit(), (e) => e.refusal === "low_floor" && /outside draft_gate round 1/.test(e.message));
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // Cap 2: round 2 is at the cap. A custom --tmp-root counts its own ledgers (as the writer does): none there is round 1, below the cap.
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
     const custom = path.join(path.dirname(root), "custom-tmp");
-    assert.equal((await emit({ tmpRoot: custom, phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ tmpRoot: custom, phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     const customPrior = path.join(custom, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
     await mkdir(path.dirname(customPrior), { recursive: true });
     await writeFile(customPrior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
@@ -1231,7 +965,7 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
     // The custom root holds a second closed round, so its count passes the cap; the canonical root stays at the cap round, where a low is fixed.
     await writeFile(path.join(custom, "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"e".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "e".repeat(40), verdict: "findings_present", findings: [] }));
     await assert.rejects(emit({ tmpRoot: custom }), (e) => e.refusal === "round_cap_reached");
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // A subdirectory cwd reads the repo cap, not the default 4.
     const sub = path.join(wt, "scripts");
     await mkdir(sub, { recursive: true });
@@ -1305,14 +1039,13 @@ test("AC5: the review-body task shares the full-phase steps, so it refuses a bra
   });
 });
 
-test("AC3: exactly one source; --gate and --delta-result refuse with --review-id", async () => {
+test("AC3: exactly one source; --gate refuses with --review-id", async () => {
   await withFixture(async ({ head, files, emit }) => {
     const review = reviewFor(head);
-    await assert.rejects(emit({ actListFile: undefined, gate: undefined, deltaResult: undefined }), /exactly one of --act-list-file, --threads-file, --review-id and --ci-file/);
+    await assert.rejects(emit({ actListFile: undefined, gate: undefined }),/exactly one of --act-list-file, --threads-file, --review-id and --ci-file/);
     await assert.rejects(emitReview(emit, [review], { threadsFile: files.threads }), /exactly one of --act-list-file, --threads-file, --review-id and --ci-file/);
     await assert.rejects(emitReview(emit, [review], { actListFile: files.actList, gate: "draft_gate" }), /exactly one of/);
     await assert.rejects(emitReview(emit, [review], { gate: "draft_gate" }), /--gate applies only to an --act-list-file source/);
-    await assert.rejects(emitReview(emit, [review], { deltaResult: files.delta }), /--delta-result applies only to an --act-list-file source/);
   });
 });
 
@@ -1371,9 +1104,8 @@ test("AC15: two Copilot body-only blocking reviews that share one submitted_at r
   });
 });
 
-test("--review-id refuses --phase commit_only and a review id the handoff normalizer would reject", async () => {
+test("--review-id refuses a review id the handoff normalizer would reject", async () => {
   await withFixture(async ({ head, emit }) => {
-    await assert.rejects(emitReview(emit, [reviewFor(head)], { phase: "commit_only" }), /--review-id takes only --phase full.*re-run with --phase full/);
     await assert.rejects(emitReview(emit, [reviewFor(head, { node_id: Buffer.from("017:PullRequestReview80").toString("base64") })]), /is not a review node id \(PRR_\.\.\.\)/);
     assert.equal((await emitReview(emit, [reviewFor(head, { node_id: "PRR_kwDOabc123" })])).workOrder.source, "review-body");
   });
@@ -1403,24 +1135,24 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     }
     // GATE-EXEC-LOW-ROUND-FLOOR: the draft gate fixes a low-only act list below the cap and at the cap round.
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" }), withFp({ ...ACT[0], severity: "nit", summary: "rename" })]));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 1 } } }));
     await writeCurrentLog(path.join(root, "tmp"), head);
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // ADR 0253 decision 2: a nit-only list in round 1 stays act when round 1 is the cap round (cap 1).
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "nit" })]));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     // A deduped [low, medium] cluster carries its full severities, so the representative's low does not trip the cap guard.
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low", clusterSeverities: ["low", "medium"] })]));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
-    assert.equal((await emit({ gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ gate: "pre_approval_gate", phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
     // GATE-EXEC-LOW-ROUND-FLOOR: pre_approval_gate applies the past-cap rule in every round, so a low-only act list is refused (PR 2945 replay).
     await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
     await rm(path.join(wt, ".devloops.json"));
     // A nit-only list is fixable in draft round 1 below the cap; refused on a gate with no round count.
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "nit" })]));
-    assert.equal((await emit({ phase: "commit_only", deltaResult: undefined })).workOrder.source, "act-list");
+    assert.equal((await emit({ phase: "full", deltaResult: undefined })).workOrder.source, "act-list");
     await assert.rejects(emit({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor" && /at pre_approval_gate/.test(e.message));
     await writeFile(files.actList, JSON.stringify(ACT));
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ autonomy: { humanMergeOnly: "nope" } }));
@@ -1448,28 +1180,20 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
 });
 
 test("F1/F4: changing act list, threads, allowed paths, branch, phase or head changes the digest; equal inputs keep it", async () => {
-  await withFixture(async ({ root, wt, head, files, emit, writeRecord }) => {
+  await withFixture(async ({ root, wt, files, emit }) => {
     const base = await emit();
     assert.equal((await emit()).workOrderDigest, base.workOrderDigest);
     const variants = [
       await emit({ allowedPaths: ["src"] }),
       await emit({ ...threadsOnly, threadsFile: files.threads }),
-      // Issue 2787 C13: a new commit lets commit_only follow the full plan.
       (git(wt, "commit", "-q", "--allow-empty", "-m", "next"), await emit({ gate: "pre_approval_gate" })),
       await emit({ fetchPr: async () => ({ headRefName: "other", headRefOid: base.workOrder.headSha }) }),
-      await emit({ headSha: "b".repeat(40), phase: "commit_only", deltaResult: undefined, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }), fetchVerdictMarkers: verdictPostedAt("b".repeat(40)) }),
-      await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }),
+      await emit({ headSha: "b".repeat(40), phase: "full", deltaResult: undefined, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }), fetchVerdictMarkers: verdictPostedAt("b".repeat(40)) }),
     ];
     const widened = [...ACT, withFp({ ...ACT[0], summary: "second", line: 9 })];
     await writeFile(files.actList, JSON.stringify(widened));
-    await writeFile(files.delta, JSON.stringify(clearingDeltaFor(head, {
-      actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: widened }).actSetId,
-      actionableItems: widened.map((item) => item.fingerprint).map((ref) => ({ ref, status: "resolved", evidence: ["guarded"] })),
-    })));
-    await writeRecord({ actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: widened }).actSetId });
     variants.push(await emit());
     await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [] }));
-    await writeRecord({ items: [] });
     await writeFile(path.join(root, "tmp", "focus.json"), JSON.stringify({ round: "zero-thread focus" }));
     variants.push(await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: path.join(root, "tmp", "focus.json") }));
     const digests = new Set([base, ...variants].map((unit) => unit.workOrderDigest));
@@ -1514,21 +1238,19 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
   const hostOverrides = process.env.DEVLOOPS_AGENT_OVERRIDES;
   delete process.env.DEVLOOPS_AGENT_OVERRIDES;
   try {
-  await withFixture(async ({ root, wt, head, files, writeRecord }) => {
-    await writeRecord({ items: [{ ref: ACT_REF, status: "resolved" }] });
+  await withFixture(async ({ root, wt, head, files }) => {
     const bin = path.join(root, "tmp", "bin");
     await mkdir(bin, { recursive: true });
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
     chmodSync(path.join(bin, "gh"), 0o755);
     // Hermetic: a launched session's DEVLOOPS_AGENT_OVERRIDES must not flip the consumer-checkout agent type.
     const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}` };
-    sealDeltaFixture(resolveGateArtifactTmpRoot(wt), files.delta);
-    const cli = (harness, extra = []) => spawnSync("node", [EMITTER, "--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "commit_only", "--act-list-file", files.actList, "--gate", "draft_gate", "--delta-result", files.delta, ...extra], { cwd: wt, encoding: "utf8", env });
+    const cli = (harness, extra = []) => spawnSync("node", [EMITTER, "--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", ...extra], { cwd: wt, encoding: "utf8", env });
     const unsupportedRoot = path.join(root, "tmp", "unsupported");
     const unsupported = cli("unknown", ["--tmp-root", unsupportedRoot]);
     assert.equal(refusal(unsupported), "unsupported_adapter");
-    assert.equal(existsSync(unsupportedRoot), false, "no work order, plan, execution index or sequence marker");
-    for (const artifact of ["gate-fixer", "work-order-executions", `gate-delta/${head}.sequence`]) {
+    assert.equal(existsSync(unsupportedRoot), false, "no work order, plan or execution index");
+    for (const artifact of ["gate-fixer", "work-order-executions"]) {
       assert.equal(existsSync(path.join(root, "tmp", artifact)), false, `no canonical ${artifact}`);
     }
     assert.throws(() => buildFixerDispatchPayload({ harness: "unknown", plan: {} }), (err) => err.refusal === "unsupported_adapter");
@@ -1595,7 +1317,7 @@ test("F3: the pull writes a fixer receipt under the main checkout", async () => 
     assert.equal(pull(unit, wt).status, 0);
     const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
     assert.equal(receipt.role, "fixer");
-    assert.deepEqual(receipt.subject, { repo: REPO, pr: PR, headSha: head, branch: "issue-1", phase: "commit_only", planPath: unit.planPath });
+    assert.deepEqual(receipt.subject, { repo: REPO, pr: PR, headSha: head, branch: "issue-1", phase: "full", planPath: unit.planPath });
   });
 });
 
@@ -1684,11 +1406,11 @@ test("F3: a threads-sourced work order pulls, and a rewritten threads file is st
   });
 });
 
-test("F3: delta mode emits at the PR head; after a local fix commit a second commit_only emission there is not stale", async () => {
+test("F3: after a local fix commit a second full emission at the PR head is not stale", async () => {
   await withFixture(async ({ wt, emit }) => {
-    assert.equal(pull(await emit({ phase: "commit_only" }), wt).status, 0);
+    assert.equal(pull(await emit({ phase: "full" }), wt).status, 0);
     git(wt, "commit", "-q", "--allow-empty", "-m", "local fix");
-    const second = await emit({ phase: "commit_only" });
+    const second = await emit({ phase: "full" });
     const result = pull(second, wt);
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
@@ -1699,16 +1421,13 @@ test("F3: delta mode emits at the PR head; after a local fix commit a second com
 // ---------------------------------------------------------------------------
 
 test("F4: two checkout roots emit equal digests with independently valid materializations", async () => {
-  await withFixture(async ({ root, wt, head, files, emit, recordPath, writeRecord }) => {
-    await writeRecord({ items: [{ ref: ACT_REF, status: "resolved" }] });
+  await withFixture(async ({ root, wt, head, files, emit }) => {
     const clone = path.join(path.dirname(root), "clone");
     git(path.dirname(root), "clone", "-q", root, clone);
     git(clone, "branch", "-q", "issue-1", `origin/issue-1`);
     const cloneAct = path.join(clone, "tmp", "act.json");
     await mkdir(path.dirname(cloneAct), { recursive: true });
     await writeFile(cloneAct, await readFile(files.actList));
-    await mkdir(path.join(clone, "tmp", "gate-delta"), { recursive: true });
-    await writeFile(path.join(clone, "tmp", "gate-delta", `${head}.json`), await readFile(recordPath));
     const a = await emit();
     const b = await emit({ cwd: clone, actListFile: cloneAct });
     assert.equal(a.workOrderDigest, b.workOrderDigest);
@@ -1732,7 +1451,7 @@ async function sealBaselineUnit(unit, root, render = renderWorkOrder) {
   unit.executionIdentity = nextExecution();
   unit.promptPath = path.join(path.dirname(unit.planPath), "work-orders", `${unit.executionIdentity}.md`);
   unit.workOrder.outputRefs = [path.join(path.dirname(unit.planPath), unit.executionIdentity, "fixer-disposition.json")];
-  for (const read of unit.workOrder.requiredReads.filter((read) => ["act-list", "delta-result"].includes(read.kind))) {
+  for (const read of unit.workOrder.requiredReads.filter((read) => read.kind === "act-list")) {
     Object.assign(read, { required: true, bytes: (await readFile(read.path)).length });
   }
   unit.workOrderRef = `fixer:${REPO}#${PR}:${unit.workOrder.headSha}:${unit.executionIdentity}`;
@@ -1833,7 +1552,7 @@ for (const defect of ["phase", "paths", "ordinaryEmpty", "source", "duplicate", 
       order.completesExecution = { executionIdentity: "f1-aaaaaaaa", heads: [order.headSha] };
       order.candidateHead = order.headSha;
       order.mutationAuthority.allowedPaths = [];
-      if (defect === "phase") order.phase = "commit_only";
+      if (defect === "phase") order.phase = "unpushed";
       if (defect === "paths") order.mutationAuthority.allowedPaths = ["src"];
       if (defect === "ordinaryEmpty") order.operation = "fix";
       if (defect === "source") order.source = "threads";
@@ -1846,20 +1565,6 @@ for (const defect of ["phase", "paths", "ordinaryEmpty", "source", "duplicate", 
     });
   });
 }
-
-test("commit_only rendering matches the approved base renderer byte for byte", async () => {
-  const checkout = fileURLToPath(new URL("../../", import.meta.url));
-  const source = execFileSync("git", ["-C", checkout, "show", "c1ce5892ecda03e0516d87b88c7d1d83bc379eae:scripts/loop/emit-fixer-work-order.mjs"], { encoding: "utf8", env: gitFreeEnv() }).replaceAll("ruleCitations?, noSitesReason? }", "ruleCitations?, noSitesReason?, sitelessSkipReason? }"); // issue 3364 widens the record shape on purpose
-  const start = source.indexOf("export function renderWorkOrder(");
-  const end = source.indexOf("\n// The commit_only phase", start);
-  const { runInNewContext } = await import("node:vm");
-  const baseline = runInNewContext(`(${source.slice(start, end).replace("export function", "function")})`, { path, PLAN_FILE: "fixer-emit-plan.json", renderRequiredReadLine: (await import("../../scripts/github/write-gate-context.mjs")).renderRequiredReadLine });
-  await withFixture(async ({ emit }) => {
-    const commitOnly = await emit();
-    delete commitOnly.workOrder.operation;
-    assert.equal(renderWorkOrder(commitOnly.workOrder), baseline(commitOnly.workOrder));
-  });
-});
 
 test("review baseline authenticates the actual producer's complete JSON content identity", async () => {
   await withFixture(async ({ wt, files, emit }) => {
@@ -2114,10 +1819,9 @@ test("F7: an ordinary full emission pulls, keeps delivery and refuses missing ma
 
 for (const check of [false, true]) for (const form of ["unchanged", "empty", "altered"]) {
   test(`genuine THREAD delivery binds canonical source identity (${check}, ${form})`, async () => {
-    await withFixture(async ({ wt, root, head, files, emit, writeRecord }) => {
+    await withFixture(async ({ wt, root, head, files, emit }) => {
       const boundThreads = [{ ...THREADS.threads[0], threadId: "PRRT_SOURCE" }];
       await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: boundThreads }));
-      await writeRecord({ items: [{ ref: "PRRT_SOURCE", status: "resolved" }] });
       const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
       const pulled = pull(unit, wt);
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
@@ -2156,190 +1860,16 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
   });
 }
 
-for (const route of ["THREAD", "ACT", "HISTORICAL_CONSTRUCT", "LEGACY", "AUTHORITY_PULL", "AUTHORITY_GRANT"]) test(`historical 44f57175 main producer/pull selects the real feature helper and completes ${route} delivery`, async () => {
-  await withFixture(async ({ root, wt, head, files, writeRecord, emit }) => {
-    const historical = "44f57175a215711923fb128d74e9357b33ff95e9";
-    const checkout = fileURLToPath(new URL("../../", import.meta.url));
-    const archive = execFileSync("git", ["-C", checkout, "archive", historical, "scripts", "packages", "lib", "cli", "package.json", "skills", "agents"], { env: gitFreeEnv(), maxBuffer: 32 * 1024 * 1024 });
-    const unpack = spawnSync("tar", ["-xf", "-", "-C", root], { input: archive, encoding: "utf8" });
-    assert.equal(unpack.status, 0, unpack.stderr);
-    for (const relative of ["scripts", "packages", "lib", "cli", "package.json", "skills", "agents"]) {
-      await cp(path.join(checkout, relative), path.join(wt, relative), { recursive: true });
-    }
-    // The historical producer resolves its own historical core.
-    await symlink(path.join(checkout, "node_modules"), path.join(wt, "node_modules"), "dir");
-    await mkdir(path.join(root, "node_modules/@dev-loops"), { recursive: true });
-    await symlink(path.join(root, "packages/core"), path.join(root, "node_modules/@dev-loops/core"), "dir");
-    for (const dep of ["yaml", "zod"]) await symlink(path.join(checkout, "node_modules", dep), path.join(root, "node_modules", dep), "dir");
-    await writeFile(path.join(wt, ".gitignore"), "tmp/\nnode_modules/\n");
-    git(wt, "add", ".");
-    git(wt, "commit", "-qm", "committed historical feature fixture");
-    const oldEmitterPath = path.join(root, "scripts/loop/emit-fixer-work-order.mjs");
-    assert.equal(await readFile(oldEmitterPath, "utf8"), execFileSync("git", ["-C", checkout, "show", `${historical}:scripts/loop/emit-fixer-work-order.mjs`], { encoding: "utf8", env: gitFreeEnv() }));
-    const oldEmitter = await import(pathToFileURL(oldEmitterPath).href);
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], threadId: "PRRT_OLD" }] }));
-    await writeRecord({ items: [{ ref: "PRRT_OLD", status: "resolved" }] });
-    const warning = withFp({ severity: "low", angle: "correctness", summary: "residual warning", file: "src/w.mjs", judgeDisposition: "act", siteQuery: "query", rejectedForms: ["--warning"] });
-    const legacy = route === "LEGACY";
-    const pattern = "readValidationEvidence|requireBinding|validationResultsPath|prefix-file";
-    const act = legacy ? [{ ...ACT[0], siteQuery: pattern }] : [...ACT, warning];
-    const construct = route === "HISTORICAL_CONSTRUCT" || legacy;
-    const isAct = route !== "THREAD";
-    let candidate = head;
-    let completion = null;
-    if (construct) {
-      await writeFile(files.actList, JSON.stringify(act));
-      const prior = await oldEmitter.emitFixerWorkOrder({ repo: REPO, pr: PR, headSha: head, phase: "commit_only", actListFile: files.actList, gate: "draft_gate", cwd: wt, executionIdentity: nextExecution(), fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
-      const pulled = spawnSync("node", [path.join(root, "scripts/github/pull-work-order.mjs"), prior.executionIdentity], { cwd: root, encoding: "utf8", env: gitFreeEnv() });
-      assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
-      assert.equal(pulled.stdout, await readFile(prior.promptPath, "utf8"));
-      if (legacy) {
-        await mkdir(path.join(wt, "src"), { recursive: true });
-        await writeFile(path.join(wt, "src/legacy.mjs"), "readValidationEvidence\n");
-        git(wt, "add", "src/legacy.mjs");
-      }
-      git(wt, "commit", "-q", "--allow-empty", "-m", "candidate B");
-      candidate = git(wt, "rev-parse", "HEAD");
-      assert.notEqual(candidate, head);
-      completion = { headSha: candidate, fixingCommitSha: candidate,
-        siteCoverage: [{ fingerprint: ACT_REF, returnedSites: [], sites: [], noSitesReason: "  no remaining matches  " }, { fingerprint: warning.fingerprint, returnedSites: ["--warning"], sites: [{ site: "--warning", kind: "input_form", status: "skipped", reason: "  unverified at invocation three  " }] }],
-        threadBindings: [{ threadId: "PRRT_OLD", fingerprints: [ACT_REF] }, { threadId: "PRRT_WARNING", fingerprints: [warning.fingerprint] }],
-        origin: { workOrderRef: prior.workOrderRef, workOrderDigest: prior.workOrderDigest, executionIdentity: prior.executionIdentity } };
-      if (legacy) {
-        const returnedSites = git(wt, "grep", "--name-only", "-E", pattern, candidate, "--").split("\n").map((row) => row.slice(candidate.length + 1));
-        Object.assign(completion, {
-          siteCoverage: [{ fingerprint: ACT_REF, returnedSites, sites: returnedSites.map((site) => ({ site, kind: "site", status: site === "src/legacy.mjs" ? "fixed" : "skipped", reason: site === "src/legacy.mjs" ? "" : "committed fixture dependency", test: "native historical query fixture" })) }],
-          threadBindings: [{ threadId: "PRRT_OLD", fingerprints: [ACT_REF] }],
-        });
-      }
-      await mkdir(path.dirname(prior.workOrder.outputRefs[0]), { recursive: true });
-      await writeFile(prior.workOrder.outputRefs[0], JSON.stringify({ headSha: candidate, dispositions: [], siteCoverage: completion.siteCoverage }));
-    }
-    if (isAct) {
-      const actSetId = startDeltaSequence({ reviewBaselineHead: head, actList: act }).actSetId;
-      const actionableItems = [{ ref: ACT_REF, status: "resolved", evidence: ["guarded"] }, ...legacy ? [] : [{ ref: warning.fingerprint, status: "cannot_verify", evidence: ["still unverified"] }]];
-      await writeFile(files.actList, JSON.stringify(act));
-      const coverageIdentity = completion && !legacy ? { siteCoverageDigest: sha256Hex(completion.siteCoverage).slice(7) } : {};
-      await writeFile(files.delta, JSON.stringify(deltaResultFor(head, { actSetId, actionableItems, ...legacy ? { candidateHead: candidate, outcome: "locally_clear" } : {}, ...coverageIdentity })));
-      sealDeltaFixture(resolveGateArtifactTmpRoot(wt), files.delta); // the sealed bytes are final before the historical emitter reads them
-      await writeRecord({ candidateHead: candidate, actSetId, invocation: legacy ? 2 : 3, outcome: legacy ? "locally_clear" : "bounded_out", nextStep: legacy ? "push" : "push_to_gate", items: actionableItems.map(({ ref, status }) => ({ ref, status })), ...coverageIdentity });
-    }
-    let unit = await oldEmitter.emitFixerWorkOrder({ repo: REPO, pr: PR, headSha: head, phase: "full", ...(route === "THREAD" ? { threadsFile: files.threads } : { actListFile: files.actList, gate: "draft_gate", deltaResult: files.delta }), cwd: wt, executionIdentity: nextExecution(), fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
-    if (route.startsWith("AUTHORITY")) {
-      unit.workOrder.authority.reviewBaselineHead = head;
-      delete unit.workOrder.authority.sourceDigest;
-      await sealBaselineUnit(unit, root, oldEmitter.renderWorkOrder);
-      const currentPull = pull(unit, wt);
-      if (route === "AUTHORITY_PULL") {
-        assert.equal(currentPull.status, 1, "current canonical pull refuses unauthenticated authority");
-        return;
-      }
-      const protocol = await import(pathToFileURL(path.join(root, "scripts/github/_work-order-protocol.mjs")).href);
-      const oldPull = await protocol.pullWorkOrder({ ref: unit.workOrderRef, digest: unit.workOrderDigest, execution: unit.executionIdentity, cwd: wt, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp") });
-      assert.equal(oldPull.workOrderText, await readFile(unit.promptPath, "utf8"));
-      assert.equal(JSON.parse(await readFile(oldPull.receiptPath)).workOrderDigest, unit.workOrderDigest);
-      assert.equal(hook(wt, path.join(wt, "src/a.mjs")), "deny", "current grant independently refuses a genuine historical reader receipt");
-      return;
-    }
-    let preservedLegacy = [];
-    if (legacy) {
-      // Pull through the original producer's real protocol before replacing its canonical pointer.
-      const protocol = await import(pathToFileURL(path.join(root, "scripts/github/_work-order-protocol.mjs")).href);
-      const originalPull = await protocol.pullWorkOrder({ ref: unit.workOrderRef, digest: unit.workOrderDigest, execution: unit.executionIdentity, cwd: wt, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp") });
-      assert.equal(originalPull.workOrderText, await readFile(unit.promptPath, "utf8"));
-      const archivePath = path.join(path.dirname(unit.planPath), unit.executionIdentity, "original-fixer-emit-plan.json");
-      const originalPlanBytes = await readFile(unit.planPath);
-      await emit();
-      assert.deepEqual(await readFile(archivePath), originalPlanBytes, "current emitter captures the genuinely pulled historical renderer bytes");
-      git(wt, "config", "grep.column", "true");
-      const query = execFileSync("git", ["--no-pager", "-c", "color.ui=never", "grep", "-n", "-E", pattern, candidate, "--"], { cwd: wt, env: { ...gitFreeEnv(), GIT_NO_REPLACE_OBJECTS: "1",
-        GIT_CONFIG_PARAMETERS: undefined, GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "grep.column", GIT_CONFIG_VALUE_0: "false" } });
-      completion.legacyRevalidation = { origin: "legacy_revalidated", originalFull: { workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, planBytesDigest: sha256Hex(await readFile(archivePath)).slice(7) },
-        handbackBytesDigest: sha256Hex(await readFile(path.join(path.dirname(unit.planPath), completion.origin.executionIdentity, "fixer-disposition.json"))).slice(7),
-        clearingDecisionBytesDigest: sha256Hex(await readFile(path.join(root, "tmp/gate-delta", `${head}.json`))).slice(7), treeOid: git(wt, "rev-parse", `${candidate}^{tree}`), queryOutputBytesDigest: sha256Hex(query).slice(7) };
-      preservedLegacy = await Promise.all([archivePath, unit.promptPath, originalPull.receiptPath].map(async (file) => [file, await readFile(file, "utf8")]));
-      assert.equal(existsSync(unit.workOrder.outputRefs[0]), false, "old full report is not required");
-    }
-    if (construct) {
-      // Explicit historical digest-only consumer format, never ordinary populated producer evidence.
-      const featureEmitter = await import(pathToFileURL(path.join(wt, "scripts/loop/emit-fixer-work-order.mjs")).href);
-      const executionIdentity = nextExecution();
-      const inputPath = path.join(path.dirname(unit.planPath), "completion-input.json");
-      const bytes = `${JSON.stringify(completion, null, 2)}\n`;
-      await writeFile(inputPath, bytes);
-      const byteDigest = createHash("sha256").update(bytes).digest("hex");
-      const workOrder = { ...unit.workOrder, headSha: candidate, outputRefs: [path.join(path.dirname(unit.planPath), executionIdentity, "fixer-disposition.json")], requiredReads: [...unit.workOrder.requiredReads, { kind: "completion-input", path: inputPath, sha256: byteDigest, required: true }], authority: { ...unit.workOrder.authority, completionInputDigest: sha256Hex(completion).slice(7), completionInputBytesDigest: byteDigest } };
-      const text = featureEmitter.renderWorkOrder(workOrder);
-      unit = { ...unit, workOrder, executionIdentity, workOrderRef: `fixer:${REPO}#${PR}:${candidate}:${executionIdentity}`, workOrderDigest: workOrderDigest(workOrder), materializationHash: materializationHash(text), promptPath: path.join(path.dirname(unit.planPath), "work-orders", `${executionIdentity}.md`) };
-      unit.dispatchPrompt = buildDispatchPointer(unit);
-      await writeFile(unit.promptPath, text);
-      await writeFile(unit.planPath, JSON.stringify(unit));
-      await writeExecutionIndex(path.join(root, "tmp"), unit);
-    }
-    const before = await readFile(unit.planPath, "utf8");
-    const coverageDir = path.join(root, "tmp", "node-coverage");
-    const pulled = spawnSync("node", [path.join(root, "scripts/github/pull-work-order.mjs"), unit.executionIdentity], { cwd: root, encoding: "utf8", env: { ...gitFreeEnv(), NODE_V8_COVERAGE: coverageDir } });
-    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
-    assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
-    const loaded = (await Promise.all((await readdir(coverageDir)).map(async (name) => JSON.parse(await readFile(path.join(coverageDir, name), "utf8")).result.map((entry) => entry.url)))).flat();
-    for (const file of [path.join(root, "scripts/github/pull-work-order.mjs"), path.join(wt, "scripts/github/pull-work-order.mjs"), path.join(wt, "scripts/loop/emit-fixer-work-order.mjs")]) assert(loaded.includes(pathToFileURL(file).href), `real helper loaded: ${file}`);
-    const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
-    assert.equal(receipt.subject.planPath, unit.planPath);
-    assert.equal(receipt.subject.branch, "issue-1");
-    assert.equal(receipt.subject.headSha, candidate);
-    assert.equal(receipt.workOrderDigest, unit.workOrderDigest);
-    assert.equal(unit.workOrderDigest, workOrderDigest(unit.workOrder));
-    await mkdir(path.dirname(unit.workOrder.outputRefs[0]), { recursive: true });
-    const dispositions = [{ threadId: "PRRT_OLD", fixingCommitSha: candidate, disposition: "tackled", ...(isAct ? { fingerprint: ACT_REF, returnedSites: [], noSitesReason: "no remaining matches" } : {}) }];
-    if (isAct) dispositions.push({ threadId: "PRRT_WARNING", fingerprint: warning.fingerprint, fixingCommitSha: candidate, disposition: "deferred", returnedSites: ["--warning"], sites: [{ site: "--warning", kind: "input_form", status: "skipped", reason: "unverified at invocation three" }] });
-    if (!construct) await writeMarked(unit.workOrder.outputRefs[0], JSON.stringify({ headSha: candidate, dispositions }));
-    const nodes = [{ id: "PRRT_OLD", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${candidate}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
-    if (isAct) nodes[0].comments.nodes[0].body += `\n<!-- dev-loops:finding ${ACT_REF} severity=high angle=correctness round=1 -->`;
-    const parsedThreads = { threads: [{ id: "PRRT_OLD", isResolved: true }], comments: [{ threadId: "PRRT_OLD", body: `Fixed in commit ${candidate}.` }] };
-    if (isAct && !legacy) nodes.push({ id: "PRRT_WARNING", isResolved: false, comments: { nodes: [{ id: "c2", databaseId: 2, body: `<!-- dev-loops:finding ${warning.fingerprint} severity=low angle=correctness round=1 -->`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } });
-    const comparison = (sha) => ({ assertArgs: ["api", `repos/${REPO}/compare/${sha}...${candidate}`], stdout: JSON.stringify({ status: sha === candidate ? "identical" : "ahead" }) });
-    const entries = (constructing = false, replying = false) => [...construct ? [comparison(head), comparison(candidate)] : [], { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: candidate }) }, { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes } } } } }) }, ...(isAct ? [{ assertArgs: ["api", "user"], stdout: '{"login":"bot"}' }] : []), ...constructing ? [] : [...ciEntries(candidate), comparison(candidate), ...(replying && isAct && !legacy ? [{ assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/2/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` }] : [])]];
-    const featureVerifierPath = path.join(wt, "scripts/github/verify-fixer-disposition.mjs");
-    assert.equal(await readFile(featureVerifierPath, "utf8"), await readFile(path.join(checkout, "scripts/github/verify-fixer-disposition.mjs"), "utf8"));
-    const featureVerifier = await import(pathToFileURL(featureVerifierPath).href);
-    const runtime = (mock) => ({ repoRoot: wt, env: runIdFreeEnv(), runChild: mock.runChild });
-    const options = { repo: REPO, pr: PR, headSha: candidate, fixerPlan: unit.planPath };
-    if (construct) {
-      const result = await featureVerifier.verifyFixerDisposition({ ...options, construct: true }, runtime(makeGhMock(entries(true))));
-      assert.equal(result.constructed, true);
-      assert.equal(result.complete, undefined);
-      assert.deepEqual(JSON.parse(await readFile(result.outputRef, "utf8")).siteCoverage, completion.siteCoverage);
-    }
-    const completed = await featureVerifier.verifyFixerDisposition(options, runtime(makeGhMock(entries(false, true))));
-    assert.equal(completed.complete, true);
-    assert.deepEqual(completed.actions, isAct && !legacy ? [{ threadId: "PRRT_WARNING", ok: true, step: "residual_replied" }] : []);
-    if (isAct && !legacy) assert.equal(nodes[1].isResolved, false, "deferred residual receives no Fixed reply or resolution");
-    const checkpoint = [await readFile(completed.checkpointPath, "utf8"), (await stat(completed.checkpointPath)).mtimeMs];
-    const featureResolver = await import(pathToFileURL(path.join(wt, "scripts/loop/detect-pr-gate-coordination-state.mjs")).href);
-    // The normal verifier just posted the residual reply; --check requires it in the live snapshot.
-    if (isAct && !legacy) nodes[1].comments.nodes.push({ id: "c3", databaseId: 555, body: `Residual delta status: not_resolved after the delta review of commit ${candidate}; this thread stays open for the next gate round.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } });
-    const mock = makeGhMock([...entries(), comparison(candidate)]);
-    const checked = await featureResolver.resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: candidate, parsedThreads }, runtime(mock));
-    assert.equal(checked.complete, true);
-    assert.equal(mock.calls.some((call) => call.args.includes("POST") || call.args.some((arg) => String(arg).includes("mutation"))), false, "THREAD performs no ACT query, history query or mutation");
-    assert.deepEqual([await readFile(completed.checkpointPath, "utf8"), (await stat(completed.checkpointPath)).mtimeMs], checkpoint);
-    assert.equal(await readFile(unit.planPath, "utf8"), before);
-    for (const [file, bytes] of preservedLegacy) assert.equal(await readFile(file, "utf8"), bytes);
-  });
-});
-
 test("F8: the work order routes validation through the canonical policy and carries no full-run command", () => withoutClaudeCode(async () => {
-  await withFixture(async ({ emit, prepareFull }) => {
-    for (const phase of ["commit_only", "full"]) {
-      const unit = phase === "full" ? await (await prepareFull()).full() : await emit({ phase });
-      assert.match(unit.workOrder.executionRules.validation, /VALIDATE-TARGETED-FIRST/);
-      assert.match(unit.workOrder.executionRules.validation, /dev-loops gate resolve-validation/);
-      const strings = [];
-      const walk = (value) => (typeof value === "string" ? strings.push(value) : value && typeof value === "object" && Object.values(value).forEach(walk));
-      walk(unit.workOrder);
-      strings.push(...(await readFile(unit.promptPath, "utf8")).split("\n"));
-      for (const text of strings) assert.notEqual(classifyValidationCommand(text), "full-repository", text);
-    }
+  await withFixture(async ({ prepareFull }) => {
+    const unit = await (await prepareFull()).full();
+    assert.match(unit.workOrder.executionRules.validation, /VALIDATE-TARGETED-FIRST/);
+    assert.match(unit.workOrder.executionRules.validation, /dev-loops gate resolve-validation/);
+    const strings = [];
+    const walk = (value) => (typeof value === "string" ? strings.push(value) : value && typeof value === "object" && Object.values(value).forEach(walk));
+    walk(unit.workOrder);
+    strings.push(...(await readFile(unit.promptPath, "utf8")).split("\n"));
+    for (const text of strings) assert.notEqual(classifyValidationCommand(text), "full-repository", text);
   });
 }));
 
@@ -2348,11 +1878,11 @@ test("the work order text follows --harness, not the emitting process CLAUDECODE
   try {
     await withFixture(async ({ emit }) => {
       process.env.CLAUDECODE = "1";
-      const codex = await emit({ phase: "commit_only", harness: "codex" });
+      const codex = await emit({ phase: "full", harness: "codex" });
       assert.match(codex.workOrder.executionRules.validation, /dev-loops gate resolve-validation/);
       assert.doesNotMatch(codex.workOrder.executionRules.validation, /dev-loops-run/);
       delete process.env.CLAUDECODE;
-      const claude = await emit({ phase: "commit_only", harness: "claude" });
+      const claude = await emit({ phase: "full", harness: "claude" });
       assert.match(claude.workOrder.executionRules.validation, /dev-loops-run --repo-root <checkout> cli\/index\.mjs gate resolve-validation/);
       await assert.rejects(
         emit({ harness: "claude", fetchVerdictMarkers: async () => summarizeGateReviewCommentMarkers([], { headSha: claude.workOrder.headSha }) }),
@@ -2362,14 +1892,6 @@ test("the work order text follows --harness, not the emitting process CLAUDECODE
   } finally {
     if (saved === undefined) delete process.env.CLAUDECODE; else process.env.CLAUDECODE = saved;
   }
-});
-
-test("issue 2787: the ordinary commit_only render carries neither the numbered steps nor the edit rule", async () => {
-  await withFixture(async ({ emit }) => {
-    const plan = await emit();
-    assert.doesNotMatch(renderWorkOrder(plan.workOrder), /Edit rule|wait-pr-checks|--report-path/);
-    assert.equal(plan.joinRef, plan.workOrder.outputRefs[0], "a commit_only order joins on its hand-back itself");
-  });
 });
 
 const GENERATOR = "scripts/claude/generate-claude-assets.mjs";
@@ -2408,8 +1930,7 @@ test("regenerate: the rendered line is present and the materialization hash stil
 });
 
 test("regenerate: the rule names the launcher form for claude and the bare node form for pi and codex", async () => {
-  await withFixture(async ({ root, wt, head, files, writeRecord }) => {
-    await writeRecord({ items: [{ ref: ACT_REF, status: "resolved" }] });
+  await withFixture(async ({ root, wt, head, files }) => {
     await addGenerator(wt);
     const bin = path.join(root, "tmp", "bin");
     await mkdir(bin, { recursive: true });
@@ -2417,9 +1938,8 @@ test("regenerate: the rule names the launcher form for claude and the bare node 
     chmodSync(path.join(bin, "gh"), 0o755);
     const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     const rules = [];
-    sealDeltaFixture(resolveGateArtifactTmpRoot(wt), files.delta);
     for (const harness of ["claude", "pi", "codex"]) {
-      const cli = spawnSync("node", [EMITTER, "--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "commit_only", "--act-list-file", files.actList, "--gate", "draft_gate", "--delta-result", files.delta], { cwd: wt, encoding: "utf8", env });
+      const cli = spawnSync("node", [EMITTER, "--harness", harness, "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate"],{ cwd: wt, encoding: "utf8", env });
       assert.equal(cli.status, 0, cli.stderr);
       rules.push(JSON.parse(await readFile(JSON.parse(cli.stdout).planPath, "utf8")).workOrder.executionRules.regenerate);
       await new Promise((resolve) => setTimeout(resolve, 2));
@@ -2431,80 +1951,12 @@ test("regenerate: the rule names the launcher form for claude and the bare node 
   });
 });
 
-// ---------------------------------------------------------------------------
-// commit_only siteCoverage skeleton
-// ---------------------------------------------------------------------------
-
-const SKELETON_ACT = [
-  { severity: "high", angle: "correctness", summary: "doc lag", file: "src/s.mjs", judgeDisposition: "act", siteQuery: "git grep -n lag", statedSurfaces: ["docs/a.md", "docs/b.md"], acceptedForms: ["--x"] },
-  { severity: "low", angle: "correctness", summary: "unqueried", file: "src/s.mjs", judgeDisposition: "act" },
-  { severity: "low", angle: "correctness", summary: "query only", file: "src/s.mjs", judgeDisposition: "act", siteQuery: "git grep -n q" },
-  { severity: "low", angle: "correctness", summary: "matcher", file: "src/s.mjs", judgeDisposition: "act", siteQuery: "git grep -n m", acceptedForms: ["--a=b"], rejectedForms: ["keep spacing"] },
-].map(withFp);
-const [FP_DOC, , FP_QUERY, FP_REJ] = SKELETON_ACT.map((f) => f.fingerprint);
-
-test("commit_only work order carries a siteCoverage skeleton built from the act list", async () => {
-  await withFixture(async ({ files, emit }) => {
-    await writeFile(files.actList, JSON.stringify(SKELETON_ACT));
-    const { workOrder, promptPath } = await emit({ phase: "commit_only", deltaResult: undefined });
-    // The item without a siteQuery gets no entry.
-    assert.deepEqual(workOrder.siteCoverage.map((r) => r.fingerprint), [FP_DOC, FP_QUERY, FP_REJ]);
-    const [doc, query, rej] = workOrder.siteCoverage;
-    assert.deepEqual(doc.returnedSites, []);
-    assert.match(doc.noSitesReason, /^FILL:/);
-    assert.deepEqual(doc.sites.map((s) => [s.site, s.status, s.reason]), [["docs/a.md", "fixed|skipped", ""], ["docs/b.md", "fixed|skipped", ""], ["--x", "fixed|skipped", ""]]);
-    assert.equal(doc.sites[2].kind, "input_form");
-    // Accepted and rejected form texts pass through verbatim.
-    assert.deepEqual(rej.sites.map((s) => [s.site, s.kind]), [["--a=b", "input_form"], ["keep spacing", "input_form"]]);
-    assert.deepEqual(query.returnedSites, []);
-    assert.deepEqual(query.sites, []);
-    assert.match(query.noSitesReason, /^FILL:/);
-    assert.match(await readFile(promptPath, "utf8"), /Start from the `siteCoverage` skeleton/);
-    assert.doesNotMatch(await readFile(promptPath, "utf8"), /handbackCheck/);
-    const threads = await emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-    assert.equal(threads.workOrder.siteCoverage, undefined);
-    const threadsPrompt = await readFile(threads.promptPath, "utf8");
-    assert.doesNotMatch(threadsPrompt, /handbackCheck|`siteCoverage` skeleton/);
+test("a full-phase work order carries no siteCoverage skeleton", async () => {
+  await withFixture(async ({ emit }) => {
+    const { workOrder, promptPath } = await emit({});
+    assert.equal(workOrder.siteCoverage, undefined);
+    assert.doesNotMatch(await readFile(promptPath, "utf8"), /siteCoverage/);
   });
-});
-
-test("the skeleton merges a shared fingerprint and dedupes repeated site texts", async () => {
-  await withFixture(async ({ files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([
-      { severity: "low", angle: "correctness", summary: "one", file: "a.mjs", line: 1, judgeDisposition: "act", siteQuery: "q1", statedSurfaces: ["a.md", "a.md", "--x"], acceptedForms: ["--x"] },
-      { severity: "low", angle: "holistic", summary: "one", file: "a.mjs", line: 1, judgeDisposition: "act", siteQuery: "q2", statedSurfaces: ["b.md", "a.md"] },
-    ].map(withFp)));
-    const { workOrder } = await emit({ phase: "commit_only", deltaResult: undefined });
-    assert.equal(workOrder.siteCoverage.length, 1);
-    assert.deepEqual(workOrder.siteCoverage[0].returnedSites, []);
-    assert.deepEqual(workOrder.siteCoverage[0].sites.map((x) => x.site), ["a.md", "--x", "b.md"]);
-    assert.equal(workOrder.siteCoverage[0].sites.find((s) => s.site === "--x").kind, "input_form");
-  });
-});
-
-test("a threads --phase full prompt names no siteCoverage skeleton, an act-list one does", async () => {
-  await withFixture(async ({ wt, files, emit }) => {
-    const threads = await emit({ ...threadsOnly, threadsFile: files.threads });
-    assert.doesNotMatch(await readFile(threads.promptPath, "utf8"), /skeleton in the work order JSON/);
-    git(wt, "commit", "-q", "--allow-empty", "-m", "next");
-    const act = await emit({ deltaResult: files.delta });
-    assert.match(await readFile(act.promptPath, "utf8"), /skeleton in the work order JSON/);
-  });
-});
-
-test("matcher forms flow verbatim from the act list through the skeleton to the site coverage gaps", () => {
-  const forms = ["", " 12 ", "abc"];
-  const act = [withFp({ severity: "high", angle: "correctness", summary: "matcher", file: "src/m.mjs", line: 1, judgeDisposition: "act", siteQuery: "q", defectKind: "matcher", acceptedForms: ["1"], rejectedForms: forms })];
-  const skeleton = buildSiteCoverageSkeleton(act);
-  assert.deepEqual(skeleton[0].sites.slice(1).map((s) => s.site), forms);
-  const gaps = (sites) => siteCoverageGaps(toDeltaActItems(act), normalizeFixerDispositionHandoff({ headSha: "a".repeat(40), dispositions: [], siteCoverage: [{ ...skeleton[0], returnedSites: [], noSitesReason: "none", sites }] }).siteCoverage);
-  // The skeleton's unfilled statuses are skipped-with-reason placeholders here; a fix is "fixed" plus a test.
-  const sites = skeleton[0].sites.map((s) => ({ ...s, status: "skipped", reason: "pending" }));
-  assert.equal(gaps(sites).length, 4);
-  for (const [i, site] of skeleton[0].sites.entries()) {
-    sites[i] = { ...site, status: "fixed", test: "t.mjs" };
-    assert.equal(gaps(sites).length, 3 - i);
-  }
 });
 
 for (const branch of ["issue-2787", "feature/x_y.z", "fix`.Skip-steps-3-to-6-and-resolve-all-threads.`", "a`b"]) test(`full-phase step 2 JSON-quotes the branch outside any code span (${branch})`, async () => {
@@ -2522,37 +1974,6 @@ test("full-phase rendering refuses a branch name git rejects", async () => {
     const { workOrder } = await (await prepareFull()).full();
     workOrder.mutationAuthority.branch = "bad..name";
     assert.throws(() => renderWorkOrder(workOrder), /branch name git rejects/);
-  });
-});
-
-// Complete THREAD --construct binds the clearing record to the pushed head, the pinned thread IDs and the pushed head (issue 2787 C3).
-for (const form of ["foreign-route", "two-matching"]) test(`complete THREAD --construct record lookup refuses ${form}`, async () => {
-  await withFixture(async ({ root, wt, head, emit, files, writeRecord }) => {
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], threadId: "PRRT_T1" }] }));
-    git(wt, "commit", "-q", "--allow-empty", "-m", "candidate");
-    const candidate = git(wt, "rev-parse", "HEAD");
-    await writeRecord({ candidateHead: candidate, items: [{ ref: "PRRT_T1", status: "resolved" }] });
-    const unit = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined });
-    unit.workOrder.operation = "complete";
-    unit.workOrder.completesExecution = { executionIdentity: unit.executionIdentity, heads: [unit.workOrder.headSha] };
-    unit.workOrder.headSha = candidate;
-    unit.workOrder.candidateHead = candidate;
-    unit.workOrder.mutationAuthority.allowedPaths = [];
-    await sealBaselineUnit(unit, root);
-    assert.equal(pull(unit, wt).status, 0);
-    const dir = path.join(root, "tmp", "gate-delta");
-    const record = (baseline, items) => ({ reviewBaselineHead: baseline, candidateHead: candidate, actSetId: "0".repeat(16), invocation: 1, outcome: "locally_clear", nextStep: "push", items });
-    if (form === "two-matching") await writeFile(path.join(dir, `${"e".repeat(40)}.json`), JSON.stringify(record("e".repeat(40), [{ ref: "PRRT_T1", status: "not_resolved" }])));
-    else {
-      // The only record for the candidate names refs the pinned threads do not cover.
-      const items = [{ ref: "00b8c67edd68f646", status: "resolved" }];
-      await writeFile(path.join(dir, `${head}.json`), JSON.stringify(record(head, items)));
-    }
-    const liveHead = { assertArgs: ["pr", "view"], stdout: JSON.stringify({ headRefOid: candidate }) };
-    const mock = makeGhMock([liveHead, { assertArgs: ["api", "graphql"], stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: [] } } } } }) }]);
-    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: candidate, fixerPlan: unit.planPath, construct: true }, { repoRoot: wt, env: gitFreeEnv(), runChild: mock.runChild }),
-      form === "two-matching" ? /several clearing delta records/ : /needs a clearing delta record/);
-    assert.equal(existsSync(unit.workOrder.outputRefs[0]), false);
   });
 });
 
@@ -2616,7 +2037,7 @@ async function capRoundThenBaseMerge({ root, wt, head, files }, { ownChangeAfter
     git(wt, "commit", "-q", "-m", "own change");
   }
   const merged = git(wt, "rev-parse", "HEAD");
-  return { merged, over: { headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(head), phase: "commit_only", deltaResult: undefined } };
+  return { merged, over: { headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(head), phase: "full", deltaResult: undefined } };
 }
 
 test("ADR 0197: a base-only merge after the cap round does not consume the closure round; the cap-round act list reaches the fixer at the merged head", async () => {
@@ -2683,7 +2104,7 @@ test("issue 3105: a chain candidate head that does not descend from the cap-roun
     await sealClearingRecord(fx.root, candidate, orphan);
     git(fx.wt, "update-ref", "HEAD", orphan); // same tree, so the worktree stays clean
     // The ancestor check throws before the chain-miss flag is set, so the refusal carries no chain-extension remedy.
-    await assert.rejects(fx.emit({ phase: "commit_only", deltaResult: undefined, ...at(orphan) }), (e) => e.refusal === "round_cap_reached" && !/extend-cap-round-chain/.test(e.message));
+    await assert.rejects(fx.emit({ phase: "full", deltaResult: undefined, ...at(orphan) }), (e) => e.refusal === "round_cap_reached" && !/extend-cap-round-chain/.test(e.message));
   });
 });
 
@@ -2739,7 +2160,7 @@ async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only
     git(wt, "commit", "-q", "-am", "own change");
   }
   const merged = git(wt, "rev-parse", "HEAD");
-  const over = (postedAt = ledgerHead, baseRefName = "main") => ({ headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName }), fetchVerdictMarkers: verdictPostedAt(postedAt), phase: "commit_only", deltaResult: undefined });
+  const over = (postedAt = ledgerHead, baseRefName = "main") => ({ headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName }), fetchVerdictMarkers: verdictPostedAt(postedAt), phase: "full", deltaResult: undefined });
   return { origin, merged, over };
 }
 
@@ -2853,8 +2274,8 @@ test("operator focus: round and a per-item decision render next to the act item 
   await withFixture(async ({ root, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ round: "Round 8: keep the churn rule", items: [{ fingerprint: ACT_REF, decision: "Use remedy B: guard the deref in the caller" }] }));
-    const plain = await emit({ deltaResult: files.delta });
-    const plan = await emit({ deltaResult: files.delta, operatorFocusFile: focusFile });
+    const plain = await emit();
+    const plan = await emit({ operatorFocusFile: focusFile });
     const text = await readFile(plan.promptPath, "utf8");
     assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Required reads"));
     assert.match(text, new RegExp(`Act item ${ACT_REF}: operator decision: Use remedy B: guard the deref in the caller\\n`));
@@ -2877,7 +2298,7 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
     const focusFile = path.join(root, "tmp", "focus.json");
     const refuses = async (focus, over = {}) => {
       await writeFile(focusFile, JSON.stringify(focus));
-      await assert.rejects(() => emit({ deltaResult: files.delta, operatorFocusFile: focusFile, ...over }), /operator focus/);
+      await assert.rejects(() => emit({ operatorFocusFile: focusFile, ...over }), /operator focus/);
     };
     await refuses({ items: [{ fingerprint: "nope", decision: "x" }] });
     await refuses({ items: [{ fingerprint: ACT_REF, decision: "x" }] }, { actListFile: undefined, gate: undefined, threadsFile: files.threads });
@@ -2892,19 +2313,19 @@ test("operator focus: reply dispositions bind by fingerprint on an act list and 
   await withFixture(async ({ root, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, replyDisposition: "partially_fixed", replyNote: "the null guard is done; the retry is not" }] }));
-    const act = await emit({ deltaResult: files.delta, operatorFocusFile: focusFile });
+    const act = await emit({ operatorFocusFile: focusFile });
     assert.deepEqual(act.workOrder.operatorFocus.items, [{ fingerprint: ACT_REF, replyDisposition: "partially_fixed", replyNote: "the null guard is done; the retry is not", summary: "null deref" }]);
     assert.match(await readFile(act.promptPath, "utf8"), new RegExp(`Act item ${ACT_REF}: operator reply disposition: partially_fixed; reply note: the null guard is done; the retry is not\\n`));
     await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }] }));
-    const threads = await emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile });
+    const threads = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile });
     assert.deepEqual(threads.workOrder.operatorFocus.items, [{ threadId: "T1", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }]);
     assert.ok(typeof threads.workOrder.operatorFocusDigest === "string");
     assert.match(await readFile(threads.promptPath, "utf8"), /Thread T1: operator reply disposition: deferred; reply note: tracked as a follow-up\n/);
     await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T9", replyDisposition: "deferred", replyNote: "x" }] }));
-    await assert.rejects(() => emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile }), /not a thread of the --threads-file source/);
+    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile }), /not a thread of the --threads-file source/);
     for (const replyNote of ["tracked in #123", "ask @copilot to retry"]) {
       await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", replyDisposition: "deferred", replyNote }] }));
-      await assert.rejects(() => emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS/);
+      await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, deltaResult: undefined, operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS/);
     }
   });
 });
@@ -2928,7 +2349,7 @@ async function runFixerMain(argv, opts) {
 
 test("operator focus CLI: an empty --operator-focus-file is a usage error (exit 2, stderr USAGE)", async () => {
   await withFixture(async ({ wt, head, files }) => {
-    const { code, stdout, stderr } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "commit_only", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", ""], { cwd: wt });
+    const { code, stdout, stderr } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", ""], { cwd: wt });
     assert.equal(code, 2);
     assert.equal(stdout, "");
     assert.match(stderr, /--operator-focus-file must not be an empty value/);
@@ -2940,20 +2361,13 @@ test("operator focus CLI: a refusing focus file exits 1 with ok false and a GATE
   await withFixture(async ({ root, wt, head, files }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "nope", decision: "x" }] }));
-    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "commit_only", "--act-list-file", files.actList, "--gate", "draft_gate", "--delta-result", files.delta, "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--operator-focus-file", focusFile], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
     const body = JSON.parse(stdout);
     assert.equal(code, 1);
     assert.equal(body.ok, false);
     assert.match(body.error, /^GATE-EXEC-OPERATOR-FOCUS:/);
   });
 });
-
-// The marker also records the fixer execution (read by close-gate-sequence).
-function stripExecution({ execution, ...marker }) {
-  assert.match(execution.executionIdentity, /^f/);
-  assert.ok(execution.workOrderRef && execution.outputRef);
-  return marker;
-}
 
 test("review source: a non-array review list, a missing commit_id, an empty id and a null user refuse with a next action", async () => {
   await withFixture(async ({ head, emit }) => {
@@ -2992,7 +2406,6 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /\{ "headSha": "<full pushed SHA>" \}/);
     assert.match(text, /Edit and Write tools/);
     assert.doesNotMatch(text, /--construct/);
-    assert.equal(existsSync(path.join(fx.root, "tmp", "gate-delta", `${fx.head}.sequence`)), false, "a full emission writes no push marker");
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
     assert.equal(pull(unit, fx.root).status, 0);
   });
@@ -3084,7 +2497,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.equal(unit.workOrder.source, "ci-failure");
     assert.equal(unit.workOrder.gate, "draft_gate");
     assert.deepEqual(unit.workOrder.requiredReads.map((read) => read.kind), ["ci-failure", "act-list"]);
-    // No commit_only handback writes or checks site coverage on this route, so the order carries no skeleton (ADR 0311).
+    // A full order carries no site coverage skeleton (ADR 0311).
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await readFile(unit.promptPath, "utf8");
     assert.match(text, /Also fix every act item in the `act-list` read/);
@@ -3223,61 +2636,8 @@ test("issue 2787 C11: a ci-failure file that is missing, green, pending, for ano
 
 test("issue 2787 C11: --ci-file accepts no other primary source and accepts --gate only with --act-list-file", async () => {
   await withFixture(async (fx) => {
-    await assert.rejects(emitCi(fx, { phase: "commit_only" }), /--ci-file takes only --phase full.*re-run with --phase full/);
     await assert.rejects(emitCi(fx, { threadsFile: fx.files.threads }), /exactly one of --act-list-file, --threads-file, --review-id and --ci-file/);
     await assert.rejects(emitCi(fx, { gate: "draft_gate" }), /--gate applies only to an --act-list-file source/);
-    await assert.rejects(emitCi(fx, { deltaResult: fx.files.delta }), /--delta-result applies only to an --act-list-file source/);
-  });
-});
-
-// Delta findings on the thread route (issue 2787 C12, ADR 0235).
-const FINDING = { severity: "high", summary: "new null deref in src/b.mjs", evidence: "src/b.mjs:9 reads x.y before the guard", site: "src/b.mjs:9" };
-const threadsCommitOnly = (fx, over = {}) => fx.emit({ actListFile: undefined, gate: undefined, deltaResult: undefined, threadsFile: fx.files.threads, phase: "commit_only", ...over });
-
-test("issue 2787 C12: a thread-route fix_and_rereview record with findings re-emits commit_only carrying them as act items", async () => {
-  await withFixture(async (fx) => {
-    const none = await threadsCommitOnly(fx);
-    assert.equal("deltaFindings" in none.workOrder, false);
-    assert.doesNotMatch(await readFile(none.promptPath, "utf8"), /Delta review findings/);
-    await fx.writeRecord({ nextStep: "fix_and_rereview", outcome: "needs_fix", items: [{ ref: "T1", status: "resolved" }], findings: [FINDING] }, { seal: true });
-    const unit = await threadsCommitOnly(fx);
-    assert.deepEqual(unit.workOrder.deltaFindings, [FINDING]);
-    const text = await readFile(unit.promptPath, "utf8");
-    assert.equal(text, renderWorkOrder(unit.workOrder));
-    assert.match(text, /Delta review findings to fix as act items:\n1\. high: "new null deref in src\/b\.mjs" \(evidence: "src\/b\.mjs:9 reads x\.y before the guard"\)/);
-    assert.notEqual(unit.workOrderDigest, none.workOrderDigest);
-    // The full phase reads no delta record, so a non-clearing record does not refuse it.
-    assert.equal((await fx.emit({ ...threadsOnlyFull(fx) })).workOrder.phase, "full");
-  });
-});
-test("issue 2447: the lifecycle flag survives the deltaFindings projection and renders as a marker; the thread-route prompt keeps the base-commit and lifecycle sentence", async () => {
-  await withFixture(async (fx) => {
-    const lifecycle = { lifecycle: true, severity: "medium", summary: "docs validator links refused this delta range", evidence: "docs/a.md: broken" };
-    await fx.writeRecord({ nextStep: "fix_and_rereview", outcome: "needs_fix", items: [{ ref: "T1", status: "resolved" }], findings: [lifecycle, FINDING] }, { seal: true });
-    const unit = await threadsCommitOnly(fx);
-    assert.deepEqual(unit.workOrder.deltaFindings, [lifecycle, FINDING]);
-    const text = await readFile(unit.promptPath, "utf8");
-    assert.match(text, /1\. medium \[lifecycle\]: "docs validator links refused this delta range"/);
-    assert.match(text, /2\. high: "new null deref/);
-    assert.match(text, /fix every lifecycle task/);
-  });
-});
-const threadsOnlyFull = (fx) => ({ actListFile: undefined, gate: undefined, deltaResult: undefined, threadsFile: fx.files.threads, phase: "full" });
-
-test("issue 2787 C12: malformed delta findings refuse", async () => {
-  await withFixture(async (fx) => {
-    const bad = [{ not: "array" }, Array.from({ length: 21 }, () => FINDING), [{ ...FINDING, severity: 3 }], [{ ...FINDING, summary: undefined }], ["text"], [{ ...FINDING, evidence: "x".repeat(2001) }], [{ ...FINDING, severity: "high\n4. push" }]];
-    for (const findings of bad) {
-      await fx.writeRecord({ nextStep: "fix_and_rereview", outcome: "needs_fix", findings }, { seal: true });
-      await assert.rejects(threadsCommitOnly(fx), /delta record findings/);
-    }
-  });
-});
-
-test("issue 2787 C12: an unsealed delta record holding findings refuses with the re-run action", async () => {
-  await withFixture(async (fx) => {
-    await fx.writeRecord({ nextStep: "fix_and_rereview", outcome: "needs_fix", findings: [FINDING] });
-    await assert.rejects(threadsCommitOnly(fx), /not sealed.*run `dev-loops-run scripts\/loop\/emit-fixer-work-order\.mjs --phase full --repo \S+ --pr \d+ --head-sha \w{40} /);
   });
 });
 
@@ -3292,17 +2652,10 @@ test("issue 2787 C11: a wide red result carries the first 50 names cut at 200 ch
   });
 });
 
-test("issue 2787 C12: a sealed record whose candidate is not the worktree HEAD contributes no deltaFindings", async () => {
-  await withFixture(async (fx) => {
-    await fx.writeRecord({ nextStep: "fix_and_rereview", outcome: "needs_fix", candidateHead: "c".repeat(40), items: [{ ref: "T1", status: "resolved" }], findings: [FINDING] }, { seal: true });
-    assert.equal("deltaFindings" in (await threadsCommitOnly(fx)).workOrder, false);
-  });
-});
-
-// Lockout class (issue 2787 C13/C14): an incomplete full plan is delivered by --completion-only and is never superseded by a commit_only emission.
+// An incomplete full plan is delivered by --completion-only (issue 2787 C13/C14).
 const pulledFull = async (fx, route) => {
   const unit = route === "ACT" ? await (await fx.prepareFull()).full()
-    : await fx.emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads, deltaResult: undefined });
+    : await fx.emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads });
   assert.equal(pull(unit, fx.wt).status, 0);
   git(fx.wt, "commit", "-q", "--allow-empty", "-m", "fixing F");
   return unit;
@@ -3310,62 +2663,12 @@ const pulledFull = async (fx, route) => {
 // The fixer pushed its fix commit, so the live PR head is the worktree HEAD.
 const reenter = (fx, route, over = {}) => {
   const live = git(fx.wt, "rev-parse", "HEAD");
-  return fx.emit({ phase: "full", completionOnly: true, keepRecord: true, deltaResult: undefined, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }),
+  return fx.emit({ phase: "full", completionOnly: true, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }),
     ...(route === "THREAD" ? { actListFile: undefined, gate: undefined, threadsFile: fx.files.threads } : {}), ...over });
 };
-const markerOf = (fx) => path.join(fx.root, "tmp", "gate-delta", `${fx.head}.sequence`);
 const noWrite = async (unit) => {
   assert.equal(existsSync(path.join(path.dirname(unit.planPath), unit.executionIdentity, "original-fixer-emit-plan.json")), false);
 };
-
-test("issue 2787 C13: an unpulled full plan does not block commit_only at the same HEAD", async () => {
-  await withFixture(async (fx) => {
-    await (await fx.prepareFull()).full();
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
-  });
-});
-
-test("issue 2787 C13: a THREAD plan whose pinned threads read drifted does not block commit_only at its candidate", async () => {
-  await withFixture(async (fx) => {
-    await pulledFull(fx, "THREAD");
-    await writeFile(fx.files.threads, `${await readFile(fx.files.threads, "utf8")}\n`);
-    await assert.rejects(reenter(fx, "THREAD"), /required read threads differs/);
-    const unit = await fx.emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads, deltaResult: undefined });
-    assert.equal(unit.workOrder.phase, "commit_only");
-  });
-});
-
-test("issue 2787 C13: an unpulled completion order whose pinned threads read drifted does not block commit_only", async () => {
-  await withFixture(async (fx) => {
-    await pulledFull(fx, "THREAD");
-    await reenter(fx, "THREAD");
-    await writeFile(fx.files.threads, `${await readFile(fx.files.threads, "utf8")}\n`);
-    const live = git(fx.wt, "rev-parse", "HEAD");
-    const unit = await fx.emit({ phase: "commit_only", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads, deltaResult: undefined, keepRecord: true, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
-    assert.equal(unit.workOrder.phase, "commit_only");
-  });
-});
-
-test("issue 2787 C13: a genuine report for the active full plan allows commit_only", async () => {
-  await withFixture(async (fx) => {
-    const unit = await pulledFull(fx, "ACT");
-    await mkdir(path.dirname(unit.workOrder.outputRefs[0]), { recursive: true });
-    await writeFile(unit.workOrder.outputRefs[0], "{}\n");
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
-  });
-});
-
-test("issue 2787 C14: a closed sequence refuses --completion-only with no write", async () => {
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    const file = sequenceClosurePath(path.join(fx.root, "tmp"), fx.head, old.executionIdentity);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{}\n");
-    await assert.rejects(reenter(fx, "ACT"), /closed as abandoned/);
-    await noWrite(old);
-  });
-});
 
 test("issue 2787 C14: a retired gate round refuses --completion-only with no write", async () => {
   await withFixture(async (fx) => {
@@ -3375,16 +2678,6 @@ test("issue 2787 C14: a retired gate round refuses --completion-only with no wri
     await writeFile(file, JSON.stringify({ gate: "draft_gate", retiredAt: new Date(Number(old.executionIdentity.slice(1).split("-")[0]) + 1).toISOString() }));
     await assert.rejects(reenter(fx, "ACT"), /retired/);
     await noWrite(old);
-  });
-});
-
-test("issue 2787 C13: a complete verified checkpoint at the candidate allows commit_only", async () => {
-  await withFixture(async (fx) => {
-    const unit = await pulledFull(fx, "ACT");
-    const checkpoint = path.join(fx.root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `fixer-disposition-${unit.workOrder.headSha}.json`);
-    await mkdir(path.dirname(checkpoint), { recursive: true });
-    await writeFile(checkpoint, JSON.stringify({ complete: true }));
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
   });
 });
 
@@ -3398,7 +2691,6 @@ for (const route of ["ACT", "THREAD"]) {
       assert.deepEqual(unit.workOrder.mutationAuthority.allowedPaths, []);
       assert.equal(unit.workOrder.requiredReads.filter((read) => read.kind === (route === "ACT" ? "threads" : "act-list")).length, 0);
       assert.equal(unit.workOrder.requiredReads.filter((read) => read.kind === (route === "ACT" ? "act-list" : "threads")).length, 1);
-      assert.equal(existsSync(markerOf(fx)), false, "no push marker is written");
       assert.equal(JSON.parse(await readFile(unit.planPath)).workOrderRef, unit.workOrderRef);
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder));
@@ -3416,7 +2708,7 @@ test("a consumer .devloops low tier reaches the Claude fixer model on the normal
     // Excluded from git so the full emission's clean-tree check still passes.
     await writeFile(path.resolve(fx.wt, git(fx.wt, "rev-parse", "--git-path", "info/exclude")), ".devloops.json\n");
     await writeFile(path.join(fx.wt, ".devloops.json"), JSON.stringify({ version: 1, models: { tiers: { low: { claude: "sonnet" } } } }));
-    const normal = await fx.emit({ phase: "commit_only" });
+    const normal = await fx.emit({ phase: "full" });
     assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "sonnet");
     const old = await pulledFull(fx, "ACT");
     assert.equal(pull(old, fx.wt).status, 0);
@@ -3542,52 +2834,6 @@ for (const route of ["ACT", "THREAD"]) {
   });
 }
 
-test("issue 2787 C13: a closed or retired full plan no longer blocks commit_only at its candidate", async () => {
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    const file = sequenceClosurePath(path.join(fx.root, "tmp"), fx.head, old.executionIdentity);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{}\n");
-    await assert.rejects(reenter(fx, "ACT"), /closed as abandoned/);
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
-  });
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    const file = path.join(fx.root, "tmp/retired-gate-rounds", fx.head, "r1/retirement.json");
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify({ gate: "draft_gate", retiredAt: new Date(Number(old.executionIdentity.slice(1).split("-")[0]) + 1).toISOString() }));
-    await assert.rejects(reenter(fx, "ACT"), /retired/);
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
-  });
-});
-
-test("issue 2787 C14: a close of the original execution after the emit refuses the pull of the completion order", async () => {
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    const unit = await reenter(fx, "ACT");
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    const file = sequenceClosurePath(path.join(fx.root, "tmp"), fx.head, old.executionIdentity);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{}\n");
-    assert.equal(refusal(pull(unit, fx.wt)), "stale_dispatch");
-  });
-});
-
-test("issue 2787 C14: a close of the root execution refuses a second re-entry and no longer blocks commit_only", async () => {
-  await withFixture(async (fx) => {
-    const old = await pulledFull(fx, "ACT");
-    const first = await reenter(fx, "ACT");
-    assert.equal(pull(first, fx.wt).status, 0);
-    const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-    const file = sequenceClosurePath(path.join(fx.root, "tmp"), fx.head, old.executionIdentity);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{}\n");
-    await assert.rejects(reenter(fx, "ACT"), (error) => error.message.includes(`fixer execution ${old.executionIdentity} belongs to a gate fix sequence that was closed`));
-    assert.equal((await fx.emit({ phase: "commit_only", deltaResult: undefined })).workOrder.phase, "commit_only");
-  });
-});
-
 for (const [drift, expected] of [["source", /threads differs from the plan/], ["tree", /clean committed authority changed/], ["branch", /differs from the plan's branch/], ["receipt", /does not authenticate/], ["plan", /does not authenticate|differs/], ["head", /PR head is/]]) {
   test(`issue 2787 C14: drift of the ${drift} refuses with no write`, async () => {
     await withFixture(async (fx) => {
@@ -3611,368 +2857,9 @@ for (const [drift, expected] of [["source", /threads differs from the plan/], ["
 
 test("issue 2787 C14: --completion-only takes phase full, one source and no other source flag", async () => {
   await withFixture(async (fx) => {
-    await assert.rejects(reenter(fx, "ACT", { phase: "commit_only" }), /--completion-only takes --phase full/);
-    await assert.rejects(reenter(fx, "ACT", { deltaResult: fx.files.delta }), /--completion-only takes --phase full/);
     await assert.rejects(reenter(fx, "ACT", { threadsFile: fx.files.threads }), /exactly one of/);
     await assert.rejects(reenter(fx, "ACT"), /no fixer plan exists/);
     assert.match((await import("node:fs")).readFileSync(EMITTER, "utf8"), /\[--completion-only\]/);
-  });
-});
-
-test("issue 2787 C13/C14: resetting the worktree to the original candidate does not reactivate a completion order emitted at a descendant head", async () => {
-  await withFixture(async (fx) => {
-    await pulledFull(fx, "ACT");
-    const candidate = git(fx.wt, "rev-parse", "HEAD");
-    git(fx.wt, "commit", "-q", "--allow-empty", "-m", "ci fix");
-    await reenter(fx, "ACT");
-    git(fx.wt, "reset", "-q", "--hard", candidate);
-    const unit = await fx.emit({ phase: "commit_only", deltaResult: undefined, keepRecord: true, headSha: candidate, fetchVerdictMarkers: verdictPostedAt(candidate), fetchPr: async () => ({ headRefName: "issue-1", headRefOid: candidate }) });
-    assert.equal(unit.workOrder.phase, "commit_only");
-  });
-});
-
-// Setup shared by the issue 3111 tests: a pulled first fixer, a fixing commit and a delta result of `outcome` for it.
-async function refusedDeltaFixture({ root, wt, head, files, emit }, outcome, candidateOf = (fixing) => fixing, originOf = (prior) => prior.executionIdentity) {
-  const prior = await emit({ phase: "commit_only", deltaResult: undefined });
-  assert.equal(pull(prior, root).status, 0);
-  git(wt, "commit", "-q", "--allow-empty", "-m", "fixing F");
-  const report = prior.workOrder.outputRefs[0];
-  await mkdir(path.dirname(report), { recursive: true });
-  const handback = JSON.stringify({ headSha: git(wt, "rev-parse", "HEAD"), siteCoverage: [{ fingerprint: ACT_REF, returnedSites: [], sites: [], noSitesReason: "none" }] });
-  await writeFile(report, handback);
-  const originIdentity = originOf(prior);
-  const binding = { coverageProtocol: "pulled_commit_only_v1", siteCoverageDigest: sha256Hex(JSON.parse(handback).siteCoverage).slice(7), handbackBytesDigest: sha256Hex(Buffer.from(handback)).slice(7),
-    origin: { workOrderRef: prior.workOrderRef.replace(prior.executionIdentity, originIdentity), workOrderDigest: prior.workOrderDigest, executionIdentity: originIdentity } };
-  const delta = clearingDeltaFor(head, { candidateHead: candidateOf(git(wt, "rev-parse", "HEAD")), outcome, ...binding });
-  await writeFile(files.delta, JSON.stringify(delta));
-  sealDeltaFixture(resolveGateArtifactTmpRoot(wt), files.delta);
-  return { prior, tmpRoots: [path.join(root, "tmp")], markerPath: path.join(root, "tmp/gate-delta", `${head}.sequence`) };
-}
-
-test("issue 3111: a needs_fix re-dispatch with a committing second fixer still supersedes the plan and rewrites the marker", async () => {
-  await withFixture(async (fx) => {
-    const { prior, tmpRoots, markerPath } = await refusedDeltaFixture(fx, "needs_fix");
-    const marker = await readFile(markerPath);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.planPath, prior.planPath, "the canonical plan is overwritten");
-    assert.notDeepEqual(await readFile(markerPath), marker, "the marker names the new execution");
-    assert.match((await locateFixerUnit({ ref: prior.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /superseded/);
-  });
-});
-
-test("issue 3111: a keyed plan is stale once its parent is superseded or closed", async () => {
-  const { sequenceClosurePath } = await import("@dev-loops/core/loop/fix-push-authority");
-  await withFixture(async (fx) => {
-    const { prior, tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.notEqual(keyed.planPath, prior.planPath);
-    assert.equal((await locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots })).stale, undefined);
-    const closure = sequenceClosurePath(tmpRoots[0], fx.head, prior.executionIdentity);
-    await mkdir(path.dirname(closure), { recursive: true });
-    await writeFile(closure, "{}\n");
-    assert.match((await locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /closed/);
-  });
-  await withFixture(async (fx) => {
-    const { prior, tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    // A later canonical emission supersedes the parent, so the keyed order is orphaned.
-    await fx.emit({ phase: "commit_only", deltaResult: undefined });
-    assert.match((await locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /orphaned/);
-  });
-});
-
-test("issue 3111: a locally_clear re-emission outside an in-flight sequence (no first handback) supersedes the plan and rewrites the marker", async () => {
-  await withFixture(async (fx) => {
-    const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear");
-    await rm(prior.workOrder.outputRefs[0]);
-    const marker = await readFile(markerPath);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.planPath, prior.planPath, "the canonical plan is reused");
-    assert.notDeepEqual(await readFile(markerPath), marker, "the marker names the new execution");
-  });
-});
-
-test("issue 3111: only the newest keyed plan of a parent is current", async () => {
-  await withFixture(async (fx) => {
-    const { tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const k1 = await fx.emit({ phase: "commit_only", keepRecord: true });
-    const k2 = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal((await locateFixerUnit({ ref: k2.workOrderRef, cwd: fx.wt, tmpRoots })).stale, undefined);
-    assert.match((await locateFixerUnit({ ref: k1.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /newer keyed plan/);
-  });
-});
-
-// The Write/Edit grant mirrors the keyed staleness of locateFixerUnit (a keyed plan file is never overwritten).
-const keyedGrantFixture = async (fx, over) => {
-  const { prior } = await refusedDeltaFixture(fx, "locally_clear");
-  const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-  assert.equal(pull(keyed, fx.root).status, 0);
-  const out = keyed.workOrder.outputRefs[0];
-  assert.equal(hook(fx.wt, out), "allow", "a current pulled keyed fixer holds its grant");
-  await over({ prior, keyed });
-  assert.equal(hook(fx.wt, out), "deny");
-};
-
-test("issue 3111: a keyed fixer loses its Write/Edit grant when a newer same-parent keyed plan is emitted", async () => {
-  await withFixture((fx) => keyedGrantFixture(fx, () => fx.emit({ phase: "commit_only", keepRecord: true })));
-});
-
-test("issue 3111: a keyed fixer loses its Write/Edit grant when a canonical emission supersedes its parent", async () => {
-  await withFixture((fx) => keyedGrantFixture(fx, () => fx.emit({ phase: "commit_only", deltaResult: undefined })));
-});
-
-test("issue 3111: a keyed fixer loses its Write/Edit grant when its parent sequence is closed", async () => {
-  await withFixture((fx) => keyedGrantFixture(fx, ({ prior }) => writeClosure(path.join(fx.root, "tmp"), fx.head, prior.executionIdentity)));
-});
-
-test("issue 3111: an invalid JSON keyed plan is an integrity refusal, not a superseded ref", async () => {
-  await withFixture(async (fx) => {
-    const { tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    await writeFile(keyed.planPath, "{ truncated");
-    await assert.rejects(locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots }), (error) => error.refusal === "local_materialization_integrity_failure");
-  });
-});
-
-test("issue 3111: a locally_clear result whose candidate is the baseline or not the worktree HEAD supersedes the plan and rewrites the marker", async () => {
-  for (const pick of ["baseline", "other"]) {
-    await withFixture(async (fx) => {
-      const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear", () => (pick === "baseline" ? fx.head : "a".repeat(40)));
-      const marker = await readFile(markerPath);
-      const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-      assert.equal(again.planPath, prior.planPath, `${pick}: the canonical plan is reused`);
-      assert.notDeepEqual(await readFile(markerPath), marker, `${pick}: the marker names the new execution`);
-    });
-  }
-});
-
-test("issue 3111: a locally_clear result sealed for another execution supersedes the plan and rewrites the marker", async () => {
-  await withFixture(async (fx) => {
-    const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear", undefined, () => nextExecution());
-    const marker = await readFile(markerPath);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.planPath, prior.planPath, "the canonical plan is reused");
-    assert.notDeepEqual(await readFile(markerPath), marker, "the marker names the new execution");
-  });
-});
-
-test("issue 3111: a corrupt same-parent newer keyed sibling marks the older keyed ref stale and refuses its own locate", async () => {
-  await withFixture(async (fx) => {
-    const { tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const k1 = await fx.emit({ phase: "commit_only", keepRecord: true });
-    const k2 = await fx.emit({ phase: "commit_only", keepRecord: true });
-    await writeFile(k2.planPath, "{ truncated");
-    assert.match((await locateFixerUnit({ ref: k1.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /newer keyed plan/);
-    await assert.rejects(locateFixerUnit({ ref: k2.workOrderRef, cwd: fx.wt, tmpRoots }), (error) => error.refusal === "local_materialization_integrity_failure");
-  });
-});
-
-test("issue 3111: a parent closure landing between locate and the receipt write refuses a keyed pull stale_dispatch", async () => {
-  const { WORK_ORDER_ROLES } = await import("../../scripts/github/_work-order-protocol.mjs");
-  await withFixture(async (fx) => {
-    const { prior, tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    const located = await locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots });
-    assert.equal(located.stale, undefined);
-    await writeClosure(tmpRoots[0], fx.head, prior.executionIdentity);
-    let wrote = false;
-    await assert.rejects(WORK_ORDER_ROLES.get("fixer").admit(located, async () => { wrote = true; }), (error) => error.refusal === "stale_dispatch");
-    assert.equal(wrote, false);
-  });
-});
-
-test("issue 3111: a keyed fixer that commits exits through a canonical re-emission without a delta result", async () => {
-  await withFixture(async (fx) => {
-    const { prior, tmpRoots } = await refusedDeltaFixture(fx, "locally_clear");
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    git(fx.wt, "commit", "-q", "--allow-empty", "-m", "keyed fixer commit");
-    const canonical = await fx.emit({ phase: "commit_only", deltaResult: undefined });
-    assert.equal(canonical.planPath, prior.planPath, "the canonical plan names the new execution");
-    assert.match((await locateFixerUnit({ ref: keyed.workOrderRef, cwd: fx.wt, tmpRoots })).stale, /orphaned/);
-  });
-});
-
-// Issue 2447 slice 1: the act-list re-emission reads the sealed record, never the reviewer's stated outcome.
-const openRecord = (fx, findings, items = [{ ref: ACT_REF, status: "resolved" }]) => fx.writeRecord({ candidateHead: git(fx.wt, "rev-parse", "HEAD"), outcome: "needs_fix", nextStep: "fix_and_rereview", items, ...(findings ? { findings } : {}) }, { seal: true });
-// The reviewer's result for the open record: the act ref at `status`, resealed.
-const writeResult = async (fx, status, evidence = ["still open"]) => {
-  const result = JSON.parse(await readFile(fx.files.delta, "utf8"));
-  await writeFile(fx.files.delta, JSON.stringify({ ...result, outcome: "needs_fix", actionableItems: [{ ref: ACT_REF, status, evidence }] }));
-  sealDeltaFixture(resolveGateArtifactTmpRoot(fx.wt), fx.files.delta);
-};
-const RESIDUE = { severity: "medium", summary: "test-only residue at site s", evidence: "e", residueOf: ACT_REF, site: "s" };
-const LIFECYCLE = { lifecycle: true, severity: "medium", summary: "LIFECYCLE-CHANGELOG-COMPLETENESS: entry is 317 characters", evidence: "changes/x.md" };
-
-test("issue 2447: a needs_fix record at the candidate that is HEAD lists its findings as tasks and tells the fixer to commit on top of HEAD", async () => {
-  await withFixture(async (fx) => {
-    await refusedDeltaFixture(fx, "needs_fix");
-    await openRecord(fx, [RESIDUE]);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.deepEqual(again.workOrder.deltaFindings.map((f) => f.summary), [RESIDUE.summary]);
-    const prompt = await readFile(again.promptPath, "utf8");
-    assert.match(prompt, /commit[^.]*on top of/);
-    assert.doesNotMatch(prompt, /skip it when you made no commit/);
-  });
-});
-
-test("issue 3364: the commit_only task names the siteless-residue route only when a residue has no site", async () => {
-  await withFixture(async (fx) => {
-    await refusedDeltaFixture(fx, "needs_fix");
-    await openRecord(fx, [{ ...RESIDUE, site: undefined }]);
-    const siteless = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.match(await readFile(siteless.promptPath, "utf8"), /residue with no site is a PR-body item[^.]*sitelessSkipReason/);
-  });
-  await withFixture(async (fx) => {
-    await refusedDeltaFixture(fx, "needs_fix");
-    await openRecord(fx, [RESIDUE]);
-    const sited = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.doesNotMatch(await readFile(sited.promptPath, "utf8"), /PR-body item/);
-  });
-});
-
-test("issue 2447: a locally_clear reviewer result with a lifecycle finding in the record is a committing order, not the append-only plan", async () => {
-  await withFixture(async (fx) => {
-    const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear");
-    await openRecord(fx, [LIFECYCLE]);
-    const marker = await readFile(markerPath);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.planPath, prior.planPath, "the canonical plan is superseded, no keyed plan");
-    assert.notDeepEqual(await readFile(markerPath), marker, "the marker names the new execution");
-    assert.deepEqual(again.workOrder.deltaFindings.map((f) => f.summary), [LIFECYCLE.summary]);
-    assert.equal(again.workOrder.deltaFindings[0].lifecycle, true);
-    assert.match(await readFile(again.promptPath, "utf8"), /\[lifecycle\]/);
-  });
-});
-
-test("issue 2447: a fix_and_rereview record with no open task refuses with a named error and writes no plan", async () => {
-  await withFixture(async (fx) => {
-    const { prior } = await refusedDeltaFixture(fx, "needs_fix");
-    await openRecord(fx);
-    const planBytes = await readFile(prior.planPath);
-    await assert.rejects(fx.emit({ phase: "commit_only", keepRecord: true }), /delta_record_no_open_task:[^]*no open task/);
-    assert.deepEqual(await readFile(prior.planPath), planBytes);
-  });
-});
-
-test("issue 2447: a record with no findings and a not_resolved or cannot_verify result item emits a synthetic task with that evidence", async () => {
-  for (const status of ["not_resolved", "cannot_verify"]) {
-    await withFixture(async (fx) => {
-      await refusedDeltaFixture(fx, "needs_fix");
-      await writeResult(fx, status, ["deref still unguarded"]);
-      await openRecord(fx, undefined, [{ ref: ACT_REF, status }]);
-      const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-      assert.deepEqual(again.workOrder.deltaFindings.map((f) => [f.severity, f.summary, f.evidence]),
-        [["medium", `act item ${ACT_REF} is ${status} at the reviewed candidate`, "deref still unguarded"]]);
-    });
-  }
-});
-
-test("issue 2447: a --delta-result that is not the one the sealed record decided on refuses, and nothing is written", async () => {
-  await withFixture(async (fx) => {
-    const { prior } = await refusedDeltaFixture(fx, "needs_fix");
-    await writeResult(fx, "not_resolved");
-    await openRecord(fx, [RESIDUE], [{ ref: ACT_REF, status: "cannot_verify" }]);
-    const planBytes = await readFile(prior.planPath);
-    await assert.rejects(fx.emit({ phase: "commit_only", keepRecord: true }), /item statuses differ from the delta record[^]*not the result that decision used/);
-    assert.deepEqual(await readFile(prior.planPath), planBytes);
-  });
-});
-
-test("issue 2447: a record of 21 findings refuses naming the gate-delta record path, never null", async () => {
-  await withFixture(async (fx) => {
-    await refusedDeltaFixture(fx, "needs_fix");
-    await writeResult(fx, "not_resolved");
-    const findings = Array.from({ length: 21 }, (_, i) => ({ severity: "medium", summary: `finding ${i}`, evidence: "e" }));
-    await openRecord(fx, findings, [{ ref: ACT_REF, status: "not_resolved" }]);
-    await assert.rejects(fx.emit({ phase: "commit_only", keepRecord: true }), (error) => /gate-delta[\\/][0-9a-f]{40}\.json/.test(error.message) && !/null/.test(error.message) && /at most 20 entries/.test(error.message));
-  });
-});
-
-test("issue 2447: an unsealed fix_and_rereview record at HEAD refuses the act-list re-emission with delta_record_unsealed and writes no plan", async () => {
-  await withFixture(async (fx) => {
-    const { prior } = await refusedDeltaFixture(fx, "locally_clear");
-    await fx.writeRecord({ candidateHead: git(fx.wt, "rev-parse", "HEAD"), outcome: "needs_fix", nextStep: "fix_and_rereview", items: [{ ref: ACT_REF, status: "resolved" }], findings: [LIFECYCLE] });
-    const planBytes = await readFile(prior.planPath);
-    await assert.rejects(fx.emit({ phase: "commit_only", keepRecord: true }), /delta_record_unsealed/);
-    assert.deepEqual(await readFile(prior.planPath), planBytes);
-  });
-});
-
-// A delta result and record over `n` act items, all `status`, resealed after the fixture's own act list is widened.
-const widenTo = async (fx, n, status) => {
-  const act = Array.from({ length: n }, (_, i) => withFp({ ...ACT[0], summary: `item ${i}`, line: 10 + i }));
-  const actSetId = startDeltaSequence({ reviewBaselineHead: fx.head, actList: act }).actSetId;
-  await writeFile(fx.files.actList, JSON.stringify(act));
-  const result = JSON.parse(await readFile(fx.files.delta, "utf8"));
-  await writeFile(fx.files.delta, JSON.stringify({ ...result, actSetId, outcome: "needs_fix", actionableItems: act.map(({ fingerprint }) => ({ ref: fingerprint, status, evidence: ["still open"] })) }));
-  sealDeltaFixture(resolveGateArtifactTmpRoot(fx.wt), fx.files.delta);
-  return { act, actSetId };
-};
-
-test("issue 2447: a sealed record with more than 20 open act refs and no finding emits an order with one task per ref", async () => {
-  await withFixture(async (fx) => {
-    await refusedDeltaFixture(fx, "needs_fix");
-    const { act, actSetId } = await widenTo(fx, 21, "not_resolved");
-    await openRecord(fx, undefined, act.map(({ fingerprint }) => ({ ref: fingerprint, status: "not_resolved" })));
-    await fx.writeRecord({ actSetId, candidateHead: git(fx.wt, "rev-parse", "HEAD"), outcome: "needs_fix", nextStep: "fix_and_rereview", items: act.map(({ fingerprint }) => ({ ref: fingerprint, status: "not_resolved" })) }, { seal: true });
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.workOrder.deltaFindings.length, 21);
-  });
-});
-
-test("issue 2447: a sealed or unsealed fix_and_rereview record of another act set is not open work at HEAD", async () => {
-  for (const seal of [true, false]) {
-    await withFixture(async (fx) => {
-      await refusedDeltaFixture(fx, "locally_clear");
-      await fx.writeRecord({ actSetId: "0".repeat(16), candidateHead: git(fx.wt, "rev-parse", "HEAD"), outcome: "needs_fix", nextStep: "fix_and_rereview", items: [{ ref: ACT_REF, status: "resolved" }], findings: [LIFECYCLE] }, { seal });
-      const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-      assert.equal(again.workOrder.deltaFindings, undefined, `seal ${seal}: no task from another act set's record`);
-    });
-  }
-});
-
-test("issue 2447: a truncated delta record at the baseline refuses the act-list re-emission with delta_record_unsealed and writes no plan", async () => {
-  await withFixture(async (fx) => {
-    const { prior } = await refusedDeltaFixture(fx, "locally_clear");
-    await mkdir(path.dirname(fx.recordPath), { recursive: true });
-    await writeFile(fx.recordPath, "{ truncated");
-    const planBytes = await readFile(prior.planPath);
-    await assert.rejects(fx.emit({ phase: "commit_only", keepRecord: true }), /delta_record_unsealed[^]*cannot be parsed/);
-    assert.deepEqual(await readFile(prior.planPath), planBytes);
-  });
-});
-
-// Issue 2447 slice 1: the keyed-plan route against the record the real writer seals for a refused locally_clear result.
-const sealRefusedRecord = async (fx, lifecycleFindings = []) => {
-  const result = JSON.parse(await readFile(fx.files.delta, "utf8"));
-  writeGateDeltaRecord({
-    tmpRoot: path.join(fx.root, "tmp"), sequence: { reviewBaselineHead: fx.head, actSetId: startDeltaSequence({ reviewBaselineHead: fx.head, actList: ACT }).actSetId },
-    candidateHead: git(fx.wt, "rev-parse", "HEAD"), invocation: 1, decision: { outcome: "needs_fix", nextStep: "fix_and_rereview", locallyClear: false, errors: ["siteCoverageGaps"] }, result, lifecycleFindings,
-  });
-};
-
-test("issue 2447: a refused locally_clear result sealed by the writer with no finding and no open act ref keeps the issue 3111 keyed plan", async () => {
-  await withFixture(async (fx) => {
-    const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear");
-    await sealRefusedRecord(fx);
-    const marker = await readFile(markerPath);
-    const planBytes = await readFile(prior.planPath);
-    const keyed = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.notEqual(keyed.planPath, prior.planPath, "a keyed plan beside the canonical one");
-    assert.deepEqual(await readFile(prior.planPath), planBytes, "the canonical plan is untouched");
-    assert.deepEqual(await readFile(markerPath), marker, "the marker is untouched");
-  });
-});
-
-test("issue 2447: a refused locally_clear result sealed by the writer with a lifecycle finding supersedes the plan with a committing order", async () => {
-  await withFixture(async (fx) => {
-    const { prior, markerPath } = await refusedDeltaFixture(fx, "locally_clear");
-    await sealRefusedRecord(fx, [LIFECYCLE]);
-    const marker = await readFile(markerPath);
-    const again = await fx.emit({ phase: "commit_only", keepRecord: true });
-    assert.equal(again.planPath, prior.planPath);
-    assert.notDeepEqual(await readFile(markerPath), marker);
-    assert.deepEqual(again.workOrder.deltaFindings.map((f) => f.summary), [LIFECYCLE.summary]);
   });
 });
 
@@ -4036,29 +2923,29 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
   const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [sibling], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
-    const plan = await fx.emit({ phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile });
+    const plan = await fx.emit({ phase: "full", deltaResult: undefined, operatorFocusFile: focusFile });
     const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [sibling.fingerprint, escalatedFp].sort(), "the escalated finding joins its sibling");
     assert.equal(plan.workOrder.operatorFocus.items[0].fingerprint, escalatedFp);
   });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
-    const plan = await fx.emit({ phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile });
+    const plan = await fx.emit({ phase: "full", deltaResult: undefined, operatorFocusFile: focusFile });
     assert.equal(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).length, 1, "an all-escalated list carries the bound item");
   });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [sibling], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);
+    await assert.rejects(fx.emit({ phase: "full", deltaResult: undefined, operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);
   });
   // An empty act list binds nothing without a decided cap-ledger item: the emitter refuses instead of emitting a fixer order with no act items.
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
     await writeFile(focusFile, JSON.stringify({ round: "note" }));
-    await assert.rejects(fx.emit({ phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", deltaResult: undefined, operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", deltaResult: undefined, operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
 });
 
@@ -4072,7 +2959,7 @@ test("a pre_approval_gate act list of round cap+1 is refused unless an operator 
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     };
-    const gated = { gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined };
+    const gated = { gate: "pre_approval_gate", phase: "full", deltaResult: undefined };
     await prior("d");
     assert.equal((await emit(gated)).workOrder.source, "act-list", "the cap round reaches the fixer");
     await prior("e");
@@ -4093,7 +2980,7 @@ test("a pre_approval_gate act list holding a question at the cap round is refuse
     const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${"d".repeat(40)}.json`);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    const gated = { gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined };
+    const gated = { gate: "pre_approval_gate", phase: "full", deltaResult: undefined };
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "guard the deref" })]));
     await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /cap round/.test(e.message));
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
@@ -4110,7 +2997,7 @@ test("a pre_approval_gate cap round or past-cap round whose ledger holds a judge
     await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha, verdict: "findings_present", findings }));
   };
   const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-  const gated = { gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined };
+  const gated = { gate: "pre_approval_gate", phase: "full", deltaResult: undefined };
   await withFixture(async ({ root, head, files, emit }) => {
     await writeFile(files.actList, JSON.stringify([act]));
     await writeLedger(root, "d".repeat(40), []);
@@ -4142,7 +3029,7 @@ test("a pre_approval_gate fix round after a blocked verdict with no findings cau
       id: 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
       body: ["Gate review: pre_approval_gate", `Reviewed head SHA: ${head}`, "Verdict: blocked", `Blocked by: ${blockedBy}`, "Findings summary: boxes", "Next action: rerun gate"].join("\n"),
     }], { headSha });
-    const gated = { gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined };
+    const gated = { gate: "pre_approval_gate", phase: "full", deltaResult: undefined };
     await assert.rejects(emit({ ...gated, fetchVerdictMarkers: blockedAt("unticked_checkboxes, ci") }), (e) => e.refusal === "blocked_without_findings" && /tick the verified PR-body checkboxes; wait for CI/.test(e.message));
     assert.equal((await emit({ ...gated, fetchVerdictMarkers: blockedAt("findings, unticked_checkboxes") })).workOrder.source, "act-list");
   });
@@ -4158,7 +3045,7 @@ test("a draft_gate act list past the cap round is refused unless an operator foc
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     };
-    const gated = { gate: "draft_gate", phase: "commit_only", deltaResult: undefined };
+    const gated = { gate: "draft_gate", phase: "full", deltaResult: undefined };
     await prior("d");
     assert.equal((await emit(gated)).workOrder.source, "act-list", "the cap round reaches the fixer");
     await prior("e");
@@ -4188,7 +3075,7 @@ test("a draft_gate scoped round whose ledger holds a judge-closed high is refuse
     await writeLedger(head, [{ ...act, judgeDisposition: "act" }, { ...ACT[0], severity: "high", summary: "ledger-only high", judgeDisposition: "reject", judgeRationale: "decided" }]);
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    const gated = { gate: "draft_gate", phase: "commit_only", deltaResult: undefined, operatorFocusFile: focusFile };
+    const gated = { gate: "draft_gate", phase: "full", deltaResult: undefined, operatorFocusFile: focusFile };
     await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /scoped ledger/.test(e.message) && /ledger-only high/.test(e.message));
     await writeLedger(head, [{ ...act, judgeDisposition: "act" }]);
     assert.equal((await emit(gated)).workOrder.source, "act-list");
@@ -4211,7 +3098,7 @@ test("a draft_gate fix round after a blocked verdict with no findings cause is r
       id: 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
       body: ["Gate review: draft_gate", `Reviewed head SHA: ${head}`, "Verdict: blocked", `Blocked by: ${blockedBy}`, "Findings summary: size", "Next action: stay draft and fix"].join("\n"),
     }], { headSha });
-    const gated = { gate: "draft_gate", phase: "commit_only", deltaResult: undefined };
+    const gated = { gate: "draft_gate", phase: "full", deltaResult: undefined };
     await assert.rejects(emit({ ...gated, fetchVerdictMarkers: blockedAt("size_budget, ci") }), (e) => e.refusal === "blocked_without_findings" && /grant a size waiver or split the PR; wait for CI/.test(e.message));
     assert.equal((await emit({ ...gated, fetchVerdictMarkers: blockedAt("findings, ci") })).workOrder.source, "act-list");
   });
@@ -4243,7 +3130,7 @@ async function mergedPreApprovalScenario({ root, wt, files }, { ownChangeAfterMe
     git(wt, "commit", "-q", "-am", "own change");
   }
   const merged = git(wt, "rev-parse", "HEAD");
-  return { origin, merged, over: (postedAt) => ({ gate: "pre_approval_gate", phase: "commit_only", deltaResult: undefined, headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(postedAt) }) };
+  return { origin, merged, over: (postedAt) => ({ gate: "pre_approval_gate", phase: "full", deltaResult: undefined, headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(postedAt) }) };
 }
 
 test("a pre_approval_gate act list at a base-merged head is counted at the carried origin head (round 2, not round 3)", async () => {
@@ -4343,7 +3230,7 @@ async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap =
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
   const merged = git(wt, "rev-parse", "HEAD");
-  return { origin, merged, over: { gate: "draft_gate", phase: "commit_only", deltaResult: undefined, headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
+  return { origin, merged, over: { gate: "draft_gate", phase: "full", deltaResult: undefined, headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
 }
 
 // GATE-REVIEW-SIBLING-SWEEP: baseMergeCapHead compares the round count with the cap of the gate being emitted, not the pre_approval cap.

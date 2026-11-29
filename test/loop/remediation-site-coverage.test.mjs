@@ -166,7 +166,7 @@ test("a remediation that breaks LOCAL-COMMENT-DISCIPLINE: the fixer cites the ru
   assert.throws(() => normalizeFixerDispositionHandoff(handoff({ ruleCitations: ["not a rule id"] })), /ruleCitations/);
 });
 
-// Site coverage keyed by act-item fingerprint: the commit_only handback and threadless act items.
+// Site coverage keyed by act-item fingerprint: the fixer handback and threadless act items.
 const record = (items) => normalizeFixerDispositionHandoff({ headSha: CANDIDATE, siteCoverage: items }).siteCoverage;
 const coverageItem = (over = {}) => ({
   fingerprint: "fp1",
@@ -175,7 +175,7 @@ const coverageItem = (over = {}) => ({
   ...over,
 });
 
-test("a commit_only handback carries site coverage for a threadless act item", () => {
+test("a handback carries site coverage for a threadless act item", () => {
   const [normalized] = record([coverageItem()]);
   assert.equal(normalized.fingerprint, "fp1");
   assert.equal(normalized.sites.length, 3);

@@ -9,18 +9,16 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { readFile, readdir, rename, rm } from "node:fs/promises";
+import { readFile, readdir, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
 import { BLOCKED_BY_OPERATOR_STEPS, VALID_SEVERITIES, normalizeSeverity, hasSeverityText, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
-import { EvidenceSealError, verifyEvidence } from "@dev-loops/core/loop/evidence-seal";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { assertFixerReviewBaseline } from "@dev-loops/core/loop/work-order-digest";
-import { isDeltaBodyItem, normalizeThreadsPayload, operatorFocusActItems, startDeltaSequence, toDeltaActItems, validateDeltaResult } from "@dev-loops/core/loop/pre-push-delta-review";
+import { isDeltaBodyItem, normalizeThreadsPayload, operatorFocusActItems, startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
 import { REVIEW_NODE_ID_PATTERN } from "@dev-loops/core/loop/fixer-disposition";
-import { fullPhaseEmitCommand, sequenceClosurePath, withSequenceLock, writeSequenceMarker } from "@dev-loops/core/loop/fix-push-authority";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { DELIVERY_WAIT_SECONDS, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
@@ -31,7 +29,6 @@ import { fingerprintFinding, readGateFindingsLedger } from "../github/_gate-find
 import { closureFromHeadOf, clearingChainWalk, countCapRounds, effectiveRounds, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
-import { gateDeltaRecordPath, readGateDeltaRecord, readSealedGateDeltaRecord } from "./_gate-delta-record.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { authenticateOriginalPlan, beginFixerEmission } from "../github/_fixer-emission-evidence.mjs";
 import { flattenPaginatedSlurp, runGhJson } from "../github/post-gate-findings.mjs";
@@ -45,30 +42,28 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 import { findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 
-const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase <commit_only|full> (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--delta-result <path>] [--allowed-path <repo-relative path>]... [--operator-focus-file <path>] [--tmp-root <path>]
+const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--allowed-path <repo-relative path>]... [--operator-focus-file <path>] [--tmp-root <path>]
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
 or the unresolved review threads (list-review-threads.mjs --unresolved-only, or capture-review-threads.mjs --repo --pr --unresolved --bodies for full thread text).
 --review-id <node id> takes the body of one PR
 review (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,
 read live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,
-and takes no --gate or --delta-result. A review-body source takes only --phase full and
-refuses --phase commit_only. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
+and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
---phase full only, no delta record, no --delta-result; its handoff is { headSha } and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
+its handoff is { headSha } and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub: it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
---completion-only (--phase full, one --act-list-file or --threads-file source; no --delta-result, --allowed-path or --operator-focus-file, the plan pins them) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
---phase full takes no --delta-result and reads no delta record: the fixer commits, pushes, waits for CI and writes { headSha }, and the next gate round judges the fix at the pushed head. A body-only act list, a no-commit pass and a thread pass end without a marker. The mutation authority is
+--completion-only (--phase full, one --act-list-file or --threads-file source; no --allowed-path or --operator-focus-file, the plan pins them) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
+The fixer commits, pushes, waits for CI and writes { headSha }, and the next gate round judges the fix at the pushed head. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the --allowed-path selectors
 (default "." = the whole repository). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
-An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict) and writes no marker.
-Every emission renames its plan under the head's sequence lock, and only a commit_only emission writes a sequence marker (the keyed no-commit re-emission below and every full emission write none); while a concurrent close or pull holds that lock an emission refuses with sequence_lock_busy (retryable: no work order was made current, re-run the same emit once the close or pull finishes).
+An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict).
 It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef }.
 A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
-Each run supersedes the previous emission for this PR, except a same-head no-commit commit_only re-emission with a locally_clear --delta-result sealed for the canonical plan's execution: it writes fixer-emit-plan.<executionIdentity>.json beside the canonical plan, writes no sequence marker and prints that keyed path as planPath (a join target, never a delta --fixer-plan). Dispatch the printed
+Each run supersedes the previous emission for this PR. Dispatch the printed
 dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint or threadId, decision?, replyDisposition?, replyNote? }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
@@ -80,7 +75,7 @@ Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2
 
 // ref = fixer:<owner/repo>#<pr>:<headSha>:<executionIdentity>; executionIdentity = f<emit ms>-<8 hex>.
 const FIXER_REF_RE = /^fixer:([^/\s#]+\/[^/\s#]+)#(\d+):([0-9a-f]{40}|[0-9a-f]{64}):(f(\d+)-[0-9a-f]{8})$/;
-const FIXER_PHASES = ["commit_only", "full"];
+const FIXER_PHASES = ["full"];
 const PLAN_FILE = "fixer-emit-plan.json";
 const keyedFixerPlanPath = (dir, executionIdentity) => path.join(dir, `fixer-emit-plan.${executionIdentity}.json`);
 // Pinned fixer contracts: the work order digest changes when one changes.
@@ -115,8 +110,6 @@ async function readSource(kind, filePath, capture, recovery) {
   if (bytes === null) throw new Refusal(`required fixer source ${kind} is missing or unreadable: ${filePath}`, undefined, recovery);
   let parsed;
   try { parsed = JSON.parse(bytes.toString("utf8")); } catch {
-    // An empty or truncated delta result gets the one typed evidence refusal and its producer-rerun remedy (GATE-EXEC-EVIDENCE-SEALED).
-    if (kind === "delta-result") throw new Refusal(`delta result ${filePath} refused (GATE-EXEC-EVIDENCE-SEALED): ${new EvidenceSealError("evidence_malformed", `${filePath} is empty or not valid JSON; re-run the producer`).message}`);
     throw new Refusal(`required fixer source ${kind} is not JSON: ${filePath}`, undefined, recovery);
   }
   return { read: { kind, path: filePath, sha256: sha256(bytes), bytes: bytes.length, required: true }, parsed };
@@ -176,33 +169,6 @@ async function loadReviewBodySnapshot({ repo, pr, reviewId, headSha, fetchReview
     if (!contained.contained) throw new Refusal(`review ${reviewId} is on commit ${review.commit_id}, which the PR head ${headSha} does not contain: ${contained.reason}; re-review the head and pass the new node id, or use --threads-file`);
   }
   return { repo, pr: Number(pr), reviewId, state: review.state, commitId: review.commit_id, author: login, authorAssociation: review.author_association ?? null, submittedAt: review.submitted_at ?? null, body, bodySha256: sha256(Buffer.from(body, "utf8")) };
-}
-
-const SKELETON_STATUS = "fixed|skipped";
-
-/**
- * The pre-filled `siteCoverage` of a commit_only handback, one record per act item with a siteQuery.
- * It reads the act list (`--act-list`, the cumulative list),
- * so its fingerprints and input forms match the act items.
- * The sites are the ones the act item already names (stated surfaces and input forms);
- * the fixer fills each site's `status` (and `reason` for a skip, `test` for a fixed input form).
- * Items that share a fingerprint merge into one record, and a site text appears once (an input form wins).
- * `returnedSites` starts empty: the fixer runs the siteQuery, sets `returnedSites` to its output, adds every
- * returned site missing from `sites`, and deletes `noSitesReason`; a query that returns nothing keeps `returnedSites` empty
- * and replaces the `FILL:` `noSitesReason` with the query outcome.
- */
-export function buildSiteCoverageSkeleton(actList) {
-  const records = new Map();
-  for (const item of toDeltaActItems(actList).filter((i) => i.siteQuery)) {
-    const fingerprint = item.fingerprint ?? item.ref;
-    const rec = records.get(fingerprint) ?? records.set(fingerprint, { fingerprint, sites: new Map() }).get(fingerprint);
-    for (const site of item.statedSurfaces ?? []) if (!rec.sites.has(site)) rec.sites.set(site, { site, status: SKELETON_STATUS, reason: "" });
-    for (const site of [...(item.acceptedForms ?? []), ...(item.rejectedForms ?? [])]) rec.sites.set(site, { site, kind: "input_form", status: SKELETON_STATUS, reason: "", test: "" });
-  }
-  return [...records.values()].map(({ fingerprint, sites }) => {
-    // returnedSites starts empty: only the fixer's siteQuery run fills it. The declared sites ride in `sites`.
-    return { fingerprint, returnedSites: [], sites: [...sites.values()], noSitesReason: "FILL: run the siteQuery; if it returns nothing replace this with the outcome, else list its sites in returnedSites and delete this field" };
-  });
 }
 
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
@@ -307,17 +273,15 @@ ${JSON.stringify(workOrder, null, 2)}
   }
   // headRefName is PR-supplied: JSON-quote it (and paths) so a backtick cannot close a span and inject prose.
   const { branch, allowedPaths } = workOrder.mutationAuthority;
-  const verifier = workOrder.phase === "full" ? `node ${shellQuote(path.join(path.dirname(path.dirname(workOrder.executionRules.contract)), "scripts/github/verify-fixer-disposition.mjs"))} --repo ${shellQuote(workOrder.target.repo)} --pr ${workOrder.target.pr} --head-sha <pushed-head-sha> --fixer-plan ${shellQuote(path.join(path.dirname(path.dirname(dispositionPath)), PLAN_FILE))}` : null;
-  const task = workOrder.phase === "commit_only"
-    ? `Apply the fixes the source read names, per agents/fixer.agent.md, and commit them. Hand back the commit SHA unpushed: no push, no thread replies. Write no disposition handoff. Write the site coverage record \`{ headSha, siteCoverage: [{ fingerprint, returnedSites, sites, ruleCitations?, noSitesReason?, sitelessSkipReason? }] }\` (headSha = your commit) to \`${dispositionPath}\`, one entry per act item that has a siteQuery.${workOrder.siteCoverage ? " Start from the \`siteCoverage\` skeleton in the work order JSON below:" : ""} Set each site's \`status\` to \`fixed\` or \`skipped\`, add a \`reason\` to every skip and a \`test\` to every fixed \`input_form\` site. Run each siteQuery and set \`returnedSites\` to exactly the sites it returns (empty when it returns none), add each returned site missing from \`sites\`, then delete the \`FILL:\` \`noSitesReason\` when the query returned sites, else replace it with the query outcome. Keep fingerprints and \`input_form\` texts unchanged.${workOrder.deltaFindings ? " The earlier candidate commit at HEAD is your base: fix each listed task in a new commit on top of HEAD, and fix every lifecycle task." : ""}${workOrder.deltaFindings?.some((f) => f.residueOf && !(typeof f.site === "string" && f.site.trim())) ? " A residue with no site is a PR-body item: make no commit for it, and either record a sitelessSkipReason in its act item's siteCoverage entry or leave it for the coordinator's edit-pr.mjs body edit." : ""}`
-    : workOrder.source === "review-body" ? reviewBodyFullTask(workOrder, verifier, dispositionPath)
+  const verifier = `node ${shellQuote(path.join(path.dirname(path.dirname(workOrder.executionRules.contract)), "scripts/github/verify-fixer-disposition.mjs"))} --repo ${shellQuote(workOrder.target.repo)} --pr ${workOrder.target.pr} --head-sha <pushed-head-sha> --fixer-plan ${shellQuote(path.join(path.dirname(path.dirname(dispositionPath)), PLAN_FILE))}`;
+  const task = workOrder.source === "review-body" ? reviewBodyFullTask(workOrder, verifier, dispositionPath)
     : workOrder.source === "ci-failure" ? ciFailureFullTask(workOrder, dispositionPath)
     : gateFixFullTask(workOrder, dispositionPath);
   return `# Fixer work order (ADR 0106)
 
 Source: the \`${workOrder.source}\` read${workOrder.gate ? ` (${workOrder.gate} act list)` : ""}. Phase: \`${workOrder.phase}\`. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.${workOrder.source === "threads" ? threadsReadSentence(workOrder) : ""}
-${task}${workOrder.deltaFindings ? `\nDelta review findings to fix as act items:\n${workOrder.deltaFindings.map((f, i) => `${i + 1}. ${normalizeSeverity(f.severity)}${f.lifecycle === true ? " [lifecycle]" : ""}: ${JSON.stringify(f.summary)} (evidence: ${JSON.stringify(f.evidence)})`).join("\n")}` : ""}
-${workOrder.requiredReads.some((read) => read.kind === "delta-result") ? "When a `delta-result` read is listed, follow agents/fixer.agent.md step 7 for its act-item statuses.\n" : ""}Read every \`required\` entry below IN FULL before any change. If one is missing, unreadable, or its sha256 differs, stop and report which read failed.
+${task}
+Read every \`required\` entry below IN FULL before any change. If one is missing, unreadable, or its sha256 differs, stop and report which read failed.
 Mutation authority: branch ${JSON.stringify(branch)}, paths ${allowedPaths.map((p) => JSON.stringify(p)).join(", ")}. ${workOrder.executionRules.mutation}.
 Validation: ${workOrder.executionRules.validation}.${workOrder.executionRules.regenerate ? `\nRegenerate: ${workOrder.executionRules.regenerate}.` : ""}
 
@@ -331,26 +295,6 @@ ${workOrder.requiredReads.map((read) => renderRequiredReadLine(read, "/")).join(
 ${JSON.stringify(workOrder, null, 2)}
 \`\`\`
 `;
-}
-
-const itemPairs = (items) => [...new Set((Array.isArray(items) ? items : []).map((item) => `${JSON.stringify(item?.ref)}:${JSON.stringify(item?.status)}`))].sort().join("\n");
-
-// PRE-PUSH-DELTA-PUSH-AUTHORITY: the zero-thread focus must be the round the fixer received in the canonical plan for this baseline.
-// The plan is the commit_only order, or the full order a first full emission renamed over it (same source, baseline and focus digest), so a re-emission stays possible.
-// A focus-only round is valid only when the plan's own pinned thread source held no actionable thread, so an empty supplied capture cannot replace the plan's threads.
-export function assertPlanSourceHasNoThreads(order) {
-  const read = (order?.requiredReads ?? []).find((entry) => entry?.kind === "threads");
-  let pinned;
-  try {
-    const bytes = readFileSync(read.path);
-    if (sha256(bytes) !== read.sha256) throw new Error("digest mismatch");
-    pinned = JSON.parse(bytes.toString("utf8"));
-  } catch (error) {
-    throw new Refusal(`the canonical plan's pinned threads source is missing, altered or unreadable (${error.code ?? error.message}); re-emit --phase commit_only`);
-  }
-  if (!Array.isArray(pinned?.threads) || pinned.threads.some((thread) => thread?.trustIncomplete !== true)) {
-    throw new Refusal("the canonical plan's pinned threads source holds an actionable thread, so an operator-focus-only round cannot stand in for its delta review; review the plan's threads");
-  }
 }
 
 const gitIn = (cwd, ...args) => execFileSync("git", args, { cwd, encoding: "utf8", env: gitEnvNoDirOverrides(), timeout: 10000, maxBuffer: 1024 * 1024 }).trim();
@@ -394,8 +338,6 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   const baselines = [prior.headSha, prior.authority?.reviewBaselineHead].filter(Boolean);
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
-  if (await closureRecorded(receiptTmpRoot, baselines, original.executionIdentity)) refuse(closedText(original.executionIdentity));
-  if (await closureRecorded(receiptTmpRoot, root.heads, root.executionIdentity)) refuse(closedText(root.executionIdentity));
   if (prior.source === "act-list") {
     for (const root of new Set([path.resolve(tmpRoot), receiptTmpRoot, path.join(resolveRepoRoot(cwd), "tmp")])) {
       if (findRetirementAfter(root, gate, baselines.at(-1), emittedAt(original.executionIdentity))) refuse("the plan's reviewed source round was retired");
@@ -432,18 +374,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   await capture.write(tempPath, `${JSON.stringify(plan, null, 2)}\n`);
   await capture.recheck();
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
-  // No marker: a full emission writes none.
-  try {
-    // close-gate-sequence locks the plan baselines, so the closure of the original execution is rechecked under those locks.
-    await withSequenceLock(receiptTmpRoot, [headSha, ...baselines, ...root.heads], async () => {
-      if (await closureRecorded(receiptTmpRoot, baselines, original.executionIdentity)) { await rm(tempPath, { force: true }); refuse(closedText(original.executionIdentity)); }
-      if (await closureRecorded(receiptTmpRoot, root.heads, root.executionIdentity)) { await rm(tempPath, { force: true }); refuse(closedText(root.executionIdentity)); }
-      await rename(tempPath, planPath);
-    });
-  } catch (error) {
-    if (error?.code === "SEQUENCE_LOCK_BUSY") throw new WorkOrderRefusal("sequence_lock_busy", `sequence_lock_busy: ${error.message}; no work order was made current, so re-run the emit once the concurrent close or pull finishes`, true);
-    throw error;
-  }
+  await rename(tempPath, planPath);
   return { ...plan, planPath, joinRef: workOrder.outputRefs[0] };
 }
 
@@ -481,7 +412,7 @@ export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot
 }
 
 async function emitPlan({
-  repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, deltaResult, allowedPaths = [], operatorFocusFile, cwd = process.cwd(), tmpRoot,
+  repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, allowedPaths = [], operatorFocusFile, cwd = process.cwd(), tmpRoot,
   fetchPr = defaultFetchPr, fetchVerdictMarkers = defaultFetchVerdictMarkers, fetchReview = defaultFetchReview, executionIdentity = `f${Date.now()}-${randomBytes(4).toString("hex")}`,
   env = process.env, ghCommand = "gh", runChild, renderEnv,
 }) {
@@ -489,15 +420,11 @@ async function emitPlan({
   if (!FIXER_PHASES.includes(phase)) throw new Refusal(`--phase must be one of ${FIXER_PHASES.join(", ")}, got ${phase}`);
   if (reviewId === "") throw new Refusal("--review-id must be a review node id, got an empty value; pass the id that scripts/github/view-pr.mjs --json reviews reports");
   if (reviewId !== undefined && !REVIEW_NODE_ID_PATTERN.test(reviewId)) throw new Refusal(`--review-id ${reviewId} is not a review node id (PRR_...); pass the id that scripts/github/view-pr.mjs --json reviews reports`);
-  if (reviewId && phase === "commit_only") throw new Refusal("--review-id takes only --phase full: a review body has no delta-review route, so there is no commit_only continuation; re-run with --phase full");
-  if (ciFile && phase === "commit_only") throw new Refusal("--ci-file takes only --phase full: a CI failure has no delta-review route, so there is no commit_only continuation; re-run with --phase full");
   // A --ci-file source may carry the act list of a round whose verdict post was refused for red CI (the act list then rides as a second read).
   if ([ciFile ? undefined : actListFile, threadsFile, reviewId, ciFile].filter(Boolean).length !== 1) throw new Refusal("pass exactly one of --act-list-file, --threads-file, --review-id and --ci-file (--act-list-file may accompany --ci-file)", "ambiguous_source", "Pass one source flag; to fix an unposted act list together with red CI, pass --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate>.");
-  if (completionOnly && (phase !== "full" || reviewId || ciFile || deltaResult || allowedPaths.length || operatorFocusFile)) throw new Refusal("--completion-only takes --phase full and one --act-list-file or --threads-file source, with no --review-id, --ci-file, --delta-result, --allowed-path or --operator-focus-file: the incomplete plan pins them");
+  if (completionOnly && (reviewId || ciFile || allowedPaths.length || operatorFocusFile)) throw new Refusal("--completion-only takes --phase full and one --act-list-file or --threads-file source, with no --review-id, --ci-file, --allowed-path or --operator-focus-file: the incomplete plan pins them");
   if (actListFile && !GATE_NAMES.includes(gate)) throw new Refusal(`--act-list-file needs --gate ${GATE_NAMES.join("|")}, got ${gate}`);
   if (!actListFile && gate) throw new Refusal("--gate applies only to an --act-list-file source");
-  if ((reviewId || ciFile) && deltaResult) throw new Refusal("--delta-result applies only to an --act-list-file source");
-  if (phase === "full" && deltaResult) throw new Refusal("--delta-result applies only to --phase commit_only: a full emission reads no delta result", undefined, "Re-run without --delta-result: the fixer commits, pushes and waits for CI, and the next gate round judges the fix at the pushed head.");
   const ciActFile = ciFile ? actListFile : undefined;
   if (ciActFile) actListFile = undefined;
   tmpRoot ??= resolveGateArtifactTmpRoot(cwd);
@@ -734,7 +661,7 @@ async function emitPlan({
       const { findings: ledgerFindings } = !ledgerExists ? { findings: [] } : await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-ROUND-CAP): ${m}; failing closed at the cap round`) });
       capLedgerActs = ledgerFindings.filter((f) => f.judgeDisposition === "act");
       // A later cap-round pass fixes only the cap round's findings: an act item outside the cap-round ledger would open a new round past the cap.
-      // The bound limits the act items of each pass. The fixer route's own pre-push delta seals the next chain link, so the number of passes has no separate bound. The ADR 0197 base-only merge path skips this bound.
+      // The bound limits the act items of each pass. The ADR 0197 base-only merge path skips this bound.
       if (laterPass) {
         const capRefs = new Set(ledgerFindings.filter((f) => f.judgeDisposition === "act").map(fingerprintFinding));
         const extra = guardParsed.find((f) => !capRefs.has(fingerprintFinding(f)));
@@ -775,14 +702,14 @@ async function emitPlan({
       .flatMap((item) => capLedgerActs.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, fingerprint: item.fingerprint })));
     if (extra.length > 0) {
       const bytes = Buffer.from(`${JSON.stringify([...source.parsed, ...extra], null, 2)}\n`);
-      // The extended list is its own pinned copy: the handback delta review and the required read both name it.
+      // The extended list is its own pinned copy: the required read names it.
       actListCopy = path.join(dir, executionIdentity, "act-list-focus.json");
       await capture.write(actListCopy, bytes);
       source = { read: { ...source.read, path: actListCopy, sha256: sha256(bytes), bytes: bytes.length }, parsed: [...source.parsed, ...extra] };
     }
   }
   if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a cap-ledger act finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
-  // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any marker write.
+  // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
   if (actListFile && source.parsed.every(isDeltaBodyItem)) {
     try { startDeltaSequence({ reviewBaselineHead: headSha, actList: source.parsed }); } catch (error) { throw error.message.startsWith("delta_body_only_act_set:") ? new WorkOrderRefusal("delta_body_only_act_set", error.message) : new Refusal(error.message); }
   }
@@ -812,58 +739,6 @@ async function emitPlan({
   }
   // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
   if (threadsFile && listed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread${capturedThreadCount > 0 ? " (every thread is trust-incomplete, never a fixer source)" : ""} needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
-  if (deltaResult && !actListFile) throw new Refusal("--delta-result applies only to an --act-list-file source");
-  // Only the commit_only route reads a delta result or record; a full emission reads none.
-  const threadRecordPath = threadsFile && phase === "commit_only" ? gateDeltaRecordPath(tmpRoot, headSha) : null;
-  const delta = deltaResult ? await readSource("delta-result", abs(deltaResult), capture) : threadRecordPath && existsSync(threadRecordPath) ? await readSource("delta-result", threadRecordPath, capture) : null;
-  if (delta && deltaResult) {
-    // Verify the seal before any other use of the result, so an edited result gets the typed evidence refusal.
-    try { verifyEvidence(tmpRoot, abs(deltaResult), delta.parsed, delta.read.sha256); } catch (error) { throw new Refusal(`delta result ${deltaResult} refused (GATE-EXEC-EVIDENCE-SEALED): ${error.message}; the delta review is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\``); }
-    // The delta result must belong to this act list and this head (its pinned review baseline).
-    const errors = validateDeltaResult(delta.parsed, { sequence: startDeltaSequence({ reviewBaselineHead: headSha, actList: source.parsed }), membershipOnly: true });
-    if (errors.length > 0) throw new Refusal(`delta result ${deltaResult} does not belong to this act list at ${headSha}: ${errors.join("; ")}; the delta review is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\``);
-  }
-  if (phase === "commit_only") await capture.read(gateDeltaRecordPath(tmpRoot, headSha));
-  // ADR 0235: a commit_only thread-route re-dispatch carries the delta record's findings as act items.
-  // Only a record of this sequence counts: fix_and_rereview on a candidate that is the worktree HEAD. A record of a closed sequence is stale.
-  let deltaFindings = threadsFile && phase === "commit_only" && delta?.parsed?.nextStep === "fix_and_rereview" && delta.parsed.candidateHead === execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", env: gitEnvNoDirOverrides() }).trim() ? delta.parsed.findings : undefined;
-  // Issue 2447: the act-list route reads the sealed record the same way and decides from its nextStep, never from the reviewer's stated outcome.
-  // The open work is each record finding and each not_resolved or cannot_verify act ref of the reviewer's result.
-  const actRecord = actListFile && phase === "commit_only" && delta ? readSealedGateDeltaRecord(tmpRoot, headSha) : null;
-  const worktreeHead = actListFile && phase === "commit_only" && delta ? execFileSync("git", ["rev-parse", "HEAD"], { cwd, encoding: "utf8", env: gitEnvNoDirOverrides() }).trim() : null;
-  // An unsealed fix_and_rereview record at HEAD is not "no record": a locally_clear reviewer result must not take the append-only path past its open lifecycle work.
-  if (actListFile && phase === "commit_only" && delta && !actRecord) {
-    let unsealed = null;
-    // A record file that exists but cannot be parsed fails closed like the handback route: its open work cannot be ruled out.
-    try { unsealed = readGateDeltaRecord(tmpRoot, headSha); } catch (error) { throw new Refusal(`delta_record_unsealed: delta record ${gateDeltaRecordPath(tmpRoot, headSha)} cannot be parsed (${error.message}); re-run the --result step to rewrite and seal the record; nothing was written`); }
-    if (unsealed?.nextStep === "fix_and_rereview" && unsealed.candidateHead === worktreeHead && unsealed.actSetId === delta.parsed.actSetId) throw new Refusal(`delta_record_unsealed: delta record ${gateDeltaRecordPath(tmpRoot, headSha)} holds fix_and_rereview at the worktree HEAD but carries no matching seal (a --result write may have crashed), so open lifecycle or residue work cannot be ruled out; re-run the --result step to rewrite and seal the record; nothing was written`);
-  }
-  // A record of another act set (a closed sequence or a replaced act list) is not open work of this one, as in the full-phase path and the handback guard.
-  const sealedAtHead = actRecord?.nextStep === "fix_and_rereview" && actRecord.candidateHead === worktreeHead && actRecord.actSetId === delta.parsed.actSetId;
-  const hasOpenWork = sealedAtHead && ((Array.isArray(actRecord.findings) && actRecord.findings.length > 0) || [...(delta.parsed.actionableItems ?? []), ...(Array.isArray(actRecord.items) ? actRecord.items : [])].some((item) => ["not_resolved", "cannot_verify"].includes(item?.status)));
-  // A locally_clear result that validation refused (a coverage gap, a stale-surface hit) seals no finding and no open act ref: it keeps the issue 3111 route below.
-  const openAtHead = sealedAtHead && (hasOpenWork || delta.parsed.outcome !== "locally_clear");
-  if (openAtHead) {
-    // The result must be the one the decision used: an earlier result of the same sequence shares the act set but not the record's statuses.
-    if (itemPairs(delta.parsed.actionableItems) !== itemPairs(actRecord.items)) throw new Refusal(`--delta-result's item statuses differ from the delta record ${gateDeltaRecordPath(tmpRoot, headSha)}, so it is not the result that decision used; the delta review is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\`; nothing was written`);
-    const unresolved = (delta.parsed.actionableItems ?? []).filter((item) => ["not_resolved", "cannot_verify"].includes(item?.status))
-      .map((item) => ({ severity: "medium", summary: `act item ${item.ref} is ${item.status} at the reviewed candidate`, evidence: [].concat(item.evidence ?? []).join("; ").slice(0, 2000) || item.status }));
-    deltaFindings = [...(Array.isArray(actRecord.findings) ? actRecord.findings : []), ...unresolved];
-    if (deltaFindings.length === 0) throw new Refusal(`delta_record_no_open_task: delta record ${gateDeltaRecordPath(tmpRoot, headSha)} holds fix_and_rereview at the worktree HEAD but no open task: it lists no finding and the --delta-result has no not_resolved or cannot_verify act item; the delta review is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\`; nothing was written`);
-  }
-  if (deltaFindings !== undefined) {
-    const sealed = threadsFile ? readSealedGateDeltaRecord(tmpRoot, headSha) : actRecord;
-    const recordPath = gateDeltaRecordPath(tmpRoot, headSha);
-    if (!sealed || (threadsFile && sha256(readFileSync(threadRecordPath)) !== delta.read.sha256)) {
-      throw new Refusal(`delta record ${recordPath} is not sealed for ${headSha} or differs from the pinned read, so its findings are not evidence; the delta checker that wrote it is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\``);
-    }
-    const text = (value) => typeof value === "string" && value.length <= 2000;
-    // The 20-entry cap bounds the record's own findings; the synthetic act-ref tasks are bounded by the act list.
-    const recordFindings = openAtHead ? actRecord.findings ?? [] : deltaFindings;
-    if (!Array.isArray(deltaFindings) || !Array.isArray(recordFindings) || recordFindings.length > 20 || !deltaFindings.every((f) => text(f?.severity) && VALID_SEVERITIES.has(normalizeSeverity(f.severity)) && text(f.summary) && text(f.evidence) && ["residueOf", "site"].every((key) => f[key] === undefined || text(f[key])))) {
-      throw new Refusal(`delta record findings at ${recordPath} are malformed (an array of at most 20 entries of strings of at most 2000 characters: severity, summary, evidence, optional residueOf and site); the delta review is retired, so run \`${fullPhaseEmitCommand({ repo, pr, head: headSha })}\``);
-    }
-  }
   // Mutation authority comes from the PR itself, never from the caller.
   const prState = await fetchPr({ repo, pr });
   if (typeof prState?.headRefName !== "string" || !prState.headRefName) throw new Refusal(`PR ${repo}#${pr} reports no headRefName; mutation authority is missing`);
@@ -896,16 +771,13 @@ async function emitPlan({
     ...(threadsFile && listed !== source.parsed ? { threadsShape: "capture" } : {}),
     gate: actListFile || ciActFile ? gate : undefined,
     ...(ciFile ? { failedChecks: source.parsed.failedChecks.slice(0, 50).map((check) => check.name.slice(0, 200)), ...(source.parsed.failedChecks.length > 50 ? { failedChecksOmitted: source.parsed.failedChecks.length - 50 } : {}) } : {}),
-    ...(deltaFindings?.length ? { deltaFindings: deltaFindings.map(({ severity, summary, evidence, residueOf, site, lifecycle }) => ({ severity, summary, evidence, ...(lifecycle === true ? { lifecycle: true } : {}),...(residueOf === undefined ? {} : { residueOf }), ...(site === undefined ? {} : { site }) })) } : {}),
     ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}),
     configSha256: sha256(JSON.stringify(config ?? {})),
-    authority: { sourceDigest: jsonContentDigest(source.parsed), ...(reviewId ? { reviewId } : {}), deltaResultDigest: delta ? jsonContentDigest(delta.parsed) : undefined },
+    authority: { sourceDigest: jsonContentDigest(source.parsed), ...(reviewId ? { reviewId } : {}) },
     mutationAuthority: { repo, pr: Number(pr), branch: prState.headRefName, allowedPaths: paths },
     contracts,
-    requiredReads: [source.read, ...(ciActRead ? [ciActRead] : []), ...(delta ? [delta.read] : [])],
+    requiredReads: [source.read, ...(ciActRead ? [ciActRead] : [])],
     outputRefs: [outputRef],
-    // Only a commit_only handback writes or checks site coverage, so a full order carries no skeleton (ADR 0311).
-    siteCoverage: phase === "commit_only" && actListFile ? buildSiteCoverageSkeleton(source.parsed) : undefined,
     executionRules: {
       contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)),
       phase,
@@ -926,37 +798,14 @@ async function emitPlan({
   await writeExecutionIndex(tmpRoot, identityTriple);
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   // Atomic: a concurrent pull never reads a half-written plan. One plan per PR names the only current unit.
-  // Issue 3111: a same-head commit_only re-emission with a delta result is a no-commit emission after a refused delta result. It lands
-  // beside the plan, never over it, so the delta coverage the original execution bound stays authentic; it writes no sequence marker.
-  const prior = phase === "commit_only" && actListFile && delta && originalBytes ? JSON.parse(originalBytes).workOrder : null;
-  // The delta sequence is in flight when the delta result reviewed the unpushed fixing commit (its candidate is the worktree HEAD, not the baseline) and the first fixer delivered its handback.
-  // Only the refused PRE-PUSH-DELTA-RESULT case (a locally_clear result whose record holds no finding and no open act ref) is append-only; a re-dispatch with open record work is a committing second fixer and supersedes the plan.
-  const appendOnly = prior?.phase === "commit_only" && prior.source === "act-list" && prior.headSha === headSha && prior.gate === gate
-    && delta.parsed.outcome === "locally_clear" && !openAtHead
-    && delta.parsed.origin?.executionIdentity === JSON.parse(originalBytes).executionIdentity
-    && delta.parsed.candidateHead !== headSha && delta.parsed.candidateHead === gitIn(cwd, "rev-parse", "HEAD").trim()
-    && Boolean(await capture.read(prior.outputRefs?.[0]));
-  const livePlanPath = appendOnly ? keyedFixerPlanPath(dir, executionIdentity) : planPath;
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
-  // A keyed plan records its parent execution; locateFixerUnit reports it stale once the parent is superseded or closed.
-  await capture.write(tempPath, `${JSON.stringify(appendOnly ? { ...plan, parentExecutionIdentity: JSON.parse(originalBytes).executionIdentity } : plan, null, 2)}\n`);
+  await capture.write(tempPath, `${JSON.stringify(plan, null, 2)}\n`);
   await capture.recheck();
   if ((baseMergeCapUsed || (carryMemo && await carryMemo)) && currentHeadLedgerExists()) throw new Refusal(`a gate round ledger appeared at ${headSha} while the work order was prepared; the carried verdict no longer authorizes a fixer, so re-run the emit`, "ledger_appeared");
-  // Only a commit_only emission writes a marker, always under the canonical gate-artifact root, whatever --tmp-root says.
-  // The plan rename and the marker write share the head's sequence lock: a busy lock refuses before the plan becomes current, so no pullable plan exists without its marker.
-  const markerRoot = resolveGateArtifactTmpRoot(cwd);
-  try {
-    await withSequenceLock(markerRoot, [headSha], async () => {
-      await rename(tempPath, livePlanPath);
-      if (!appendOnly && phase === "commit_only") writeSequenceMarker({ tmpRoot: markerRoot, baselineHead: headSha, fullGranted: false, branch: prState.headRefName, execution: { executionIdentity, workOrderRef: identityTriple.workOrderRef, outputRef } });
-    });
-  } catch (error) {
-    if (error?.code === "SEQUENCE_LOCK_BUSY") throw new WorkOrderRefusal("sequence_lock_busy", `sequence_lock_busy: ${error.message}; no work order was made current, so re-run the emit once the concurrent close or pull finishes`, true);
-    throw error;
-  }
+  await rename(tempPath, planPath);
   // The coordinator's gate wait-for-units --artifact path: the fixer's join report (published last), else the hand-back itself.
   // fixerModel is returned, not persisted in the plan: the Claude Agent `model` from the config validated above.
-  return { ...plan, planPath: livePlanPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+  return { ...plan, planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   } finally { await capture.release(); }
 }
 
@@ -1038,7 +887,7 @@ export function fixerPlanPath(ref, tmpRoot) {
   return match ? path.join(buildFixerDir({ repo: match[1], pr: match[2], tmpRoot }), PLAN_FILE) : null;
 }
 
-/** The keyed plan path (issue 3111) for a fixer ref under `tmpRoot`, or null when the ref is not a fixer ref. Never a delta `--fixer-plan`. */
+/** The keyed plan path (issue 3111) for a fixer ref under `tmpRoot`, or null when the ref is not a fixer ref. */
 export function keyedFixerPlanPathForRef(ref, tmpRoot) {
   const match = FIXER_REF_RE.exec(ref);
   return match ? keyedFixerPlanPath(buildFixerDir({ repo: match[1], pr: match[2], tmpRoot }), match[4]) : null;
@@ -1050,15 +899,7 @@ const readPlanFile = (planPath) => readJson(planPath).catch((err) => {
   throw new WorkOrderRefusal("local_materialization_integrity_failure", `fixer emit plan ${planPath} is not valid JSON; re-emit the fixer work order, never hand-repair the plan`);
 });
 
-const closedText = (executionIdentity) => `fixer execution ${executionIdentity} belongs to a gate fix sequence that was closed as abandoned`;
-/** True when a closure record exists for the execution at any head; only ENOENT means not closed. */
-const closureRecorded = async (root, heads, executionIdentity) => {
-  for (const head of new Set(heads)) if (await readFile(sequenceClosurePath(root, head, executionIdentity)).then(() => true, (error) => error?.code !== "ENOENT")) return true;
-  return false;
-};
-
-// Closure authenticates the original delivery even after a branch rewrite; pulls keep ancestry admission.
-export async function locateFixerUnit({ ref, cwd, tmpRoots, closureOnly = false }) {
+export async function locateFixerUnit({ ref, cwd, tmpRoots }) {
   const match = FIXER_REF_RE.exec(ref);
   if (!match) return null;
   const [, repo, pr, headSha, executionIdentity] = match;
@@ -1119,13 +960,6 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots, closureOnly = false 
     execFileSync("git", ["merge-base", "--is-ancestor", headSha, `refs/heads/${branch}`], { cwd, stdio: "ignore", env: gitEnvNoDirOverrides() });
     contained = true;
   } catch { /* missing branch or head, or a reset/rewritten branch: stale authority */ }
-  // A sequence closed as abandoned retires its execution: a late pull of its work order is refused.
-  // The record sits at the marker baseline, which is the ref head or the review baseline head; only ENOENT means not closed.
-  const closureRoot = resolveGateArtifactTmpRoot(cwd);
-  const closureHeads = [headSha, ...(baseline ? [baseline.reviewBaselineHead] : [])];
-  const origin = order.completesExecution;
-  const sequenceClosed = !closureOnly && await closureRecorded(closureRoot, closureHeads, executionIdentity);
-  const originClosed = !closureOnly && origin && await closureRecorded(closureRoot, origin.heads, origin.executionIdentity);
   const parentId = keyed ? plan.parentExecutionIdentity : null;
   // One current keyed unit per parent: a newer keyed plan with the same parent supersedes this one.
   let newerKeyed = null;
@@ -1138,13 +972,11 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots, closureOnly = false 
   }
   const parentStale = keyed && (!parentId || newest?.executionIdentity !== parentId
     ? `keyed fixer ref ${ref} is orphaned: its parent execution ${parentId} is no longer the current plan`
-    : newerKeyed ? `keyed fixer ref ${ref} was superseded by a newer keyed plan ${newerKeyed} for the same parent`
-    : !closureOnly && await closureRecorded(closureRoot, closureHeads, parentId) && closedText(parentId));
-  const stale = parentStale || (sequenceClosed && closedText(executionIdentity))
-    || (originClosed && closedText(origin.executionIdentity))
+    : newerKeyed && `keyed fixer ref ${ref} was superseded by a newer keyed plan ${newerKeyed} for the same parent`);
+  const stale = parentStale
     || (changed.length > 0 && `required fixer source(s) ${changed.join(", ")} changed or vanished since emission; re-emit against current authority`)
     || (retired && `fixer execution ${executionIdentity} belongs to a ${order.gate} round at ${headSha} retired as ${retired}`)
-    || (!contained && !closureOnly && `authority branch ${branch} no longer contains head ${headSha}; refresh the PR state and re-emit`);
+    || (!contained && `authority branch ${branch} no longer contains head ${headSha}; refresh the PR state and re-emit`);
   // The integrity hash is recomputed from the order, never the plan's copied field (as the judge adapter does).
   let rendered = null;
   try { rendered = materializationHash(renderWorkOrder(order)); } catch { /* malformed order: fails the integrity check */ }
@@ -1154,31 +986,11 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots, closureOnly = false 
     materializationPath: plan.promptPath,
     subject: { repo, pr: Number(pr), headSha, branch, phase: order.phase, planPath },
     stale: stale || undefined,
-    closureRoot,
-    closureHeads,
-    // A keyed plan's parent is its closure origin, so admission rechecks the parent closure under the sequence lock.
-    closureOrigin: keyed && parentId ? { heads: closureHeads, executionIdentity: parentId } : origin,
   };
-}
-
-/** Receipt admission under the heads' sequence locks (PRE-PUSH-DELTA-CLOSE-ADMISSION-ATOMIC): the closure record is rechecked right before the receipt lands, and a close takes the same locks. */
-async function admitFixerPull({ closureRoot, closureHeads, executionIdentity, closureOrigin }, writeReceipt) {
-  try {
-    await withSequenceLock(closureRoot, [...closureHeads, ...(closureOrigin?.heads ?? [])], async () => {
-      if (await closureRecorded(closureRoot, closureHeads, executionIdentity)) throw new WorkOrderRefusal("stale_dispatch", `${closedText(executionIdentity)}; never retarget to the newest round, reconcile and re-dispatch the current lawful unit`);
-      // A completion order also belongs to the sequence of the plan it completes (issue 2787 C14).
-      if (closureOrigin && await closureRecorded(closureRoot, closureOrigin.heads, closureOrigin.executionIdentity)) throw new WorkOrderRefusal("stale_dispatch", `${closedText(closureOrigin.executionIdentity)}; never retarget to the newest round, reconcile and re-dispatch the current lawful unit`);
-      await writeReceipt();
-    });
-  } catch (error) {
-    if (error?.code === "SEQUENCE_LOCK_BUSY") throw new WorkOrderRefusal("sequence_lock_busy", `${error.message}; re-run the same pull`, true);
-    throw error;
-  }
 }
 
 registerWorkOrderRole("fixer", {
   locate: locateFixerUnit,
-  admit: admitFixerPull,
   validate: (order) => {
     if (order.operation === "complete") return completeAdmissionError(order);
     const kinds = new Set((Array.isArray(order.requiredReads) ? order.requiredReads : []).map((read) => read?.kind));
@@ -1194,7 +1006,7 @@ registerWorkOrderRole("fixer", {
 const CLI_OPTIONS = {
   repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, phase: { type: "string" },
   "act-list-file": { type: "string" }, gate: { type: "string" }, "threads-file": { type: "string" }, "review-id": { type: "string" }, "ci-file": { type: "string" }, "completion-only": { type: "boolean" },
-  "delta-result": { type: "string" }, "operator-focus-file": { type: "string" }, "allowed-path": { type: "string", multiple: true },
+  "operator-focus-file": { type: "string" }, "allowed-path": { type: "string", multiple: true },
   "tmp-root": { type: "string" }, harness: { type: "string" }, help: { type: "boolean", short: "h" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
@@ -1223,7 +1035,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     const plan = await emitFixerWorkOrder({
       harness: values.harness, repo: values.repo, pr: values.pr, headSha: values["head-sha"].toLowerCase(), phase: values.phase,
       actListFile: values["act-list-file"], gate: values.gate, threadsFile: values["threads-file"], reviewId: values["review-id"], ciFile: values["ci-file"], completionOnly: values["completion-only"] === true,
-      deltaResult: values["delta-result"], ...(values["operator-focus-file"] ? { operatorFocusFile: values["operator-focus-file"] } : {}), allowedPaths: values["allowed-path"] ?? [], cwd,
+      ...(values["operator-focus-file"] ? { operatorFocusFile: values["operator-focus-file"] } : {}), allowedPaths: values["allowed-path"] ?? [], cwd,
       ...(values["tmp-root"] ? { tmpRoot: path.resolve(cwd, values["tmp-root"]) } : {}),
       ...(fetchPr ? { fetchPr } : {}),
       ...(fetchReview ? { fetchReview } : {}),

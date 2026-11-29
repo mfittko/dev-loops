@@ -142,12 +142,10 @@ One row per refusal site (line numbers drift; the baseline counts per file). The
 | `scripts/loop/build-handoff-envelope.mjs:403` | MISSING |
 | `scripts/loop/check-adr-tripwire.mjs:493` | MISSING |
 | `scripts/loop/check-comment-discipline.mjs:148` | MISSING |
-| `scripts/loop/check-fix-push-authority.mjs:71` | MISSING |
 | `scripts/loop/check-judge-decision.mjs:61` | MISSING |
 | `scripts/loop/check-shell-slug-injection.mjs:258` | MISSING |
 | `scripts/loop/claude-launch.mjs:21` | MISSING |
 | `scripts/loop/cleanup-worktree.mjs:258` | MISSING |
-| `scripts/loop/close-gate-sequence.mjs:45` | MISSING |
 | `scripts/loop/conductor-monitor.mjs:169` | MISSING |
 | `scripts/loop/conductor-monitor.mjs:177` | MISSING |
 | `scripts/loop/conductor-monitor.mjs:1323` | MISSING |

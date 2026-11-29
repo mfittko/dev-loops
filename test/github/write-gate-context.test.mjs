@@ -9550,7 +9550,7 @@ test("resolveCapRoundFixed derives the expected refs from the deduped act list, 
   }
 });
 
-// Issue 3443: a commit_only fixer record covers 1 of 3 act refs at the cap head, a later record keyed by the escalated act ref at the next baseline covers it.
+// Issue 3443: a fixer record covers 1 of 3 act refs at the cap head, a later record keyed by the escalated act ref at the next baseline covers it.
 test("resolveCapRoundFixed accepts the union of the chain's records over the cap round's act refs and names a genuinely uncovered ref", async () => {
   const { repoRoot, baseSha: A, headSha: B } = await makeBaseDiffRepo();
   try {

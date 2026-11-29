@@ -25,8 +25,7 @@ import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/g
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { capRoundChainCoverage, capRoundChainStarts, capRoundCovers, clearingChainLastCandidates, coverRunReachesHead, isCleanCapRound, resolveCapRound, resolveCapRoundFixed } from "../github/write-gate-context.mjs";
-import { DELTA_CLEARING_NEXT_STEPS, coverRecordBlocker, gateDeltaRecordPath, readGateDeltaRecord, readSealedGateDeltaRecord, writeSealedGateDeltaRecord } from "./_gate-delta-record.mjs";
-import { withSequenceLock } from "@dev-loops/core/loop/fix-push-authority";
+import { DELTA_CLEARING_NEXT_STEPS, coverRecordBlocker, gateDeltaRecordPath, readGateDeltaRecord, readSealedGateDeltaRecord, withSequenceLock, writeSealedGateDeltaRecord } from "./_gate-delta-record.mjs";
 import { DELTA_MAX_INVOCATIONS } from "@dev-loops/core/loop/pre-push-delta-review";
 import { defaultFetchOrigin } from "./standing-authorization.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";

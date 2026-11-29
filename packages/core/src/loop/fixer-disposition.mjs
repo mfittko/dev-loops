@@ -79,6 +79,10 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
 /** The review node id a review-body handoff entry and `emit-fixer-work-order.mjs --review-id` both accept. */
 export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
 
+/** The runnable full-phase emission; each part the caller does not know stays a placeholder. */
+export const fullPhaseEmitCommand = ({ repo = "<owner/name>", pr = "<number>", head = "<head sha>" } = {}) =>
+  `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --phase full --repo ${repo} --pr ${pr} --head-sha ${head} (--act-list-file <act list> --gate <gate> | --threads-file <threads file>) --allowed-path <path> --harness <claude|pi|codex>`;
+
 // The only legal next action while disposition is incomplete. Kept as a plain
 // literal (not imported from pr-gate-coordination.mjs) so this module stays a
 // dependency-free leaf; pr-gate-coordination.mjs's own PR_CHECKPOINT_ACTION
@@ -178,7 +182,7 @@ function normalizeSiteCoverage(entry, label, ruleIds) {
 
 /**
  * Site coverage keyed by act-item fingerprint. It covers threadless act items and rides
- * the `commit_only` handback, where no thread entry exists: `{ fingerprint, returnedSites, sites, ruleCitations?, noSitesReason?, sitelessSkipReason? }`.
+ * the handback, where no thread entry exists: `{ fingerprint, returnedSites, sites, ruleCitations?, noSitesReason?, sitelessSkipReason? }`.
  */
 function normalizeSiteCoverageRecords(raw, ruleIds) {
   if (raw === undefined) return [];

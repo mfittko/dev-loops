@@ -231,8 +231,8 @@ test('Both models share the same PLANNED stage-to-issue map', () => {
 });
 
 test('Detailed keeps every pre-existing scenario trace unchanged apart from the size forecast line', () => {
-  // Pins: sha256 prefix of the JSON trace, generated from the pre-change origin/main model.
-  const pins = { 1: '674ca564b386', 2: '93dbc2d53f13', 3: '853de056f57a', 4: '9169117f498b', 5: '94c69820f7db', 6: 'cbfdafff4aab', 7: '22f964654d32', 8: '3a1177584ba8', 9: '8d4201bd7143', 10: 'a89ceca773a7', 11: '149c21de98c2', 12: '33da119900bb', 13: '19433ed5056f', 14: '97be236a59db', 15: '245a1e004828', 16: 'e2be03e972ca', 17: 'c92f8c23c32b', 18: 'ebbbaeaf9b78', 19: 'c8f15e4522c9', 20: 'c94cb5f006f7', 21: '656870e76ed2', 22: '2f085102417c', 23: 'a14852845460', 24: 'c406640e0863', 25: '1d49f1682c56' };
+  // Pins: sha256 prefix of the JSON trace, generated from the origin/main model; scenarios 9 to 12 were re-pinned when the fixer trace line dropped its retired phase name.
+  const pins = { 1: '674ca564b386', 2: '93dbc2d53f13', 3: '853de056f57a', 4: '9169117f498b', 5: '94c69820f7db', 6: 'cbfdafff4aab', 7: '22f964654d32', 8: '3a1177584ba8', 9: '215d3cf24381', 10: 'df200bb5338a', 11: '39fa6132bc4c', 12: '268db45080d6', 13: '19433ed5056f', 14: '97be236a59db', 15: '245a1e004828', 16: 'e2be03e972ca', 17: 'c92f8c23c32b', 18: 'ebbbaeaf9b78', 19: 'c8f15e4522c9', 20: 'c94cb5f006f7', 21: '656870e76ed2', 22: '2f085102417c', 23: 'a14852845460', 24: 'c406640e0863', 25: '1d49f1682c56' };
   for (const sc of detailedModel().SC.filter((x) => x.id in pins)) {
     const { S } = runDetailed(sc.w);
     const trace = JSON.stringify(S.trace.filter((t) => !t.includes('size forecast')));
