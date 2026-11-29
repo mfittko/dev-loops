@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+
 Accepted, 2026-11-05 ([issue 3122](https://github.com/mfittko/dev-loops/issues/3122), [issue 3105](https://github.com/mfittko/dev-loops/issues/3105)).
 
 Amends the remedy of [ADR 0254](./0254-cap-chain-delta-extension.md). Every other decision of that record stays in force, and the record stays unedited.

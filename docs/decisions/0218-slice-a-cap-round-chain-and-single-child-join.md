@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+
 Accepted — 2026-10-30 ([issue 2462](https://github.com/mfittko/dev-loops/issues/2462), operator scope decision for Slice A).
 
 Builds on ADR 0197, ADR 0208 and ADR 0213. Accepted records remain unchanged.
