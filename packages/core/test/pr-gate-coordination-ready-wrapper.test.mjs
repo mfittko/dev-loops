@@ -12,10 +12,9 @@ const draftAt = (overrides = {}) => evaluatePrGateCoordination({
 });
 const clean = { draftGate: marker("clean"), draftGateMarker: marker("clean") };
 
-test("no reason names raw gh pr ready in the draft-ready, cap-fixed-ready, draft-gate-next and refused-ready states", () => {
+test("no reason names raw gh pr ready in the draft-ready, draft-gate-next and refused-ready states", () => {
   const states = {
     draftReady: draftAt(clean),
-    capFixedReady: draftAt({ draftCapRoundFixed: true }),
     draftGateNext: draftAt(),
     refusedReady: draftAt({
       ...clean,
@@ -26,7 +25,6 @@ test("no reason names raw gh pr ready in the draft-ready, cap-fixed-ready, draft
     assert.doesNotMatch(result.reason, /gh pr ready/, name);
   }
   assert.match(states.draftReady.reason, /dev-loops pr ready-for-review/);
-  assert.match(states.capFixedReady.reason, /dev-loops pr ready-for-review/);
   assert.match(states.draftGateNext.reason, /dev-loops pr ready-for-review/);
   assert.match(states.refusedReady.reason, /dev-loops pr ready-for-review. is refused/);
 });

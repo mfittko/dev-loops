@@ -35,7 +35,7 @@ const ALLOWLIST = [
     "scripts/github/observe-head-ci.mjs", "scripts/github/_commit-containment.mjs", "scripts/github/_patch-id.mjs",
     "scripts/github/head-declared-keys-schema.mjs", "scripts/github/verify-briefing-prefixes.mjs", "scripts/github/_stale-round-retirement.mjs",
     "packages/core/src/loop/cli-command.mjs", "packages/core/src/loop/copilot-ci-status.mjs", "packages/core/src/loop/copilot-loop-state.mjs",
-    "packages/core/src/loop/fix-push-authority.mjs", "packages/core/src/loop/merge-approval.mjs", "packages/core/src/loop/queue-parallel.mjs",
+    "packages/core/src/loop/merge-approval.mjs", "packages/core/src/loop/queue-parallel.mjs",
     "packages/core/src/loop/run-context.mjs", "packages/core/src/loop/work-order-digest.mjs", "packages/core/src/loop/worktree-guard.mjs",
   ]],
   ["scope, size and early-surface detection that feeds the pre-push checks, not the reviewer verdict", [

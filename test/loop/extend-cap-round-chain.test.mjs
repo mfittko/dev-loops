@@ -5,16 +5,15 @@ import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { withSequenceLock } from "@dev-loops/core/loop/fix-push-authority";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { CAP_ROUND_REFUSAL, replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
+import { replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
 import { shellQuote } from "../../scripts/_cli-primitives.mjs";
 
 import { startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
 import { capRoundActList, resolveCapRoundFixed } from "../../scripts/github/write-gate-context.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { gateCoverRecordPath, gateDeltaRecordPath, readGateDeltaRecord, readSealedCoverRecord, readSealedGateDeltaRecord, writeCoverRecord, writeGateDeltaRecord, writeSealedGateDeltaRecord } from "../../scripts/loop/_gate-delta-record.mjs";
-import { extendCapRoundChain, parseExtendCapRoundChainCliArgs, runCli } from "../../scripts/loop/extend-cap-round-chain.mjs";
+import { gateCoverRecordPath, gateDeltaRecordPath, readGateDeltaRecord, readSealedCoverRecord, readSealedGateDeltaRecord, withSequenceLock, writeCoverRecord, writeGateDeltaRecord, writeSealedGateDeltaRecord } from "../../scripts/loop/_gate-delta-record.mjs";
+import { BASELINE_ORPHANED_REMEDY, extendCapRoundChain, parseExtendCapRoundChainCliArgs, runCli } from "../../scripts/loop/extend-cap-round-chain.mjs";
 import { initGitFixture, runGitFixture, spawnSyncTrusted } from "../_helpers.mjs";
 import { coordinationAt } from "./_cap-round-route.mjs";
 
@@ -167,7 +166,7 @@ test("a logic commit refuses even with diff.relative set and the worktree in a s
     const L = await commit(root, { "src/b.mjs": "export const b = 1;\n" }, "logic");
     const refused = await extend(path.join(root, "docs"), L);
     assert.equal(refused.reason, "logic_commit_in_range");
-    assert.match(refused.detail, /node <dev-loops-package-root>\/cli\/index\.mjs loop gate-coordination --repo owner\/repo --pr 70/);
+    assert.match(refused.detail, /restart on a replacement PR: Condition baseline_orphaned/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -1280,7 +1279,7 @@ test("issue 3437 ac:3: no_cap_round_chain names a replacement PR for a non-cover
     assert.equal(refused.reason, "no_cap_round_chain");
     // The cover run is retired with the reviewer-only delta: a non-covering sealed record at the cap-round head names the replacement PR.
     assert.equal(refused.recovery, renderCliText(replacementPrOperatorRecovery(PR)));
-    assert.ok(refused.detail.includes(CAP_ROUND_REFUSAL.baseline_orphaned), "the replacement PR is named");
+    assert.ok(refused.detail.includes(BASELINE_ORPHANED_REMEDY), "the replacement PR is named");
     assert.match(refused.detail, /The cover run over \w{7}\.\.\w{7} is retired with the reviewer-only delta/u);
     // Issue 3443: the refusal names the records that exist; the act refs they leave uncovered are named too.
     assert.ok(refused.detail.includes(`Uncovered act refs: ${actRef}.`), `names the cap round's own act ref ${actRef}: ${refused.detail}`);
@@ -1332,7 +1331,7 @@ test("issue 3443: a partially covering chain names the cover run, which covers t
     assert.equal(refused.reason, "no_cap_round_chain", JSON.stringify(refused));
     assert.ok(refused.detail.includes(`Uncovered act refs: ${fingerprintFinding(q)}.`), refused.detail);
     assert.equal(refused.recovery, renderCliText(replacementPrOperatorRecovery(PR)));
-    assert.ok(refused.detail.includes(CAP_ROUND_REFUSAL.baseline_orphaned), "the replacement PR is named");
+    assert.ok(refused.detail.includes(BASELINE_ORPHANED_REMEDY), "the replacement PR is named");
     // A cover record sealed directly (the cover run is retired): the reviewer verifies only the uncovered ref over A..head, with no new commit and without touching the record at A.
     const recordAtA = readFileSync(gateDeltaRecordPath(tmp, A), "utf8");
     await reviewerOnlyDelta(root, A, head, { cover: true });

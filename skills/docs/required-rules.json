@@ -565,7 +565,7 @@
     {
       "id": "GATE-EXEC-ROUND-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) and resolveCapRoundFixed in write-gate-context.mjs, (the cap-round-fixed ready transition, also read by detect-pr-gate-coordination-state.mjs), with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and emit-fixer-work-order.mjs (refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) and resolveCapRoundFixed in write-gate-context.mjs (the chain proof, read only by extend-cap-round-chain.mjs), with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and emit-fixer-work-order.mjs (refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-NO-DEAD-END",
@@ -580,12 +580,7 @@
     {
       "id": "GATE-EXEC-ROUND-CAP-THREAD-ROUTE",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by pr-gate-coordination.mjs in packages/core/src/loop and resolveCapRoundFixed in write-gate-context.mjs (the baseline_orphaned condition); the rule body in gate-review-sub-loop-contract.md owns the clauses"
-    },
-    {
-      "id": "GATE-EXEC-ROUND-CAP-CATCH-UP-POST",
-      "enforcement": "runtime",
-      "enforcementNote": "Enforced by resolveCleanCapRoundHead in upsert-checkpoint-verdict.mjs, which requires a sealed clean cap-round ledger at the pinned head, and by the !capRoundHead guard that skips the superseded-verdict minimize sweep; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by pr-gate-coordination.mjs in packages/core/src/loop; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE",
@@ -894,14 +889,6 @@
     },
     {
       "id": "PRE-PR-DEVELOPER-SELF-CHECK",
-      "enforcement": "runtime"
-    },
-    {
-      "id": "PRE-PUSH-DELTA-PUSH-AUTHORITY",
-      "enforcement": "runtime"
-    },
-    {
-      "id": "PRE-PUSH-DELTA-CLOSE-ADMISSION-ATOMIC",
       "enforcement": "runtime"
     },
     {

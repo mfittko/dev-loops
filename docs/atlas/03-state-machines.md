@@ -23,8 +23,8 @@ xychart-beta
   title "States and legal edges per machine"
   x-axis ["copilot", "reviewer", "lifecycle", "queue", "fixloop", "grill", "prlifecycle", "tracker"]
   y-axis "Count" 0 --> 45
-  bar [15, 14, 7, 8, 14, 8, 13, 8]
-  line [15, 40, 13, 22, 27, 15, 18, 33]
+  bar [15, 14, 7, 8, 11, 8, 13, 8]
+  line [15, 40, 13, 22, 20, 15, 18, 33]
 ```
 
 <a id="d29"></a>
@@ -463,19 +463,15 @@ stateDiagram-v2
 
 Type: `stateDiagram-v2`
 
-The fix loop wraps the delta review. A `commit_only` fixer commits without pushing, the delta review checks the candidate, and only then does a `full` order push it. `head_moved` is reachable from every in-flight state and always ends in a full gate round. `stopped` has no inbound edge in the table. `interpretFixLoopState` enters it directly when the snapshot carries the operator stop flag, ahead of every other check. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
+A `full` fixer order commits and pushes the candidate, and the next gate round judges the fix. `head_moved` is reachable from every in-flight state and always ends in a full gate round. `stopped` has no inbound edge in the table. `interpretFixLoopState` enters it directly when the snapshot carries the operator stop flag, ahead of every other check. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> act_pending
-  act_pending --> commit_only_emitted
-  commit_only_emitted --> candidate_committed
-  commit_only_emitted --> no_commit
-  no_commit --> full_gate_round
-  candidate_committed --> delta_review
-  delta_review --> full_emitted: clear or bounded_out
-  delta_review --> commit_only_emitted: residue
+  act_pending --> full_emitted
   full_emitted --> pushed
+  full_emitted --> no_commit
+  no_commit --> full_gate_round
   pushed --> ci_green
   pushed --> ci_red
   ci_red --> act_pending
@@ -491,7 +487,7 @@ stateDiagram-v2
   stopped --> [*]
   note right of head_moved
     reachable from every state from
-    commit_only_emitted to disposition_complete
+    full_emitted to disposition_complete
   end note
 ```
 

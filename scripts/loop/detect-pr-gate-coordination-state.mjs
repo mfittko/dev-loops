@@ -34,7 +34,7 @@ import {
 import { isBlockedActItem, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
-import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound, resolveCapRoundFixed, resolveDraftCapRoundFact } from "../github/write-gate-context.mjs";
+import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { deferredFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
@@ -935,8 +935,8 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
         || (Number.isInteger(order.target?.pr) && order.target.pr !== pr);
       // A ci-failure plan, or an act-list or threads plan with no delta or completion input (ADR 0235, ADR 0337), writes only { headSha }: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
       const headOnly = order.source === "ci-failure" || ["act-list", "threads"].includes(order.source) && !order.requiredReads?.some((read) => ["delta-result", "completion-input"].includes(read.kind));
-      if (!foreign && order.phase !== "commit_only" && !headOnly) {
-        if (order.role !== "fixer" || order.phase !== "full" || order.target?.repo !== repo || order.target?.pr !== pr || !order.headSha) {
+      if (!foreign && !headOnly) {
+        if (order.phase !== "full" || order.role !== "fixer" || order.target?.repo !== repo || order.target?.pr !== pr || !order.headSha) {
           throw new Error("active fixer plan is not a full-phase fixer work order for this PR");
         }
         let applicable = order.headSha === currentHeadSha;
@@ -1601,11 +1601,8 @@ export function buildGateCoordinationEvaluatorInput({
   designerReviewExempt = false,
   designerReviewEvidence = null,
   earlySurface = null,
-  draftCapRoundFixed = false,
   draftRoundRefused = false,
   draftSetHeld = false,
-  draftCapRoundFailure = null,
-  draftCapRoundDetail = null,
   draftOpenActList = null,
   bodyOnlyRetire = false,
   capBrakes = null,
@@ -1673,11 +1670,8 @@ export function buildGateCoordinationEvaluatorInput({
     preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
     refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
-    draftCapRoundFixed,
     draftRoundRefused,
     draftSetHeld,
-    draftCapRoundFailure,
-    ...(draftCapRoundDetail ? { draftCapRoundDetail } : {}),
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(capBrakes ? { capBrakes } : {}),
@@ -1763,10 +1757,6 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
         repoRoot,
       });
-  // ADR 0208: only a ready PR reads the cap-round-fixed proof (the ready-PR fold); a draft PR goes ready on clean current-head draft_gate evidence (ADR 0324).
-  const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure, failureDetail: draftCapRoundDetail } = context.prData?.isDraft === true
-    ? { capRoundFixed: false, failure: null }
-    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapRoundFixed ?? resolveCapRoundFixed, trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
   const draftRoundRefused = context.prData?.isDraft === true
@@ -1797,11 +1787,8 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     }),
     designerReviewEvidence,
     earlySurface,
-    draftCapRoundFixed,
     draftRoundRefused,
     draftSetHeld,
-    draftCapRoundFailure,
-    draftCapRoundDetail,
     draftOpenActList,
     bodyOnlyRetire,
     ...(capBrakes ? { capBrakes } : {}),

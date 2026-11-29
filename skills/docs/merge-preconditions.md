@@ -50,7 +50,6 @@ pushes. `verified: false` means no base `validation.paths` command applies to th
 files (a clean merge always reports it). A failing command or an unreadable base config resets the
 branch to its pre-merge head and fails closed. `--no-verify` skips the commands. **Any other conflicted path, or a non-additive CHANGELOG edit, FAILS
 CLOSED** naming the conflicted paths; resolve those by hand.
-The tool also refuses with `base_merge_inside_sequence` (exit 1) while an ungranted fix sequence is open at HEAD and `origin/<base>` is not an ancestor of HEAD; finish the sequence, then rerun.
 
 ## Required before merge
 
@@ -62,7 +61,7 @@ Before merge, ALL of the following MUST hold:
    exception never substitutes for this: `evaluatePrGateCoordination` fails it closed
    identically to a real CI failure at the pre-approval and final-approval boundaries
    (#552). It only extends the draft-gate wait until CI actually settles green.
-3. ✅ Draft gate satisfied — clean `draft_gate` verdict per `GATE-COMMENT-VERDICT-VALUES` ([Checkpoint Verdict Comment Contract](./gate-review-comment-contract.md)), or the "cap round fixed" state owned by `GATE-EXEC-ROUND-CAP` ([Gate review sub-loop contract](./gate-review-sub-loop-contract.md)) in its place
+3. ✅ Draft gate satisfied — clean `draft_gate` verdict per `GATE-COMMENT-VERDICT-VALUES` ([Checkpoint Verdict Comment Contract](./gate-review-comment-contract.md))
 4. ✅ Pre-approval gate satisfied — clean `pre_approval_gate` verdict on the current head, same rule. `merge-pr` accepts a carried verdict only when the posted carried-heads record holds an entry for the current head and re-classifying the bound heads reproduces that entry's evidence ([`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`](./gate-review-sub-loop-contract.md))
 5. ✅ All review threads resolved
 6. ✅ Merge authorization from the operator — explicit for the active scope, or a recorded standing authorization (see [Merge authorization](#merge-authorization))
@@ -151,8 +150,7 @@ draft_gate / current-head pre_approval_gate / threads / runner-lock / fan-out-pr
 
 ### Items 3 and 4 apply to every path, not just the dev-loop tooling
 
-Items 3 and 4 (clean `draft_gate` / current-head `pre_approval_gate` verdicts; item 3
-also accepts the "cap round fixed" state owned by `GATE-EXEC-ROUND-CAP`) are
+Items 3 and 4 (clean `draft_gate` / current-head `pre_approval_gate` verdicts) are
 enforced two ways, and both must be closed for the precondition to hold in
 practice:
 

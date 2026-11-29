@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted, 2026-11-01 ([issue 2999](https://github.com/mfittko/dev-loops/issues/2999), parent [issue 2841](https://github.com/mfittko/dev-loops/issues/2841)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-29 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted, 2026-11-01 ([issue 2999](https://github.com/mfittko/dev-loops/issues/2999), parent [issue 2841](https://github.com/mfittko/dev-loops/issues/2841)). Slice D3 of issue 2937 deleted `gate close-sequence`.
 
 Amends ADR 0143 and ADR 0213. Accepted records remain unchanged.
 

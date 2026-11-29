@@ -57,12 +57,12 @@ import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bu
 import { GATE_NAMES, gateScopePrefix, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
-import { capRoundExit, foldDraftGateSatisfied, isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
+import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor, validatePathSegments } from "./_gate-artifact-paths.mjs";
 import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { draftGatePostedHeads, fingerprintFinding, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
+import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
 import { workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
@@ -97,12 +97,10 @@ import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
  * unambiguous cases before any reviewer fork, diff capture, or gate-context tmp
  * artifact is spent. `review` carries no ordering obligation and returns null.
  *
- * `capRoundFailure` (issue 3139) is the typed cap-round-fixed condition of `resolveDraftCapRoundFact`; a pre_approval_gate refusal names it with its one exit (`capRoundExit`, the exit the coordination result prints).
- *
- * @param {{ gate: string, isDraft: boolean|undefined, draftGateSatisfied: boolean, repo: string, pr: number, capRoundFailure?: string|null }} input
+ * @param {{ gate: string, isDraft: boolean|undefined, draftGateSatisfied: boolean, repo: string, pr: number }} input
  * @returns {string|null}
  */
-export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied, repo, pr, capRoundFailure = null }) {
+export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied, repo, pr }) {
   if (gate === "draft_gate") {
     if (isDraft !== false || draftGateSatisfied !== true) return null;
     return `Refusing to build gate context for draft_gate on ${repo}#${pr}: the PR is already out of draft and its draft gate is satisfied (a historical boundary receipt), so draft_gate does not apply. For a new ready head, re-request Copilot review when the head answers Copilot findings, then run pre_approval_gate at the current head. Legal next actions: rerequest_copilot_review, run_pre_approval_gate.`;
@@ -112,45 +110,8 @@ export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied
   const why = isDraft === true
     ? "the PR is still draft"
     : "no clean draft_gate verdict exists for this PR";
-  const exit = capRoundFailure && isDraft !== true ? capRoundExit(capRoundFailure, { repo, pr }) : null;
-  if (exit) return `Refusing to build gate context for pre_approval_gate on ${repo}#${pr}: the cap-round proof failed with condition ${capRoundFailure}; its one exit: ${exit.agentRemedy ? `run \`${exit.agentRemedy.command}\`` : `blockedOn ${exit.blockedOn}`}.`;
   return `Refusing to build gate context for pre_approval_gate on ${repo}#${pr}: ${why}, so the draft gate is not satisfied. Run the draft gate to clean and mark the PR ready for review before the pre_approval gate. Legal next action: run_draft_gate.`;
 }
-
-/**
- * The one cap-round-fixed fact of a PR coordination context (issue 3139): `{ capRoundFixed, failure }`, `failure` the typed `resolveCapRoundFixed` `onFailure` condition
- * (`cap_round_unresolved` on a throw or a cap reached with an unreadable ledger; a PR below the cap reports `failure: null`), or `clean_cap_verdict_unposted` for a clean cap round with no posted draft_gate review at its head (read from `prData.reviews`, trusted authors only).
- * `requirePostedCleanCap` (default true) turns the posted-verdict check off; `trustRuntime` is the runtime the trusted-evidence predicate reads. The detector, the ordering check above and the verdict post's gate check all read it, so none keeps its own expression.
- * A ready PR keeps the proof whatever its head (later commits belong to pre_approval_gate); the detector reads this fact for a ready PR (a draft PR goes ready on clean current-head draft_gate evidence, ADR 0324), and the verdict poster's gate check and sealed cap-round catch-up post read it too.
- * @param {{ repo: string, pr: number, currentHeadSha: string, prData?: { isDraft?: boolean, baseRefName?: string, reviews?: object[] } }} context
- */
-export async function resolveDraftCapRoundFact(context, { repoRoot, resolve = resolveCapRoundFixed, requirePostedCleanCap = true, trustRuntime = {} }) {
-  let failure = null;
-  let failureDetail = null;
-  // `gh pr view --json reviews` carries camelCase `author`/`authorAssociation`; the trust predicate reads the REST shape.
-  const restShaped = (Array.isArray(context.prData?.reviews) ? context.prData.reviews : []).map((r) => ({ body: r?.body, user: { login: r?.author?.login, type: r?.author?.type }, author_association: r?.authorAssociation }));
-  // The trust predicate costs a `gh api user` call: it runs only once a cap round exists.
-  let postedMemo;
-  const postedHeads = () => postedMemo ??= resolveTrustedEvidencePredicate(restShaped, trustRuntime).then((isTrusted) => draftGatePostedHeads(restShaped.filter(isTrusted).map((r) => r.body)));
-  const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
-  const capRound = await resolve(
-    { repo: context.repo, pr: context.pr, headSha: context.currentHeadSha, baseRefName, anyHead: context.prData?.isDraft !== true },
-    // `resolveCapRoundFixed` reports no_cap_round below the round cap, the normal state: that is no failure. A cap reached with an unresolvable ledger (cap_round_unresolved) or a thrown resolver error is.
-    { repoRoot, onFailure: (condition, detail) => { if (condition !== "no_cap_round") { failure = condition; failureDetail = detail ?? null; } } },
-  ).catch(() => { failure = "cap_round_unresolved"; return null; });
-  // A clean cap round has no fixer pass: only its posted review is visible to CI, so a ledger-only proof is no clean draft_gate evidence.
-  // Absent reviews and untrusted authors prove nothing (fail closed), matching the detector and ready-for-review.
-  if (capRound && requirePostedCleanCap && isCleanCapRound(capRound) && cleanCapVerdictUnposted(capRound, await postedHeads())) return { capRoundFixed: false, failure: "clean_cap_verdict_unposted" };
-  return { capRoundFixed: Boolean(capRound), failure, ...(failureDetail ? { failureDetail } : {}) };
-}
-
-/** True when `capRound` is a clean cap round (ADR 0250) with no posted draft_gate header (`{ head, round, verdict }`) at its head and cap round: the proof then lives in a local ledger only. */
-export const cleanCapVerdictUnposted = (capRound, postedHeads) => isCleanCapRound(capRound) && postedAtCapHead(capRound, postedHeads).length === 0;
-
-const postedAtCapHead = (capRound, postedHeads) => {
-  const head = String(capRound?.log?.headSha ?? "").toLowerCase();
-  return postedHeads.filter((posted) => head.startsWith(posted.head) && posted.round === capRound.round);
-};
 
 // Map the artifact gate name (draft_gate | pre_approval_gate) to the config
 // gate key understood by resolveGateAnglesDynamic (draft | preApproval).
@@ -2752,7 +2713,7 @@ export const capRoundCovers = (capRound, tmpRoot, bound) => (record, bridge, lin
 };
 
 /**
- * Issue 3443: the act refs of a non-clean cap round may be split across the sealed clearing chain that starts at `record` (a commit_only fixer record, then an act-list record keyed by the act ref of an escalated item at a later baseline),
+ * Issue 3443: the act refs of a non-clean cap round may be split across the sealed clearing chain that starts at `record` (a fixer record, then an act-list record keyed by the act ref of an escalated item at a later baseline),
  * so the union of every clearing record on the chain counts, across the `bridge` link from a chain end to its proven base-only merge. Each link's baseline is the previous link's candidate head or a proven base-only merge of it (the bridge), so it is an ancestor of the head the chain reaches or that merge.
  * Only the start record counts every item it names: a later link (a bridged merge record included) counts a resolved item only.
  * A thread-route record names its items by thread id and covers no act ref: thread text is never trusted to map a thread to an act ref, so an escalated item fixed in the PR is covered only by a record keyed by its act ref.
@@ -4951,7 +4912,6 @@ export async function main(
     loadCoordination = async (opts, reuse) => (await loadPrGateCoordinationContextReusingSnapshot(opts, { runChild: run, repoRoot, cwd: repoRoot, coordinationSnapshotRoot }, reuse)).context,
     coordinationSnapshotRoot,
     checkBaseFreshness = checkBaseFreshnessDefault,
-    resolveCapRoundFixed: resolveCapRoundFixedSeam = resolveCapRoundFixed,
   } = {},
 ) {
   let options;
@@ -4997,18 +4957,12 @@ export async function main(
         // draftGateAlreadySatisfied (open gate threads never change it).
         const isDraftGate = options.gate === "draft_gate";
         const draftVerdict = coordination.gateEvidence?.draftGate;
-        // A ready PR whose cap round is fixed holds no clean draft verdict: the sealed proof stands in for it, so pre_approval_gate can build its context.
-        const evidenceSatisfied = isCleanDraftVerdict(draftVerdict);
-        const { capRoundFixed, failure: capRoundFailure } = coordination.prData?.isDraft === false && !evidenceSatisfied
-          ? await resolveDraftCapRoundFact({ ...coordination, repo: options.repo, pr: options.pr }, { repoRoot, resolve: resolveCapRoundFixedSeam, trustRuntime: { env, runChild: run } })
-          : { capRoundFixed: false, failure: null };
         const refusal = prematureGateOrderingRefusal({
           gate: options.gate,
           isDraft: isDraftGate ? coordination.prData?.isDraft : Boolean(coordination.prData?.isDraft),
-          draftGateSatisfied: foldDraftGateSatisfied({ isDraft: coordination.prData?.isDraft, evidenceSatisfied, capRoundFixed }),
+          draftGateSatisfied: isCleanDraftVerdict(draftVerdict),
           repo: options.repo,
           pr: options.pr,
-          capRoundFailure,
         });
         if (refusal) throw new Error(refusal);
       }

@@ -8,7 +8,6 @@ import { test } from "bun:test";
 import { createEvidenceRun, deltaEvidenceKey, evidenceRunRecordPath, sealEvidence as sealWithBytes, verifyEvidence } from "@dev-loops/core/loop/evidence-seal";
 import { startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
 import { runCli as sealCli } from "../../scripts/loop/seal-evidence.mjs";
-import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { A, B } from "./_delta-coverage-fixture.mjs";
 
@@ -104,15 +103,6 @@ test("PR 2876 case 2c: a foreign file with matching heads, act set and run id at
   verify(dir, file, result());
 });
 
-test("emit-fixer-work-order refuses a --delta-result with no run record with evidence_run_missing", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-emit-"));
-  const actList = path.join(dir, "act-list.json");
-  const deltaResult = path.join(dir, "result.json");
-  fs.writeFileSync(actList, JSON.stringify(ACT_LIST));
-  fs.writeFileSync(deltaResult, JSON.stringify(result({ candidateHead: A })));
-  await assert.rejects(emitFixerWorkOrder({ repo: "o/r", pr: 7, headSha: A, phase: "commit_only", actListFile: actList, gate: "draft_gate", deltaResult, cwd: dir, tmpRoot: dir }), /GATE-EXEC-EVIDENCE-SEALED.*evidence_run_missing/);
-});
-
 test("a sealed record is final: re-seal of identical bytes and re-seal after an edit are refused, and re-creating the run keeps the seal", () => {
   const { dir, file } = setup();
   sealEvidence(dir, file, result());
@@ -163,15 +153,6 @@ test("a missing current-run pointer with a sealed record gives evidence_run_miss
   assert.equal(reason(() => verify(dir, file, result())), "evidence_run_missing");
 });
 
-test("emit-fixer-work-order refuses a null --delta-result with evidence_malformed", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-emit-null-"));
-  const actList = path.join(dir, "act-list.json");
-  const deltaResult = path.join(dir, "result.json");
-  fs.writeFileSync(actList, JSON.stringify(ACT_LIST));
-  fs.writeFileSync(deltaResult, "null");
-  await assert.rejects(emitFixerWorkOrder({ repo: "o/r", pr: 7, headSha: A, phase: "commit_only", actListFile: actList, gate: "draft_gate", deltaResult, cwd: dir, tmpRoot: dir }), /GATE-EXEC-EVIDENCE-SEALED.*evidence_malformed/);
-});
-
 test("seal-evidence --help prints usage and exits cleanly", () => {
   let out = "";
   sealCli(["--help"], { stdout: { write: (s) => { out += s; } } });
@@ -210,23 +191,6 @@ test("a run record without expected identity is a typed refusal, not a TypeError
   assert.equal(reason(() => verify(dir, file, result())), "evidence_run_missing");
 });
 
-test("emit-fixer-work-order refuses an edited (evidence_digest_mismatch) and a foreign (evidence_foreign_run) --delta-result", async () => {
-  // The edit case rewrites the sealed file; the foreign case hands the emitter a byte-identical copy at another path.
-  for (const [foreign, expected] of [[false, /evidence_digest_mismatch/], [true, /evidence_foreign_run/]]) {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-emit-"));
-    const actList = path.join(dir, "act-list.json");
-    const sealedPath = path.join(dir, "result.json");
-    const deltaResult = foreign ? path.join(dir, "copy.json") : sealedPath;
-    fs.writeFileSync(actList, JSON.stringify(ACT_LIST));
-    const sealed = result({ candidateHead: A });
-    fs.writeFileSync(sealedPath, JSON.stringify(sealed));
-    createEvidenceRun(dir, { ...EXPECTED, candidateHead: A }, sealedPath);
-    sealEvidence(dir, sealedPath, sealed);
-    fs.writeFileSync(deltaResult, JSON.stringify(foreign ? sealed : { ...sealed, newFindings: [{ severity: "low", summary: "x", evidence: ["e"] }] }));
-    await assert.rejects(emitFixerWorkOrder({ repo: "o/r", pr: 7, headSha: A, phase: "commit_only", actListFile: actList, gate: "draft_gate", deltaResult, cwd: dir, tmpRoot: dir }), expected);
-  }
-});
-
 test("a briefed result directory that does not exist yet is realpathed through a symlinked prefix", () => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-late-dir-"));
   const link = path.join(os.tmpdir(), `seal-evidence-late-link-${process.pid}-${Date.now()}`);
@@ -238,32 +202,6 @@ test("a briefed result directory that does not exist yet is realpathed through a
     sealEvidence(dir, file, result());
     verify(dir, file, result());
   } finally { fs.rmSync(link, { force: true }); }
-});
-
-test("emit-fixer-work-order refuses a --delta-result whose run was never sealed with evidence_unsealed", async () => {
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-emit-unsealed-"));
-  const actList = path.join(dir, "act-list.json");
-  const deltaResult = path.join(dir, "result.json");
-  fs.writeFileSync(actList, JSON.stringify(ACT_LIST));
-  fs.writeFileSync(deltaResult, JSON.stringify(result({ candidateHead: A })));
-  createEvidenceRun(dir, { ...EXPECTED, candidateHead: A }, deltaResult);
-  await assert.rejects(emitFixerWorkOrder({ repo: "o/r", pr: 7, headSha: A, phase: "commit_only", actListFile: actList, gate: "draft_gate", deltaResult, cwd: dir, tmpRoot: dir }), /GATE-EXEC-EVIDENCE-SEALED.*evidence_unsealed/);
-});
-
-test("emit-fixer-work-order gives the typed evidence refusal for an edited sealed --delta-result before the membership check", async () => {
-  const run = async (over) => {
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), "seal-evidence-emit-edit-"));
-    const actList = path.join(dir, "act-list.json");
-    const deltaResult = path.join(dir, "result.json");
-    fs.writeFileSync(actList, JSON.stringify(ACT_LIST));
-    fs.writeFileSync(deltaResult, JSON.stringify(result({ candidateHead: A })));
-    createEvidenceRun(dir, { ...EXPECTED, candidateHead: A }, deltaResult);
-    sealEvidence(dir, deltaResult, result({ candidateHead: A }));
-    edit(deltaResult, over);
-    return emitFixerWorkOrder({ repo: "o/r", pr: 7, headSha: A, phase: "commit_only", actListFile: actList, gate: "draft_gate", deltaResult, cwd: dir, tmpRoot: dir });
-  };
-  await assert.rejects(run({ actionableItems: [{ ref: "act-x", status: "resolved", evidence: ["e"] }] }), /GATE-EXEC-EVIDENCE-SEALED.*evidence_digest_mismatch/);
-  await assert.rejects(run({ actSetId: "0".repeat(16) }), /GATE-EXEC-EVIDENCE-SEALED.*evidence_foreign_run/);
 });
 
 test("a sealed result of a superseded input run is evidence_foreign_run at verify", () => {
