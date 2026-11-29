@@ -32,7 +32,6 @@ import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-
 import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { sealDeltaFixture } from "./_seal-fixture.mjs";
-import { coordinationAt } from "./_cap-round-route.mjs";
 
 // Seals a delta result file that exists and parses as an object with heads; fixtures that pin malformed results stay unsealed.
 const sealIfPresent = (tmpRoot, file) => {

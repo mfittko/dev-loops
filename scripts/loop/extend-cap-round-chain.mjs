@@ -19,7 +19,9 @@ import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
-import { CAP_ROUND_REFUSAL, capRoundCoverageDetail, replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
+import { capRoundCoverageDetail, replacementPrOperatorRecovery } from "@dev-loops/core/loop/pr-gate-coordination";
+
+export const BASELINE_ORPHANED_REMEDY = "Condition baseline_orphaned: the cap-round baseline is not an ancestor of the current head (a rebase rewrote it), so no clearing record can bind to this head. Remedy: push the head to a new branch that keeps the issue slug (`git push origin HEAD:<new-branch>`), record a pre-PR review on the new branch head (`node <dev-loops-package-root>/cli/index.mjs loop pre-pr-review ...`) before `pr create`, run `node <dev-loops-package-root>/cli/index.mjs pr create --head <new-branch> --allow-replacement-pr <this PR number>` while this PR is still open, then close this PR (gate history restarts at round 1); do not rebase a PR that reached the cap round, merge the base instead.";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -87,7 +89,7 @@ const defaultFetchPr = ({ repo, pr }, { env, ghCommand, runChild }) => ghJson(["
 export async function extendCapRoundChain(options, deps = {}) {
   const ready = {};
   const result = await extendChain(options, deps, ready);
-  // A ready PR is proven with anyHead (coordination's proof, resolveDraftCapRoundFact). The docs, tests and delta_covered seal for an available chain end runs first (gate coordination names this command for it): the anyHead proof turns only a refusal into already_proven.
+  // A ready PR is proven with anyHead (the same proof as resolveCapRoundFixed). The docs, tests and delta_covered seal for an available chain end runs first (gate coordination names this command for it): the anyHead proof turns only a refusal into already_proven.
   if (!result.ok && ready.proves && await ready.proves()) return { ok: true, action: "already_proven", chainEnd: null, candidateHead: ready.head, files: [] };
   return result;
 }
@@ -183,7 +185,7 @@ async function extendChain(options, {
   // Coordination routes no_clearing_record, items_do_not_cover and chain_does_not_reach_head to this command, so a remedy that names gate-coordination alone loops: each remedy names the step that breaks the cycle.
   const deltaRange = (from) => `${from.slice(0, 7)}..${head.slice(0, 7)}`;
   // ADR 0255: the reviewer-only delta needs no fixer plan, coverage record or review thread, so it is the one route that works for a clean and a non-clean cap round after a head move.
-  const deltaRemedy = (from) => `The reviewer-only pre-push delta that would clear ${deltaRange(from)} is retired, so restart on a replacement PR. ${CLI} loop gate-coordination --repo ${repo} --pr ${pr} routes this refusal back to this command, so only the replacement-PR restart breaks the cycle: ${CAP_ROUND_REFUSAL.baseline_orphaned}`;
+  const deltaRemedy = (from) => `The reviewer-only pre-push delta that would clear ${deltaRange(from)} is retired, so restart on a replacement PR. ${CLI} loop gate-coordination --repo ${repo} --pr ${pr} routes this refusal back to this command, so only the replacement-PR restart breaks the cycle: ${BASELINE_ORPHANED_REMEDY}`;
   // A sealed clearing record at `from` that did not seal the extension below covers another range or a non-locally_clear outcome: never a cover for from..head.
   // The delta and cover runs are retired with the reviewer-only command, so the one exit for a logic commit or an uncovered ref is the replacement PR.
   const deltaRecovery = () => replacementPrOperatorRecovery(pr);
@@ -220,7 +222,7 @@ async function extendChain(options, {
   // A commit that is still absent after the fetch (amended away, never pushed or pruned) has one exit left: the replacement PR.
   const refuseUnresolved = () => {
     const shas = [...unresolved];
-    return refuse("history_unresolved", `git could not prove whether ${shas.map((sha) => sha.slice(0, 7)).join(", ")} is on the history of the PR head ${head.slice(0, 7)} (merge-base failed for a reason other than exit 1: usually a commit this clone has not fetched), so no chain is proven missing and no act ref is proven uncovered. Run ${shas.map((sha) => `\`${gitC} fetch origin ${sha}\``).join(" and ")} (\`${gitC} fetch --unshallow\` for a shallow clone), then rerun \`${again}\`. If a commit is still absent after the fetch, restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, `${gitC} fetch origin ${shas[0]}`);
+    return refuse("history_unresolved", `git could not prove whether ${shas.map((sha) => sha.slice(0, 7)).join(", ")} is on the history of the PR head ${head.slice(0, 7)} (merge-base failed for a reason other than exit 1: usually a commit this clone has not fetched), so no chain is proven missing and no act ref is proven uncovered. Run ${shas.map((sha) => `\`${gitC} fetch origin ${sha}\``).join(" and ")} (\`${gitC} fetch --unshallow\` for a shallow clone), then rerun \`${again}\`. If a commit is still absent after the fetch, restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, `${gitC} fetch origin ${shas[0]}`);
   };
   if (!chainEnd && cleanCap && ends.includes(head) && readGateDeltaRecord(tmpRoot, capHeadSha) !== null) {
     // Classify cap-round head..HEAD first: a logic commit there makes the pushed-docs remedy below unreachable.
@@ -239,8 +241,8 @@ async function extendChain(options, {
     // Same probe as resolveCapRoundFixed: only merge-base exit 1 with both commits present proves it; the head itself or an unfetched commit (exit 128) does not.
     const capHead = cap?.log?.headSha;
     const proveOrphan = () => { try { git(repoRoot, ["merge-base", "--is-ancestor", capHead, head]); return false; } catch (error) { return error?.status === 1 && present(capHead) && present(head); } };
-    if (capHead && capHead.toLowerCase() !== head && proveOrphan()) return refuse("baseline_orphaned", CAP_ROUND_REFUSAL.baseline_orphaned, replacementPrOperatorRecovery(pr));
-    if (capHead && !present(capHead)) return refuse("no_cap_round_chain", `the cap-round head ${capHead.slice(0, 7)} is not in this clone, so no chain can be read. A cap-round head missing from this clone is outside the PR head's fetched history. Run \`${gitC} rev-parse --is-shallow-repository\`: if it prints true, run \`${gitC} fetch --unshallow\`, otherwise run \`${gitC} fetch origin ${capHead}\`. Then rerun \`${again}\`. If the commit is still absent, restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, `${gitC} fetch origin ${capHead}`);
+    if (capHead && capHead.toLowerCase() !== head && proveOrphan()) return refuse("baseline_orphaned", BASELINE_ORPHANED_REMEDY,replacementPrOperatorRecovery(pr));
+    if (capHead && !present(capHead)) return refuse("no_cap_round_chain", `the cap-round head ${capHead.slice(0, 7)} is not in this clone, so no chain can be read. A cap-round head missing from this clone is outside the PR head's fetched history. Run \`${gitC} rev-parse --is-shallow-repository\`: if it prints true, run \`${gitC} fetch --unshallow\`, otherwise run \`${gitC} fetch origin ${capHead}\`. Then rerun \`${again}\`. If the commit is still absent, restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, `${gitC} fetch origin ${capHead}`);
     if (unresolved.size > 0) return refuseUnresolved();
     // Issue 3437: without a resolved cap round (fewer closed draft_gate rounds than the cap, or an unreadable ledger) no chain exists to extend, and the next draft_gate round is not refused (round > cap): gate-coordination routes to that round or to the ledger repair, never back to this command.
     const coordination = coordinationRecovery(repo, pr);
@@ -283,16 +285,16 @@ async function extendChain(options, {
       const blocked = uncovered.find((ref) => blockers.get(ref));
       // The locked reread probes history too: a clearing cover record whose candidate git could not read under the lock is no proven off-history blocker (the uncovered set is unchanged), so ask for the fetch.
       if (blocked !== undefined && unresolved.size > 0) return refuseUnresolved();
-      if (uncovered.length > 0 && candidateOnHistory && chainReaches && blocked === undefined) return refuse("no_cap_round_chain", `${prefix} The cover run over ${capHeadSha.slice(0, 7)}..${head7} is retired with the reviewer-only delta, so no run covers the uncovered refs. Restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, replacement);
+      if (uncovered.length > 0 && candidateOnHistory && chainReaches && blocked === undefined) return refuse("no_cap_round_chain", `${prefix} The cover run over ${capHeadSha.slice(0, 7)}..${head7} is retired with the reviewer-only delta, so no run covers the uncovered refs. Restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, replacement);
       // Every act ref is covered and the record's candidate is off the head's history, or a cover record can take no further run: only a replacement PR remains.
       const blocker = blocked === undefined ? null : blockers.get(blocked);
       const why = blocker ? ` The cover record of act ref ${blocked} is ${blocker === "clearing" ? "sealed locally_clear but its candidate is not on the PR head's history" : blocker === "bounded" ? "sealed with the last invocation used" : "unsealed, hand-edited or unreadable"}, and a cover record is never overwritten or restarted, so no cover run can cover it.`
         : candidateOnHistory && uncovered.length > 0 && !chainReaches ? " This PR is a draft and no sealed clearing chain visits the PR head or ends on its history, so a cover run could not make the chain reach the head." : "";
-      return refuse("no_cap_round_chain", `${prefix}${why} Restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, replacement);
+      return refuse("no_cap_round_chain", `${prefix}${why} Restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, replacement);
     }
     // The cap-round head is the PR head: no commit follows it, and a reviewer-only run with baseline equal to the head is refused. Only a new commit moves the head.
     if (capHeadSha === head) return refuse("no_cap_round_chain", `PR #${pr} has no covering sealed cap-round clearing chain ending at an ancestor of ${head.slice(0, 7)}: the cap-round head is the PR head, so no commit follows it. Push one docs or tests commit to the PR branch, then rerun ${again}. If the PR head already carries a clean current-head draft_gate verdict, no extension is needed`, headMovingRecovery(repo, pr, cwd));
-    return refuse("no_cap_round_chain", `PR #${pr} has no covering sealed cap-round clearing chain ending at an ancestor of ${head.slice(0, 7)}. The reviewer-only delta that wrote such a record is retired, so restart on a replacement PR. If the PR head already carries a clean current-head draft_gate verdict, no extension is needed. ${coordination} routes this refusal back to this command, so only the replacement-PR restart breaks the cycle: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, deltaRecovery());
+    return refuse("no_cap_round_chain", `PR #${pr} has no covering sealed cap-round clearing chain ending at an ancestor of ${head.slice(0, 7)}. The reviewer-only delta that wrote such a record is retired, so restart on a replacement PR. If the PR head already carries a clean current-head draft_gate verdict, no extension is needed. ${coordination} routes this refusal back to this command, so only the replacement-PR restart breaks the cycle: ${BASELINE_ORPHANED_REMEDY}`, deltaRecovery());
   }
 
   // A delta_covered or docs_tests_only record at the clean cap-round head already cleared capHead..its candidate: classify from that candidate, so a later docs commit extends instead of reclassifying cleared logic.
@@ -312,9 +314,9 @@ async function extendChain(options, {
     const capRec = clearing && capHeadFallback ? sealedClearing(capHeadSha) : null;
     const replaceable = capRec && !capRec.extension && (capRec.items ?? []).length === 0 && !(Number.isInteger(capRec.invocation) && capRec.invocation >= DELTA_MAX_INVOCATIONS);
     if (replaceable && ends.length > 0 && ancestorEnds.length === 0 && !ends.includes(head)) return refuse("no_cap_round_chain", `the sealed clearing chain from the cap-round head ${capHeadSha.slice(0, 7)} ends at ${ends.map((end) => end.slice(0, 7)).join(", ")}, which ${ends.length > 1 ? "are" : "is"} not on the history of the PR head ${head.slice(0, 7)}, and the record at the cap-round head is a plain reviewer-only record. ${deltaRemedy(capHeadSha)}`, deltaRecovery());
-    if (clearing && capHeadFallback && ends.length > 0 && ancestorEnds.length === 0 && !ends.includes(head)) return refuse("no_cap_round_chain", `the sealed clearing chain from the cap-round head ${capHeadSha.slice(0, 7)} ends at ${ends.map((end) => end.slice(0, 7)).join(", ")}, which ${ends.length > 1 ? "are" : "is"} not on the history of the PR head ${head.slice(0, 7)}, and the record at the cap-round head is never overwritten, so no extension can bind to it. Restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, replacementPrOperatorRecovery(pr));
+    if (clearing && capHeadFallback && ends.length > 0 && ancestorEnds.length === 0 && !ends.includes(head)) return refuse("no_cap_round_chain", `the sealed clearing chain from the cap-round head ${capHeadSha.slice(0, 7)} ends at ${ends.map((end) => end.slice(0, 7)).join(", ")}, which ${ends.length > 1 ? "are" : "is"} not on the history of the PR head ${head.slice(0, 7)}, and the record at the cap-round head is never overwritten, so no extension can bind to it. Restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, replacementPrOperatorRecovery(pr));
     if (clearing) return recordExists();
-    return refuse("record_not_clearing", `the delta record for ${chainEnd.slice(0, 7)} exists but is not a sealed clearing record and is never overwritten, and the delta run that could clear it is retired, so restart on a replacement PR: ${CAP_ROUND_REFUSAL.baseline_orphaned}`, deltaRecovery());
+    return refuse("record_not_clearing", `the delta record for ${chainEnd.slice(0, 7)} exists but is not a sealed clearing record and is never overwritten, and the delta run that could clear it is retired, so restart on a replacement PR: ${BASELINE_ORPHANED_REMEDY}`, deltaRecovery());
   }
 
   // One sequence lock (the one the reviewer-only run takes) spans the exclusive create, the proof and the rollback. The proof takes no sequence lock.

@@ -357,19 +357,6 @@ test("buildCoordinationEvaluatorInput threads unresolvedThreadCount from coordin
   assert.equal(nonZeroInput.unresolvedThreadCount, 4);
 });
 
-// Issue 3443: the production builder carries the cap-round coverage detail into the evaluator input; a null detail adds no key.
-test("buildCoordinationEvaluatorInput carries draftCapRoundDetail and omits a null one (issue 3443)", () => {
-  const coordinationContext = {
-    repo: "owner/repo", pr: 1, currentHeadSha: "29aa40b7deadbeef", prData: { isDraft: true, state: "OPEN" },
-    interpretation: { state: "pr_draft" }, disposition: { loopDisposition: "action_required" }, snapshot: {},
-    gateEvidence: { draftGate: {}, draftGateMarker: {}, preApprovalGate: {}, preApprovalGateMarker: {} }, refinementArtifact: null,
-  };
-  const base = { coordinationContext, maxCopilotRounds: 2, draftGateConfig: {}, preApprovalGateConfig: {}, reviewMode: null };
-  const draftCapRoundDetail = { uncovered: ["r"], records: [] };
-  assert.deepEqual(buildCoordinationEvaluatorInput({ ...base, draftCapRoundDetail }).draftCapRoundDetail, draftCapRoundDetail);
-  assert.equal(Object.hasOwn(buildCoordinationEvaluatorInput({ ...base, draftCapRoundDetail: null }), "draftCapRoundDetail"), false);
-});
-
 // #1441: buildCoordinationEvaluatorInput is the exact function
 // upsertCheckpointVerdict calls to assemble evaluatePrGateCoordination's
 // input for the pre_approval_gate verdict that a stranded head-advanced
@@ -13111,38 +13098,6 @@ test("deriveEffectiveNextAction derives from the act list on review, draft_gate 
   assert.equal(deriveEffectiveNextAction("clean", "pre_approval_gate", []), null);
 });
 
-// ADR 0208: a ready PR whose cap round is proven fixed enters pre_approval_gate without a clean draft_gate comment.
-test("buildCoordinationEvaluatorInput threads draftCapRoundFixed so pre_approval_gate entry is allowed only with the proof", () => {
-  const coordinationContext = {
-    repo: "owner/repo",
-    pr: 2979,
-    currentHeadSha: "29aa40b7deadbeef",
-    prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "pr_ready_no_feedback", sameHeadCleanConverged: true },
-    disposition: { loopDisposition: "action_required" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewOnCurrentHead: true, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: false },
-      draftGateMarker: { visible: false },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
-    refinementArtifact: null,
-    copilotBodyConvergence: { ok: true },
-  };
-  const evaluate = (draftCapRoundFixed) => evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-    coordinationContext,
-    maxCopilotRounds: 2,
-    draftGateConfig: { requireCi: true },
-    preApprovalGateConfig: { requireCi: true },
-    reviewMode: "internal_only",
-    ...(draftCapRoundFixed === undefined ? {} : { draftCapRoundFixed }),
-  }));
-  assert.ok(evaluate(true).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "cap-round-fixed proof: entry allowed");
-  assert.ok(!evaluate(false).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "no proof: entry refused");
-  assert.ok(!evaluate(undefined).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "an unresolved proof (resolver threw) fails closed");
-});
-
 // GATE-EXEC-THREAD-DISPOSITION: the poster's gate-entry check reads the detector's stale-gate-thread flag, so the round the coordinator routes is not refused as unresolved feedback.
 test("buildCoordinationEvaluatorInput threads staleGateRoundThreadsOnly so a ready PR with only stale judge-act gate threads may post a pre_approval_gate verdict", () => {
   const coordinationContext = {
@@ -13153,7 +13108,7 @@ test("buildCoordinationEvaluatorInput threads staleGateRoundThreadsOnly so a rea
     interpretation: { state: "unresolved_feedback_present", sameHeadCleanConverged: true },
     disposition: { loopDisposition: "action_required" },
     snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 1, copilotReviewOnCurrentHead: true, copilotReviewRequestStatus: "none" },
-    gateEvidence: { draftGate: { visible: false }, draftGateMarker: { visible: false }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } },
+    gateEvidence: { draftGate: { visible: true, headSha: "29aa40b", verdict: "clean" }, draftGateMarker: { visible: true, headSha: "29aa40b", verdict: "clean", contractComplete: true }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } },
     refinementArtifact: null,
     copilotBodyConvergence: { ok: true },
     unresolvedGateThreadCount: 1,
@@ -13164,7 +13119,6 @@ test("buildCoordinationEvaluatorInput threads staleGateRoundThreadsOnly so a rea
     draftGateConfig: { requireCi: true },
     preApprovalGateConfig: { requireCi: true },
     reviewMode: "internal_only",
-    draftCapRoundFixed: true,
   }));
   assert.ok(evaluate(true).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "only stale judge-act gate threads open: the round is allowed");
   assert.ok(!evaluate(false).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "other open threads: refused");
@@ -13458,30 +13412,6 @@ test("normalizeStructuredFindings refuses a remedyKind outside evidence_only and
   const finding = (remedyKind) => ({ angle: "docs", verdict: "findings_present", findings: [{ severity: "low", summary: "s", judgeDisposition: "act", remedyKind }] });
   assert.equal(normalizeStructuredFindings([finding("pr_body")])[0].findings[0].remedyKind, "pr_body");
   assert.throws(() => normalizeStructuredFindings([finding("bogus")]), /remedyKind must be "evidence_only" or "pr_body"/);
-});
-
-// Recovery for a clean cap round whose verdict was never posted: the one command shape the cap-round exit names.
-test("--post-sealed-cap-round parses with only --repo, --pr and --gate draft_gate, and requires the draft gate", () => {
-  const options = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"]);
-  assert.equal(options.postSealedCapRound, true);
-  assert.equal(options.executionMode, "fanout_fanin");
-  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--post-sealed-cap-round"]), /requires --gate draft_gate/);
-  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "pre_approval_gate", "--post-sealed-cap-round"]), /requires --gate draft_gate/);
-});
-
-test("--post-sealed-cap-round refuses when no sealed clean cap round exists", async () => {
-  await withTempDir(async (dir) => {
-    const options = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"]);
-    const runChild = async () => ({ code: 0, stdout: JSON.stringify({ headRefOid: "ab".repeat(20) }), stderr: "" });
-    await assert.rejects(() => upsertCheckpointVerdict(options, { repoRoot: dir, runChild }), /no sealed clean draft_gate cap round/);
-  });
-});
-
-test("--post-sealed-cap-round refuses every flag the sealed ledger supplies at parse time", () => {
-  const base = ["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"];
-  for (const extra of [["--head-sha", "ab".repeat(20)], ["--verdict", "clean"], ["--findings-summary", "x"], ["--next-action", "y"], ["--findings-severity-counts", "{}"], ["--findings-ledger", "l.json"], ["--findings-json", "[]"], ["--findings-file", "f.json"], ["--execution-mode", "inline_single_agent"], ["--inline-reason", "r"], ["--converged-json", "c.json"]]) {
-    assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, ...extra]), /derives head, verdict, findings, next action and execution mode from the sealed ledger/, extra[0]);
-  }
 });
 
 test("upsert-checkpoint-verdict makes one baseRefOid,labels read when the evidence scan, the fan-out enforcement and the size budget all need it", async () => {

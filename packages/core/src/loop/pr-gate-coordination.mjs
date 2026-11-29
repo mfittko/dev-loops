@@ -914,7 +914,7 @@ const DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES = Object.freeze([
   PR_CHECKPOINT.FINAL_APPROVAL_READY,
 ]);
 
-function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {}) {
+function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
   if (!result || typeof result !== "object") {
     return result;
   }
@@ -932,21 +932,15 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {
   if (result.draftGate?.cleanEvidenceExists === true) {
     return result;
   }
-  // A DRAFT_GATE_NEEDED result (clean pre_approval evidence, no clean draft evidence) takes the same failure handling when the cap round proof failed.
-  const neededWithCapFailure = result.gateBoundary === PR_CHECKPOINT.DRAFT_GATE_NEEDED && Boolean(input.draftCapRoundFailure);
-  if (!neededWithCapFailure && !DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
+  if (!DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
     return result;
   }
 
-  // Issue 3139: one next step. The failure is set only when a cap round exists and its proof failed: that exit is then the next action, and reconcile_draft_gate never runs beside it.
-  // Without a cap round the result is reconcile_draft_gate alone, with no blockedOn and no agentRemedy.
-  const capRoundFailed = Boolean(input.draftCapRoundFailure);
-  const nextAction = capRoundFailed ? PR_CHECKPOINT_ACTION.REPORT_BLOCKED : PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE;
+  // One next step: reconcile_draft_gate alone, with no blockedOn and no agentRemedy.
   const allowedNextActions = [];
   const forbiddenActions = [];
-  pushUnique(allowedNextActions, [nextAction]);
+  pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
   pushUnique(forbiddenActions, [
-    ...(capRoundFailed ? [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE] : []),
     PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
     PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
     PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
@@ -962,15 +956,11 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {
   return {
     ...result,
     gateBoundary: PR_CHECKPOINT.DRAFT_GATE_NEEDED,
-    nextAction,
+    nextAction: PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
     allowedNextActions,
     forbiddenActions,
-    reason: capRoundFailed
-      ? `Clean draft_gate evidence is required before merge (no gate exemptions, #579), and the cap round's proof failed, so no draft_gate round can supply it. ${capRoundRefusalText(input)}`
-      : evidenceReason,
+    reason: evidenceReason,
     gateEvidenceNote: null,
-    // The failed cap-round proof carries the same typed condition and exit the write-gate-context refusal names.
-    ...(capRoundFailed ? { capRoundFailure: input.draftCapRoundFailure, ...capRoundExit(input.draftCapRoundFailure, input) } : {}),
   };
 }
 
@@ -984,20 +974,6 @@ export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
 
 /** RECOVERY-COMMAND-REQUIRED: the replacement-PR restart is an operator decision (ADR 0255), so its `recovery` is the operator form with the full procedure. One renderer serves every refusal that names it. */
 export const replacementPrOperatorRecovery = (pr) => `operator: push HEAD to a new branch that keeps the issue slug (\`git push origin HEAD:<new-branch>\`), record a pre-PR review on the new branch head (\`node <dev-loops-package-root>/cli/index.mjs loop pre-pr-review ...\`), run \`node <dev-loops-package-root>/cli/index.mjs pr create --head <new-branch> --allow-replacement-pr ${pr}\` while PR #${pr} is still open, then close PR #${pr}`;
-
-// The one exit for a code commit past the cap round: the reviewer-only delta is retired.
-const CODE_COMMIT_EXIT = `${replacementPrOperatorRecovery("<this PR number>")}.`;
-
-/** The failed cap-round-fixed conditions and their remedies. Every key is a `resolveCapRoundFixed` `onFailure` condition (ADR 0218) except `clean_cap_verdict_unposted`, which `resolveDraftCapRoundFact` reports. `onFailure` also receives `no_cap_round` below the cap, the one non-failure condition, which has no entry. */
-export const CAP_ROUND_REFUSAL = Object.freeze({
-  clean_cap_verdict_unposted: "Condition clean_cap_verdict_unposted: the cap round is clean and its sealed ledger proves it, but its draft_gate verdict was never posted, so CI sees no clean draft_gate evidence. Remedy: run `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo <owner/name> --pr <n> --gate draft_gate --post-sealed-cap-round`; it posts the verdict derived from the sealed ledger.",
-  baseline_orphaned: "Condition baseline_orphaned: the cap-round baseline is not an ancestor of the current head (a rebase rewrote it), so no clearing record can bind to this head. Remedy: push the head to a new branch that keeps the issue slug (`git push origin HEAD:<new-branch>`), record a pre-PR review on the new branch head (`node <dev-loops-package-root>/cli/index.mjs loop pre-pr-review ...`) before `pr create`, run `node <dev-loops-package-root>/cli/index.mjs pr create --head <new-branch> --allow-replacement-pr <this PR number>` while this PR is still open, then close this PR (gate history restarts at round 1); do not rebase a PR that reached the cap round, merge the base instead.",
-  no_clearing_record: "Condition no_clearing_record: no sealed clearing delta record exists for the cap-round baseline. Remedy: a clean cap round has no fixer pass, so when every commit since the cap-round head is docs and tests only, run `node <dev-loops-package-root>/cli/index.mjs gate extend-cap-round-chain --repo <owner/name> --pr <number>` directly. The reviewer-only delta that wrote the record is retired, so when the later commits touch code, " + CODE_COMMIT_EXIT,
-  unsealed_record: "Condition unsealed_record: the delta record for the cap-round baseline carries no valid seal. Remedy: the reviewer-only delta that would reseal it is retired and the record is never edited, so " + CODE_COMMIT_EXIT,
-  items_do_not_cover: "Condition items_do_not_cover: the act refs of the cap round are not all named by the union of the sealed clearing records on the chain (every item of the first record, the resolved items of each later link, and the sealed cover record of each ref). Remedy: run `node <dev-loops-package-root>/cli/index.mjs gate extend-cap-round-chain --repo <owner/name> --pr <number>`. For a cap round with uncovered act refs and a sealed record at the cap-round head it names them and returns the replacement PR; a history that git cannot read gets `history_unresolved` with the fetch of the commit this clone lacks (`git -C <worktree> fetch origin <sha>`). A clean cap round has no act list: when every commit since the cap-round head is docs and tests only, run `node <dev-loops-package-root>/cli/index.mjs gate extend-cap-round-chain --repo <owner/name> --pr <number>` to seal an extension record at the end of that chain. The reviewer-only delta and its cover run are retired, so when the later commits touch code or a ref stays uncovered, " + CODE_COMMIT_EXIT,
-  cap_round_unresolved: "Condition cap_round_unresolved: the cap round could not be resolved (an unreadable findings ledger or config, or no cap round with a verdict). Remedy: repair or quarantine the unreadable ledger or config under the gate tmp root, then rerun the coordination check.",
-  chain_does_not_reach_head: "Condition chain_does_not_reach_head: the sealed clearing chain ends before the current head and the head is not a base-only merge of its last candidate. Remedy: fetch origin/<base> so a base-only merge is verifiable. When the later commits are docs and tests only, run `node <dev-loops-package-root>/cli/index.mjs gate extend-cap-round-chain --repo <owner/name> --pr <number>`. The reviewer-only delta is retired, so when the later commits touch code, " + CODE_COMMIT_EXIT,
-});
 
 const shortSha = (sha) => (typeof sha === "string" && sha ? sha.slice(0, 7) : "?");
 
@@ -1013,39 +989,6 @@ export const capRoundCoverageDetail = (coverage) => {
     ? ` Uncovered act refs: ${coverage.uncovered.join(", ")}. Records on the chain: ${coverage.records.map((r) => `${shortSha(r.baseline)}..${shortSha(r.candidate)} [${r.refs.join(", ")}]`).join("; ")}.`
     : "";
 };
-
-/** The refusal text of a failed cap-round condition: its remedy, plus the coverage detail of items_do_not_cover. */
-const capRoundRefusalText = (input) => (Object.hasOwn(CAP_ROUND_REFUSAL, input.draftCapRoundFailure) ? CAP_ROUND_REFUSAL[input.draftCapRoundFailure] : CAP_ROUND_REFUSAL.cap_round_unresolved)
-  + (input.draftCapRoundFailure === "items_do_not_cover" ? capRoundCoverageDetail(input.draftCapRoundDetail) : "");
-
-const CAP_ROUND_COMMAND_CONDITIONS = Object.freeze(["clean_cap_verdict_unposted", "no_clearing_record", "items_do_not_cover", "chain_does_not_reach_head", "unsealed_record"]);
-
-/**
- * The one exit of a failed cap-round-fixed condition (issue 3139). ADR 0254: these conditions end at the chain-extension command, except `clean_cap_verdict_unposted`, which ends at `gate upsert-verdict --post-sealed-cap-round`. The chain-extension command seals docs and tests commits or code commits a locally_clear delta covers.
- * ADR 0255: baseline_orphaned (replacement PR) and cap_round_unresolved (ledger repair) have no command that clears them: the operator decides.
- * @returns {{ agentRemedy: { command: string, summary: string } } | { blockedOn: string }}
- */
-export function capRoundExit(condition, { repo, pr }) {
-  if (!CAP_ROUND_COMMAND_CONDITIONS.includes(condition)) return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
-  if (condition === "clean_cap_verdict_unposted") {
-    return remedyOrOperator({ repo, pr }, (r, n) => ({
-      command: `dev-loops gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --post-sealed-cap-round`,
-      summary: "Post the sealed clean cap-round verdict from its ledger; the verdict, head and findings derive from the ledger.",
-    }));
-  }
-  return remedyOrOperator({ repo, pr }, (r, n) => ({
-    command: `dev-loops gate extend-cap-round-chain --repo ${r} --pr ${n}`,
-    summary: "Extend the sealed cap-round clearing chain over the later commits; the command refuses with a typed reason that names the next step.",
-  }));
-}
-
-/**
- * The one draft-gate satisfaction fold (issue 3139): clean draft_gate evidence, or (on a PR out of draft) the ADR 0208 cap-round-fixed proof standing in for it.
- * `evaluatePrGateCoordination`, the `write-gate-context` ordering check and the `upsert-checkpoint-verdict` gate check all call it.
- */
-export function foldDraftGateSatisfied({ isDraft, evidenceSatisfied, capRoundFixed }) {
-  return evidenceSatisfied === true || (!isDraft && capRoundFixed === true);
-}
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */
 export function buildAdrTripwireField(evaluation) {
@@ -1279,14 +1222,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
         : lifecycleState);
   const sameHeadCleanConverged = input.sameHeadCleanConverged === true || gateEntryConverged;
 
-  const baseDraftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
-  // ADR 0208: on a ready PR the cap-round-fixed proof stands in for clean draft_gate evidence, so the evidence guard never reconciles it.
-  const draftGate = !baseDraftGate.cleanEvidenceExists && foldDraftGateSatisfied({ isDraft: prDraft, evidenceSatisfied: false, capRoundFixed: input.draftCapRoundFixed === true }) ? { ...baseDraftGate, cleanEvidenceExists: true } : baseDraftGate;
+  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
   const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha);
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
-  // A draft PR goes ready only on clean current-head draft_gate evidence; the cap-round-fixed proof serves ready PRs only (issue 3464).
+  // A draft PR goes ready only on clean current-head draft_gate evidence.
   const draftReady = draftGate.currentHeadClean;
 
   const allowedNextActions = [];
