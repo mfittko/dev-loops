@@ -443,9 +443,7 @@ test("build-handoff-envelope passes --overrides into the envelope", async () => 
     assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
 
     const envelope = JSON.parse(result.stdout.trim());
-    // mergeAuthorized=true in overrides should flip stopRules to include merge as authorized
-    assert.equal(envelope.stopRules.includes("merge"), true,
-      "merge should be in stopRules when mergeAuthorized override is set");
+    assert.deepEqual(envelope.overrides, { mergeAuthorized: true });
     assert.equal(envelope.target.repo, "owner/test-repo");
   } finally {
     await rm(tempDir, { recursive: true, force: true });

@@ -117,10 +117,9 @@ test("debt-remediate dry-run produces report without creating issues", async () 
     assert.equal(report.ok, true);
     assert.equal(report.dryRun, true);
     assert.equal(report.signals, 2);
-    assert.ok(report.findings >= 0);
-    assert.ok(typeof report.summary === "string");
-    assert.ok(report.summary.includes("signals"));
-    assert.ok(report.summary.includes("findings"));
+    // Two signals on one file cluster into one finding.
+    assert.equal(report.findings, 1);
+    assert.ok(report.summary.includes("2 signals → 1 findings"));
   });
 });
 
