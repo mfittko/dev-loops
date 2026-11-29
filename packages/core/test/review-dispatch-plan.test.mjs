@@ -3,10 +3,7 @@ import { describe, test } from "bun:test";
 
 import {
   CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-  CACHE_BOUNDARY_VALUES,
-  HARNESS_DEFAULT_CAPABILITIES,
   INHERIT_MODEL_KEY,
-  TTL_INTENT_VALUES,
   buildAngleRequestGroups,
   buildReviewDispatchPlan,
   cacheReuseVeracity,
@@ -108,15 +105,14 @@ describe("fingerprintRequestPrefix — complete observable prefix (Section A/AC-
     sharedArtifact: "tmp/gate-context/pre_approval_gate-abc.briefing-prefix.txt",
   };
 
-  test("covers model, tools, instructions, settings, blocks, bytes, ttl", () => {
+  test("returns a canonical sha256:<hex> fingerprint", () => {
     const { fingerprint } = fingerprintRequestPrefix(base);
     assert.match(fingerprint, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("is byte-deterministic: same input -> same fingerprint", () => {
-    const a = fingerprintRequestPrefix(base).fingerprint;
-    const b = fingerprintRequestPrefix({ ...base }).fingerprint;
-    assert.equal(a, b);
+  test("does not depend on the key order of the input", () => {
+    const reordered = Object.fromEntries(Object.entries(base).reverse());
+    assert.equal(fingerprintRequestPrefix(reordered).fingerprint, fingerprintRequestPrefix(base).fingerprint);
   });
 
   test("model change changes the fingerprint (heterogeneous routing is not conflated)", () => {
@@ -248,7 +244,7 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     capabilities: { harness: "claude" },
   });
 
-  test("records structure without duplicating briefing content", () => {
+  test("records the gate, head, shared prefix path, request groups and a plan hash", () => {
     assert.equal(plan.gate, "pre_approval_gate");
     assert.equal(plan.headSha, "abcdef1234567890");
     assert.ok(plan.sharedPrefixPath.endsWith("briefing-prefix.txt"));
@@ -257,17 +253,17 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     assert.match(plan.planHash, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("planHash is byte-deterministic", () => {
+  test("planHash does not depend on the key order of the input", () => {
     const b = buildReviewDispatchPlan({
-      gate: "pre_approval_gate",
-      headSha: "abcdef1234567890",
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      sharedPrefixHash: fp,
-      requestGroups: [
-        { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-        { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
-      ],
       capabilities: { harness: "claude" },
+      requestGroups: [
+        { angles: ["correctness", "security"], ttlIntent: "5m", cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, requestPrefixFingerprint: fp, model: "anthropic/claude-opus" },
+        { angles: ["docs"], ttlIntent: "1h", requestPrefixFingerprint: fp, model: "anthropic/claude-haiku" },
+      ],
+      sharedPrefixHash: fp,
+      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
+      headSha: "abcdef1234567890",
+      gate: "pre_approval_gate",
     });
     assert.equal(b.planHash, plan.planHash);
   });

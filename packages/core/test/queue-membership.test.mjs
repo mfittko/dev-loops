@@ -23,7 +23,7 @@ test("configured board + empty local queue reconciles Next Up into entries (no s
     resolveNextUpOrder: async (repo, repoRoot) => {
       assert.equal(repo, "owner/name");
       assert.equal(repoRoot, "/repo");
-      return { ok: true, order: [10, 20], reason: null };
+      return { ok: true, configured: true, order: [10, 20], reason: null };
     },
     writeQueue: async (_root, q) => { written = q; },
     log,
@@ -46,7 +46,7 @@ test("configured board + existing local entries: board adds only missing members
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => ({ enabled: true }),
-    resolveNextUpOrder: async () => ({ ok: true, order: [10, 30], reason: null }),
+    resolveNextUpOrder: async () => ({ ok: true, configured: true, order: [10, 30], reason: null }),
     writeQueue: async () => {},
   });
 
@@ -64,7 +64,7 @@ test("configured board with genuinely empty Next Up (reason null) reports 'board
     loadBoardConfig: () => ({ enabled: true }),
     // Clean resolution that returns no items: reason is null, so this is a
     // genuinely empty Next Up rather than a resolution failure.
-    resolveNextUpOrder: async () => ({ ok: true, order: [], reason: null }),
+    resolveNextUpOrder: async () => ({ ok: true, configured: true, order: [], reason: null }),
     writeQueue: async (_root, q) => { written = q; },
   });
 
@@ -83,9 +83,9 @@ test("configured board + empty order WITH a reason (fail-open resolution failure
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => ({ enabled: true }),
-    // resolveNextUpOrder is fail-open: an API error yields ok:true, an empty
-    // order, AND a non-null reason. This must NOT be mistaken for an empty board.
-    resolveNextUpOrder: async () => ({ ok: true, order: [], reason: "GraphQL 502 Bad Gateway" }),
+    // resolveNextUpOrder reports an API error as ok:false, an empty order AND a
+    // non-null reason. This must NOT be mistaken for an empty board.
+    resolveNextUpOrder: async () => ({ ok: false, configured: true, order: [], reason: "GraphQL 502 Bad Gateway" }),
     writeQueue: async (_root, q) => { written = q; },
     log,
   });
@@ -106,7 +106,7 @@ test("configured board + empty order WITH a reason but non-empty local queue fal
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => ({ enabled: true }),
-    resolveNextUpOrder: async () => ({ ok: true, order: [], reason: "board lookup failed" }),
+    resolveNextUpOrder: async () => ({ ok: false, configured: true, order: [], reason: "board lookup failed" }),
     writeQueue: async () => {},
     log: () => {},
   });
@@ -124,7 +124,7 @@ test("unconfigured board + empty local queue reports 'queue_empty' (legacy behav
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => ({ enabled: false }),
-    resolveNextUpOrder: async () => { resolveCalled = true; return { ok: true, order: [99] }; },
+    resolveNextUpOrder: async () => { resolveCalled = true; return { ok: true, configured: true, order: [99], reason: null }; },
     writeQueue: async () => {},
   });
 
@@ -172,7 +172,7 @@ test("board config read error fails open to unconfigured (no crash)", async () =
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => { throw new Error("bad .devloops"); },
-    resolveNextUpOrder: async () => ({ ok: true, order: [1] }),
+    resolveNextUpOrder: async () => ({ ok: true, configured: true, order: [1], reason: null }),
     writeQueue: async () => {},
     log,
   });
@@ -223,7 +223,7 @@ test("persist failure does not crash; entries still drive the in-memory run", as
 
   const result = await reconcileBoardMembership("/repo", "owner/name", queue, {
     loadBoardConfig: () => ({ enabled: true }),
-    resolveNextUpOrder: async () => ({ ok: true, order: [10] }),
+    resolveNextUpOrder: async () => ({ ok: true, configured: true, order: [10], reason: null }),
     writeQueue: async () => { throw new Error("disk full"); },
     log: () => {},
   });

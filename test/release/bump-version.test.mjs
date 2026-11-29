@@ -93,12 +93,13 @@ test("writeManifestSurfaces sets root version, core version, and the ^-pinned co
   }
 });
 
-test("inspectSurfaces confirms all five surfaces when in lockstep and flags each drift", () => {
+test("inspectSurfaces confirms every surface row when in lockstep and flags each drift", () => {
   const dir = makeFixture(PRERELEASE); // fixture already fully at the token
   try {
     const clean = inspectSurfaces(dir, PRERELEASE);
     assert.ok(clean.every((s) => s.ok), `expected all surfaces ok, got ${JSON.stringify(clean)}`);
-    assert.equal(clean.length, 8); // 7 surfaces; the plugin-pin surface reports multiple rows
+    // Root and core version, core range, bun.lock, plugin.json, plugin pin, and the two plugin lock entries.
+    assert.equal(clean.length, 8);
 
     // Drift one surface (the plugin manifest) and confirm exactly it fails closed.
     writeJson(path.join(dir, ".claude/.claude-plugin/plugin.json"), { name: "dev-loops", version: "9.9.9" });

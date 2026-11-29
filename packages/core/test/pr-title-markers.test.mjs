@@ -121,21 +121,10 @@ for (const { title, expect } of CASES) {
   });
 }
 
-test("empty string returns empty array", () => {
-  assert.deepEqual(findBlockingTitleMarkers(""), []);
-});
-
-test("null returns empty array", () => {
-  assert.deepEqual(findBlockingTitleMarkers(null), []);
-});
-
-test("undefined returns empty array", () => {
-  assert.deepEqual(findBlockingTitleMarkers(undefined), []);
-});
-
-test("non-string returns empty array", () => {
-  assert.deepEqual(findBlockingTitleMarkers(42), []);
-  assert.deepEqual(findBlockingTitleMarkers({ title: "WIP" }), []);
+test("empty, null, undefined and non-string titles return an empty array", () => {
+  for (const value of ["", null, undefined, 42, { title: "WIP" }]) {
+    assert.deepEqual(findBlockingTitleMarkers(value), [], String(value));
+  }
   // 42 and {title:"WIP"} both coerce (via a matcher regex's implicit
   // ToString) to a value that matches no marker regardless of the type
   // guard, so neither actually pins the guard. String(["WIP"]) === "WIP"

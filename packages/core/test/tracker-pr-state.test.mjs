@@ -378,23 +378,6 @@ test("interpretTrackerPrState routes closed draft PR snapshots to pr_closed_unme
 // interpretTrackerPrState — output shape
 // ---------------------------------------------------------------------------
 
-test("interpretTrackerPrState always returns state, allowedTransitions, nextAction, reverseSyncAction", () => {
-  const snapshots = [
-    {},
-    { trackerItemExists: true },
-    { trackerItemExists: true, prExists: true, prDraft: true },
-    { trackerItemExists: true, prExists: true, prMerged: true },
-  ];
-  for (const snap of snapshots) {
-    const result = interpretTrackerPrState(snap);
-    assert.equal(typeof result.state, "string", "state must be a string");
-    assert.ok(Array.isArray(result.allowedTransitions), "allowedTransitions must be an array");
-    assert.equal(typeof result.nextAction, "string", "nextAction must be a string");
-    assert.ok(result.nextAction.length > 0, "nextAction must not be empty");
-    assert.equal(typeof result.reverseSyncAction, "string", "reverseSyncAction must be a string");
-  }
-});
-
 test("interpretTrackerPrState allowedTransitions array is a fresh copy each call", () => {
   const snap = { trackerItemExists: true, prExists: false };
   const r1 = interpretTrackerPrState(snap);

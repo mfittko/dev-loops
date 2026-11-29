@@ -42,14 +42,6 @@ test("validateTrackerBackedPrBodySpec: a fully compliant tracker-backed body pas
   assert.deepEqual(result.closesIssues, [900]);
 });
 
-test("validateTrackerBackedPrBodySpec: does NOT require an Open questions/risks section (unlike the lightweight path)", () => {
-  // COMPLIANT_BODY carries no Open questions/risks section at all; the
-  // tracker-backed contract (copilot-loop-operations.md) never names one.
-  const result = validateTrackerBackedPrBodySpec({ body: COMPLIANT_BODY, closingIssues: [900] });
-  assert.equal(result.ok, true);
-  assert.ok(!result.errors.some((e) => e.code === "missing_open_questions"));
-});
-
 test("validateTrackerBackedPrBodySpec: missing Acceptance criteria checkboxes fails closed (AC1)", () => {
   const body = COMPLIANT_BODY.replace("## Acceptance criteria\n- [ ] the feature works\n\n", "");
   const result = validateTrackerBackedPrBodySpec({ body, closingIssues: [900] });

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import test, { describe } from "node:test";
+import { describe, test } from "bun:test";
 
 import {
   SPEC_AUTHORITY_OUTCOMES,
@@ -853,11 +853,14 @@ describe("extractSpecFromBody matrix-derived spec identity (#2016)", () => {
   });
 
   test("removing a matrix row changes specDigest", () => {
-    const withExtraRow = matrixBody({ extraRow: "| Ship documentation updates | Docs page merged and linked |" });
-    const original = matrixBody();
+    const extraRow = "| Ship documentation updates | Docs page merged and linked |";
+    const withExtraRow = matrixBody({ extraRow });
+    // Remove the row from the rendered body itself, not by rendering a different input.
+    const removed = withExtraRow.replace(`${extraRow}\n`, "");
+    assert.notEqual(removed, withExtraRow);
     assert.notEqual(
       computeSpecDigest(extractSpecFromBody(withExtraRow)),
-      computeSpecDigest(extractSpecFromBody(original)),
+      computeSpecDigest(extractSpecFromBody(removed)),
     );
   });
 

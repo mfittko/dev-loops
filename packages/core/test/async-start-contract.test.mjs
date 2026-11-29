@@ -4,7 +4,6 @@ import { test } from "bun:test";
 import {
   ASYNC_START_MODE,
   ASYNC_START_STATUS,
-  ASYNC_CONTEXT_MARKERS,
   buildAsyncStartRejection,
   validateAsyncStartContext,
   resolveEffectiveAsyncStartMode,
@@ -183,26 +182,6 @@ test("buildAsyncStartRejection: builds error payload from rejected validation", 
   assert.ok(rejection.error.includes("PI_SUBAGENT_CHILD=1"));
   assert.ok(rejection.error.includes("non-blank PI_SUBAGENT_PARENT_SESSION"));
   assert.ok(rejection.error.includes("do not set these markers in a detached process"));
-});
-
-// ---------------------------------------------------------------------------
-// Constants are correctly exported
-// ---------------------------------------------------------------------------
-
-test("ASYNC_CONTEXT_MARKERS contains the neutral primary then the legacy pi-subagents alias", () => {
-  assert.deepEqual(ASYNC_CONTEXT_MARKERS, ["DEVLOOPS_RUN_ID", "PI_SUBAGENT_RUN_ID"]);
-});
-
-test("ASYNC_START_MODE has all expected values", () => {
-  assert.equal(ASYNC_START_MODE.REQUIRED, "required");
-  assert.equal(ASYNC_START_MODE.ALLOWED, "allowed");
-});
-
-test("ASYNC_START_STATUS has all expected values", () => {
-  assert.equal(ASYNC_START_STATUS.VALID, "valid");
-  assert.equal(ASYNC_START_STATUS.ALLOWED, "allowed");
-  assert.equal(ASYNC_START_STATUS.SNAPSHOT_MODE, "snapshot_mode");
-  assert.equal(ASYNC_START_STATUS.REJECTED, "rejected");
 });
 
 // ---------------------------------------------------------------------------

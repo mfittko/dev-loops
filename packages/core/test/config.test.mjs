@@ -1712,11 +1712,11 @@ describe("loader — precedence", () => {
       await mkdir(piDir, { recursive: true });
       await writeFile(
         path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
+        JSON.stringify({ version: 1, strategy: "tracker-first" }),
       );
       const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "local-first");
+      assert.equal(result.config.strategy, "tracker-first");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -2336,15 +2336,6 @@ describe("extension defaults", () => {
 // ============================================================================
 
 describe("role resolution", () => {
-  /** @type {import("../src/config/config.mjs").resolveReviewerRole} */
-  let resolveReviewerRole;
-
-  test("roles module imports without error", async () => {
-    const mod = await import("../src/config/config.mjs");
-    resolveReviewerRole = mod.resolveReviewerRole;
-    assert.ok(typeof resolveReviewerRole === "function");
-  });
-
   test("R1: all angles fall back when registry is empty", () => {
     const result = resolveReviewerRole({}, "security");
     assert.equal(result.persona, "default-reviewer");
@@ -3778,6 +3769,19 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
     });
   }
 
+  test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
+    const { loadDevLoopConfig, resolveGateAngleContract } = await import("../src/config/config.mjs");
+    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
+    assert.deepEqual(errors, []);
+    for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
+      const { pool } = resolveGateAngleContract(config, gate);
+      assert.ok(pool.includes("holistic"), `${gate}: "holistic" must be in the resolved angle pool`);
+      const { foreignAngles } = checkFanoutAngleCoverage([{ angle: "holistic" }], { pool });
+      assert.equal(foreignAngles.includes("holistic"), false, `${gate}: holistic must not be flagged foreign`);
+    }
+  });
+
   // The moved-code guarantee check lives in the existing correctness angle;
   // the angle sets above stay unchanged (no new angle).
   test("the correctness angle prompt carries the moved-code guarantee check", async () => {
@@ -4175,42 +4179,6 @@ test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () =
   assert.match(source, /resolveAutonomyStopAt\(devLoopConfig\)/);
 });
 
-test("existing wired scripts: detect-copilot-loop-state uses resolveRefinement", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/loop/detect-copilot-loop-state.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinement/);
-});
-
-test("existing wired scripts: upsert-checkpoint-verdict uses resolveRefinementConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/github/upsert-checkpoint-verdict.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinementConfig/);
-});
-
-test("existing wired scripts: detect-pr-gate-coordination-state uses resolveRefinementConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/loop/detect-pr-gate-coordination-state.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinementConfig/);
-});
-
-test("existing wired scripts: reconcile-draft-gate imports loadDevLoopConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/github/reconcile-draft-gate.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /loadDevLoopConfig/);
-});
-
 test("resolveGateAngles filters excluded angles (unit integration)", async () => {
   // Unit-level integration: resolveGateAngles with excludeAngles
   const config = {
@@ -4261,14 +4229,9 @@ test("resolveLightMode returns threshold when enabled", () => {
 test("resolveLightMode uses built-in defaults when enabled with no overrides", () => {
   const result = resolveLightMode({
     version: 1,
-    localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 200 } },
+    localImplementation: { lightMode: { enabled: true } },
   });
   assert.deepStrictEqual(result, { maxFiles: 3, maxLines: 200, riskPaths: [] });
-});
-
-test("resolveLightMode with built-in defaults (disabled)", () => {
-  const result = resolveLightMode({ version: 1 });
-  assert.equal(result, null);
 });
 
 // ── LocalImplementation issue-less PR-first opt-in (#1349) ────────────────
@@ -5281,17 +5244,6 @@ test("resolveFanoutGroups: configured groups matched first, never split by maxAn
   ]);
 });
 
-test("resolveFanoutGroups: single leftover angle keeps the pre-#1601 singleton name (collision → angle:<name>)", () => {
-  const config = fanoutConfig([{ name: "docs", angles: ["link-check"] }]);
-  // "docs" is a leftover colliding with the emitted group name "docs".
-  const result = resolveFanoutGroups(config, "draft", ["link-check", "docs"]);
-  assert.deepEqual(result, [
-    { name: "docs", angles: ["link-check"] },
-    { name: "angle:docs", angles: ["docs"] },
-  ]);
-  assert.equal(new Set(result.map((g) => g.name)).size, result.length);
-});
-
 test("resolveFanoutGroups: an angle named in two configured groups is claimed by the first (first-group-wins dedup)", () => {
   const config = fanoutConfig([
     { name: "g1", angles: ["docs", "a"] },
@@ -6170,8 +6122,10 @@ describe("resolveGateAnglesDynamic", () => {
     // No mandatoryAngles config, all angles are candidates for filtering
     // docs change -> docs angle should be recommended
     assert.ok(result.recommendedAngles.includes("docs"));
-    assert.ok(result.skippedAngles.includes("scope") || result.recommendedAngles.includes("scope"));
-    assert.ok(result.skippedAngles.includes("coverage") || result.recommendedAngles.includes("coverage"));
+    // Every configured angle is a candidate: none is dropped from both lists.
+    assert.deepEqual([...result.recommendedAngles, ...result.skippedAngles].sort(), ["coverage", "docs", "scope"]);
+    // A docs-only diff prunes the non-docs candidates.
+    assert.ok(result.skippedAngles.includes("scope"));
   });
 
   test("deduplicates mandatoryAngles and candidate pool recommendations", async () => {

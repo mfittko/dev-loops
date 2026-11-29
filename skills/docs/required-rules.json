@@ -1222,6 +1222,11 @@
       "enforcement": "doc"
     },
     {
+      "id": "STYLE-TEST-ASSERTS-BEHAVIOR",
+      "enforcement": "agent",
+      "enforcementNote": "Prose norm for test authors and reviewers; a prose-pin scan has too many edge cases for a hard check. Owned by contract-style-guide.md."
+    },
+    {
       "id": "SUBISSUE-LEAN-BODY-NO-DUPLICATE",
       "enforcement": "runtime"
     },

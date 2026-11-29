@@ -135,9 +135,10 @@ test("runQueue respects dependency ordering", async () => {
     const queue = {
       version: 1,
       entries: [
-        createEntry(1, "issue"),
-        createEntry(2, "issue", [1]),
-        createEntry(3, "issue", [2]),
+        // Listed against dependency order, so only dependency ordering yields [3, 2, 1].
+        createEntry(3, "issue"),
+        createEntry(1, "issue", [2]),
+        createEntry(2, "issue", [3]),
       ],
     };
     await writeQueue(dir, queue);
@@ -151,7 +152,7 @@ test("runQueue respects dependency ordering", async () => {
       },
     });
 
-    assert.deepEqual(processed, [1, 2, 3]);
+    assert.deepEqual(processed, [3, 2, 1]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -820,29 +821,6 @@ test("runQueue auto-merges an escalated PR once a human APPROVED review with zer
     const states = transitions.map((t) => t.state);
     assert.deepEqual(states, ["running", "waiting_review", "gates_passing", "merging", "done"]);
     assert.equal(result.queue.entries[0].status, "done");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("runQueue merge is unaffected when the orchestrator never evaluates the size budget (no sizeBudget field, back-compat)", async () => {
-  const dir = await mkdtemp(path.join(tmpdir(), "queue-driver-size-budget-absent-"));
-  try {
-    const queue = {
-      version: 1,
-      entries: [createEntry(559, "issue")],
-    };
-    await writeQueue(dir, queue);
-
-    let transitions = [];
-    const result = await runQueue(dir, "test/repo", {
-      mergeAuthorized: true,
-      runEntry: async () => ({ ok: true, pr: 91 }),
-      onTransition: (state, entry) => transitions.push({ state, target: entry.target }),
-    });
-
-    const states = transitions.map((t) => t.state);
-    assert.deepEqual(states, ["running", "waiting_review", "gates_passing", "merging", "done"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

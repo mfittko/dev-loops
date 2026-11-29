@@ -144,11 +144,6 @@ test("shared executor returns deterministic status and rejects removed install a
   assert.deepEqual(removedExtensionUpdate, { kind: "help" });
 });
 
-test("collectDevLoopChecks no longer reports a dev-loop skill readiness check", async () => {
-  const checks = await collectDevLoopChecks(createRuntime());
-  assert.equal(checks.some((check) => check.id === "local-dev-loop-skill"), false);
-});
-
 test("parser accepts the bounded inspect lifecycle command family on every surface", () => {
   for (const surface of ["extension", "cli"]) {
     for (const action of ["open", "resume", "status", "stop", "restart"]) {

@@ -21,9 +21,7 @@ before(async () => {
   originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
   repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-base-freshness-repo-"));
-  const real = await readFile(path.resolve(".devloops"), "utf8");
-  const patched = real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false").replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n");
-  await writeFile(path.join(repoRoot, ".devloops"), patched, "utf8");
+  await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  requireFanoutEvidence: false\n  draft:\n    maxReviewRounds: 0\n", "utf8");
 });
 after(async () => {
   if (originalPath !== null) process.env.PATH = originalPath;

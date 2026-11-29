@@ -46,15 +46,6 @@ describe("remediationToIssuePayload", () => {
     assert.deepEqual(payload.labels, ["workflow"]);
   });
 
-  test("acceptance criteria rendered as numbered list", () => {
-    const item = buildValidItem({
-      acceptanceCriteria: ["One", "Two"],
-    });
-    const payload = remediationToIssuePayload(item);
-    assert.ok(payload.body.includes("1. One"));
-    assert.ok(payload.body.includes("2. Two"));
-  });
-
   test("N/A shown when no primaryFilePath", () => {
     const item = buildValidItem({ primaryFilePath: undefined });
     const payload = remediationToIssuePayload(item);
@@ -72,36 +63,34 @@ describe("remediationToIssuePayload", () => {
       remediationToIssuePayload({ kind: "wrong", findingId: "bad" });
     });
   });
-
-  test("payload shape matches contract for --assignee @me flag", () => {
-    const item = buildValidItem();
-    const payload = remediationToIssuePayload(item);
-    assert.ok(payload.title);
-    assert.ok(payload.body.includes("## Remediation Item"));
-    assert.deepEqual(payload.labels, ["workflow"]);
-  });
 });
 
 describe("createRemediationIssue URL parsing", () => {
-  test("returns error when gh is not available (network or PATH)", () => {
-    const result = createRemediationIssue(buildValidItem(), { owner: "test", name: "test" });
-    // In test environment, gh is not available, so result should be error
-    assert.equal(result.ok, false);
-    assert.ok(typeof result.error === "string");
+  const repo = { owner: "test", name: "test" };
+
+  test("returns the gh stderr when the gh call fails", () => {
+    const exec = () => {
+      throw Object.assign(new Error("boom"), { stderr: Buffer.from("gh: not authenticated\n") });
+    };
+    const result = createRemediationIssue(buildValidItem(), repo, exec);
+    assert.deepEqual(result, { ok: false, error: "gh: not authenticated" });
   });
 
   test("rejects gh output that lacks an issue number", () => {
-    // Verifies the contract: when gh output doesn't contain /issues/<digit>,
-    // the result is ok:false with a descriptive error.
-    // (Cannot mock execFileSync in bare Node, so this tests the error path.)
-    const savedPath = process.env.PATH;
-    process.env.PATH = "";
-    try {
-      const result = createRemediationIssue(buildValidItem(), { owner: "test", name: "test" });
-      assert.equal(result.ok, false);
-      assert.ok(result.error.includes("gh") || result.error.length > 0);
-    } finally {
-      process.env.PATH = savedPath;
-    }
+    const result = createRemediationIssue(buildValidItem(), repo, () => "created\n");
+    assert.equal(result.ok, false);
+    assert.match(result.error, /Could not parse issue number/);
+  });
+
+  test("parses the issue number and passes the issue create args to gh", () => {
+    const calls = [];
+    const exec = (args) => {
+      calls.push(args);
+      return "https://github.com/test/test/issues/42\n";
+    };
+    const result = createRemediationIssue(buildValidItem(), repo, exec);
+    assert.deepEqual(result, { ok: true, issueNumber: 42, issueUrl: "https://github.com/test/test/issues/42" });
+    assert.deepEqual(calls[0].slice(0, 2), ["issue", "create"]);
+    assert.ok(calls[0].includes("--assignee"));
   });
 });

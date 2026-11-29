@@ -1060,7 +1060,13 @@ test("buildGateContext threads sizeOutcome and changedFiles into the persisted f
     assert.equal(applied.artifact.fanout.sizeTier.tier.maxAnglesPerUnit, 10);
     assert.deepEqual(applied.artifact.fanout.sizeTier.reasons, ["size_tier_applied"]);
     assert.equal(applied.artifact.fanout.unitBound, 10);
-    const noEvidence = await buildGateContext({ ...input, sizeOutcome: null }, { repoRoot: await mkdtemp(path.join(os.tmpdir(), "gate-context-size-tier-none-")) });
+    const noEvidenceRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-size-tier-none-"));
+    let noEvidence;
+    try {
+      noEvidence = await buildGateContext({ ...input, sizeOutcome: null }, { repoRoot: noEvidenceRoot });
+    } finally {
+      await rm(noEvidenceRoot, { recursive: true, force: true });
+    }
     assert.deepEqual(noEvidence.artifact.fanout.sizeTier.reasons, ["size_outcome_unavailable"]);
     assert.equal(noEvidence.artifact.fanout.unitBound, 5);
   } finally {
@@ -2024,6 +2030,7 @@ test("CLI without --angles + malformed .devloops: fails closed with config_load_
     const origErr = process.stderr.write;
     const stderrChunks = [];
     process.stderr.write = (chunk) => { stderrChunks.push(String(chunk)); return true; };
+    process.exitCode = undefined;
     try {
       await main([
         "--repo", "owner/repo", "--pr", "63", "--gate", "draft_gate",

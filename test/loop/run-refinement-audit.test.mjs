@@ -285,7 +285,8 @@ test("thin-wrapper candidate is emitted without misclassifying generator syntax 
   }
 });
 
-test("binary and unreadable files are skipped deterministically", async () => {
+// root bypasses file permissions, so the unreadable-file case cannot occur there
+test.skipIf(process.getuid?.() === 0)("binary and unreadable files are skipped deterministically", async () => {
   const repoRoot = await initTrackedRepo(
     [
       ["scope/text.md", "safe text\n"],

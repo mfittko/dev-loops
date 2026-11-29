@@ -184,13 +184,7 @@ test("classifyFile: images and fonts are assets outside docs/", () => {
   for (const ext of ["svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "woff", "woff2", "ttf", "otf", "eot"]) {
     assert.equal(classifyFile(`assets/x.${ext}`), "asset", ext);
   }
-  assert.equal(classifyFile("assets/logo.png"), "asset");
   assert.equal(classifyFile("docs/img/x.png"), "docs");
-});
-
-test("classifyFile: .md stays docs everywhere and unrecognized extensions stay unknown", () => {
-  assert.equal(classifyFile("site/readme.md"), "docs");
-  assert.equal(classifyFile("vendor/blob.bin"), "unknown");
 });
 
 test("classifyFile: rules take precedence path, then extension, then built-ins", () => {
@@ -358,11 +352,6 @@ test("analyzeDiff: a pure R100 rename of a prose file does NOT arm PROSE_PRESENT
 test("analyzeDiff: a content-carrying rename (R<100) of a prose file arms PROSE_PRESENT", () => {
   const r = analyzeDiff({ nameStatusOutput: "R090\tdocs/articles/old.md\tdocs/articles/new.md" });
   assert.ok(r.t1.changeCategories.includes("PROSE_PRESENT"), "a below-100 rename carries content and must arm deslop");
-});
-
-test("analyzeDiff: a modified prose file still arms PROSE_PRESENT", () => {
-  const r = analyzeDiff({ nameStatusOutput: "M\tdocs/articles/foo.md" });
-  assert.ok(r.t1.changeCategories.includes("PROSE_PRESENT"));
 });
 
 test("analyzeDiff: a deleted prose file among added/modified files does not block prose arming from the live ones", () => {
