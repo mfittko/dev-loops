@@ -34,6 +34,7 @@ A short orientation paragraph introduces the document; normative rules live only
 | <!-- rule: STYLE-NO-DRIFT-BLESSING --> `STYLE-NO-DRIFT-BLESSING` | When produced output breached a contract, the contract MUST NOT be amended to bless that drift: enforcement MUST be fixed at the source and the missed artifacts backfilled instead. |
 | <!-- rule: STYLE-CONSISTENCY-NOT-CONFORMANCE --> `STYLE-CONSISTENCY-NOT-CONFORMANCE` | Uniform-looking artifacts are not self-certifying: conformance MUST be checked against each artifact's external spec (deterministically), never by comparing artifacts to each other. |
 | <!-- rule: STYLE-TEST-ASSERTS-BEHAVIOR --> `STYLE-TEST-ASSERTS-BEHAVIOR` | A test MUST call the enforcing code and assert the refusal or the rule ID. Where no enforcing code exists, a rule-ID anchor MAY stand in. A test MUST pin exact text only where the text is the interface: user-facing denial reasons, operator-owned lines, and CLI output that consumers parse. A literal prose pin in a skill or contract doc MUST be replaced by a call to the enforcing code or by a rule-ID anchor. |
+| <!-- rule: WORKFLOW-DOCS-NO-REDEFINE-HELPER --> `WORKFLOW-DOCS-NO-REDEFINE-HELPER` | Skills and phase docs explain workflow procedure and durable planning intent; they MUST NOT silently redefine shipped helper behavior |
 
 ## Reference syntax
 

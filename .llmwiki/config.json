@@ -25,18 +25,14 @@
     "include": [
       "README.md",
       "AGENTS.md",
-      "docs/IMPLEMENTATION_WORKFLOW.md",
-      "docs/public-dev-loop-contract.md",
+      "skills/docs/public-dev-loop-contract.md",
       "skills/docs/conductor-routing-contract.md",
       "docs/repo-wiki-manual-first.md",
       "scripts/README.md",
       "skills/dev-loop/SKILL.md"
     ],
     "exclude": [
-      "CHANGELOG.md",
-      "docs/archive/**",
-      "docs/old/**",
-      "docs/phases/**"
+      "CHANGELOG.md"
     ],
     "stale_after_days": 180,
     "require_code_validation": true,
