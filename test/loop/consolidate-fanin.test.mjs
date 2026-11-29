@@ -4,12 +4,12 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 import {
-  consolidateGateFanin,
+  consolidateGateFanin as consolidateGateFaninAt,
   deriveFaninProvenance,
   detectMisplacedFindingsDiagnostic,
   fitsRenderBudget,
@@ -80,6 +80,12 @@ function wideAngleFiles({ angleCount, findingsPerAngle = 30, severity = "worth-f
   }
   return files;
 }
+
+// Default repoRoot for every call: a temp dir with a minimal .devloops, so no test reads the checkout's .devloops.
+const defaultRepoRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-default-root-"));
+await writeFile(path.join(defaultRepoRoot, ".devloops"), "version: 1\n", "utf8");
+afterAll(() => rm(defaultRepoRoot, { recursive: true, force: true }));
+const consolidateGateFanin = (options) => consolidateGateFaninAt({ repoRoot: defaultRepoRoot, ...options });
 
 async function withFindingsDir(files, fn) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-"));
@@ -1702,6 +1708,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
         "--ledger-out", ledgerPath,
         "--tmp-root", path.join(workDir, "tmp"),
       ],
+      { cwd: workDir },
     );
     assert.equal(cliResult.code, 0, cliResult.stderr);
     const payload = JSON.parse(cliResult.stdout);
@@ -2948,7 +2955,6 @@ test("e2e: clean mandatory angle survives alongside findings-bearing angles", as
 
 test("--gate applies the worktree's configured blocking severities to the overall verdict", async () => {
   const cwdDir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-cwd-"));
-  const prevCwd = process.cwd();
   try {
     await writeFile(
       path.join(cwdDir, ".devloops"),
@@ -2964,15 +2970,13 @@ test("--gate applies the worktree's configured blocking severities to the overal
         },
       },
       async (dir) => {
-        process.chdir(cwdDir);
-        const gated = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate" });
+        const gated = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate", repoRoot: cwdDir });
         assert.equal(gated.overallVerdict, "findings_present");
-        const ungated = await consolidateGateFanin({ findingsDir: dir });
+        const ungated = await consolidateGateFanin({ findingsDir: dir, repoRoot: cwdDir });
         assert.equal(ungated.overallVerdict, "clean");
       },
     );
   } finally {
-    process.chdir(prevCwd);
     await rm(cwdDir, { recursive: true, force: true });
   }
 });
