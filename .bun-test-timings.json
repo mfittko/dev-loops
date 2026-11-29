@@ -8,7 +8,6 @@
     "packages/core/test/bash-exit-one.test.mjs": 2,
     "packages/core/test/bash-gate-decisions.test.mjs": 20,
     "packages/core/test/cache-telemetry-evidence.test.mjs": 15,
-    "packages/core/test/cap-round-fixed-coordination.test.mjs": 32,
     "packages/core/test/child-launch-bound.test.mjs": 6,
     "packages/core/test/claude-asset-generation.test.mjs": 7,
     "packages/core/test/claude-headless-entry.test.mjs": 1,

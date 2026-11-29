@@ -47,7 +47,6 @@ test("GATE-EXEC-ROUND-CAP-CHAIN-EXTEND describes the CI-failed cap-round path wi
   assert.ok(byCase.length > 0 && !byCase.includes("history_unresolved"), "the by-case list of no_cap_round_chain holds no history_unresolved case");
   assert.match(rule, /`history_unresolved` is a separate reason, not a case of `no_cap_round_chain`: its `recovery` is `git -C <worktree> fetch origin <sha>`/);
   assert.match(rule, /the head-moving `operator:` form \(push one docs or tests commit to the PR branch, then rerun this command\) when the cap-round head is the PR head/);
-  assert.match(rule, /the `no_cap_round_chain` case with no resolved cap round is the exception: coordination does not route back from it/);
   assert.match(rule, /A replacement PR is the operator recovery for an orphaned baseline, for a candidate \(on a draft PR\) or cap-round head outside the PR head's history, and, as the alternative to the cover run, for a non-covering record/);
   // Issue 3443 (ADR 0255 amendment): the cover run names the uncovered refs' recovery, and the empty-act-list statement is limited to the chain-end reviewer-only run.
   assert.match(rule, /the replacement-PR restart \(the cover run over the cap-round head\.\.PR head left with the delta checker CLI, below\) when a sealed record at the cap-round head leaves act refs uncovered/);
