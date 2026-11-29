@@ -104,7 +104,8 @@ export async function findDeltaBlockedFixedReply(
   try { root ??= resolveGateArtifactTmpRoot(process.cwd()); } catch { return null; /* not in a checkout: no record to read */ }
   const records = listGateDeltaRecords(root).filter((record) => Array.isArray(record.items) && record.items.some((item) => BLOCKING_DELTA_STATUSES.includes(item?.status)));
   if (records.length === 0 || replies.length === 0) return null;
-  const gitEnv = { ...gitEnvNoDirOverrides(env), GIT_INDEX_FILE: undefined };
+  const gitEnv = { ...env };
+  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR", "GIT_INDEX_FILE"]) delete gitEnv[key];
   let snapshot = parsed;
   for (const { threadId, body, commit } of replies) {
     let shas = (body.match(FULL_SHA_PATTERN) ?? []).map((sha) => sha.toLowerCase());

@@ -154,7 +154,7 @@ test("flags spawnSync() with an interpolated slug when the call carries shell: t
   assert.equal(out.findings[0].token, "repoSlug");
 });
 
-test("does not flag the runChild argv API", () => {
+test("does not flag the positional runCommand(cmd, args) argv form",() => {
   const out = scan("await runCommand(`gate --repo ${slug}`, []);");
   assert.equal(out.outcome, "pass");
 });

@@ -117,7 +117,7 @@ export function parseRetireGateRoundArgs(argv) {
     throw parseError("Missing required argument: --head-sha <sha>");
   }
   const headSha = headShaRaw.trim().toLowerCase();
-  if (!FULL_HEAD_SHA_RE.test(headSha.toLowerCase())) {
+  if (!FULL_HEAD_SHA_RE.test(headSha)) {
     throw parseError("--head-sha must be the FULL 40- or 64-char hex head SHA the sentinels are keyed by (a short prefix would match nothing and read as a vacuous success)");
   }
   const reason = resolveFlagValue(argv, "--reason");

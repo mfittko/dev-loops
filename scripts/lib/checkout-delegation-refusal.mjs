@@ -1,4 +1,5 @@
-import { shellQuote } from "@dev-loops/core/cli/primitives";
+// Relative, not the @dev-loops/core specifier: this loads when the checkout has no installed dependencies (its import graph needs no package).
+import { shellQuote } from "../../packages/core/src/cli/primitives.mjs";
 
 // CLI-CHECKOUT-DELEGATION refusal: the installed CLI exits 1 instead of running stale code when the checkout CLI does not start.
 export function checkoutDelegationRefusal({ installed, checkoutVersion, root, code, argv }) {
