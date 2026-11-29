@@ -340,7 +340,7 @@ test("buildGateContextPath honors custom tmp-root", () => {
 test("buildGateContextPath rejects malformed repo", () => {
   assert.throws(() => buildGateContextPath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
   assert.throws(() => buildGateContextPath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
-  assert.throws(() => buildGateContextPath({ repo: "a b/c", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /unsafe/);
+  assert.throws(() => buildGateContextPath({ repo: "a b/c", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /--repo segment.*unsafe/);
 });
 
 test("buildGateContextPath lowercases the headSha segment (case-canonical, matches normalizeHeadSha)", () => {

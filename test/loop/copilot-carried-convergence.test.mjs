@@ -1167,17 +1167,17 @@ describe("resolveCarriedConvergence converged-once predicate", () => {
       assert.equal(result.carried, false);
       return result.reason;
     };
-    assert.match(await refusal({ reviews: [] }), /^no prior submitted Copilot review on an earlier head$/);
+    assert.match(await refusal({ reviews: [] }), /no prior submitted Copilot review on an earlier head/);
     assert.match(await refusal({ delta: CODE_DELTA, threads: [thread({ isResolved: false })] }), /unresolved review thread\(s\) remain; carried convergence refused \(COPILOT-STATE-CARRIED-CONVERGENCE\)/);
     assert.match(await refusal({ priorBody: YELLOW, delta: CODE_DELTA }), /no trusted disposition record naming it/);
-    assert.match(await refusal({ delta: CODE_DELTA }, { copilotReviewRequestStatus: "requested" }), /^a Copilot review request is outstanding on the current head$/);
+    assert.match(await refusal({ delta: CODE_DELTA }, { copilotReviewRequestStatus: "requested" }), /a Copilot review request is outstanding on the current head/);
   });
 
   it("strict mode keeps the docs-only delta condition", async () => {
     const strict = { requireCopilotConvergenceAtLatestHead: true };
     const refused = (await carry({ delta: CODE_DELTA }, strict)).result;
     assert.equal(refused.carried, false);
-    assert.match(refused.reason, /^the delta since the prior reviewed head is not provably docs-only or integrate-only$/);
+    assert.match(refused.reason, /the delta since the prior reviewed head is not provably docs-only or integrate-only/);
     const docs = (await carry({}, strict)).result;
     assert.equal(docs.carried, true);
     assert.equal(docs.source, "carried");

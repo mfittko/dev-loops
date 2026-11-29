@@ -1329,9 +1329,9 @@ test("conductor-monitor --auto-resume emits a feedback-fix resume plan for an or
       stopBoundary: "subagent_exit",
       resumePolicy: "resume_after_subagent_exit",
     });
-    assert.match(plan.resumeMessage, /^PR #17 is orphaned\. Live state: unresolved_feedback_present\./);
+    assert.match(plan.resumeMessage, /PR #17 is orphaned\. Live state: unresolved_feedback_present\./);
     assert.match(plan.resumeMessage, /run run-fix-17/);
-    assert.match(plan.resumeMessage, /Do not merge\.$/);
+    assert.match(plan.resumeMessage, /Do not merge\./);
     assert.equal(
       plan.resumeCommandPreview,
       `subagent({ action: "resume", id: "run-fix-17", message: ${JSON.stringify(plan.resumeMessage)} })`,

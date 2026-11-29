@@ -121,10 +121,20 @@ test("strict worktree listing preserves caller native bounds and scrubbed enviro
     // A host GIT_DIR must not leak: the supplied env is used verbatim, not re-scrubbed from process.env.
     const env = { PATH: process.env.PATH, GIT_NO_REPLACE_OBJECTS: "1" };
     const options = { gitCommand: gitStub, env, timeout: 10000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 };
-    const entries = listWorktreeEntries(dir, options);
-    assert.deepEqual(entries, [{ path: "/main", head: "abc", branch: "refs/heads/main" }]);
+    const hostGitDir = process.env.GIT_DIR;
+    process.env.GIT_DIR = "/host/leaked/git-dir";
+    try {
+      const entries = listWorktreeEntries(dir, options);
+      assert.deepEqual(entries, [{ path: "/main", head: "abc", branch: "refs/heads/main" }]);
+    } finally {
+      if (hostGitDir === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = hostGitDir;
+    }
     assert.equal(await readFile(log, "utf8"), "1|unset");
     assert.throws(() => listWorktreeEntries(dir, { ...options, maxBuffer: 4 }), /maxBuffer|ENOBUFS/i);
+    // timeout and killSignal reach execFileSync: a hanging git is killed with the supplied signal.
+    const hangStub = path.join(dir, "git-hang");
+    await writeFile(hangStub, "#!/bin/sh\nexec sleep 5\n", { mode: 0o755 });
+    assert.throws(() => listWorktreeEntries(dir, { ...options, gitCommand: hangStub, timeout: 200 }), (error) => error.code === "ETIMEDOUT" && error.signal === "SIGKILL");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

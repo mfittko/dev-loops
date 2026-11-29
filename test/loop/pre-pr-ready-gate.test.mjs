@@ -282,7 +282,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { env } = await writeGhStub(tmpDir, [
-    { stdout: "", code: 1, stderr: "GraphQL API error" },
+    { stdout: "", exitCode: 1, stderr: "GraphQL API error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -292,7 +292,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
-  assert.equal(stderrParsed.error, "Invalid JSON from gh: <empty>");
+  assert.match(stderrParsed.error, /^gh command failed: GraphQL API error/);
 });
 
 test("gate handles comment fetch errors gracefully", async () => {
@@ -301,7 +301,7 @@ test("gate handles comment fetch errors gracefully", async () => {
 
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true })) },
-    { stdout: "", code: 1, stderr: "comments fetch error" },
+    { stdout: "", exitCode: 1, stderr: "comments fetch error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -310,7 +310,7 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
-  assert.equal(stderrParsed.error, "Invalid JSON from gh: <empty>");
+  assert.match(stderrParsed.error, /^gh command failed: comments fetch error/);
 });
 
 // ---------------------------------------------------------------------------

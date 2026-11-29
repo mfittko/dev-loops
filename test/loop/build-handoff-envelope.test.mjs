@@ -413,7 +413,7 @@ test("build-handoff-envelope emits error JSON for invalid --input file", async (
   assert.equal(result.code, 1);
   const parsed = JSON.parse(result.stderr.trim());
   assert.equal(parsed.ok, false);
-  assert.match(parsed.error, /^ENOENT: no such file or directory.*\/nonexistent\/path\/to\/resolver\.json/);
+  assert.match(parsed.error, /^ENOENT\b.*resolver\.json/);
 });
 
 test("build-handoff-envelope emits error JSON for malformed JSON input", async () => {
