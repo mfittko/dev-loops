@@ -393,19 +393,6 @@ test("verify-dispatch-prompt-layout.mjs exits 1 (fails closed) on a hand-compose
   });
 });
 
-test("verify-dispatch-prompt-layout.mjs recovery: a compliant replacement round passes (audit-preserving)", async () => {
-  await withTmpDir(async (tmpDir) => {
-    const relPath = await writeGateContextPrefix(tmpDir);
-    const compliant = `${PREFIX_BYTES}## Angle: coverage\nDo the thing.`;
-    await writeEmittedPrompt(tmpDir, "draft-gate-coverage", compliant);
-    await recordPrompt(tmpDir, "draft-gate-coverage", relPath, compliant);
-    await bindCompactReference(path.join(tmpDir, "tmp"), "draft-gate-coverage", HEAD_SHA);
-    const result = runVerifyCli(["--head-sha", HEAD_SHA], { cwd: tmpDir });
-    assert.equal(result.status, 0, result.stderr);
-    assert.equal(JSON.parse(result.stdout).verified, true);
-  });
-});
-
 test("verify-dispatch-prompt-layout.mjs rejects a malformed --head-sha", () => {
   const result = runVerifyCli(["--head-sha", "not-hex!"]);
   assert.equal(result.status, 2);

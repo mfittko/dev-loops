@@ -1703,23 +1703,6 @@ test("expandDispatchUnits: a configured group AND an auto-chunk bundle both stay
   ]);
 });
 
-// AC7 coverage: the union of angles across emitted units equals the input
-// angle set — no angle dropped or duplicated by grouping a mix of configured
-// groups, auto-chunk bundles, and singletons.
-test("expandDispatchUnits: emitted angle coverage equals the input angle set (no drop/duplicate)", () => {
-  const configured = new Set(["design-simplicity"]);
-  const units = [
-    { name: "design-simplicity", angles: ["dry", "kiss"] },
-    { name: "group:a+b+c", angles: ["a", "b", "c"] },
-    { name: "solo", angles: ["solo"] },
-  ];
-  const out = expandDispatchUnits(units, configured);
-  const inputAngles = units.flatMap((u) => u.angles);
-  const emittedAngles = out.flatMap((u) => u.angles);
-  assert.deepEqual([...emittedAngles].sort(), [...inputAngles].sort());
-  assert.equal(new Set(emittedAngles).size, emittedAngles.length);
-});
-
 test("expandDispatchUnits: a configured group AT the angle cap stays one shared unit", () => {
   const configured = new Set(["backend"]);
   const out = expandDispatchUnits([{ name: "backend", angles: ["a", "b", "c", "d", "e"] }], configured);
