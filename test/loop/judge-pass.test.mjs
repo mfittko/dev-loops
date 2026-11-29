@@ -1188,7 +1188,7 @@ test("judgePassCli fails closed on a supportive-only (partial) criterion citatio
       },
       { repoRoot: tmpDir },
     ),
-    /whole spec|uncovered|failed validation/,
+    /spec-authority verdict failed validation.*SPEC-AUTHORITY-WHOLE-SPEC-EVAL: decision did not evaluate the whole spec/,
   );
 });
 

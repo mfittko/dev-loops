@@ -292,6 +292,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.equal(stderrParsed.error, "Invalid JSON from gh: <empty>");
 });
 
 test("gate handles comment fetch errors gracefully", async () => {
@@ -309,6 +310,7 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.equal(stderrParsed.error, "Invalid JSON from gh: <empty>");
 });
 
 // ---------------------------------------------------------------------------

@@ -214,10 +214,7 @@ test("gate fails when cwd is main checkout with main-checkout-detected error (un
     assert.equal(result.exitCode, 1);
     const payload = JSON.parse(result.stderr);
     assert.equal(payload.ok, false);
-    assert.ok(
-      payload.error === "not_in_worktree" || payload.error === "main_checkout_detected",
-      `expected not_in_worktree or main_checkout_detected, got ${payload.error}`,
-    );
+    assert.equal(payload.error, "main_checkout_detected");
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

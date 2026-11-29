@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { runConductorMonitor, isPrHealthy, fetchGithubStatus, listRepoAsyncRuns } from "../../scripts/loop/conductor-monitor.mjs";
+import { runConductorMonitor, isPrHealthy, fetchGithubStatus, listRepoAsyncRuns, selectLatestExitedRunForPr } from "../../scripts/loop/conductor-monitor.mjs";
 import { makeGhMock, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/conductor-monitor.mjs");
@@ -1579,6 +1579,58 @@ test("conductor-monitor --auto-resume fails closed on ambiguous PR identity insi
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+for (const { label, reason, contractLines, details } of [
+  {
+    label: "incomplete",
+    reason: "handoff_contract_incomplete",
+    contractLines: ["Handoff ownership: human", "Resume policy: resume_after_human_approval"],
+    details: { ownership: "human", stopBoundary: null, resumePolicy: "resume_after_human_approval" },
+  },
+  {
+    label: "invalid",
+    reason: "handoff_contract_invalid",
+    contractLines: ["Handoff ownership: nobody", "Stop boundary: approval_boundary", "Resume policy: resume_after_human_approval"],
+    details: { ownership: "nobody", stopBoundary: "approval_boundary", resumePolicy: "resume_after_human_approval" },
+  },
+]) {
+  test(`conductor-monitor --auto-resume fails closed on an ${label} recorded handoff contract`, async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), `dev-loops-conductor-monitor-handoff-${label}-`));
+
+    try {
+      const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
+      await writeSessionRun({
+        sessionsRoot,
+        runId: `run-handoff-${label}-40`,
+        cwd: repoRoot,
+        timestampMs: 1700000005200,
+        outputText: ["Active PR: owner/repo#40", "Artifact state: open", ...contractLines].join("\n"),
+      });
+
+      const { runChild } = makeGhMock(buildGhEntries({ prs: [{ number: 40 }] }));
+
+      const payload = await runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo: "owner/repo", runChild });
+      assert.equal(payload.resumePlanCount, 0);
+      assert.equal(payload.manualAttentionCount, 1);
+      assert.equal(payload.needsManualAttention[0].pr, 40);
+      assert.equal(payload.needsManualAttention[0].reason, reason);
+      assert.deepEqual(payload.needsManualAttention[0].evidence.details, details);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("selectLatestExitedRunForPr fails closed with multiple_candidate_runs when two exited runs tie on timestamp", () => {
+  const exited = (runId, timestampMs) => ({ run: { runId, timestampMs }, parsedArtifact: { ok: true, pr: 41 } });
+  const tied = selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns: [exited("run-a", 5), exited("run-b", 5)], activeRuns: [] });
+  assert.equal(tied.kind, "manual_attention");
+  assert.equal(tied.reason, "multiple_candidate_runs");
+  assert.deepEqual(tied.runs.map((run) => run.runId).sort(), ["run-a", "run-b"]);
+
+  const ordered = selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns: [exited("run-a", 5), exited("run-b", 6)], activeRuns: [] });
+  assert.notEqual(ordered.kind, "manual_attention");
 });
 
 test("conductor-monitor --auto-resume keeps a stale-worktree run resumable when artifact and session evidence are still present", async () => {
