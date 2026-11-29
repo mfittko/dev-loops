@@ -34,7 +34,7 @@ import {
 import { isBlockedActItem, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
-import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound, resolveDraftCapRoundFact } from "../github/write-gate-context.mjs";
+import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
 import { deferredFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
@@ -1601,11 +1601,8 @@ export function buildGateCoordinationEvaluatorInput({
   designerReviewExempt = false,
   designerReviewEvidence = null,
   earlySurface = null,
-  draftCapRoundFixed = false,
   draftRoundRefused = false,
   draftSetHeld = false,
-  draftCapRoundFailure = null,
-  draftCapRoundDetail = null,
   draftOpenActList = null,
   bodyOnlyRetire = false,
   capBrakes = null,
@@ -1673,11 +1670,8 @@ export function buildGateCoordinationEvaluatorInput({
     preApprovalGateMarker: context.gateEvidence.preApprovalGateMarker,
     refinementArtifact: context.refinementArtifact,
     postConvergenceSignificantChange,
-    draftCapRoundFixed,
     draftRoundRefused,
     draftSetHeld,
-    draftCapRoundFailure,
-    ...(draftCapRoundDetail ? { draftCapRoundDetail } : {}),
     draftOpenActList,
     ...(bodyOnlyRetire ? { bodyOnlyRetire } : {}),
     ...(capBrakes ? { capBrakes } : {}),
@@ -1763,10 +1757,6 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
         repoRoot,
       });
-  // Only a ready PR reads the cap-round-fixed fact (the ready-PR fold; the chain read is a stub, so it is always false in production); a draft PR goes ready on clean current-head draft_gate evidence (ADR 0324).
-  const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure, failureDetail: draftCapRoundDetail } = context.prData?.isDraft === true
-    ? { capRoundFixed: false, failure: null }
-    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapFixed, trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
   const draftRoundRefused = context.prData?.isDraft === true
@@ -1797,11 +1787,8 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     }),
     designerReviewEvidence,
     earlySurface,
-    draftCapRoundFixed,
     draftRoundRefused,
     draftSetHeld,
-    draftCapRoundFailure,
-    draftCapRoundDetail,
     draftOpenActList,
     bodyOnlyRetire,
     ...(capBrakes ? { capBrakes } : {}),

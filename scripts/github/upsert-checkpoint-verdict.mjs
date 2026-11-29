@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
 import { guardCommentBodyNoIssuePrIds, neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -36,7 +36,6 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { VALID_DISPOSITIONS } from "./write-gate-findings-log.mjs";
-import { OUT_OF_BAND_WRITE } from "./_gate-artifact-seal.mjs";
 import {
   buildCommentableLineSet,
   buildNonLocatableFindingMarker,
@@ -75,7 +74,7 @@ import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerd
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
-import { buildValidationResultsPath, capStopFacts, countCapRounds, isCleanCapRound, ledgerTmpRoot, prBodySha256, readGateContext, readReviewedBodySha256, refusesPastScopedRound, resolveCapRound, resolveDraftCapRoundFact } from "./write-gate-context.mjs";
+import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
@@ -274,7 +273,6 @@ const roundCapReachedError = (round, cap, { fingerprints = [], notClearable = fa
 });
 
 const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
-   or: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --gate draft_gate --post-sealed-cap-round (head, verdict and findings derive from the sealed clean cap-round ledger)
 The --findings-json structured per-angle path is preferred for --execution-mode fanout_fanin, except on --gate draft_gate while gates.draft.maxReviewRounds > 0 (GATE-EXEC-ROUND-CAP): there --findings-ledger carrying overallVerdict is the only accepted input, and --findings-json and --findings-file posts are refused (an inline clean with only --findings-summary stays accepted, as reconcile-draft-gate posts it, except at round N+1, where every post but --converged-json is refused with round_cap_reached, ADR 0208).
 Post the gate round's SINGLE visible surface: one PR review of type COMMENT whose
 body carries the checkpoint verdict fields and, with --findings-ledger, the
@@ -297,7 +295,7 @@ force a fresh review round instead.
 Required:
   --repo <owner/name>
   --pr <number>
-  --head-sha <sha>                            FULL current head commit SHA (40 or 64 hex chars), except with --post-sealed-cap-round, which refuses it — a short prefix is rejected (with --gate draft_gate and a clean verdict, the head of a completed clean cap round that the PR head descends from is also accepted)
+  --head-sha <sha>                            FULL current head commit SHA (40 or 64 hex chars) — a short prefix is rejected
   --verdict <clean|findings_present|blocked>   Optional when --findings-ledger
                                             carries the consolidator's
                                             overallVerdict (the durable
@@ -311,8 +309,7 @@ Required:
                                             GATE-COMMENT-VERDICT-VALUES).
                                             Required otherwise.
   --findings-summary <text>                 Findings summary as a single argument
-                                            (use --findings-file for multi-line;
-                                            refused with --post-sealed-cap-round)
+                                            (use --findings-file for multi-line)
   --findings-file <path>                    Read findings summary from file;
                                             alternative to --findings-summary.
                                             Refused on draft_gate while
@@ -532,16 +529,6 @@ Optional:
                                             hatch when a correction needs a new
                                             inline comment a submitted review
                                             cannot carry.
-  --post-sealed-cap-round                   Requires --gate draft_gate. Post the
-                                            sealed CLEAN cap-round verdict that
-                                            was never posted: head, verdict,
-                                            findings ledger and mode all derive
-                                            from the sealed ledger, so --head-sha,
-                                            --verdict, --findings-*,
-                                            --next-action, --execution-mode,
-                                            --inline-reason and --converged-json
-                                            are not passed. Refuses
-                                            when no sealed clean cap round exists.
   --auto                                   Headless/non-interactive run (mirrors
                                             scripts/projects/add-queue-item.mjs's
                                             --auto). Only meaningful together with
@@ -882,7 +869,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       "size-budget-json": { type: "string" },
       submit: { type: "string" },
       "new-round": { type: "boolean" },
-      "post-sealed-cap-round": { type: "boolean" },
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
       "human-opener-file": { type: "string" },
@@ -918,7 +904,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     sizeBudgetJson: undefined,
     submit: undefined,
     newRound: false,
-    postSealedCapRound: false,
     auto: false,
     interactiveConfirm: false,
     humanOpenerFile: undefined,
@@ -1085,10 +1070,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.newRound = true;
       continue;
     }
-    if (token.name === "post-sealed-cap-round") {
-      options.postSealedCapRound = true;
-      continue;
-    }
     if (token.name === "auto") {
       options.auto = true;
       continue;
@@ -1130,20 +1111,12 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // Default execution mode to inline_single_agent when omitted. inlineReason is
   // only meaningful for inline mode; drop it for fanout_fanin to avoid recording
   // a misleading reason.
-  // The sealed cap-round ledger supplies head, verdict, findings and mode at run time (a cap-round ledger is fan-out).
   if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate") throw parseError("--operator-focus-file applies only to a draft_gate post");
-  if (options.postSealedCapRound) {
-    if (options.gate !== "draft_gate") throw parseError("--post-sealed-cap-round requires --gate draft_gate");
-    // The sealed ledger supplies these; a caller-supplied value would be silently replaced or passed through.
-    const supplied = ["headSha", "verdict", "findingsJson", "findingsFile", "findingsLedger", "findingsSummary", "findingsSeverityCounts", "nextAction", "executionMode", "inlineReason", "convergedJson"].filter((key) => options[key] !== undefined);
-    if (supplied.length > 0) throw parseError(`--post-sealed-cap-round derives head, verdict, findings, next action and execution mode from the sealed ledger; do not pass ${supplied.join(", ")}`);
-    options.executionMode = "fanout_fanin";
-  }
   options.executionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   if (options.executionMode !== "inline_single_agent") {
     options.inlineReason = undefined;
   }
-  const missing = ["repo", "pr", ...(options.postSealedCapRound ? [] : ["headSha", "verdict", "findingsSummary"]), ...(options.gate === "review" || options.postSealedCapRound || options.findingsLedger ? [] : ["nextAction"])]
+  const missing = ["repo", "pr", "headSha", "verdict", "findingsSummary", ...(options.gate === "review" || options.findingsLedger ? [] : ["nextAction"])]
     .filter((key) => options[key] === undefined);
   // --findings-file, --findings-json and --findings-ledger (every gate)
   // each provide the findings body, so any of them satisfies the findingsSummary requirement.
@@ -2023,25 +1996,6 @@ function resolveRequestedHeadSha(requestedHeadSha, currentHeadSha) {
   }
   throw new Error(`Requested head SHA ${requestedHeadSha} does not match the current PR head SHA ${currentHeadSha}; refuse to mutate stale gate evidence.`);
 }
-// A completed cap round whose sealed ledger is clean posts at its own head once the PR head has moved past it (a refused post at that head leaves no visible record for CI).
-async function resolveCleanCapRoundHead({ options, cap, currentHeadSha, repoRoot, runChild, env }) {
-  if (options.gate !== "draft_gate" || !(cap > 0) || !/^[0-9a-f]{7,64}$/i.test(options.headSha)) return null;
-  // A seal mismatch is a tamper signal: let it reach the operator; any other failure reads as no cap round.
-  const capRound = await resolveCapRound({ repo: options.repo, pr: options.pr, headSha: currentHeadSha }, { repoRoot }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
-  const roundHead = normalizeFullHeadSha(capRound?.log?.headSha ?? "");
-  if (!isCleanCapRound(capRound) || !roundHead || !roundHead.startsWith(options.headSha.toLowerCase())) return null;
-  // readSealed accepts a missing seal as legacy; the catch-up post requires the selected artifact's own seal file (live or retained; the read above verified it when present).
-  if (!(await stat(`${capRound.ledgerPath}.seal`).then(() => true, () => false))) return null;
-  const ancestry = await runChild("git", ["-C", repoRoot, "merge-base", "--is-ancestor", roundHead, currentHeadSha], env);
-  if (ancestry.code === 1) return null;
-  if (ancestry.code !== 0) throw new Error(`git merge-base --is-ancestor failed (exit ${ancestry.code}) for cap-round head ${roundHead} and PR head ${currentHeadSha}; run \`git fetch origin ${roundHead} ${currentHeadSha}\` and retry.`);
-  return { roundHead, ledgerPath: capRound.ledgerPath };
-}
-// The cap-round waiver holds only when the PR is neither done nor blocked and the draft-PR re-evaluation does not forbid the action.
-export function capRoundWaives(coordination, draftReevaluation, action) {
-  return !coordination.allowedNextActions.some((a) => a === PR_CHECKPOINT_ACTION.REPORT_DONE || a === PR_CHECKPOINT_ACTION.REPORT_BLOCKED)
-    && !draftReevaluation.forbiddenActions.includes(action);
-}
 function resolveGateAction(gate) {
   return gate === "draft_gate"
     ? PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE
@@ -2269,9 +2223,6 @@ export function buildCoordinationEvaluatorInput({
   draftGateConfig,
   preApprovalGateConfig,
   reviewMode,
-  draftCapRoundFixed = false,
-  draftCapRoundFailure = null,
-  draftCapRoundDetail = null,
 }) {
   return {
     repo: coordinationContext.repo,
@@ -2317,9 +2268,6 @@ export function buildCoordinationEvaluatorInput({
     preApprovalGate: coordinationContext.gateEvidence.preApprovalGate,
     preApprovalGateMarker: coordinationContext.gateEvidence.preApprovalGateMarker,
     ...(reviewMode ? { reviewMode } : {}),
-    draftCapRoundFixed,
-    draftCapRoundFailure,
-    ...(draftCapRoundDetail ? { draftCapRoundDetail } : {}),
   };
 }
 
@@ -2330,7 +2278,7 @@ export function buildCoordinationEvaluatorInput({
 // acceptance predicate (buildFanoutEnforcement + evaluateInlineFanoutMode) so
 // the two boundaries can never drift apart. Throws when the candidate does
 // not qualify; resolves silently otherwise.
-async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, ledgerPath = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
+async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
   let hasFullLabel = false;
   let baseRef = null;
   // Light-mode facts only matter for an inline candidate under active
@@ -2367,8 +2315,6 @@ async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inline
     executionMode,
     inlineReason: inlineReason ?? null,
     headSha: markerHeadSha,
-    // A cap-round catch-up post reads the selected (possibly retained) artifact, not the live path.
-    ...(ledgerPath ? { ledgerPath } : {}),
     ...(convergedFixerCommit ? { convergedFromHeadSha: headSha } : {}),
   };
   const inactiveMarker = { visible: false };
@@ -2999,21 +2945,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   if (Array.isArray(configErrors) && configErrors.length > 0) {
     throw new Error(`This worktree's config (repoRoot ${JSON.stringify(repoRoot)}) could not be fully loaded/validated; refusing to post a gate verdict: ${JSON.stringify(configErrors)}`);
   }
-  // --post-sealed-cap-round: derive the post from the sealed clean cap-round ledger, then take the cap-round catch-up path below.
-  if (options.postSealedCapRound) {
-    const { headRefOid } = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"], { env, ghCommand, runChild });
-    const capRound = await resolveCapRound({ repo: options.repo, pr: options.pr, headSha: headRefOid }, { repoRoot });
-    if (!isCleanCapRound(capRound)) throw new Error(`--post-sealed-cap-round: ${options.repo}#${options.pr} has no sealed clean draft_gate cap round at ${headRefOid} to post (the cap round is missing, unreadable or has act items).`);
-    const findings = capRound.log.findings ?? [];
-    const n = findings.length;
-    // A clean cap round holds no open act item, so the unresolved severity counts the clean floor reads are the act items per severity (zero).
-    const findingsSeverityCounts = { high: 0, medium: 0, low: 0, question: 0, nit: 0 };
-    for (const f of listOpenActItems(findings)) {
-      const sev = normalizeSeverity(f?.severity);
-      findingsSeverityCounts[sev] = (findingsSeverityCounts[sev] ?? 0) + 1;
-    }
-    options = { ...options, headSha: capRound.log.headSha, findingsLedger: capRound.ledgerPath, nextAction: "mark ready for review", findingsSummary: `${n} ${n === 1 ? "finding" : "findings"} from the findings ledger.`, findingsSeverityCounts };
-  }
   // Root cause 1: allow resurrected sessions to claim ownership when the previous
   // run's coordination record is stale. Without this, a new run ID is rejected even
   // though the old run is dead, forcing manual file deletion.
@@ -3106,8 +3037,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   let evidence = null;
   let coordination = null;
   let canonicalHeadSha = options.headSha;
-  let capRoundHead = null;
-  let capRoundLedgerPath = null;
   let draftGateConfig = null;
   let preApprovalCap = 0;
   let preApprovalGateConfig = null;
@@ -3243,18 +3172,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     draftGateConfig = resolveGateConfig(config, "draft");
     preApprovalCap = resolveGateConfig(config, "preApproval").maxReviewRounds;
     if (!convergedInput) {
-      try {
-        canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
-      } catch (error) {
-        const capCatchUp = await resolveCleanCapRoundHead({ options, cap: draftGateConfig.maxReviewRounds, currentHeadSha: evidence.currentHeadSha, repoRoot, runChild, env });
-        capRoundHead = capCatchUp?.roundHead ?? null;
-        capRoundLedgerPath = capCatchUp?.ledgerPath ?? null;
-        if (!capRoundHead) {
-          const reason = options.gate === "draft_gate" && draftGateConfig.maxReviewRounds > 0 ?" (no clean cap round at that head, or it is not an ancestor of the PR head)" : "";
-          throw new Error(`${error.message}${reason}`);
-        }
-        canonicalHeadSha = capRoundHead;
-      }
+      canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
     }
     preApprovalGateConfig = resolveGateConfig(config, "preApproval");
     const maxCopilotRounds = options.lightweight === true
@@ -3273,12 +3191,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // Non-fatal: internal-only detection failure is best-effort.
       // Proceed with the default (external Copilot review) mode.
     }
-    // The same cap-round-fixed fact the detector resolves (a stub returning none in production); fail closed on error.
-    const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure, failureDetail: draftCapRoundDetail } = await resolveDraftCapRoundFact({ ...coordinationContext, repo: options.repo, pr: options.pr }, { repoRoot, requirePostedCleanCap: !(options.postSealedCapRound || capRoundHead), trustRuntime: { env, ghCommand, runChild } });
     coordination = evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-      draftCapRoundFixed,
-      draftCapRoundFailure,
-      draftCapRoundDetail,
       coordinationContext,
       maxCopilotRounds,
       draftGateConfig,
@@ -3299,7 +3212,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate") throw new Error("--operator-focus-file applies only to a draft_gate post");
     const requestedGateAction = resolveGateAction(options.gate);
     const prIsDraft = Boolean(coordinationContext.prData?.isDraft);
-    if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied && !(capRoundHead && !(coordinationContext.gateEvidence?.draftGate?.visible && coordinationContext.gateEvidence.draftGate.verdict === "clean"))) {
+    if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied) {
       // The draft gate is a one-time boundary: a non-draft PR with clean draft_gate
       // evidence (on any head) has already passed it, and the pre-merge gate check
       // accepts that evidence. Re-posting is therefore a no-op, not an error —
@@ -3386,18 +3299,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { env },
       );
     }
-    // A --converged-json update only amends the existing draft_gate comment, so the cap-fixed RUN_DRAFT_GATE ban does not apply to it; its own validation still runs.
-    // The waiver holds only when the cap-fixed proof is the sole reason: without it, coordination would not forbid the action.
-    const forbidOnlyByCapFixed = options.convergedJson && draftCapRoundFixed && requestedGateAction === PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE
-      && !evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-        draftCapRoundFixed: false, coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig, reviewMode,
-      })).forbiddenActions.includes(requestedGateAction);
-    // A clean cap-round post at its own head overrides only the ready-PR and cap-fixed refusals: it stays refused when the PR is closed, blocked or done, or when coordination re-evaluated as a draft PR without the cap-fixed proof still forbids the action (for example CI not green).
-    const capRoundWaiver = capRoundHead && capRoundWaives(coordination, evaluatePrGateCoordination({
-      ...buildCoordinationEvaluatorInput({ draftCapRoundFixed: false, coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig, reviewMode }),
-      prDraft: true,
-    }), requestedGateAction);
-    if (gateActionForbidden && !forbidOnlyByCapFixed && !capRoundWaiver) {
+    if (gateActionForbidden) {
       throw buildGateEntryRefusalError({ options, coordination });
     }
     // Post-time fan-out evidence enforcement: refuse an under-qualified inline
@@ -3418,10 +3320,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // it holds no finding, so the cap has nothing to count or block.
     if (options.gate === "draft_gate" && draftGateConfig.maxReviewRounds > 0) {
       // GATE-EXEC-CAP-BRAKES: a round after the scoped final round never runs, whatever the post shape (the inline exception below included), unless the operator cleared it; a converged post is the one carve-out.
-      // A cap-round catch-up post publishes the already-completed cap round, never a new one.
       const roundOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: options.findingsLedger ? ledgerTmpRoot(options.findingsLedger) : undefined, operatorFocusFile: options.operatorFocusFile };
       const roundBase = coordinationContext?.prData?.baseRefName;
-      const roundNo = options.convergedJson ? 0 : capRoundHead ? draftGateConfig.maxReviewRounds : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
+      const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
       const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);
       if (await refusesPastScopedRound(roundOptions, { repoRoot, prBase: roundBase, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha })) {
         const stop = await capStopFacts(roundOptions, { repoRoot, prBase: roundBase, cap: draftGateConfig.maxReviewRounds });
@@ -3445,7 +3346,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         inlineReason: options.inlineReason,
         headSha: canonicalHeadSha,
         convergedFixerCommit: convergedInput?.fixerCommit ?? null,
-        ledgerPath: capRoundLedgerPath,
         config,
       },
       { env, ghCommand, repoRoot, runChild, prViewMemo },
@@ -3704,8 +3604,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const cap = convergedInput ? 0 : options.gate === "pre_approval_gate" ? preApprovalCap : options.gate === "draft_gate" ? (draftGateConfig?.maxReviewRounds ?? 0) : 0;
     const capOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) };
     const capBase = coordinationContext?.prData?.baseRefName;
-    // A cap-round catch-up post publishes the already-completed cap round, never a new one.
-    const capRound = cap > 0 ? (capRoundHead ? cap : await countCapRounds(capOptions, { repoRoot, prBase: capBase })) : 0;
+    const capRound = cap > 0 ? await countCapRounds(capOptions, { repoRoot, prBase: capBase }) : 0;
     const gateBlockers = [
       ...collectPreApprovalGateBlockers(options.gate, coordinationContext?.refinementArtifact),
       ...(isPastRoundCap(capRound, cap) ? pastCapBlockers(roundFindings, { round: capRound, cap, scoped: capRound > cap }) : []),
@@ -3757,9 +3656,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   if (convergedInput && (convergedMarker === null || options.verdict !== "clean")) {
     throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated body-only act list (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
-  }
-  if (capRoundHead && options.verdict !== "clean") {
-    throw new Error(`GATE-EXEC-ROUND-CAP-CATCH-UP-POST: a post at the earlier cap-round head ${canonicalHeadSha} must compose a clean verdict (got ${JSON.stringify(options.verdict)}); post a non-clean round at the current PR head.`);
   }
   await refuseStaleBase();
   // A fully judged round takes its verdict from the judge's act list alone, so the severity floor never overrides it. A partly judged ledger keeps the floor.
@@ -4190,8 +4086,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     },
     gh,
   );
-  // The catch-up post carries the cap round's own number (CI looks up the exact cap header), whatever the ledger-file or header count says.
-  if (capRoundHead && findingSurface) findingSurface.round = draftGateConfig.maxReviewRounds;
   // Next action follows the visible set: a non-clean round with no visible finding and no gate
   // blocker has nothing to fix, so the fix-oriented action would point at nothing. A round whose
   // findings were all suppressed by an earlier round keeps its action only when a suppressed finding is still actionable.
@@ -4214,7 +4108,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
     blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
     ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers, blockedBy: checkpointComposition.blockedBy } : {}),
-    ...(capRoundHead && !findingSurface ? { round: draftGateConfig.maxReviewRounds } : {}),
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
@@ -4550,7 +4443,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // a prior same-gate verdict at a different head (the created path guarantees any
   // visible prior verdict is at a different head, since a same-head one would have
   // taken the `existing` branch). This saves a call on a first-ever verdict.
-  const hasSupersededPrior = !isReviewGate && !capRoundHead && (
+  const hasSupersededPrior = !isReviewGate && (
     (gateEvidence?.strict?.visible === true && !!gateEvidence.strict.headSha && gateEvidence.strict.headSha !== canonicalHeadSha)
     || (gateEvidence?.marker?.visible === true && !!gateEvidence.marker.headSha && gateEvidence.marker.headSha !== canonicalHeadSha)
   );

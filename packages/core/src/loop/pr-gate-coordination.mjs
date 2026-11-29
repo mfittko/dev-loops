@@ -914,7 +914,7 @@ const DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES = Object.freeze([
   PR_CHECKPOINT.FINAL_APPROVAL_READY,
 ]);
 
-function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {}) {
+function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
   if (!result || typeof result !== "object") {
     return result;
   }
@@ -932,21 +932,15 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {
   if (result.draftGate?.cleanEvidenceExists === true) {
     return result;
   }
-  // A DRAFT_GATE_NEEDED result (clean pre_approval evidence, no clean draft evidence) takes the same failure handling when the cap round proof failed.
-  const neededWithCapFailure = result.gateBoundary === PR_CHECKPOINT.DRAFT_GATE_NEEDED && Boolean(input.draftCapRoundFailure);
-  if (!neededWithCapFailure && !DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
+  if (!DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
     return result;
   }
 
-  // Issue 3139: one next step. The failure is set only when a cap round exists and its proof failed: that exit is then the next action, and reconcile_draft_gate never runs beside it.
-  // Without a cap round the result is reconcile_draft_gate alone, with no blockedOn and no agentRemedy.
-  const capRoundFailed = Boolean(input.draftCapRoundFailure);
-  const nextAction = capRoundFailed ? PR_CHECKPOINT_ACTION.REPORT_BLOCKED : PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE;
+  // One next step: reconcile_draft_gate alone, with no blockedOn and no agentRemedy.
   const allowedNextActions = [];
   const forbiddenActions = [];
-  pushUnique(allowedNextActions, [nextAction]);
+  pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
   pushUnique(forbiddenActions, [
-    ...(capRoundFailed ? [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE] : []),
     PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
     PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
     PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
@@ -962,15 +956,11 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false, input = {} } = {
   return {
     ...result,
     gateBoundary: PR_CHECKPOINT.DRAFT_GATE_NEEDED,
-    nextAction,
+    nextAction: PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
     allowedNextActions,
     forbiddenActions,
-    reason: capRoundFailed
-      ? `Clean draft_gate evidence is required before merge (no gate exemptions, #579), and the cap round's proof failed, so no draft_gate round can supply it. ${capRoundRefusalText(input)}`
-      : evidenceReason,
+    reason: evidenceReason,
     gateEvidenceNote: null,
-    // The failed cap-round proof carries the same typed condition and exit the write-gate-context refusal names.
-    ...(capRoundFailed ? { capRoundFailure: input.draftCapRoundFailure, ...capRoundExit(input.draftCapRoundFailure, input) } : {}),
   };
 }
 
@@ -981,36 +971,6 @@ export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
   "add a docs/decisions/NNNN-*.md decision record",
   "add an `adr-tripwire:allow <reason>` line to the PR body",
 ]);
-
-/** The failed cap-round-fixed conditions and their remedies: `clean_cap_verdict_unposted` and `cap_round_unresolved`. The chain read is a stub that returns no cap-round fact, so production reports neither (issue 3461: slice 1 deletes the seam). */
-export const CAP_ROUND_REFUSAL = Object.freeze({
-  clean_cap_verdict_unposted: "Condition clean_cap_verdict_unposted: the cap round is clean and its sealed ledger proves it, but its draft_gate verdict was never posted, so CI sees no clean draft_gate evidence. Remedy: run `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo <owner/name> --pr <n> --gate draft_gate --post-sealed-cap-round`; it posts the verdict derived from the sealed ledger.",
-  cap_round_unresolved: "Condition cap_round_unresolved: the cap round could not be resolved (an unreadable findings ledger or config, or no cap round with a verdict). Remedy: repair or quarantine the unreadable ledger or config under the gate tmp root, then rerun the coordination check.",
-});
-
-/** The refusal text of a failed cap-round condition: its remedy. */
-const capRoundRefusalText = (input) => (Object.hasOwn(CAP_ROUND_REFUSAL, input.draftCapRoundFailure) ? CAP_ROUND_REFUSAL[input.draftCapRoundFailure] : CAP_ROUND_REFUSAL.cap_round_unresolved);
-
-/**
- * The one exit of a failed cap-round-fixed condition (issue 3139). `clean_cap_verdict_unposted` ends at `gate upsert-verdict --post-sealed-cap-round`.
- * ADR 0255: cap_round_unresolved (ledger repair) has no command that clears it: the operator decides.
- * @returns {{ agentRemedy: { command: string, summary: string } } | { blockedOn: string }}
- */
-export function capRoundExit(condition, { repo, pr }) {
-  if (condition !== "clean_cap_verdict_unposted") return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
-  return remedyOrOperator({ repo, pr }, (r, n) => ({
-    command: `dev-loops gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --post-sealed-cap-round`,
-    summary: "Post the sealed clean cap-round verdict from its ledger; the verdict, head and findings derive from the ledger.",
-  }));
-}
-
-/**
- * The one draft-gate satisfaction fold (issue 3139): clean draft_gate evidence, or (on a PR out of draft) the cap-round-fixed fact standing in for it; the fact is always false in production (the chain read is a stub).
- * `evaluatePrGateCoordination`, the `write-gate-context` ordering check and the `upsert-checkpoint-verdict` gate check all call it.
- */
-export function foldDraftGateSatisfied({ isDraft, evidenceSatisfied, capRoundFixed }) {
-  return evidenceSatisfied === true || (!isDraft && capRoundFixed === true);
-}
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */
 export function buildAdrTripwireField(evaluation) {
@@ -1127,21 +1087,21 @@ function evaluateWithTitleGuard(input = {}) {
 
   const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
   if (unsettledReviewResult) {
-    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft, input });
+    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft });
   }
 
   const prTitle = typeof input.prTitle === "string" ? input.prTitle : "";
   // Draft PRs may legitimately carry a WIP title; the marker only blocks once
   // the PR has left draft and is at a pre-approval/final-approval boundary.
   if (prDraft || !result || typeof result !== "object") {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
   if (!TITLE_MARKER_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
   const markers = findBlockingTitleMarkers(prTitle);
   if (markers.length === 0) {
-    return applyDraftGateEvidenceGuard(result, { prDraft, input });
+    return applyDraftGateEvidenceGuard(result, { prDraft });
   }
 
   return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
@@ -1154,7 +1114,7 @@ function evaluateWithTitleGuard(input = {}) {
     conflictFiles: result.conflictFiles ?? [],
     markers,
     refinementArtifact: result.refinementArtifact ?? null,
-  }), { prDraft, input });
+  }), { prDraft });
 }
 
 /**
@@ -1244,14 +1204,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
         : lifecycleState);
   const sameHeadCleanConverged = input.sameHeadCleanConverged === true || gateEntryConverged;
 
-  const baseDraftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
-  // On a ready PR the cap-round-fixed fact stands in for clean draft_gate evidence (always false in production: the chain read is a stub), so the evidence guard never reconciles it.
-  const draftGate = !baseDraftGate.cleanEvidenceExists && foldDraftGateSatisfied({ isDraft: prDraft, evidenceSatisfied: false, capRoundFixed: input.draftCapRoundFixed === true }) ? { ...baseDraftGate, cleanEvidenceExists: true } : baseDraftGate;
+  const draftGate = toGateStatus(input.draftGate, input.draftGateMarker, currentHeadSha, input.unresolvedGateThreadCount);
   const preApprovalGate = toGateStatus(input.preApprovalGate, input.preApprovalGateMarker, currentHeadSha);
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
-  // A draft PR goes ready only on clean current-head draft_gate evidence; the cap-round-fixed proof serves ready PRs only (issue 3464).
+  // A draft PR goes ready only on clean current-head draft_gate evidence.
   const draftReady = draftGate.currentHeadClean;
 
   const allowedNextActions = [];

@@ -66,12 +66,9 @@ import {
   renderBriefingVolatile,
   renderPrBodyRead,
   renderScopedBriefingVariant,
-  resolveDraftCapRoundFact,
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
-import { CAP_ROUND_REFUSAL, evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
-import { DISPOSITION, STATE } from "@dev-loops/core/loop/copilot-loop-state";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -10408,39 +10405,8 @@ test("a body-only rebuild accepts an artifact whose angle differs only by case o
   }
 });
 
-// Issue 3139 AC2: a pre_approval_gate refusal on a ready PR names the typed cap-round condition and the one exit the coordination result prints for it.
-test("pre_approval_gate refusal on a ready PR names each cap-round failure condition and its coordination exit (issue 3139 AC2)", async () => {
-  const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
-  const base = { pr: 9, repo: "owner/repo", currentHeadSha: headSha, prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success" };
-  const priorExitCode = process.exitCode;
-  const origErr = process.stderr.write;
-  try {
-    for (const condition of Object.keys(CAP_ROUND_REFUSAL)) {
-      const coordinated = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: condition });
-      const exit = coordinated.agentRemedy ? `run \`${coordinated.agentRemedy.command}\`` : `blockedOn ${coordinated.blockedOn}`;
-      const chunks = [];
-      process.exitCode = undefined;
-      process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
-      await main(["--repo", "owner/repo", "--pr", "9", "--gate", "pre_approval_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", baseSha], {
-        repoRoot,
-        run: stubGhRun,
-        loadCoordination: async () => ({ currentHeadSha: headSha, prData: { isDraft: false, baseRefName: "main" }, gateEvidence: { draftGateSatisfied: false } }),
-        resolveCapFixed: async (_options, { onFailure }) => { onFailure(condition); return null; },
-      });
-      const text = chunks.join("");
-      assert.equal(process.exitCode, 1, condition);
-      assert.ok(text.includes(`condition ${condition};`), `${condition}: ${text}`);
-      assert.ok(text.includes(`its one exit: ${exit}.`), `${condition}: ${text}`);
-    }
-  } finally {
-    process.stderr.write = origErr;
-    process.exitCode = priorExitCode;
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-// Issue 3139 AC2: a ready PR that never reached the cap has no cap round, so its refusal keeps the run_draft_gate text and names no operator exit.
-test("pre_approval_gate refusal on a ready PR with no cap round (an empty ledger dir) names run_draft_gate and no operator exit (issue 3139 AC2)", async () => {
+// A ready PR without clean draft_gate evidence is refused with the run_draft_gate text and names no operator exit.
+test("pre_approval_gate refusal on a ready PR without clean draft_gate evidence names run_draft_gate and no operator exit", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   const priorExitCode = process.exitCode;
   const origErr = process.stderr.write;
@@ -10457,8 +10423,6 @@ test("pre_approval_gate refusal on a ready PR with no cap round (an empty ledger
     assert.equal(process.exitCode, 1);
     assert.match(text, /Legal next action: run_draft_gate/);
     assert.doesNotMatch(text, /blockedOn|operator_decision|cap-round proof failed/);
-    assert.deepEqual(await resolveDraftCapRoundFact({ repo: "owner/repo", pr: 9, currentHeadSha: headSha, prData: { isDraft: false, baseRefName: "main" } }, { repoRoot }), { capRoundFixed: false, failure: null });
-    assert.equal((await resolveDraftCapRoundFact({ repo: "owner/repo", pr: 9, currentHeadSha: headSha }, { repoRoot, resolve: async () => { throw new Error("unreadable"); } })).failure, "cap_round_unresolved", "a thrown resolver error stays the typed failure");
   } finally {
     process.stderr.write = origErr;
     process.exitCode = priorExitCode;
@@ -10472,31 +10436,6 @@ test("capRoundActList carries remedyKind, so a file-naming pr_body item stays a 
   const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }];
   const list = capRoundActList(findings, A);
   assert.equal(list.find((e) => e.summary === "body claim").remedyKind, "pr_body");
-});
-
-// PR 3281 shape: the cap round is clean in a sealed local ledger, but only rounds 1 to 3 are posted.
-test("resolveDraftCapRoundFact: a clean cap round with no posted draft_gate review at its head is not proven fixed", async () => {
-  const capHead = "98".repeat(20);
-  const cleanCapRound = { log: { verdict: "clean", headSha: capHead, findings: [] }, residue: [], round: 4 };
-  const header = (head, round) => `<!-- dev-loops:gate-findings-review draft_gate ${head} round=${round} -->`;
-  // The shape `gh pr view --json reviews` returns; trustRuntime stubs the viewer lookup so no real gh runs.
-  const review = (body, association = "OWNER") => ({ body, author: { login: "maint" }, authorAssociation: association });
-  const fact = (reviews, extra = {}, capRound = cleanCapRound) => resolveDraftCapRoundFact({ repo: "o/r", pr: 9, currentHeadSha: "ab".repeat(20), prData: { isDraft: false, baseRefName: "main", reviews } }, { repoRoot: ".", resolve: async () => capRound, trustRuntime: { runChild: async () => ({ code: 1, stdout: "", stderr: "no viewer" }) }, ...extra });
-  const unposted = { capRoundFixed: false, failure: "clean_cap_verdict_unposted" };
-  assert.deepEqual(await fact([review(header("6ef58a1", 3))]), unposted);
-  assert.deepEqual(await fact([review(header(capHead.slice(0, 7), 4))]), { capRoundFixed: true, failure: null }, "the posted cap-round review proves it");
-  assert.deepEqual(await fact([review(header(capHead.slice(0, 7), 3))]), unposted, "a header at the cap head but another round does not prove it");
-  assert.deepEqual(await fact([review(header("6ef58a1", 3))], { requirePostedCleanCap: false }), { capRoundFixed: true, failure: null }, "the post itself is not gated on the post");
-  assert.deepEqual(await fact([review(header(capHead.slice(0, 7), 4), "NONE")]), unposted, "a forged header from an untrusted author proves nothing");
-  assert.deepEqual(await fact([review(`<!-- dev-loops:gate-findings-review pre_approval_gate ${capHead.slice(0, 7)} round=4 -->`)]), unposted, "a pre_approval_gate header at the cap head and round is no draft_gate post");
-  // The injected runChild, not the ambient gh, answers the viewer lookup for an association-untrusted author.
-  const viewerRunChild = async () => ({ code: 0, stdout: '{"login":"maint"}\n', stderr: "" });
-  assert.deepEqual(await fact([review(header(capHead.slice(0, 7), 4), "NONE")], { trustRuntime: { runChild: viewerRunChild } }), { capRoundFixed: true, failure: null }, "the viewer-authored post counts through the stubbed runChild");
-  assert.deepEqual(await fact(undefined), unposted, "absent reviews fail closed");
-  assert.deepEqual(await fact([review(header("deadbee", 4))]), unposted, "a header whose head prefix does not match the cap head does not prove it");
-  assert.deepEqual(await fact([], { resolve: async () => { throw new Error("unreadable"); } }), { capRoundFixed: false, failure: "cap_round_unresolved" }, "a thrown resolver is the typed failure, never a posted-check result");
-  const withAct = { log: { verdict: "findings_present", headSha: capHead, findings: [{ judgeDisposition: "act", severity: "low", summary: "x" }] }, residue: [] };
-  assert.deepEqual(await fact([], {}, withAct), { capRoundFixed: true, failure: null }, "a cap round with act items posts through the normal flow");
 });
 
 test("readsPrBody reads the developer-checklist lines the reviewer receives", () => {

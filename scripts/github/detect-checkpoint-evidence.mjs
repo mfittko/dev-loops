@@ -22,7 +22,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchGithubReviewThreadsPayload } from "./capture-review-threads.mjs";
-import { countUnresolvedGateAuthoredThreadsFromRawNodes, draftGatePostedHeads } from "./_gate-finding-surface.mjs";
+import { countUnresolvedGateAuthoredThreadsFromRawNodes } from "./_gate-finding-surface.mjs";
 import { isGhBinaryMissing, restFetchPrView, restGetPaginatedJson } from "./_gh-rest-fallback.mjs";
 import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -35,8 +35,7 @@ import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { buildGateContextPath } from "./_gate-artifact-paths.mjs";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { crossCheckRoundFromReviewBodies, normalizePrReviewsPayload, resolveTrustedEvidencePredicate, parseFindingMarker, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mjs";
-import { isCapRound } from "@dev-loops/core/loop/review-round-cap";
+import { normalizePrReviewsPayload, resolveTrustedEvidencePredicate, prReviewsApiArgs, prReviewsApiPath } from "./_gate-finding-surface.mjs";
 import { flattenPaginatedSlurp, resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../loop/_stale-runner-detection.mjs";
@@ -53,15 +52,12 @@ const USAGE = `Usage: detect-checkpoint-evidence.mjs --repo <owner/name> --pr <n
 Fetch the live PR head SHA and visible PR issue comments, then summarize the
 latest valid draft-gate and pre-approval checkpoint verdict comments. Always fail
 closed (exit 1) unless both requirements hold: the draft requirement is met by a
-clean draft_gate comment for the one-time draft boundary, or by the
-cap-round-fixed state (GATE-EXEC-ROUND-CAP: the GitHub-visible round=<cap>
-header with resolved round threads, or the sealed proof read with
---base-ref-name); and a clean current-head pre_approval_gate comment exists.
+clean draft_gate comment for the one-time draft boundary; and a clean current-head pre_approval_gate comment exists.
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
 Optional:
-  --base-ref-name <name>  PR base branch; lets a sealed cap-round-fixed proof stand in for the clean draft_gate comment
+  --base-ref-name <name>  PR base branch; lets the detector derive the patch-id when the head contains origin/<base>
   --patch-id <hex>        40-hex patch-id from the approveMergeLine of merge-pr --check (the only supported source: pinned git diff -U3 --binary --no-renames origin/<base>...<head> | git patch-id --verbatim); set only by merge-pr and advisory (merge-pr re-checks); lets an "approve merge <sha> patch-id <hex>" comment satisfy the size gate
   --head-declared-keys <json>  Dotted config key paths the PR head's own schema declares
                           ({"declaredKeys":[...]}); a head-only unknown key listed there is tolerated
@@ -447,18 +443,10 @@ export function coerceUnresolvedThreadCount(parsedThreads) {
   const raw = parsedThreads?.summary?.unresolvedThreads;
   return Number.isInteger(raw) && raw >= 0 ? raw : -1;
 }
-// GitHub-visible cap-round-fixed predicate: the cap-round marker is posted and every thread carrying a finding of that round is resolved.
-export function capRoundThreadsResolved(capRoundNumber, threadNodes) {
-  if (!Number.isInteger(capRoundNumber) || !Array.isArray(threadNodes)) return false;
-  return threadNodes.every((node) => parseFindingMarker(node?.comments?.nodes?.[0]?.body)?.round !== capRoundNumber || node?.isResolved === true);
-}
-export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, staleRunnerCheck = null, fanoutEnforcement = null, { skipFanoutLedgerCheck = false, capRoundFixed = false, patchId = null, env = process.env } = {}) {
+export function buildPreMergeGateCheck(evidence, unresolvedThreadCount = null, staleRunnerCheck = null, fanoutEnforcement = null, { skipFanoutLedgerCheck = false, patchId = null, env = process.env } = {}) {
   const failures = [];
   const warnings = [];
-  // A sealed "cap round fixed" proof stands in for the clean draft_gate comment; every other condition below stays fail-closed.
-  if (capRoundFixed === true) {
-    // proof accepted
-  } else if (!(evidence.draftGate.visible && evidence.draftGate.verdict === "clean")) {
+  if (!(evidence.draftGate.visible && evidence.draftGate.verdict === "clean")) {
     failures.push("missing visible clean draft_gate comment");
   } else if (evidence.draftGate.converged?.malformed) {
     failures.push("draft_gate comment carries a malformed Converged marker (expected `fixer <sha> delta sha256:<digest>`)");
@@ -694,11 +682,8 @@ function gateVerdictState({ visible, verdict, contractComplete = true }) {
  * definition — a clean-gates PR can still fail on an unrelated pre-merge
  * check, which is a real problem (violation), not "waiting".
  */
-export function deriveEvidenceState(evidence, preMergeGateCheck, capRoundFixed = false) {
-  // A cap-fixed PR holds the draft gate by the sealed proof: its visible findings_present review is not a violation, and preMergeGateCheck decides.
-  const draftState = capRoundFixed === true
-    ? "clean"
-    : gateVerdictState({ visible: evidence.draftGate.visible, verdict: evidence.draftGate.verdict });
+export function deriveEvidenceState(evidence, preMergeGateCheck) {
+  const draftState = gateVerdictState({ visible: evidence.draftGate.visible, verdict: evidence.draftGate.verdict });
   const preApprovalState = gateVerdictState({
     visible: evidence.preApprovalGateMarker.visible,
     verdict: evidence.preApprovalGateMarker.verdict,
@@ -1365,10 +1350,6 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
     // buildPreMergeGateCheck's fail-closed handling is reachable without
     // threading the raw reviews array through it.
     reviewsReadFailed,
-    // The cap round when any posted draft_gate review header carries it (a later post-cap header does not mask it), else null (GitHub-visible; no tmp record).
-    capRoundNumber: (() => { const cap = resolveGateConfig(config, "draft").maxReviewRounds ?? 0; return prReviews.some((r) => isCapRound(crossCheckRoundFromReviewBodies([r.body], "draft_gate"), cap)) ? cap : null; })(),
-    // Posted draft_gate review heads from the same trusted-evidence set the coordinator and ready-for-review read (association or the authenticated viewer).
-    draftGatePostedHeads: draftGatePostedHeads(allComments.map((e) => e?.body)),
     fanoutEnforcement,
     ...(runnerOwnership.status !== "skipped_no_async_run_id" ? { runnerOwnership } : {}),
     staleRunner: {
@@ -1413,7 +1394,7 @@ async function gatherCheckpointEvidenceRaw(options, { env = process.env, ghComma
  * same fact.
  */
 export async function detectCheckpointEvidence(options, ctx) {
-  const { reviews: _reviews, comments: _comments, capRoundNumber: _capRoundNumber, draftGatePostedHeads: _draftGatePostedHeads, ...publicResult } = await gatherCheckpointEvidenceRaw(options, ctx);
+  const { reviews: _reviews, comments: _comments, ...publicResult } = await gatherCheckpointEvidenceRaw(options, ctx);
   if (typeof ctx?.unresolvedGateThreadCount === "number") {
     publicResult.draftGateSatisfied = publicResult.draftGateSatisfied && ctx.unresolvedGateThreadCount === 0;
   }
@@ -1440,14 +1421,12 @@ async function main() {
     const result = await gatherCheckpointEvidenceRaw(options);
     let unresolvedThreadCount = -1;
     let unresolvedGateThreadCount = -1;
-    let githubCapFixed = false;
     let skippedUntrusted = [];
     try {
       const threadsPayload = await fetchGithubReviewThreadsPayload(options, { env: process.env });
       const parsedThreads = parseReviewThreads(threadsPayload);
       unresolvedThreadCount = coerceUnresolvedThreadCount(parsedThreads);
       skippedUntrusted = parsedThreads.skippedUntrusted ?? [];
-      githubCapFixed = capRoundThreadsResolved(result.capRoundNumber, threadsPayload);
       // The draftGateSatisfied field must assert 0 unresolved gate-authored
       // threads (high, medium, low, question, AND nit), not just a clean
       // verdict. Narrowed by the authenticated gate login (ADR 0088), the
@@ -1492,21 +1471,19 @@ async function main() {
         ? [`exit signal recorded for run ${result.staleRunner.activeRun?.runId}: refuse to merge`]
         : [],
     };
-    const draftClean = result.draftGate.visible && result.draftGate.verdict === "clean";
-    const capRoundFixed = !draftClean && githubCapFixed;
     // Without --patch-id (the CI path) the detector derives it itself when the head contains origin/<base> (ADR 0279); any git error leaves head-only matching.
     const patchId = options.patchId ?? (options.baseRefName
       ? computePatchIdWhenIntegrated({ base: `origin/${options.baseRefName}`, head: result.currentHeadSha, repoRoot: resolveRepoRoot(process.cwd()) })
       : null);
-    const preMergeGateCheck = buildPreMergeGateCheck(result, unresolvedThreadCount, staleRunnerCheck, result.fanoutEnforcement, { skipFanoutLedgerCheck: options.skipFanoutLedgerCheck === true, capRoundFixed, patchId });
-    const evidenceState = deriveEvidenceState(result, preMergeGateCheck, capRoundFixed);
+    const preMergeGateCheck = buildPreMergeGateCheck(result, unresolvedThreadCount, staleRunnerCheck, result.fanoutEnforcement, { skipFanoutLedgerCheck: options.skipFanoutLedgerCheck === true, patchId });
+    const evidenceState = deriveEvidenceState(result, preMergeGateCheck);
     // reviews/comments are raw size-budget-gate input facts (comments carry
     // FULL PR comment bodies) consumed internally by buildPreMergeGateCheck
     // above; they are never read from the CLI's own JSON output by any
     // consumer (merge-pr.mjs reads only preMergeGateCheck.failures), so they
     // are excluded here to keep emitted output bounded regardless of how many
     // comments the PR has accumulated.
-    const { reviews: _reviews, comments: _comments, capRoundNumber: _capRoundNumber, draftGatePostedHeads: _draftGatePostedHeads, ...serializableResult } = result;
+    const { reviews: _reviews, comments: _comments, ...serializableResult } = result;
     const output = { ...serializableResult, preMergeGateCheck, staleRunnerCheck, evidenceState, ...(skippedUntrusted.length > 0 ? { skippedUntrusted } : {}) };
     if (!preMergeGateCheck.ok) {
       process.stderr.write(`${JSON.stringify({
