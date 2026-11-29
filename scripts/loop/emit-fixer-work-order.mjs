@@ -626,7 +626,7 @@ async function emitPlan({
         // An unreadable ledger counts toward the cap but is dropped above, so the cap-round authority could be an earlier round: fail closed.
         if (unreadable > 0) throw new Error("unreadable prior ledger");
         const baseRefName = (await memoFetchBase())?.baseRefName;
-        const baseOnly = typeof baseRefName === "string" && Boolean(baseRefName) && fromHead !== headSha
+        const baseOnly = typeof baseRefName === "string" && Boolean(baseRefName) && Boolean(fromHead) && fromHead !== headSha
           && await isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd });
         if (baseOnly) {
           round = cap;

@@ -119,7 +119,7 @@ export function prematureGateOrderingRefusal({ gate, isDraft, draftGateSatisfied
  * The one cap-round-fixed fact of a PR coordination context (issue 3139): `{ capRoundFixed, failure }`, `failure` the typed cap-round condition
  * (`cap_round_unresolved` on a throw or a cap reached with an unreadable ledger; a PR below the cap reports `failure: null`), or `clean_cap_verdict_unposted` for a clean cap round with no posted draft_gate review at its head (read from `prData.reviews`, trusted authors only).
  * `requirePostedCleanCap` (default true) turns the posted-verdict check off; `trustRuntime` is the runtime the trusted-evidence predicate reads. The detector, the ordering check above and the verdict post's gate check all read it, so none keeps its own expression.
- * A ready PR keeps the proof whatever its head (later commits belong to pre_approval_gate); the detector reads this fact for a ready PR (a draft PR goes ready on clean current-head draft_gate evidence, ADR 0324), and the verdict poster's gate check and sealed cap-round catch-up post read it too.
+ * The chain read (`resolve`) is a stub that returns no cap-round fact, so production produces no cap-round failure (issue 3461: slice 1 deletes this seam). A ready PR with no clean current-head draft_gate evidence gets the `run_draft_gate` text (ADR 0324)..
  * @param {{ repo: string, pr: number, currentHeadSha: string, prData?: { isDraft?: boolean, baseRefName?: string, reviews?: object[] } }} context
  */
 export async function resolveDraftCapRoundFact(context, { repoRoot, resolve = async () => null, requirePostedCleanCap = true, trustRuntime = {} }) {
@@ -2557,7 +2557,7 @@ function capRoundActRefs(findings, headSha) {
 }
 
 /**
- * The cap round's open act list in the shape toDeltaActItems accepts (ADR 0255): one entry per acted cluster, its `ref` the same cluster ref capRoundActRefs yields,
+ * The cap round's open act list in the shape toDeltaActItems accepts: one entry per acted cluster, its `ref` the same cluster ref capRoundActRefs yields.
  * Remediation scope fields are left out: there is no fixer plan or coverage record.
  */
 export function capRoundActList(findings, headSha) {
@@ -4620,10 +4620,10 @@ export async function main(
         // draftGateAlreadySatisfied (open gate threads never change it).
         const isDraftGate = options.gate === "draft_gate";
         const draftVerdict = coordination.gateEvidence?.draftGate;
-        // A ready PR whose cap round is fixed holds no clean draft verdict: the sealed proof stands in for it, so pre_approval_gate can build its context.
+        // A ready PR with no clean draft verdict resolves the cap-round-fixed fact (a stub returning none in production), so it gets the run_draft_gate text.
         const evidenceSatisfied = isCleanDraftVerdict(draftVerdict);
         const { capRoundFixed, failure: capRoundFailure } = coordination.prData?.isDraft === false && !evidenceSatisfied
-          ? await resolveDraftCapRoundFact({ ...coordination, repo: options.repo, pr: options.pr }, { repoRoot, resolve: resolveCapFixed,trustRuntime: { env, runChild: run } })
+          ? await resolveDraftCapRoundFact({ ...coordination, repo: options.repo, pr: options.pr }, { repoRoot, resolve: resolveCapFixed, trustRuntime: { env, runChild: run } })
           : { capRoundFixed: false, failure: null };
         const refusal = prematureGateOrderingRefusal({
           gate: options.gate,

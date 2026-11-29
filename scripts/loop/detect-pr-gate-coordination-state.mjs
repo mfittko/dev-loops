@@ -1763,10 +1763,10 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
         repoRoot,
       });
-  // ADR 0208: only a ready PR reads the cap-round-fixed proof (the ready-PR fold); a draft PR goes ready on clean current-head draft_gate evidence (ADR 0324).
+  // Only a ready PR reads the cap-round-fixed fact (the ready-PR fold; the chain read is a stub, so it is always false in production); a draft PR goes ready on clean current-head draft_gate evidence (ADR 0324).
   const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure, failureDetail: draftCapRoundDetail } = context.prData?.isDraft === true
     ? { capRoundFixed: false, failure: null }
-    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapFixed,trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
+    : await resolveDraftCapRoundFact(context, { repoRoot, resolve: runtime.resolveCapFixed, trustRuntime: { env: runtime.env, ghCommand: runtime.ghCommand, runChild: runtime.runChild } });
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.
   const draftRound = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: context.currentHeadSha, operatorFocusFile };
   const draftRoundRefused = context.prData?.isDraft === true

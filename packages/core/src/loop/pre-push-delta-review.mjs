@@ -383,7 +383,7 @@ export function deltaResultShapeErrors(result, { checkOutcome = true } = {}) {
     if (!nonEmpty(read?.path) || !nonEmpty(read?.reason)) errors.push(`widenedReads[${i}] needs a path and a reason`);
   }
   if (!DELTA_OUTCOMES.includes(r.outcome)) errors.push(`outcome ${JSON.stringify(r.outcome)} is unknown`);
-  else if (checkOutcome && r.outcome === "locally_clear" && deriveDeltaOutcome(r) !=="locally_clear") {
+  else if (checkOutcome && r.outcome === "locally_clear" && deriveDeltaOutcome(r) !== "locally_clear") {
     errors.push("locally_clear requires every act item resolved (a cannot_verify or not_resolved item forbids it), no new finding of severity medium or higher, and no residueOf finding without a skipReason");
   }
   return errors;
@@ -444,7 +444,7 @@ export function validateDeltaResult(result, { sequence, siteCoverage = [], valid
 
   // The outcome-consistency check belongs to a full validation: a membershipOnly caller accepts a sealed bounded_out downgrade of a locally_clear result.
   if (membershipOnly) return errors;
-  if (result.outcome === "locally_clear" && deriveDeltaOutcome(result) !=="locally_clear") {
+  if (result.outcome === "locally_clear" && deriveDeltaOutcome(result) !== "locally_clear") {
     errors.push("locally_clear requires every act item resolved, no new finding of severity medium or higher, and no residueOf finding without a skipReason equal to the recorded reason, at any severity");
   } else if (result.outcome === "locally_clear") {
     const open = unaddressedStaleSurfaceHits(staleSurfaceHits, { newFindings: findings ?? [], siteCoverage: validationCoverage });

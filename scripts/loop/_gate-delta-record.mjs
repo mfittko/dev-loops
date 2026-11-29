@@ -1,11 +1,10 @@
 /**
  * The pre-push delta decision record: local evidence at
- * `<tmp-root>/gate-delta/<reviewBaselineHead>.json`, written by
- * the retired delta checker's `--result` run (the last write for a baseline wins) and read by the
- * fixer work-order emitter and the fixed-reply guard. It never feeds a gate verdict, findings
- * ledger, comment or merge signal (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE). An absent record means
- * "no delta decision". One exception (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE): ADR 0208 (the cap round's cleared delta lets the PR go ready); the ADR 0208 reader
- * is `readSealedGateDeltaRecord`, which trusts only a record carrying its sha256 seal.
+ * `<tmp-root>/gate-delta/<reviewBaselineHead>.json`. No code writes a record since the retired
+ * delta checker (issue 2937 slice D1); existing records stay on disk. A record never feeds a gate
+ * verdict, findings ledger, comment or merge signal (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE). An absent
+ * record means "no delta decision". `readSealedGateDeltaRecord` trusts only a record carrying its
+ * sha256 seal.
  */
 import { createHash, randomUUID } from "node:crypto";
 import { linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -97,7 +96,7 @@ export function readGateDeltaRecord(tmpRoot, reviewBaselineHead) {
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /**
- * The ADR 0208 reader: the record for a baseline head, or null unless its bytes match the seal the
+ * The sealed-record reader: the record for a baseline head, or null unless its bytes match the seal the
  * writer left beside it and it names that baseline. A hand edit, a missing seal or a foreign record
  * is not evidence. Throws on an unreadable record.
  */

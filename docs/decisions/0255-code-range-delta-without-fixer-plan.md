@@ -2,7 +2,7 @@
 
 ## Status
 
-Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+Superseded by ADR 0324 (issue 3461), slice 2, except the typing of `cap_round_unresolved` as an operator decision (decision 8) and the remedy row that ADR 0271 amends, which stay in force: the code of the reviewer-only route and the chain extension is deleted.
 
 Accepted, 2026-11-05 ([issue 3122](https://github.com/mfittko/dev-loops/issues/3122), [issue 3105](https://github.com/mfittko/dev-loops/issues/3105)).
 
