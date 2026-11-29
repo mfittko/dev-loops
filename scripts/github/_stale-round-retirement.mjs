@@ -40,11 +40,9 @@ export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAng
 // The first 12 hex chars of a `sha256:<hex>` digest.
 const shortDigest = (digest) => String(digest).replace(/^sha256:/, "").slice(0, 12);
 
-// POSIX single quotes keep $, backticks and ! literal; an embedded single quote closes, escapes and reopens the quoting.
-
 /**
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path
- * single-quoted for a POSIX shell (a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
+ * shell-quoted (safe-charset paths stay bare; a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
  */
 export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason }) {
   return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${findingsDir ? `--findings-dir ${shellQuote(findingsDir)}` : `--repo ${repo} --pr ${pr}`}`;

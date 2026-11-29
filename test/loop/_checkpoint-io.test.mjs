@@ -65,7 +65,7 @@ test("readExistingCheckpoint: normalizes repo slug to lowercase when reading pre
 });
 
 // ---------------------------------------------------------------------------
-// readExistingCheckpoint: legacy path fallback
+// readExistingCheckpoint: legacy path is ignored
 // ---------------------------------------------------------------------------
 
 test("readExistingCheckpoint: ignores the legacy path", async () => {
@@ -78,23 +78,6 @@ test("readExistingCheckpoint: ignores the legacy path", async () => {
 
     assert.equal(checkpoint, null);
     assert.equal(filePath, null);
-  });
-});
-
-test("readExistingCheckpoint: prefers repo-qualified path over legacy when both exist", async () => {
-  await withTempDir(async (tempDir) => {
-    const preferredPath = path.join(tempDir, "tmp", "copilot-loop", "owner", "repo", "pr-42", "outer-loop-state.json");
-    const legacyPath = path.join(tempDir, "tmp", "copilot-loop", "pr-42", "outer-loop-state.json");
-    const preferredData = { pr: 42, repo: "owner/repo", outerAction: "done" };
-    const legacyData = { pr: 42, repo: "owner/repo", outerAction: "continue_wait" };
-    await writeJson(preferredPath, preferredData);
-    await writeJson(legacyPath, legacyData);
-
-    process.chdir(tempDir);
-    const { checkpoint, filePath } = await readExistingCheckpoint("owner/repo", 42);
-
-    assert.deepEqual(checkpoint, preferredData);
-    assert.equal(filePath, path.join("tmp", "copilot-loop", "owner", "repo", "pr-42", "outer-loop-state.json"));
   });
 });
 

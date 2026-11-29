@@ -49,7 +49,7 @@ const COMMAND_NAME_CTX_RE = /[A-Za-z_$][\w$]*(?:[Cc]ommand|[Cc]md)\s*[:=]\s*(?:a
 
 // The literal is a direct argument to an always-shell sink: `exec`/`execSync` (child_process
 // runs the string through a shell) or the object-form `runCommand({ command: ... })` used by
-// extension/post-merge-update.ts. The positional `runCommand(cmd, args)`
+// extension/post-merge-update.ts. `runChild`
 // (packages/core/src/cli/primitives.mjs) is an argv API — the safe alternative this guard
 // steers toward — and is deliberately NOT a sink here.
 const SINK_CTX_RE = /\b(?:exec|execSync)\s*\(\s*$|\brunCommand\s*\(\s*\{\s*command\s*:\s*$/u;

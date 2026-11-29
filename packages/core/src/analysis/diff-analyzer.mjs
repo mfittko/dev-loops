@@ -249,11 +249,11 @@ export function analyzeT0(nameStatusOutput, rules) {
     if (isProsePath(path)) prosePresent = true;
   }
 
-  const renameOnly = lines.length > 0 && renameCount === lines.length;
+  const renameOnly = files.length > 0 && renameCount === files.length;
   // Derive from the shared classifier so this predicate can't drift: a code/
   // config/test file under docs/ is not docs, so a mixed diff including one is
   // not docs-only.
-  const allDocs = lines.length > 0 && files.every((f) => classifyFile(f, rules) === "docs");
+  const allDocs = files.length > 0 && files.every((f) => classifyFile(f, rules) === "docs");
 
   return {
     files,
@@ -513,7 +513,7 @@ export function analyzeT1(diffOutput, t0, rules) {
   for (const c of t0PresentSurfaceCategories(t0, rules)) categories.add(c);
 
   // COMMENT_ONLY: real diff, all changed lines non-logic, not a rename.
-  if (hunkCount > 0 && hasAnyChangedLine && !hasLogicChange &&!t0.renameOnly) {
+  if (hunkCount > 0 && hasAnyChangedLine && !hasLogicChange && !t0.renameOnly) {
     categories.add("COMMENT_ONLY");
   }
 

@@ -398,6 +398,8 @@ test("analyzeT0: a name-status line without a tab is skipped, not thrown on", ()
   const result = analyzeT0("garbage-line\nM\tsrc/foo.mjs");
   assert.deepEqual(result.files, ["src/foo.mjs"]);
   assert.deepEqual(analyzeT0("garbage-line").files, []);
+  assert.equal(analyzeT0("garbage-line").allDocs, false);
+  assert.equal(analyzeT0("garbage-line").renameOnly, false);
 });
 
 test("diffHasSecuritySeam: a `+++ x` line inside a hunk is content and keeps the current file", () => {
