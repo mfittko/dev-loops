@@ -22,7 +22,7 @@ import {
 // Code itself) and set explicitly per test, since the attribution-trailer
 // requirement is gated on it (issue #1869: a plain human commit is never
 // "Claude", so it must not be forced to carry a Claude co-author trailer).
-const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "gc.auto", GIT_CONFIG_VALUE_0: "0", GIT_CONFIG_KEY_1: "maintenance.auto", GIT_CONFIG_VALUE_1: "false" };
 for (const name of ["OMPCODE", "CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"]) delete BASE_GIT_ENV[name];
 
 const AGENT_TRAILERS = "\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_test\n";
@@ -37,15 +37,21 @@ function git(cwd, args, env = {}) {
 
 async function repoFixture() {
   const dir = await mkdtemp(path.join(tmpdir(), "commit-msg-guard-"));
-  git(dir, ["init", "--quiet", "--initial-branch=main"]);
-  git(dir, ["config", "user.email", "t@example.test"]);
-  git(dir, ["config", "user.name", "Guard Test"]);
-  fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
-  git(dir, ["add", "seed.txt"]);
-  // --no-verify: seed the history before the guard exists.
-  git(dir, ["commit", "--quiet", "--no-verify", "-m", "seed"]);
-  const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
-  return { dir, gitDir };
+  try {
+    git(dir, ["init", "--quiet", "--initial-branch=main"]);
+    git(dir, ["config", "user.email", "t@example.test"]);
+    git(dir, ["config", "user.name", "Guard Test"]);
+    fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
+    git(dir, ["add", "seed.txt"]);
+    // --no-verify: seed the history before the guard exists.
+    git(dir, ["commit", "--quiet", "--no-verify", "-m", "seed"]);
+    const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
+    return { dir, gitDir };
+  } catch (err) {
+    // No caller owns the dir yet, so a failed setup removes it here.
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 let fileCounter = 0;

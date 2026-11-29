@@ -33,19 +33,19 @@ describe("debt-score model", () => {
   });
 
   describe("monotonicity", () => {
-    test("more signals → higher or equal score", () => {
+    test("more signals → strictly higher score", () => {
       const one = scoreCluster([sig("medium")]);
       const two = scoreCluster([sig("medium"), sig("medium")]);
       assert.ok(two > one, `two=${two} > one=${one}`);
     });
 
-    test("higher severity → higher or equal score", () => {
+    test("higher severity → strictly higher score", () => {
       const low = scoreCluster([sig("low")]);
       const high = scoreCluster([sig("high")]);
       assert.ok(high > low, `high=${high} > low=${low}`);
     });
 
-    test("adding a signal never decreases score", () => {
+    test("adding a signal strictly increases score", () => {
       const before = scoreCluster([sig("medium"), sig("medium")]);
       const after = scoreCluster([sig("medium"), sig("medium"), sig("medium")]);
       assert.ok(after > before, `after=${after} > before=${before}`);

@@ -26,6 +26,12 @@ import { DELIVERY_WAIT_SECONDS, fixerReportPath, materializationHash, pullReceip
 import { emitFixerWorkOrder, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { runCli } from "../../scripts/loop/check-pre-push-delta.mjs";
 import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase, resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
+import { sealDeltaFixture } from "../loop/_seal-fixture.mjs";
+import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
+import * as legacyOwner from "../../scripts/github/_legacy-fixer-revalidation.mjs";
+import { main as buildGateContext, readGateContext } from "../../scripts/github/write-gate-context.mjs";
 
 // Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
 // The archived prior emitter reads the process env itself, so the variable is removed for the whole file.
@@ -35,12 +41,6 @@ delete process.env.GIT_INDEX_FILE;
 afterAll(() => {
   if (ambientGitIndexFile !== undefined) process.env.GIT_INDEX_FILE = ambientGitIndexFile;
 });
-import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
-import { sealDeltaFixture } from "../loop/_seal-fixture.mjs";
-import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import * as legacyOwner from "../../scripts/github/_legacy-fixer-revalidation.mjs";
-import { main as buildGateContext, readGateContext } from "../../scripts/github/write-gate-context.mjs";
 
 const REPO = "owner/repo";
 const PR = 1975;

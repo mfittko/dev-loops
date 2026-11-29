@@ -4,17 +4,6 @@ import os from 'node:os';
 import path from 'node:path';
 import { mkdir, mkdtemp as mkdtempUntracked, readFile, rm, writeFile } from 'node:fs/promises';
 
-// Every temp dir this suite creates is removed once the suite ends, pass or fail.
-const tempDirs = [];
-async function mkdtemp(prefix) {
-  const dir = await mkdtempUntracked(prefix);
-  tempDirs.push(dir);
-  return dir;
-}
-afterAll(async () => {
-  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
-});
-
 import {
   INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH,
   buildManagedServerInvocation,
@@ -26,6 +15,17 @@ import {
   isInspectRunViewerRelevantPath,
   runCli as runInspectRunViewerCiChangesCli,
 } from '../../scripts/loop/inspect-run-viewer-ci-changes.mjs';
+
+// Every temp dir this suite creates is removed once the suite ends, pass or fail.
+const tempDirs = [];
+async function mkdtemp(prefix) {
+  const dir = await mkdtempUntracked(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 test('managed viewer launches with the Node product runtime even when its caller is Bun', () => {
   const node = Bun.which('node');

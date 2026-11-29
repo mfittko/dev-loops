@@ -12,6 +12,7 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import { addLocalOrigin, initGitFixture, runGitFixture, withTempDir } from "../_helpers.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const scriptPath = path.join(repoRoot, "scripts", "loop", "resolve-human-merge-only.mjs");
@@ -25,7 +26,7 @@ for (const humanMergeOnly of [true, false]) {
       runGitFixture(fixture, ["add", ".devloops"]);
       runGitFixture(fixture, ["commit", "-q", "-m", "config"]);
       addLocalOrigin(fixture);
-      const r = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { cwd: fixture, encoding: "utf8" });
+      const r = spawnSync((Bun.which("node") ?? "node"), [scriptPath], { cwd: fixture, encoding: "utf8", env: { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined } });
       assert.equal(r.status, 0, r.stderr);
       // the script must emit a single-line binary contract the hook compares with === "true"
       assert.match(r.stdout.trim(), /^(true|false)$/);

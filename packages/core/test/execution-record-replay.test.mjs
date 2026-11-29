@@ -120,7 +120,7 @@ describe("execution-record before/after replay (issue 2157 slice b2, AC3)", () =
     assert.equal(watchCycleRecord.providerTokens.input.available, false);
   });
 
-  test("the after run consumes fewer model turns than the before run, and watch_cycle units stay out of the token sum", () => {
+  test("the after run consumes fewer model turns than the before run, and units without provider-token telemetry are counted", () => {
     const before = aggregatePhase(driveRun(FIXTURE.runs.before, FIXTURE.harness));
     const after = aggregatePhase(driveRun(FIXTURE.runs.after, FIXTURE.harness));
 

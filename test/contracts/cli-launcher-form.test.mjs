@@ -58,7 +58,7 @@ const listFiles = (dirs, ext) => {
   return files;
 };
 const DOC_FILES = ["AGENTS.md", ...listFiles(["skills", "agents", ".claude"], ".md")];
-const hitsOf =(files, re) => files.filter((f) => re.test(fs.readFileSync(path.join(repoRoot, f), "utf8")));
+const hitsOf = (files, re) => files.filter((f) => re.test(fs.readFileSync(path.join(repoRoot, f), "utf8")));
 
 test("Claude-rendered text names no bare `dev-loops <ns>` call", () => {
   assert.doesNotMatch(renderCliText(REMEDY, { env: CLAUDE }), new RegExp(BARE_DEV_LOOPS_NS_SOURCE));

@@ -6,6 +6,14 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import {
+  TOOL_NAME_MAP_PI,
+  mapAgentToolsForPi,
+  renderPiAgent,
+  syncPackagedAgents,
+  syncProjectAgentsDir,
+} from "../extension/sync-packaged-agents.ts";
+
 // Every temp dir this suite creates is removed once the suite ends, pass or fail.
 const tempDirs = [];
 async function mkdtemp(prefix) {
@@ -16,14 +24,6 @@ async function mkdtemp(prefix) {
 afterAll(async () => {
   await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
 });
-
-import {
-  TOOL_NAME_MAP_PI,
-  mapAgentToolsForPi,
-  renderPiAgent,
-  syncPackagedAgents,
-  syncProjectAgentsDir,
-} from "../extension/sync-packaged-agents.ts";
 
 // #1583 — the harness-neutral tool names that Pi must NOT see in a rendered
 // ~/.agents/*.agent.md (they have no Pi builtin equivalent and cause the

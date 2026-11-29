@@ -63,7 +63,9 @@ test("pi adapter resolves the repo root via git from a subdirectory, and falls b
 
   const outside = mkdtempSync(path.join(os.tmpdir(), "harness-no-repo-"));
   try {
-    assert.equal(createPiAdapter({ cwd: outside, env }).getRepoRoot(), outside);
+    // The ceiling stops git from climbing into a checkout that holds a TMPDIR under it.
+    const ceilingEnv = { ...env, GIT_CEILING_DIRECTORIES: path.dirname(outside) };
+    assert.equal(createPiAdapter({ cwd: outside, env: ceilingEnv }).getRepoRoot(), outside);
   } finally {
     rmSync(outside, { recursive: true, force: true });
   }

@@ -12,6 +12,7 @@ import { compareSemver, createCliRuntime, fetchLatestPublishedVersion, isPlausib
 import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
 import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
+import { runGitFixture, writeGhStub } from "./_helpers.mjs";
 
 // createCliRuntime's git probes read the process env, so ambient repo redirects are removed for the whole file.
 const AMBIENT_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
@@ -22,7 +23,6 @@ afterAll(() => {
     if (ambientGit[name] !== undefined) process.env[name] = ambientGit[name];
   }
 });
-import { runGitFixture, writeGhStub } from "./_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
