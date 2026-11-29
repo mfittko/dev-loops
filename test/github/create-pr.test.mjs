@@ -2124,9 +2124,9 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
     // probe sequence — `rev-parse --is-inside-work-tree` (true, matching this
     // real repo) then `rev-parse --verify --quiet origin/<base>^{commit}`
     // (exit 13, simulating a repo-level fault distinct from status-1
-    // "absent") — and exits 99 on any other invocation so a drift in
-    // create-pr's git call sequence fails the test loudly instead of masking
-    // it.
+    // "absent") — and delegates every other call to real git, so the pre-PR
+    // record check still resolves the head and the refusal asserted below can
+    // only come from the probe.
     await initSizeBudgetFixtureRepo(tempDir, {
       headFiles: [
         { path: "scripts/sample.mjs", content: "export const x = 1;\n" },
@@ -2143,11 +2143,12 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
       '  process.stdout.write("true\\n");',
       "  process.exit(0);",
       "}",
-      'if (argv[0] === "rev-parse" && argv[1] === "--verify") {',
+      // Only the base-ref probe faults; the pre-PR record check resolves the real head first.
+      'if (argv[0] === "rev-parse" && argv[1] === "--verify" && argv.at(-1).startsWith("origin/")) {',
       "  process.exit(13);",
       "}",
-      'process.stderr.write(`unexpected git-stub invocation: ${argv.join(" ")}\\n`);',
-      "process.exit(99);",
+      `const real = require("node:child_process").spawnSync(${JSON.stringify(execFileSync("which", ["git"], { encoding: "utf8" }).trim())}, argv, { stdio: "inherit" });`,
+      "process.exit(real.status ?? 1);",
       "",
     ].join("\n"), "utf8");
     await chmod(gitStubPath, 0o755);
@@ -2164,6 +2165,8 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
       "--body", "no closing keyword",
     ], { env, cwd: tempDir });
     assert.notEqual(result.code, 0);
+    // The rethrown probe error names the exit-13 git probe, not a body or gh refusal.
+    assert.match(result.stderr, /rev-parse --verify --quiet origin\/malformed-base/);
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

@@ -2999,8 +2999,8 @@ test("writeGateFindingsLog records capClosed on a past-cap medium reject and ref
     const past = await writeCapRound(tmpDir, [medium], [{ disposition: "reject" }]);
     assert.deepEqual(past.map((f) => f.capClosed), [{ judgeDisposition: "reject", severity: "medium", round: 4, cap: 4 }]);
     const high = { severity: "high", angle: "correctness", summary: "high deferred" };
-    await assert.rejects(writeCapRound(tmpDir, [high], [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }]), /high|defer/i);
-    await assert.rejects(writeCapRound(tmpDir, [medium], []), /disposition|judge/i);
+    await assert.rejects(writeCapRound(tmpDir, [high], [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }]), /defers a cluster whose severity is high.*GATE-EXEC-THREAD-DISPOSITION/);
+    await assert.rejects(writeCapRound(tmpDir, [medium], []), /judge verdict does not dispose 1 cluster\(s\)/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
