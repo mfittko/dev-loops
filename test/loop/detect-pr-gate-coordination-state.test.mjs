@@ -4478,26 +4478,20 @@ test("the detector writes the body finding to the derived judge file and removes
 });
 
 // ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed and its sealed delta cleared the current head, and a blocked round 5 sits at that head.
-// `record` "none" writes no delta record, `candidate` names a record candidate other than the head, `capFindings` are the cap round's findings, `orphaned` makes the head a parentless commit
-// the cap-round head (a real commit) is not an ancestor of; it returns the head and cap-round head the fixture uses.
-async function seedCapFixedRepo(repoRoot, { headSha, seal = true, record: recordKind = "sealed", candidate, capFindings = [], orphaned = false, unreadable = false }) {
+// `record` "none" writes no delta record; it returns the head and cap-round head the fixture uses.
+async function seedCapFixedRepo(repoRoot, { headSha, seal = true, record: recordKind = "sealed" }) {
   initGitFixture(repoRoot, { branch: "main" });
-  let capHead = "c".repeat(40);
-  if (orphaned) {
-    capHead = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-    headSha = runGitFixture(repoRoot, ["commit-tree", "-m", "orphan", "HEAD^{tree}"]);
-  }
+  const capHead = "c".repeat(40);
   const findings = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-10");
   await mkdir(findings, { recursive: true });
   const ledger = (head, verdict, i, list = []) => writeFile(path.join(findings, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, verdict, loggedAt: `2026-11-0${i}T00:00:00.000Z`, findings: list }), "utf8");
   for (const [i, head] of ["1", "2", "3"].entries()) await ledger(head.repeat(40), "findings_present", i + 1);
-  await ledger(capHead, "findings_present", 4, capFindings);
-  if (unreadable) await writeFile(path.join(findings, `draft_gate-${capHead}.json`), "not json", "utf8");
+  await ledger(capHead, "findings_present", 4);
   await ledger(headSha, "blocked", 5);
   const deltaDir = path.join(repoRoot, "tmp", "gate-delta");
   await mkdir(deltaDir, { recursive: true });
   if (recordKind !== "none") {
-    const record = `${JSON.stringify({ reviewBaselineHead: capHead, candidateHead: candidate ?? headSha, nextStep: "push", outcome: "locally_clear" })}\n`;
+    const record = `${JSON.stringify({ reviewBaselineHead: capHead, candidateHead: headSha, nextStep: "push", outcome: "locally_clear" })}\n`;
     await writeFile(path.join(deltaDir, `${capHead}.json`), record, "utf8");
     if (seal) await writeFile(path.join(deltaDir, `${capHead}.json.seal`), `${createHash("sha256").update(record).digest("hex")}\n`, "utf8");
   }
