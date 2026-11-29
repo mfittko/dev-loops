@@ -1,5 +1,5 @@
-// Relative, not the @dev-loops/core specifier: this loads when the checkout has no installed dependencies (its import graph needs no package).
-import { shellQuote } from "../../packages/core/src/cli/primitives.mjs";
+// POSIX single-quote an argument so a pasted hint reproduces the exact bytes.
+export const shellQuote = (arg) => (/^[\w./:=@-]+$/.test(arg) ? arg : `'${arg.replaceAll("'", "'\\''")}'`);
 
 // CLI-CHECKOUT-DELEGATION refusal: the installed CLI exits 1 instead of running stale code when the checkout CLI does not start.
 export function checkoutDelegationRefusal({ installed, checkoutVersion, root, code, argv }) {
