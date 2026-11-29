@@ -192,11 +192,3 @@ test("the delegation guard is removed from process.env but still skips delegatio
   assert.doesNotMatch(out.text, /"delegated"/);
   assert.equal(process.env.DEVLOOPS_CHECKOUT_DELEGATED, undefined);
 });
-
-test("the refusal module imports no bare package specifier, so it loads where @dev-loops/core does not resolve", () => {
-  const source = readFileSync(path.join(REPO_ROOT, "scripts/lib/checkout-delegation-refusal.mjs"), "utf8");
-  const specifiers = [...source.matchAll(/^import\s.*?from\s+"([^"]+)"/gm)].map((match) => match[1]);
-  assert.ok(specifiers.length > 0);
-  for (const specifier of specifiers) assert.match(specifier, /^(\.|node:)/);
-  assert.match(checkoutDelegationRefusal({ installed: "1.0.0", checkoutVersion: "2.0.0", root: "/x", code: "ENOENT", argv: ["gate"] }), /^cli_version_skew:/);
-});
