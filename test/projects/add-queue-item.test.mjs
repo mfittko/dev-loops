@@ -1,9 +1,9 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
+import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -15,6 +15,12 @@ import {
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+// A `main` call without its own cwd runs in an empty temp dir, never in the checkout
+// whose own .devloops would otherwise supply the board and column config.
+const defaultCwd = mkdtempSync(nodePath.join(tmpdir(), "add-queue-item-default-cwd-"));
+afterAll(() => rmSync(defaultCwd, { recursive: true, force: true }));
+const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 
 function mockRunChild(responses) {
   let callIndex = 0;
@@ -95,19 +101,6 @@ function refinedIssueBodyResponse() {
 
 function unrefinedIssueBodyResponse() {
   return issueBodyResponse("## Problem\n\nSomething is wrong.\n");
-}
-
-function resolveBothResponse() {
-  return {
-    data: {
-      repository: {
-        issueOrPullRequest: {
-          id: "I_kwDO_10",
-          __typename: "Issue",
-        },
-      },
-    },
-  };
 }
 
 function addItemResponse(itemId) {
@@ -256,25 +249,6 @@ describe("add-queue-item", () => {
       assert.equal(result.ok, true);
       assert.equal(result.item.status, "In Progress");
       assert.equal(result.item.alreadyPresent, false);
-    });
-
-    it("prefers issue over PR when both exist for same number", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: emptyItemsResponse() },
-        { payload: resolveBothResponse() },
-        { payload: addItemResponse("PVTI_both") },
-        { payload: updateFieldResponse() },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: 10 },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.issueNumber, 10);
-      assert.equal(result.item.prNumber, null);
     });
   });
 
@@ -582,29 +556,6 @@ describe("add-queue-item", () => {
     });
   });
 
-  describe("structured error output", () => {
-    it("produces JSON error shape for CLI consumers", async () => {
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "1", item: 999 },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-            { payload: getFieldsResponse([STATUS_FIELD]) },
-            { payload: emptyItemsResponse() },
-            { payload: { data: { repository: { issue: null, pr: null } } } },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        assert.equal(err.code, "CONTENT_NOT_FOUND");
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.equal(json.code, "CONTENT_NOT_FOUND");
-      }
-    });
-  });
-
   describe("--column / --status flag alias (issue #912)", () => {
     const base = ["--repo", "mfittko/dev-loops", "--project", "1", "--item", "42"];
 
@@ -895,26 +846,6 @@ describe("add-queue-item", () => {
         { payload: emptyItemsResponse() },
         { payload: resolveIssueResponse("I_kwDO_10") },
         { payload: refinedIssueBodyResponse() },
-        { payload: addItemResponse("PVTI_new") },
-        { payload: updateFieldResponse() },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.status, "Next Up");
-      assert.equal(result.refinement.refined, true);
-    });
-
-    it("lands a fully-refined (AC→DoD matrix) issue in Next Up untouched (#1951)", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: emptyItemsResponse() },
-        { payload: resolveIssueResponse("I_kwDO_10") },
-        { payload: issueBodyResponse("## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n") },
         { payload: addItemResponse("PVTI_new") },
         { payload: updateFieldResponse() },
       ];

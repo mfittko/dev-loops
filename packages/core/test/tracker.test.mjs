@@ -240,7 +240,7 @@ function sequentialRun(responses) {
 }
 
 test("github adapter setItemStatus maps a logical column to the configured Status display name and coerces item.itemId to a string ref", async () => {
-  const run = sequentialRun([
+  const respond = sequentialRun([
     userPayload(),
     listUserProjectsResponse([EXISTING_PROJECT]),
     getFieldsResponse([STATUS_FIELD]),
@@ -248,12 +248,16 @@ test("github adapter setItemStatus maps a logical column to the configured Statu
     // reached without needing a mutation-call stub.
     itemNodeResponse(makeItemNode("PVTI_1", makeContent(10), "In Progress")),
   ]);
+  let ghCalls = 0;
+  const run = async (...args) => { ghCalls += 1; return respond(...args); };
   const adapter = createGithubTrackerAdapter({ run });
   const board = { repo: "acme/widgets", project: "1", columnNames: { in_progress: "In Progress" } };
   // item.itemId is the identity setItemStatus coerces to the --item ref
   // (matches move-queue-item's stable-node-id contract); a bare issueNumber
   // fallback (item.number) exists for callers without a node id.
   await adapter.setItemStatus(board, { itemId: "PVTI_1", number: 10 }, "in_progress");
+  // Four reads and no mutation: the mapped display name matched the item's current Status.
+  assert.equal(ghCalls, 4);
 });
 
 test("github adapter setItemStatus throws when the board has no display column for the logical column (reachable fail-closed branch)", async () => {

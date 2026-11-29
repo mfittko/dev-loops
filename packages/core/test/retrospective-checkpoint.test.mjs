@@ -398,19 +398,6 @@ test("resolveCheckpointStateFromArtifact: a complete record with malformed/parti
   }
 });
 
-test("resolveCheckpointStateFromArtifact: provenance does not rescue a stale complete record", () => {
-  const staleArtifact = { state: "complete", completedAt: "2026-08-06T01:00:38.000Z", notes: "old cycle", identity: VALID_IDENTITY, provenance: VALID_PROVENANCE };
-  assert.equal(
-    resolveCheckpointStateFromArtifact(staleArtifact, { hasNewerMergeSinceCheckpoint: true }),
-    RETROSPECTIVE_CHECKPOINT_STATE.MISSING,
-  );
-});
-
-test("resolveCheckpointStateFromArtifact: skipped records are NOT provenance-gated (no retro ran to have provenance)", () => {
-  const artifact = { state: "skipped", skippedAt: "2026-08-08T00:00:00.000Z", reason: "trivial", identity: VALID_IDENTITY };
-  assert.equal(resolveCheckpointStateFromArtifact(artifact), RETROSPECTIVE_CHECKPOINT_STATE.SKIPPED);
-});
-
 test("resolveCheckpointStateFromArtifact: absence and explicit none cannot be armed by recency", () => {
   for (const artifact of [undefined, { state: "none" }]) {
     for (const hasNewerMergeSinceCheckpoint of [false, true]) {

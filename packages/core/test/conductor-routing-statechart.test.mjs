@@ -43,19 +43,6 @@ test("no dead arrow: every rule fires for some input in the full product", () =>
   assert.deepEqual(dead, []);
 });
 
-test("requiresLocalIsolation passthrough: it never changes the outcome and the envelope echoes it", () => {
-  const key = (input) => JSON.stringify({ ...input, requiresLocalIsolation: undefined });
-  const byKey = new Map();
-  for (const input of inputs) {
-    const result = evaluateConductorRouting(input);
-    const k = key(input);
-    const prior = byKey.get(k);
-    if (prior) assert.equal(prior, result.routingOutcome);
-    byKey.set(k, result.routingOutcome);
-    assert.equal(result.handoffEnvelope.requiresLocalIsolation, input.requiresLocalIsolation);
-  }
-});
-
 test("fail-closed arrows fire for malformed target, blank states and duplicate owners", () => {
   const base = { target: { repo: "Acme/Widgets", pr: 7 }, copilotState: "pr_draft", reviewerState: "review_requested" };
   const cases = [

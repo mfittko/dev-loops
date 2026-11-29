@@ -3,6 +3,7 @@ import { mkdtemp, readFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import {
@@ -211,7 +212,7 @@ test("parseCliArgs rejects missing phase, missing option values, and unknown arg
 
 test("ensure-phase-files CLI emits stable machine-readable success output", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-phase-files-cli-"));
-  const cliPath = path.resolve("packages/core/bin/ensure-phase-files.mjs");
+  const cliPath = fileURLToPath(new URL("../bin/ensure-phase-files.mjs", import.meta.url));
 
   try {
     const result = await runNode(cliPath, [

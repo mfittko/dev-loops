@@ -3,16 +3,23 @@ import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 import { parseCliArgs, findRepoRoot, loadInternalPathPatterns, buildPatternMatchers, tryLoadFromFile, SHIPPED_DEFAULT_PATTERNS } from "../../scripts/loop/detect-internal-only-pr.mjs";
 
-const scriptPath = path.resolve("scripts/loop/detect-internal-only-pr.mjs");
+const scriptPath = path.join(import.meta.dirname, "..", "..", "scripts", "loop", "detect-internal-only-pr.mjs");
+
+// A runNode call without a cwd runs in an empty fixture repo, never in the checkout
+// whose own .devloops would otherwise replace the shipped default patterns.
+const emptyRepo = mkdtempSync(path.join(os.tmpdir(), "dev-loops-detect-internal-cwd-"));
+mkdirSync(path.join(emptyRepo, ".git"));
+afterAll(() => rmSync(emptyRepo, { recursive: true, force: true }));
 
 async function runNode(args = [], options = {}) {
   return new Promise((resolve, reject) => {
     const child = spawn((Bun.which("node") ?? "node"), [scriptPath, ...args], {
-      cwd: options.cwd,
+      cwd: options.cwd ?? emptyRepo,
       env: options.env ?? process.env,
       stdio: ["pipe", "pipe", "pipe"],
     });
@@ -94,8 +101,13 @@ test("findRepoRoot returns null when no .git found", () => {
 // ---------------------------------------------------------------------------
 
 test("loadInternalPathPatterns returns shipped defaults when no config found", () => {
-  const patterns = loadInternalPathPatterns(undefined);
-  assert.deepEqual(patterns, SHIPPED_DEFAULT_PATTERNS);
+  const savedCwd = process.cwd();
+  process.chdir(emptyRepo);
+  try {
+    assert.deepEqual(loadInternalPathPatterns(undefined), SHIPPED_DEFAULT_PATTERNS);
+  } finally {
+    process.chdir(savedCwd);
+  }
 });
 
 test("loadInternalPathPatterns loads flat array from --config path (settings.yaml)", async () => {

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterAll as after, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,15 +8,16 @@ import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
 import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines } from "../../scripts/loop/ui-review-provision.mjs";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
-import { execFileSync } from "node:child_process";
+import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
-// The primary checkout, NOT the current worktree: `--show-toplevel` returns the
-// linked worktree's root when the suite runs from one (the mandated validation
-// flow), which broke these assertions. Resolve it the same way the code under
-// test does, so test and implementation agree by construction.
+// A throwaway primary checkout: the tests add and list worktrees, which must
+// never touch the operator's own checkout. Resolve its root the same way the
+// code under test does, so test and implementation agree by construction.
 function primaryCheckoutRoot() {
-  const listOutput = execFileSync("git", ["worktree", "list"], { encoding: "utf8" });
-  const root = parseMainWorktreePath(listOutput);
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "ui-prov-primary-")));
+  tempRoots.push(dir);
+  initGitFixture(dir);
+  const root = parseMainWorktreePath(runGitFixture(dir, ["worktree", "list"]));
   assert.ok(root, "could not parse the primary checkout from `git worktree list` output");
   return root;
 }
@@ -28,12 +29,12 @@ function primaryCheckoutRoot() {
 test("assertNotPrimary: exempts a genuinely-listed linked worktree under the loop namespace", () => {
   const repoRoot = primaryCheckoutRoot();
   const wt = path.join(repoRoot, "tmp", "worktrees", `test-1456-guard-${process.pid}`);
-  execFileSync("git", ["worktree", "add", "--detach", wt], { cwd: repoRoot, stdio: "ignore" });
+  runGitFixture(repoRoot, ["worktree", "add", "--detach", wt]);
   try {
     const r = assertNotPrimary({ worktreePath: wt, repoRoot });
     assert.equal(r.ok, true, "a real listed worktree in the loop namespace is exempted");
   } finally {
-    execFileSync("git", ["worktree", "remove", "--force", wt], { cwd: repoRoot, stdio: "ignore" });
+    runGitFixture(repoRoot, ["worktree", "remove", "--force", wt]);
   }
 });
 

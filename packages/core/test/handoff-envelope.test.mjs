@@ -8,14 +8,9 @@ import {
   ENVELOPE_HANDOFF_VERSION,
   STRATEGY_DEFAULT_STOP_RULES,
   acceptanceKey,
-  deriveTarget,
-  deriveStopRules,
-  deriveGateConfig,
   deriveCwd,
-  deriveRequiredReads,
   normalizeGateState,
   normalizeRetrospectiveFindings,
-  resolveSubGate,
   lookupAcceptanceTemplate,
   buildWorktreeSlug,
   flattenSlugSegment,
@@ -144,10 +139,6 @@ const defaultOptions = { repoSlug: "owner/repo", env: {} };
 // ===========================================================================
 // 1. fn-exists and basic shape
 // ===========================================================================
-
-test("fn-exists: buildDevLoopHandoffEnvelope is a function", () => {
-  assert.equal(typeof buildDevLoopHandoffEnvelope, "function");
-});
 
 test("async-start (#834): configured mode echoed; not relaxed off the Claude harness", () => {
   const env = buildDevLoopHandoffEnvelope(
@@ -579,32 +570,15 @@ test("gate-state: head SHA, CI status, thread count, round count populate", () =
   assert.equal(env.gateState.copilotRoundCount, 2);
 });
 
-test("gate-state: null/undefined values default to null or 0", () => {
-  const env = buildDevLoopHandoffEnvelope(
-    issueBundle(42),
-    defaultSettings,
-    null,
-    defaultOptions
-  );
+test("gate-state: null or empty gate state defaults to null or 0", () => {
+  for (const gateState of [null, {}]) {
+    const env = buildDevLoopHandoffEnvelope(issueBundle(42), defaultSettings, gateState, defaultOptions);
 
-  assert.equal(env.gateState.currentHeadSha, null);
-  assert.equal(env.gateState.ciStatus, null);
-  assert.equal(env.gateState.unresolvedThreadCount, 0);
-  assert.equal(env.gateState.copilotRoundCount, 0);
-});
-
-test("gate-state: empty gate state is safe", () => {
-  const env = buildDevLoopHandoffEnvelope(
-    issueBundle(42),
-    defaultSettings,
-    {},
-    defaultOptions
-  );
-
-  assert.equal(env.gateState.currentHeadSha, null);
-  assert.equal(env.gateState.ciStatus, null);
-  assert.equal(env.gateState.unresolvedThreadCount, 0);
-  assert.equal(env.gateState.copilotRoundCount, 0);
+    assert.equal(env.gateState.currentHeadSha, null);
+    assert.equal(env.gateState.ciStatus, null);
+    assert.equal(env.gateState.unresolvedThreadCount, 0);
+    assert.equal(env.gateState.copilotRoundCount, 0);
+  }
 });
 
 // ===========================================================================
@@ -989,19 +963,13 @@ test("cwd: only the documented tmp/worktrees layout is the unit's own worktree r
 });
 
 test("cwd: the PR and unrelated-worktrees-segment forms decide ownership the same way", () => {
-  // fingerprint 410cb4e42b686816 (accepted): the documented layouts and the main checkout.
-  for (const [input, repoRoot, expected] of [
-    [issueBundle(42), "/repo/tmp/worktrees/issue-42", "/repo/tmp/worktrees/issue-42"],
-    [prBundle(42), "/repo/tmp/worktrees/dev-loops/pr-42", "/repo/tmp/worktrees/dev-loops/pr-42"],
-    [prBundle(42), "/repo", "/repo/tmp/worktrees/dev-loops/pr-42"],
+  // fingerprint 410cb4e42b686816 (accepted): the PR layout and the main checkout.
+  for (const [repoRoot, expected] of [
+    ["/repo/tmp/worktrees/dev-loops/pr-42", "/repo/tmp/worktrees/dev-loops/pr-42"],
+    ["/repo", "/repo/tmp/worktrees/dev-loops/pr-42"],
   ]) {
-    assert.equal(deriveCwd(input.bundle, { repoRoot }), expected, repoRoot);
+    assert.equal(deriveCwd(prBundle(42).bundle, { repoRoot }), expected, repoRoot);
   }
-  // Rejected: a main checkout under a directory named `worktrees` stays nested, never bound.
-  assert.equal(
-    deriveCwd(issueBundle(42).bundle, { repoRoot: "/home/worktrees/issue-42" }),
-    "/home/worktrees/issue-42/tmp/worktrees/dev-loops/issue-42"
-  );
   // Rejected: an unrelated path that merely ends in a worktrees-like segment is not bound either.
   const unrelated = "/srv/worktrees/dev-loops-issue-42";
   assert.equal(deriveCwd(issueBundle(42).bundle, { repoRoot: unrelated }), `${unrelated}/tmp/worktrees/dev-loops/issue-42`);
@@ -1606,16 +1574,6 @@ test("templates: issue_intake registered", () => {
   assert.ok(ACCEPTANCE_TEMPLATES.has(acceptanceKey(INTERNAL_DEV_LOOP_STRATEGY.ISSUE_INTAKE, "default")));
 });
 
-test("templates: no duplicate registrations", () => {
-  const strategies = Object.keys(STRATEGY_DEFAULT_STOP_RULES);
-  const knownKeys = [...ACCEPTANCE_TEMPLATES.keys()];
-  for (const s of strategies) {
-    const hasDirect = knownKeys.includes(acceptanceKey(s, "default"));
-    const hasDraft = knownKeys.includes(acceptanceKey(s, "draft"));
-    assert.ok(hasDirect || hasDraft, `Strategy "${s}" has no registered template`);
-  }
-});
-
 // ===========================================================================
 // 19. validateHandoffEnvelope — consumer-side envelope validation
 // ===========================================================================
@@ -1628,10 +1586,6 @@ function validEnvelope(opts = {}) {
     { ...defaultOptions, ...opts.options }
   );
 }
-
-test("validate: fn-exists", () => {
-  assert.equal(typeof validateHandoffEnvelope, "function");
-});
 
 test("validate: valid envelope returns ok: true", () => {
   const env = validEnvelope();

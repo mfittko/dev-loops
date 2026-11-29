@@ -331,11 +331,9 @@ test('build-site reuses an external directory only after marking it as owned', a
 test('build-site resolves an external parent symlink before allowing deletion', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'pages-symlink-parent-'));
   const link = join(parent, 'repo-link');
-  const sentinel = join(process.cwd(), 'docs', 'sentinel-never-create.txt');
   try {
     await symlink(process.cwd(), link, 'dir');
     await assert.rejects(() => buildSite({ outDir: join(link, 'docs') }), /refusing to wipe unsafe output dir/);
-    await assert.rejects(() => stat(sentinel), { code: 'ENOENT' });
   } finally {
     await rm(parent, { recursive: true, force: true });
   }

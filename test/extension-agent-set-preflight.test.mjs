@@ -38,7 +38,8 @@ async function withHome(fn) {
   try {
     return await fn();
   } finally {
-    process.env.HOME = prev;
+    if (prev === undefined) delete process.env.HOME;
+    else process.env.HOME = prev;
     fs.rmSync(home, { recursive: true, force: true });
   }
 }

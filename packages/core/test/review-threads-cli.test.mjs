@@ -3,6 +3,7 @@ import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 function runNode(scriptPath, args = [], options = {}) {
@@ -35,8 +36,8 @@ function runNode(scriptPath, args = [], options = {}) {
   });
 }
 
-const cliPath = path.resolve("packages/core/bin/parse-review-threads.mjs");
-const fixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
+const cliPath = fileURLToPath(new URL("../bin/parse-review-threads.mjs", import.meta.url));
+const fixturePath = fileURLToPath(new URL("./fixtures/github/review-threads/mixed-threads.json", import.meta.url));
 
 test("parse-review-threads CLI emits stable machine-readable success output", async () => {
   const result = await runNode(cliPath, ["--input", fixturePath]);

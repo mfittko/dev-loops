@@ -149,17 +149,20 @@ test("a year in a Status section creates no edge without a matching record", asy
   assert.deepEqual([...records.values()].map((r) => [r.id, [...r.amends], [...r.amendedBy]]), [["0001", [], []], ["0002", [], []]]);
 });
 
-test("the amendment parser matches this repo's decision records", async () => {
-  const records = await indexDecisionRecords(path.join(repoRoot, "docs", "decisions"));
+test("the amendment parser reads several amended records from one sentence and ignores plain mentions", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0021-a.md": "Accepted — 2026-01-01",
+      "0070-b.md": "Accepted — 2026-01-01",
+      "0039-c.md": "Accepted — 2026-01-01",
+      "0086-multi.md": "Accepted — 2026-01-02\n\nAmends [0021](./0021-a.md) and [0070](./0070-b.md); see also [0039](./0039-c.md).",
+      "0100-none.md": "Accepted — 2026-01-03\n\nBuilds on ADR 0021 without changing it.",
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
   const amends = (id) => records.get(id).amends;
-  for (const target of ["0021", "0070"]) assert.ok(amends("0086").has(target), `0086 amends ${target}`);
-  for (const target of ["0086", "0048", "0056", "0083", "0047"]) assert.ok(amends("0095").has(target), `0095 amends ${target}`);
-  assert.ok(!amends("0095").has("0039"));
-  assert.ok(amends("0069").has("0056"));
-  assert.ok(!amends("0069").has("0049"));
+  assert.deepEqual([...amends("0086")].sort(), ["0021", "0070"]);
   assert.equal(amends("0100").size, 0);
-  assert.ok(amends("0081").has("0074"));
-  assert.ok(amends("0072").has("0048"), "0072 amends 0048");
 });
 
 test("the usage text names the deletionDiscount wloc formula (AC3)", async () => {
@@ -202,16 +205,23 @@ test("a wrong-shape registry exits 2 as malformed", async () => {
   }
 });
 
-test("the #2438 and #2528 failures reproduce against this repo", async () => {
+test("the #2438 and #2528 failures reproduce against a fixture repo", async () => {
+  const fixture = await fixtureRepo({
+    rules: { requiredRules: [{ id: "VALIDATE-TARGETED-FIRST" }], optOutRules: [] },
+    decisions: {
+      "0070-cap.md": "Accepted — 2026-01-01",
+      "0086-amend.md": "Accepted — 2026-01-02\n\nAmends [0070](./0070-cap.md).",
+    },
+  });
   const rules = await lint({
     body: "Cites GATE-EXEC-VALIDATION-ARTIFACT, COORDINATOR-VERIFY-DELEGATION and VALIDATE-TARGETED-FIRST.",
-    repoRoot,
+    repoRoot: fixture,
   });
   assert.deepEqual(rules.findings.map(({ kind, id }) => `${kind}:${id}`), [
     "unknown_rule_id:GATE-EXEC-VALIDATION-ARTIFACT",
     "unknown_rule_id:COORDINATOR-VERIFY-DELEGATION",
   ]);
-  const adrs = await lint({ body: "The ADR 0070 entry cap applies.", repoRoot });
+  const adrs = await lint({ body: "The ADR 0070 entry cap applies.", repoRoot: fixture });
   const amended = adrs.findings.find((f) => f.kind === "adr_amended" && f.id === "0070");
   assert.ok(amended.detail.amenders.some((a) => a.id === "0086" && a.amenderCited === false));
 });

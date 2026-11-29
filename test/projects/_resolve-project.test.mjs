@@ -67,6 +67,14 @@ describe("_resolve-project — resolveSettings", () => {
     });
   });
 
+  it("reads the .yaml and .yml variants", () => {
+    for (const ext of [".yaml", ".yml"]) {
+      withTempDevloops("tracker:\n  board:\n    title: From Variant\n", ext, (dir) => {
+        assert.deepStrictEqual(resolveSettings(dir), { title: "From Variant" }, ext);
+      });
+    }
+  });
+
   it("reads a .json variant", () => {
     withTempDevloops(JSON.stringify({ tracker: { board: { number: 7 } } }), ".json", (dir) => {
       const s = resolveSettings(dir);

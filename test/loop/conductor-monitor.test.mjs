@@ -203,6 +203,8 @@ async function runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asy
     {
       runChild,
       repoRoot,
+      // Explicit env: an ambient skip or status-URL override must not change the status check.
+      env: {},
       sessionRoots: [sessionsRoot],
       asyncRunRoots: [asyncRunsRoot],
       asyncResultRoots: [asyncResultsRoot],
@@ -501,7 +503,7 @@ test("conductor-monitor --auto-resume honors DEVLOOPS_GITHUB_STATUS_URL override
         asyncRunRoots: [asyncRunsRoot],
         asyncResultRoots: [asyncResultsRoot],
         fetchImpl,
-        env: { ...process.env, DEVLOOPS_GITHUB_STATUS_URL: overriddenUrl },
+        env: { DEVLOOPS_GITHUB_STATUS_URL: overriddenUrl },
       },
     );
 

@@ -1,7 +1,7 @@
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
-import { mkdtemp, mkdir, writeFile, readFile, readdir, symlink, lstat, access } from "node:fs/promises";
+import { mkdtemp as mkdtempUntracked, mkdir, writeFile, readFile, readdir, symlink, lstat, access, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -13,6 +13,17 @@ import {
   syncPackagedAgents,
   syncProjectAgentsDir,
 } from "../extension/sync-packaged-agents.ts";
+
+// Every temp dir this suite creates is removed once the suite ends, pass or fail.
+const tempDirs = [];
+async function mkdtemp(prefix) {
+  const dir = await mkdtempUntracked(prefix);
+  tempDirs.push(dir);
+  return dir;
+}
+afterAll(async () => {
+  await Promise.all(tempDirs.map((dir) => rm(dir, { recursive: true, force: true })));
+});
 
 // #1583 — the harness-neutral tool names that Pi must NOT see in a rendered
 // ~/.agents/*.agent.md (they have no Pi builtin equivalent and cause the

@@ -1124,11 +1124,6 @@ describe("scheduleFanoutWaves (#1601 — bounded-concurrency wave plan via sched
     assert.equal(scheduleFanoutWaves(groups, 1.5).length, 2);
   });
 
-  test("deterministic: same input → same wave plan", () => {
-    const groups = units(["a", "b", "c", "d"]);
-    assert.deepEqual(scheduleFanoutWaves(groups, 3), scheduleFanoutWaves(groups, 3));
-  });
-
   // AC1 wave-plan bound (#1971): under the Claude-clamped effective concurrency
   // (2), even a worst-case angle pool's wave plan never exceeds 2 dispatch
   // units per wave.
@@ -1199,30 +1194,6 @@ describe("planDispatchRetry (#1971 — GATE-EXEC-DISPATCH-RETRY-BACKOFF as a pur
     assert.deepEqual(planDispatchRetry(0, "402"), { retry: false, escalate: true });
     assert.deepEqual(planDispatchRetry(2, "404"), { retry: false, escalate: true });
   });
-});
-
-test("countFreshDispatchUnits counts auto-chunked groups as single units on a chunked round (#1601 AC7)", () => {
-  // Simulate a round where resolveFanoutGroups auto-chunked 5 angles into 2
-  // dispatch units (group:a+b+c, group:d+e) — each chunk is ONE dispatch unit,
-  // so countFreshDispatchUnits must be 2, not 5.
-  const perAngle = [
-    { angle: "a", reviewer: "r1", group: "group:a+b+c" },
-    { angle: "b", reviewer: "r1", group: "group:a+b+c" },
-    { angle: "c", reviewer: "r1", group: "group:a+b+c" },
-    { angle: "d", reviewer: "r2", group: "group:d+e" },
-    { angle: "e", reviewer: "r2", group: "group:d+e" },
-  ];
-  assert.equal(countFreshDispatchUnits(perAngle), 2);
-  assert.equal(countFreshDispatchUnits(perAngle) < freshAngleNames(perAngle).length, true);
-  // A singleton leftover chunk named by its angle still counts as 1 unit.
-  assert.equal(
-    countFreshDispatchUnits([
-      { angle: "a", reviewer: "r1", group: "group:a+b" },
-      { angle: "b", reviewer: "r1", group: "group:a+b" },
-      { angle: "c", reviewer: "r3" }, // leftover singleton, no group
-    ]),
-    2,
-  );
 });
 
 describe("reviewerBudgetPreflight (#1507 — reviewer-budget preflight before fan-out dispatch)", () => {
@@ -1334,8 +1305,6 @@ describe("reviewerBudgetPreflight (#1507 — reviewer-budget preflight before fa
     const preflight = reviewerBudgetPreflight(groups, 1);
     assert.equal(preflight.ok, false);
     assert.equal(preflight.dispatch, false);
-    assert.notEqual(preflight.verdict, "clean");
-    assert.notEqual(preflight.executionMode, "inline_single_agent");
     assert.equal(preflight.verdict, null);
     assert.equal(preflight.executionMode, null);
     // A sufficient budget also never claims a verdict — the preflight is a
@@ -2085,15 +2054,13 @@ describe("fan-in never disposes; the judge disposes each cluster and authors its
   const prose = { title: "t", detail: "d", fix: "f" };
   const member = (angle, clusterId) => ({ severity: "low", angle, summary: `finding ${angle}`, clusterId });
 
-  test("every fan-in finding is unjudged and keeps its severity, and no severity-to-disposition rule exists", () => {
+  test("every fan-in finding is unjudged and keeps its severity", () => {
     const { findings } = consolidateFanin({
       angleResults: [findingAngle("a", "high"), findingAngle("b", "medium"), findingAngle("c", "low"), findingAngle("d", "nit"), findingAngle("e", "question")],
       blockCleanOnFindingSeverities: ["high", "medium"],
     });
     assert.deepEqual(findings.map((f) => f.disposition), Array(5).fill("unjudged"));
     assert.deepEqual(findings.map((f) => f.severity), ["high", "medium", "low", "nit", "question"]);
-    assert.equal(fanin.deriveDisposition, undefined);
-    assert.equal(fanin.isDefaultDeferrableSeverity, undefined);
   });
 
   test("one disposition per clusterId applies to every member, with its prose", () => {

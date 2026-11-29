@@ -18,7 +18,6 @@ import {
   resolveTrackedFromCheckIgnore,
   classifyRepoMutation,
   detectSubagentAvailability,
-  DEVLOOPS_SUBAGENT_AVAILABLE_VAR,
 } from "../src/loop/worktree-guard.mjs";
 
 // ---------------------------------------------------------------------------
@@ -244,34 +243,11 @@ test("detectSubagentAvailability: ignores the dropped legacy Pi availability env
   assert.equal(detectSubagentAvailability({ env: { [droppedPiAvailable]: "1" } }), false);
 });
 
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is not set", () => {
+test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is unset, empty, zero or whitespace", () => {
   assert.equal(detectSubagentAvailability({ env: {} }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is empty", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "" } }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is zero", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "0" } }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is whitespace", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "  " } }), false);
-});
-
-test("detectSubagentAvailability: defaults to process.env when no arg", () => {
-  // Trivial smoke: call without args to confirm no throw.
-  const result = detectSubagentAvailability();
-  assert.equal(typeof result, "boolean");
-});
-
-// ---------------------------------------------------------------------------
-// DEVLOOPS_SUBAGENT_AVAILABLE_VAR constant
-// ---------------------------------------------------------------------------
-
-test("DEVLOOPS_SUBAGENT_AVAILABLE_VAR: matches the env var name", () => {
-  assert.equal(DEVLOOPS_SUBAGENT_AVAILABLE_VAR, "DEVLOOPS_SUBAGENT_AVAILABLE");
+  for (const value of ["", "0", "  "]) {
+    assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: value } }), false, JSON.stringify(value));
+  }
 });
 
 // ---------------------------------------------------------------------------
