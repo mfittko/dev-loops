@@ -174,7 +174,7 @@ sequenceDiagram
 
 Type: `stateDiagram-v2`
 
-The exit states of `pull-work-order.mjs`. Exit 0 prints the work order. Exit 1 prints a typed refusal. Exit 2 is a usage or IO error, and the legacy three-flag form also gets exit 2. Only `dispatch_reference_mismatch` and `sequence_lock_busy` are retryable. Derived from the usage text in `scripts/github/pull-work-order.mjs` and `WorkOrderRefusal` in `scripts/github/_work-order-protocol.mjs`.
+The exit states of `pull-work-order.mjs`. Exit 0 prints the work order. Exit 1 prints a typed refusal. Exit 2 is a usage or IO error, and the legacy three-flag form also gets exit 2. Only `dispatch_reference_mismatch` is retryable. Derived from the usage text in `scripts/github/pull-work-order.mjs` and `WorkOrderRefusal` in `scripts/github/_work-order-protocol.mjs`.
 
 ```mermaid
 stateDiagram-v2

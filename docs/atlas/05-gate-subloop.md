@@ -52,7 +52,6 @@ sequenceDiagram
   participant Rv as Reviewer units
   participant Ju as Judge
   participant Fx as Fixer
-  participant De as Delta reviewer
   participant GH as GitHub
   Co->>Rv: dispatch payloads (wave of at most M units)
   Rv-->>Co: per-angle findings artifacts
@@ -62,18 +61,8 @@ sequenceDiagram
   Co->>Co: gate judge-pass (act list), write-findings-log
   Co->>GH: gate upsert-verdict (checkpoint comment)
   alt act list non-empty
-    Co->>Fx: commit_only work order
-    Fx-->>Co: candidate commit, site coverage
-    loop at most 3 delta invocations
-      Co->>De: delta input (base head to candidate)
-      De-->>Co: delta result
-      opt needs_fix with a fresh result
-        Co->>Fx: commit_only work order (residue)
-        Fx-->>Co: new candidate commit
-      end
-    end
-    Co->>Fx: full work order (push grant)
-    Fx->>GH: push, thread replies
+    Co->>Fx: full work order
+    Fx->>GH: commit, push
     GH-->>Co: CI result on new head
   else act list empty
     Co->>GH: gate passes at this head
@@ -205,23 +194,16 @@ flowchart TD
 
 Type: `stateDiagram-v2`
 
-The frozen transition table for one fix sequence at a PR head. Every state reaches a terminal (`full_gate_round` or `stopped`), and any foreign commit moves the sequence to `head_moved`, which exits to a full round. A `residue` delta verdict re-enters `commit_only_emitted`. `stopped` is reached from the operator stop flag, not from a table edge. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
+The frozen transition table for one fix sequence at a PR head. Every state reaches a terminal (`full_gate_round` or `stopped`), and any foreign commit moves the sequence to `head_moved`, which exits to a full round. `stopped` is reached from the operator stop flag, not from a table edge. Derived from `FIX_LOOP_TRANSITIONS` and `interpretFixLoopState` in `packages/core/src/loop/fix-loop-state.mjs`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> act_pending
-  act_pending --> commit_only_emitted
-  commit_only_emitted --> candidate_committed
-  commit_only_emitted --> no_commit
-  commit_only_emitted --> head_moved
-  no_commit --> full_gate_round
-  candidate_committed --> delta_review
-  candidate_committed --> head_moved
-  delta_review --> full_emitted: clear or bounded_out
-  delta_review --> commit_only_emitted: residue
-  delta_review --> head_moved
+  act_pending --> full_emitted
   full_emitted --> pushed
+  full_emitted --> no_commit
   full_emitted --> head_moved
+  no_commit --> full_gate_round
   pushed --> ci_green
   pushed --> ci_red
   pushed --> head_moved

@@ -12,7 +12,7 @@ import { initGitFixture, runNode } from "../_helpers.mjs";
 // plans only from the main checkout's tmp/gate-fixer/, so such a work order grants nothing.
 
 const SCRIPT = path.resolve("scripts/loop/emit-fixer-work-order.mjs");
-const ARGS = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "commit_only", "--threads-file", "missing.json"];
+const ARGS = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "missing.json"];
 
 function makeRepo() {
   const base = realpathSync(mkdtempSync(path.join(os.tmpdir(), "fixer-tmp-root-")));
@@ -49,7 +49,7 @@ test("--tmp-root equal to the main checkout tmp/ emits a work order end to end",
     const threads = path.join(tmpRoot, "src", "threads.json");
     mkdirSync(path.dirname(threads), { recursive: true });
     writeFileSync(threads, JSON.stringify({ ok: true, repo: "o/r", pr: 7, threads: [{ trusted: true, threadId: "T1", commentId: 1, body: "fix", isResolved: false, isOutdated: false, path: "src/a.mjs", line: 3 }] }));
-    const argv = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", head, "--phase", "commit_only", "--threads-file", threads, "--tmp-root", tmpRoot];
+    const argv = ["--harness", "claude", "--repo", "o/r", "--pr", "7", "--head-sha", head, "--phase", "full", "--threads-file", threads, "--tmp-root", tmpRoot];
     const env = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, PATH: `${bin}${path.delimiter}${process.env.PATH}` };
     const result = await runNode(SCRIPT, argv, { cwd: linked, env });
     assert.equal(result.code, 0, result.stderr);

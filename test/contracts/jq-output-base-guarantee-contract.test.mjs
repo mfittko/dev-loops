@@ -120,10 +120,6 @@ const EXCLUDED = new Map([
     "Derived-artifact checker (npm run schema:check): runs the generator with --check, which reads schemas/dev-loop-config.schema.json and compares it to the rendered content, exiting non-zero when stale; stdout is a one-line human status, never a JSON tool-result to filter with --jq — same class as claude/generate-claude-assets.mjs.",
   ],
   [
-    "loop/check-fix-push-authority.mjs",
-    "Push-authority checker: its contract is the exit code (1 refuses the push) with a stderr reason and a remedy line; stdout carries nothing, and JSON.stringify appears only inside a thrown error message, so --jq/--silent have no payload to apply to.",
-  ],
-  [
     "loop/check-refusal-recovery.mjs",
     "CI checker: its contract is the exit code with a stderr violation list and a one-line stdout status; JSON.stringify only formats the committed baseline file under --write-baseline, so --jq/--silent have no tool-result payload to apply to.",
   ],
