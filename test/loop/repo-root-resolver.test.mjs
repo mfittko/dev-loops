@@ -3,10 +3,9 @@ import { execFileSync, spawnSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, realpath, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { runInNewContext } from "node:vm";
 import { test } from "bun:test";
 
-import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides, isDevLoopsCheckout, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { TOOLCHAIN_ROOT, gitEnvNoDirOverrides, isDevLoopsCheckout, listWorktreeEntries, resolveRepoRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { initGitFixture } from "../_helpers.mjs";
 
 function git(cwd, args) {
@@ -113,22 +112,22 @@ test("gitEnvNoDirOverrides unsets GIT_DIR, GIT_WORK_TREE and GIT_COMMON_DIR and 
 });
 
 test("strict worktree listing preserves caller native bounds and scrubbed environment", async () => {
-  const source = await readFile(new URL("../../scripts/loop/_repo-root-resolver.mjs", import.meta.url), "utf8");
-  const env = { GIT_NO_REPLACE_OBJECTS: "1" };
-  const options = { env, timeout: 10000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 };
-  let calls = 0;
-  const list = runInNewContext(`${source.slice(source.indexOf("export function listWorktreeEntries"), source.indexOf("/**\n * Refuse a gate findings")).replace("export function", "function")}\nlistWorktreeEntries`, {
-    gitEnvNoDirOverrides: () => { throw new Error("must use supplied environment"); },
-    execFileSync: (command, args, actual) => {
-      calls++;
-      assert.equal(command, "git");
-      assert.deepEqual([...args], ["worktree", "list", "--porcelain"]);
-      for (const [key, value] of Object.entries(options)) assert.equal(actual[key], value);
-      return "worktree /main\nHEAD abc\nbranch refs/heads/main\n\n";
-    },
-  });
-  assert.equal(list("/main", options)[0].path, "/main");
-  assert.equal(calls, 1);
+  const dir = await realpath(await mkdtemp(path.join(os.tmpdir(), "dev-loops-list-wt-")));
+  try {
+    const log = path.join(dir, "env.log");
+    const gitStub = path.join(dir, "git-stub");
+    // The stub records the env it sees and prints a worktree listing larger than a tiny maxBuffer.
+    await writeFile(gitStub, `#!/bin/sh\nprintf '%s|%s' "$GIT_NO_REPLACE_OBJECTS" "\${GIT_DIR-unset}" > ${JSON.stringify(log)}\nprintf 'worktree /main\\nHEAD abc\\nbranch refs/heads/main\\n\\n'\n`, { mode: 0o755 });
+    // A host GIT_DIR must not leak: the supplied env is used verbatim, not re-scrubbed from process.env.
+    const env = { PATH: process.env.PATH, GIT_NO_REPLACE_OBJECTS: "1" };
+    const options = { gitCommand: gitStub, env, timeout: 10000, killSignal: "SIGKILL", maxBuffer: 1024 * 1024 };
+    const entries = listWorktreeEntries(dir, options);
+    assert.deepEqual(entries, [{ path: "/main", head: "abc", branch: "refs/heads/main" }]);
+    assert.equal(await readFile(log, "utf8"), "1|unset");
+    assert.throws(() => listWorktreeEntries(dir, { ...options, maxBuffer: 4 }), /maxBuffer|ENOBUFS/i);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 // ADR 0117: the toolchain guard. A --repo-root that names another dev-loops source checkout refuses.
