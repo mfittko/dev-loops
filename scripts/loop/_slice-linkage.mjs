@@ -3,7 +3,7 @@ import { resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
 import { stripFencesAndCodeSpans } from "@dev-loops/core/loop/issue-refinement-artifact";
 
 export const SLICE_LINKAGE_RULE_ID = "SPEC-SLICE-PR-KEEPS-CLOSING-REF";
-export const SLICE_LINKAGE_SENTENCE = `${SLICE_LINKAGE_RULE_ID}: a slice PR keeps its closing reference (Closes #N) and its Non-goals reopen line; changing Closes to Refs is never a remedy, because a Refs-only slice PR has no spec authority today. This rule is interim until Refs-only pr_body authority ships in a later slice of issue 2883, and the Refs plus verbatim slice body shape (dod:3) stays open.`;
+export const SLICE_LINKAGE_SENTENCE = `${SLICE_LINKAGE_RULE_ID}: a slice PR keeps its closing reference (Closes #N) and its Non-goals reopen line; changing Closes to Refs is never a judge remedy, because the swap goes through the operator. A slice PR links with the line Refs #<n> [slice: <id>] and has spec authority through the linked issue, or it keeps Closes #N with a Non-goals reopen line. A Refs #<n> line without the slice line has no spec authority.`;
 
 // A Non-goals entry that says an issue is reopened marks a slice PR: a reopen inflection and an issue number (#N, issue N or a bare number of 3+ digits) on one line.
 // A negated reopen ("Do not reopen ...") and a bare number after "ADR" are not reopen lines.

@@ -348,7 +348,9 @@ export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, 
 // prior PR number when a replacement override was honored.
 export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, body = null, runtime = {} }) {
   // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
-  if (extractSliceRef(body)?.issue === issue) return { refusal: null };
+  // A requested replacement is never swallowed by the skip.
+  const slice = extractSliceRef(body);
+  if (allowReplacementPr === null && slice?.keyword === "Closes" && slice.issue === issue) return { refusal: null };
   // Treat an absent OR empty/whitespace repo slug as missing — an empty
   // `--repo=`/`--repo ""` would otherwise reach the network probe and be
   // misreported as "API unavailable" instead of the honest fail-closed

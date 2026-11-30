@@ -21,3 +21,5 @@ The `Closes #<n>` plus Non-goals reopen line shape from ADR 0228 stays valid, an
 ## Consequences
 
 An epic can carry several open slice PRs without a closing keyword and without losing spec authority. A body that lacks the slice line behaves as before.
+
+The judge coercion still rejects an act that removes the only closing reference, even when the result would be a valid `Refs #<n> [slice: <id>]` line, so the swap goes through the operator.

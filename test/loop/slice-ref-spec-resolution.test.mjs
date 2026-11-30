@@ -26,6 +26,25 @@ test("Refs without a slice line stays missing and names the recovery", async () 
   assert.match(result.reason, /Refs #<n> \[slice: <id>\]/);
 });
 
+test("a Closes line plus a Refs slice line resolves to the closing issue only", async () => {
+  const result = await load("Closes #8\n\nRefs #7 [slice: a]\n");
+  assert.equal(result.linkedIssue, 8);
+});
+
+test("a code-span Refs slice line yields no slice ref", () => {
+  assert.equal(extractSliceRef("`Refs #7 [slice: a]`"), null);
+});
+
+test("an uppercase REFS slice line is accepted", () => {
+  assert.deepEqual(extractSliceRef("REFS #7 [slice: a]"), { issue: 7, keyword: "Refs", sliceId: "a" });
+});
+
+test("a fenced Closes example does not override a real Refs slice line", async () => {
+  const result = await load("```\nCloses #3\n```\n\nRefs #900 [slice: one]\n");
+  assert.equal(result.linkedIssue, 900);
+  assert.equal(result.specSource, "linked_issue");
+});
+
 test("extractSliceRef parses one line per keyword", () => {
   assert.deepEqual(extractSliceRef("Refs #7 [slice: a-1]"), { issue: 7, keyword: "Refs", sliceId: "a-1" });
   assert.deepEqual(extractSliceRef("intro\ncloses #7 [slice:b]\n"), { issue: 7, keyword: "Closes", sliceId: "b" });
