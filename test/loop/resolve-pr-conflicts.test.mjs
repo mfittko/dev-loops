@@ -681,6 +681,343 @@ describe("resolvePrConflicts (real git)", () => {
   }
 });
 
+describe("resolvePrConflicts lockfile conflicts (real git)", () => {
+  // Like setupDivergedRepo, for several files at once: each entry is { file, base, ours, theirs }.
+  async function setupMulti(files) {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), "resolve-pr-conflicts-lock-"));
+    const remoteDir = path.join(tempDir, "remote.git");
+    const workDir = path.join(tempDir, "work");
+    git(tempDir, ["init", "-q", "--bare", remoteDir]);
+    git(tempDir, ["clone", "-q", remoteDir, workDir]);
+    git(workDir, ["config", "commit.gpgsign", "false"]);
+    git(workDir, ["checkout", "-q", "-b", "main"]);
+    const put = async (side) => {
+      for (const f of files) {
+        await mkdir(path.dirname(path.join(workDir, f.file)), { recursive: true });
+        // A null side deletes the file.
+        if (f[side] === null) await rm(path.join(workDir, f.file));
+        else await writeFile(path.join(workDir, f.file), f[side], "utf8");
+      }
+    };
+    await put("base");
+    git(workDir, ["add", "."]);
+    git(workDir, ["commit", "-q", "-m", "base"]);
+    git(workDir, ["push", "-q", "-u", "origin", "main"]);
+    git(workDir, ["checkout", "-q", "-b", "feature"]);
+    await put("ours");
+    git(workDir, ["commit", "-q", "-am", "ours"]);
+    git(workDir, ["checkout", "-q", "main"]);
+    await put("theirs");
+    git(workDir, ["commit", "-q", "-am", "theirs"]);
+    git(workDir, ["push", "-q", "origin", "main"]);
+    git(workDir, ["checkout", "-q", "feature"]);
+    return { tempDir, workDir };
+  }
+  const lock = (file) => ({ file, base: "{}\n", ours: '{"a":1}\n', theirs: '{"b":2}\n' });
+  const recorder = (code = 0) => {
+    const calls = [];
+    const fn = async (file, argv, { cwd }) => {
+      calls.push({ file, argv, cwd });
+      return { code, stdout: "", stderr: code === 0 ? "" : "install exploded" };
+    };
+    return { calls, fn };
+  };
+  const resolveWith = (workDir, regenerateLockfile) => resolvePrConflicts(
+    { repoRoot: workDir, base: "main", verify: false, push: false },
+    { env: GIT_ENV, regenerateLockfile },
+  );
+
+  test("resolves a lockfile-only conflict: base side checked out, mapped command run at the root, merge committed", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const rec = recorder();
+      const beforeRegen = [];
+      const result = await resolveWith(workDir, async (...args) => {
+        beforeRegen.push(await readFile(path.join(workDir, "package-lock.json"), "utf8"));
+        return rec.fn(...args);
+      });
+      assert.equal(result.action, "resolved");
+      assert.deepEqual(result.resolvedFiles, ["package-lock.json"]);
+      assert.equal(beforeRegen[0], '{"b":2}\n');
+      assert.deepEqual(rec.calls, [{
+        file: "package-lock.json",
+        argv: ["npm", "install", "--package-lock-only", "--ignore-scripts"],
+        cwd: realpathSync(workDir),
+      }]);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+      assert.equal(git(workDir, ["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(" ").length, 3);
+      // Same head again: nothing to merge and no regenerate call.
+      const again = recorder();
+      assert.equal((await resolveWith(workDir, again.fn)).action, "clean_merge");
+      assert.equal(again.calls.length, 0);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("maps each lockfile name to its fixed command", async () => {
+    for (const [file, argv] of [
+      ["pnpm-lock.yaml", ["pnpm", "install", "--lockfile-only", "--ignore-scripts"]],
+      ["bun.lock", ["bun", "install", "--ignore-scripts"]],
+      ["yarn.lock", ["yarn", "install"]],
+    ]) {
+      const { tempDir, workDir } = await setupMulti([lock(file)]);
+      try {
+        const rec = recorder();
+        await resolveWith(workDir, rec.fn);
+        assert.deepEqual(rec.calls.map((c) => [c.file, c.argv]), [[file, argv]]);
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    }
+  });
+
+  test("resolves a lockfile and an additive CHANGELOG conflict together", async () => {
+    const add = (entry) => CHANGELOG_BASE.replace("- shared earlier entry (#1)", `- shared earlier entry (#1)\n- ${entry}`);
+    const { tempDir, workDir } = await setupMulti([
+      lock("package-lock.json"),
+      { file: "CHANGELOG.md", base: CHANGELOG_BASE, ours: add("ours (#100)"), theirs: add("theirs (#101)") },
+    ]);
+    try {
+      const rec = recorder();
+      const result = await resolveWith(workDir, rec.fn);
+      assert.deepEqual(result.resolvedFiles, ["CHANGELOG.md", "package-lock.json"]);
+      assert.equal(rec.calls.length, 1);
+      const merged = await readFile(path.join(workDir, "CHANGELOG.md"), "utf8");
+      assert.match(merged, /ours \(#100\)[\s\S]*theirs \(#101\)/);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses when the regenerate step modifies another tracked file, restoring a clean tree at the pre-merge head", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("yarn.lock"), { file: "pnp.cjs", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      await assert.rejects(
+        () => resolveWith(workDir, async () => {
+          await writeFile(path.join(workDir, "pnp.cjs"), "changed\n", "utf8");
+          return { code: 0, stdout: "", stderr: "" };
+        }),
+        (err) => {
+          assert.match(err.message, /changed other tracked files: pnp\.cjs/);
+          return true;
+        },
+      );
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain", "--untracked-files=no"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses and restores a regenerate edit to a non-ASCII tracked file", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("yarn.lock"), { file: "ä.txt", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      await assert.rejects(
+        () => resolveWith(workDir, async () => {
+          await writeFile(path.join(workDir, "ä.txt"), "changed\n", "utf8");
+          return { code: 0, stdout: "", stderr: "" };
+        }),
+        (err) => {
+          assert.match(err.message, /changed other tracked files: ä\.txt; merge aborted, branch unchanged/);
+          return true;
+        },
+      );
+      assert.equal(git(workDir, ["status", "--porcelain", "--untracked-files=no"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an uncommitted edit to an unrelated tracked file survives a lockfile merge", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json"), { file: "notes.txt", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      await writeFile(path.join(workDir, "notes.txt"), "mine\n", "utf8");
+      const result = await resolveWith(workDir, recorder().fn);
+      assert.equal(result.action, "resolved");
+      assert.equal(await readFile(path.join(workDir, "notes.txt"), "utf8"), "mine\n");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an uncommitted edit to an unrelated tracked file survives a CHANGELOG-only merge", async () => {
+    const add = (entry) => CHANGELOG_BASE.replace("- shared earlier entry (#1)", `- shared earlier entry (#1)\n- ${entry}`);
+    const { tempDir, workDir } = await setupMulti([
+      { file: "CHANGELOG.md", base: CHANGELOG_BASE, ours: add("ours (#100)"), theirs: add("theirs (#101)") },
+      { file: "notes.txt", base: "x\n", ours: "x\n", theirs: "x\n" },
+    ]);
+    try {
+      await writeFile(path.join(workDir, "notes.txt"), "mine\n", "utf8");
+      const result = await resolveWith(workDir, recorder().fn);
+      assert.equal(result.action, "resolved");
+      assert.equal(await readFile(path.join(workDir, "notes.txt"), "utf8"), "mine\n");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a lockfile conflict next to another conflicted path, naming all, with no commit", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json"), lock("package.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), (err) => {
+        assert.match(err.message, /Unresolvable merge conflict/);
+        assert.deepEqual(err.conflictFiles, ["package-lock.json", "package.json"]);
+        return true;
+      });
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(rec.calls.length, 0);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a nested lockfile conflict", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("packages/a/package-lock.json")]);
+    try {
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), (err) => {
+        assert.deepEqual(err.conflictFiles, ["packages/a/package-lock.json"]);
+        return true;
+      });
+      assert.equal(rec.calls.length, 0);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("refuses a lockfile next to a NON-additive CHANGELOG conflict with no regenerate call, naming both", async () => {
+    const edit = (entry) => CHANGELOG_BASE.replace("- shared earlier entry (#1)", entry);
+    const { tempDir, workDir } = await setupMulti([
+      lock("package-lock.json"),
+      { file: "CHANGELOG.md", base: CHANGELOG_BASE, ours: edit("- ours rewrite (#100)"), theirs: edit("- theirs rewrite (#101)") },
+    ]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), (err) => {
+        assert.deepEqual(err.conflictFiles, ["CHANGELOG.md", "package-lock.json"]);
+        assert.match(err.message, /CHANGELOG\.md.*package-lock\.json/);
+        return true;
+      });
+      assert.equal(rec.calls.length, 0);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a regenerate step that throws (command not installed) aborts the merge and a re-run succeeds", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const thrower = async () => { throw new Error("spawn npm ENOENT"); };
+      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT/);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+      const retry = recorder();
+      assert.equal((await resolveWith(workDir, retry.fn)).action, "resolved");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failing regenerate step aborts the merge and a re-run repeats it", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      await assert.rejects(() => resolveWith(workDir, recorder(1).fn), (error) => {
+        assert.match(error.message, /install exploded/);
+        assert.deepEqual(error.conflictFiles, ["package-lock.json"]);
+        return true;
+      });
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+      const retry = recorder();
+      assert.equal((await resolveWith(workDir, retry.fn)).action, "resolved");
+      assert.equal(retry.calls.length, 1);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a timed-out regenerate step aborts the merge", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const timedOut = async () => ({ code: null, stdout: "", stderr: "timed out after 300000ms" });
+      await assert.rejects(() => resolveWith(workDir, timedOut), /timed out after 300000ms.*merge aborted/);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a lockfile deleted on the branch and modified on the base is refused, not resurrected", async () => {
+    const { tempDir, workDir } = await setupMulti([{ file: "package-lock.json", base: "{}\n", ours: null, theirs: '{"b":2}\n' }]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), /package-lock\.json was deleted on this branch/);
+      assert.equal(rec.calls.length, 0);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a --repo-root inside a subdirectory runs the regenerate step at the toplevel", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      await mkdir(path.join(workDir, "sub"));
+      const rec = recorder();
+      const result = await resolvePrConflicts(
+        { repoRoot: path.join(workDir, "sub"), base: "main", verify: false, push: false },
+        { env: GIT_ENV, regenerateLockfile: rec.fn },
+      );
+      assert.equal(result.action, "resolved");
+      assert.equal(rec.calls[0].cwd, realpathSync(workDir));
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed bun.lock regenerate removes the deps stamp so the next run reinstalls", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("bun.lock")]);
+    try {
+      const stamp = path.join(workDir, "node_modules", ".dev-loops-deps-stamp");
+      await mkdir(path.dirname(stamp), { recursive: true });
+      await writeFile(stamp, "stale", "utf8");
+      await assert.rejects(() => resolveWith(workDir, recorder(1).fn), /install exploded/);
+      await assert.rejects(() => readFile(stamp, "utf8"), { code: "ENOENT" });
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a later lockfile failure after a successful bun.lock regenerate still removes the deps stamp", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("bun.lock"), lock("package-lock.json")]);
+    try {
+      const stamp = path.join(workDir, "node_modules", ".dev-loops-deps-stamp");
+      await mkdir(path.dirname(stamp), { recursive: true });
+      await writeFile(stamp, "stale", "utf8");
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const regen = async (file) => ({ code: file === "bun.lock" ? 0 : 1, stdout: "", stderr: "install exploded" });
+      await assert.rejects(() => resolveWith(workDir, regen), /install exploded/);
+      await assert.rejects(() => readFile(stamp, "utf8"), { code: "ENOENT" });
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+});
+
 describe("merge commit identity (#2832)", () => {
   // No global/system config, no command-line config (GIT_CONFIG_PARAMETERS,
   // GIT_CONFIG_COUNT/KEY_n/VALUE_n), and no GIT_AUTHOR_*/GIT_COMMITTER_*
@@ -734,6 +1071,31 @@ describe("merge commit identity (#2832)", () => {
         git(workDir, ["log", "-1", "--format=%an%n%ae%n%cn%n%ce"]).trim(),
         "dev-loops[bot]\ndev-loops[bot]@users.noreply.github.com\ndev-loops[bot]\ndev-loops[bot]@users.noreply.github.com",
       );
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failing baseline git diff throws before git merge is ever called", async () => {
+    const { tempDir, workDir } = await setup();
+    try {
+      const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+      const binDir = path.join(tempDir, "fakebin");
+      const logFile = path.join(tempDir, "git-calls.log");
+      await mkdir(binDir, { recursive: true });
+      await writeFile(
+        path.join(binDir, "git"),
+        `#!/bin/sh\necho "$*" >> "${logFile}"\ncase "$*" in\n  *"diff --name-only -z"*) echo boom >&2; exit 1;;\nesac\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const env = { ...isolatedEnv(), PATH: `${binDir}${path.delimiter}${process.env.PATH}` };
+      await assert.rejects(
+        () => resolvePrConflicts({ repoRoot: workDir, base: "main", verify: false, push: false }, { env }),
+        /git diff --name-only failed: boom/,
+      );
+      const calls = await readFile(logFile, "utf8");
+      assert.match(calls, /diff --name-only -z/);
+      assert.doesNotMatch(calls, /\bmerge\b/);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
