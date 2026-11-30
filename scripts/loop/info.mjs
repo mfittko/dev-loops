@@ -7,7 +7,7 @@ import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
+import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
 import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
@@ -101,6 +101,17 @@ export function ghJson(args, cwd, exec = ghSync) {
 
 function runNode(scriptPath, args, cwd) {
   const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return JSON.parse(stdout);
+}
+
+// The handoff readback must stay read-only: with a run id it would claim or take over the PR runner
+// claim and refresh activeRun.updatedAt, which the lane check reads as activity. Strip the run-id
+// markers and run from the main checkout so no lane run-context file resolves one.
+function runHandoffReadback(args, cwd) {
+  const env = { ...process.env };
+  for (const marker of ASYNC_CONTEXT_ENV_MARKERS) delete env[marker];
+  const scriptPath = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
+  const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(stdout);
 }
 
@@ -355,8 +366,7 @@ function buildPrInfo(prNumber, repo, cwd) {
 
   let handoffResult = null;
   try {
-    const handoffScript = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
-    handoffResult = runNode(handoffScript, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+    handoffResult = runHandoffReadback(["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
   } catch (err) {
     handoffResult = { error: err instanceof Error ? err.message : String(err) };
   }
@@ -416,8 +426,7 @@ function buildIssueInfo(issueNumber, repo, cwd, linkage) {
       
       let handoffResult = null;
       try {
-        const handoffScript = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
-        handoffResult = runNode(handoffScript, ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runHandoffReadback(["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }

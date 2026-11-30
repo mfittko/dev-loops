@@ -876,6 +876,34 @@ test("info.mjs --pr --json prints the lane object and text prints the stale line
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+test("info.mjs --pr with a run id leaves the claim byte-identical and gives the handoff readback no run id", async () => {
+  const { root } = await laneFixture({ claimAt: realMinutesAgo(400) });
+  try {
+    const { defaultRunnerCoordinationFilePathForTarget } = await import("../../scripts/loop/_pr-runner-coordination.mjs");
+    const claimFile = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 7 }, root);
+    const before = readFileSync(claimFile, "utf8");
+    ensureTrustConfigCheckout(root);
+    const seen = path.join(root, "seen-run-ids.txt");
+    const ghPath = path.join(root, "gh");
+    // Every gh call records the run id its process sees; the readback child's calls must see none.
+    await writeFile(ghPath, [
+      "#!/usr/bin/env node",
+      "const fs = require('node:fs');",
+      `fs.appendFileSync(${JSON.stringify(seen)}, (process.env.DEVLOOPS_RUN_ID ?? '') + '\\n');`,
+      "const a = process.argv.slice(2);",
+      "if (a[0] === 'pr' && a[1] === 'view') { process.stdout.write(JSON.stringify({ number: 7, title: 'T', body: '', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', author: { login: 'u' }, mergedAt: null, url: 'u', reviewRequests: [] }) + '\\n'); process.exit(0); }",
+      "process.exit(1);",
+    ].join("\n"));
+    chmodSync(ghPath, 0o755);
+    const env = { ...process.env, PATH: `${root}:${process.env.PATH}`, DEVLOOPS_RUN_ID: "caller-run" };
+    const result = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".handoff"], { env, cwd: root });
+    assert.equal(readFileSync(claimFile, "utf8"), before);
+    const ids = readFileSync(seen, "utf8").split("\n").slice(0, -1);
+    // info's own gh calls keep the caller's run id; a gh call with none is the readback child's.
+    assert.ok(ids.includes(""), `expected the readback to call gh without a run id: ${result.stdout} ${ids}`);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("info.mjs ghJson keeps the RATE_LIMITED code from the gh seam", async () => {
   const { ghJson } = await import("../../scripts/loop/info.mjs");
   const limited = Object.assign(new Error("gh command failed: secondary rate limit"), { code: "RATE_LIMITED", resetAt: null });
