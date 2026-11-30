@@ -3922,7 +3922,7 @@ test("round_cap_reached with clean current-head pre_approval but no draft_gate e
 });
 
 // Same shape with a blocking title marker: DRAFT_GATE_NEEDED is NOT in
-// TITLE_MARKER_GUARDED_BOUNDARIES, so the outer post-pass cannot re-block this
+// PRE_APPROVAL_BOUNDARIES, so the outer post-pass cannot re-block this
 // sub-path — the grant block's inline check (mirroring ROUND_CAP_CLEAN_FALLBACK)
 // must. Fails without it: the WIP head routes to reconcile_draft_gate.
 test("round_cap_reached grant shape with a WIP title blocks on the title marker, not reconcile_draft_gate (#842, #1472)", () => {
