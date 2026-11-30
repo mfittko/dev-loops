@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
-import { resolveSettings, parseProjectRef, findProject, applyDevloopsBoard } from "./_resolve-project.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
+import { resolveSettings, resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
-import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, discoverProjects, paginateNodes, extractStatus } from "@dev-loops/core/projects/projects-access";
+import { ghGraphql } from "@dev-loops/core/github/gh";
+import { validateProjectsRepo, paginateNodes, extractStatus, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue archive-done --repo <owner/name> [--project <number|id|board-uri>] [--older-than <duration>] [--dry-run]
        (dev-loops project archive-done … is a back-compat alias)
@@ -41,14 +41,7 @@ Exit codes:
 `.trim();
 
 function parseCliArgs(argv) {
-  const requireValue = (token, message, code) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw Object.assign(new Error(message), { code });
-    }
-    return v;
-  };
-
+  const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -80,13 +73,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)", "INVALID_REPO");
+        args.repo = requireTokenValue(token, parseError);
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)", "INVALID_PROJECT");
+        args.project = requireTokenValue(token, parseError);
         break;
       case "older-than":
-        args.olderThan = requireValue(token, "--older-than requires a value (e.g. 30d)", "INVALID_DURATION");
+        args.olderThan = requireTokenValue(token, parseError);
         break;
       case "dry-run":
         if (token.value !== undefined) {
@@ -95,7 +88,7 @@ function parseCliArgs(argv) {
         args.dryRun = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter", "INVALID_ARGS"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
         throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
       }
     }
@@ -104,8 +97,6 @@ function parseCliArgs(argv) {
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
-
-const validateRepo = validateProjectsRepo;
 
 const DURATION_RE = /^(\d+)(h|d|w)$/;
 const UNIT_MS = {
@@ -167,10 +158,6 @@ const ARCHIVE_ITEM = [
   "}",
 ].join("\n");
 
-// ── Owner / project resolution ─────────────────────────────────────────────
-
-const listAllProjects = discoverProjects;
-
 function fetchAllItems(projectId, env, runChild) {
   return paginateNodes({
     query: GET_PROJECT_ITEMS,
@@ -182,14 +169,12 @@ function fetchAllItems(projectId, env, runChild) {
   });
 }
 
-const statusOf = extractStatus;
-
 // Normalize a raw GraphQL item node into the shape selectArchivable expects.
 function normalizeItem(node) {
   return {
     id: node.id,
     isArchived: Boolean(node.isArchived),
-    status: statusOf(node),
+    status: extractStatus(node),
     content: node.content
       ? {
           __typename: node.content.__typename,
@@ -221,20 +206,11 @@ function selectArchivable(items, { now, olderThanMs, doneColumn = "Done" }) {
   });
 }
 
-// ── Exit code classification ────────────────────────────────────────────
-
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT" ||
-      err.code === "INVALID_DURATION" || err.code === "INVALID_ARGS") return 1;
-  if (err.code === "PROJECT_NOT_FOUND") return 3;
-  return 2;
-}
-
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   // Resolve the done column name through the SAME statusColumns mapping
   // board-sync uses: a repo that renamed Done gets its
   // configured column matched here, not the literal default. Fail CLOSED on a
@@ -251,28 +227,12 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
   const [owner] = repo.split("/");
   // Board: explicit --project ref wins; otherwise resolve by board title from
   // .devloops (passed in as args.projectTitle by runCli). Fail closed if neither.
-  const hasProjectRef = typeof args.project === "string" && args.project.trim().length > 0;
-  const projectRef = hasProjectRef ? parseProjectRef(args.project) : null;
-  const projectTitle = !hasProjectRef && typeof args.projectTitle === "string" && args.projectTitle.trim().length > 0
-    ? args.projectTitle.trim()
-    : null;
-  if (!projectRef && !projectTitle) {
-    throw Object.assign(
-      new Error("--project is required (or set tracker.board number / title in .devloops)"),
-      { code: "INVALID_PROJECT" },
-    );
-  }
+  const selector = resolveProjectSelector(args);
   const olderThanRaw = args.olderThan ?? args.olderThanDefault ?? "7d";
   const olderThanMs = parseDuration(olderThanRaw);
   const now = args.now ?? Date.now();
 
-  // URI refs encode owner+kind directly; skip the API round-trip for owner resolution.
-  const projectOwner = projectRef?.kind === "uri" ? projectRef.owner : owner;
-  const ownerKind = projectRef?.kind === "uri"
-    ? projectRef.ownerKind
-    : (await resolveOwner(owner, env, child)).kind;
-  const projects = await listAllProjects(projectOwner, ownerKind, env, child);
-  const project = findProject(projects, { projectRef, projectTitle }, projectOwner);
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
 
   const rawItems = await fetchAllItems(project.id, env, child);
   // Only consider items whose content belongs to the target repo (single-repo scope).
@@ -351,7 +311,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

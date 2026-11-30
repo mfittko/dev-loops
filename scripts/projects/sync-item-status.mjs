@@ -1,7 +1,8 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
 import { syncBoardStatus as realSyncBoardStatus, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { validateProjectsRepo, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -51,14 +52,7 @@ Exit codes:
 `.trim();
 
 function parseCliArgs(argv) {
-  const requireValue = (token, message, code) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw Object.assign(new Error(message), { code, usage: USAGE });
-    }
-    return v;
-  };
-
+  const parseError = (message) => Object.assign(new Error(message), { code: "INVALID_ARGS", usage: USAGE });
   const args = {};
   // A dropped `<linked-issue>` template substitution leaves a bare `--item`
   // directly followed by the next flag (or the end of argv). parseArgs would
@@ -103,7 +97,7 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)", "INVALID_REPO");
+        args.repo = requireTokenValue(token, parseError);
         break;
       case "item":
         // An empty/whitespace value (`--item ""` from an unfilled template
@@ -111,19 +105,19 @@ function parseCliArgs(argv) {
         // leave args.item unset so it falls back to --pr. Bare `--item` forms
         // never reach here: the argv filter above already dropped them.
         if (!token.value?.trim()) break;
-        args.item = requireValue(token, "--item requires a value (positive integer)", "INVALID_ITEM");
+        args.item = requireTokenValue(token, parseError);
         break;
       case "pr":
-        args.pr = requireValue(token, "--pr requires a value (positive integer)", "INVALID_ITEM");
+        args.pr = requireTokenValue(token, parseError);
         break;
       case "to-column":
-        args.toColumn = requireValue(token, "--to-column requires a value", "INVALID_COLUMN");
+        args.toColumn = requireTokenValue(token, parseError);
         break;
       case "logical-column":
-        args.logicalColumn = requireValue(token, "--logical-column requires a value", "INVALID_COLUMN");
+        args.logicalColumn = requireTokenValue(token, parseError);
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter", "INVALID_ARGS"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
         throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
       }
     }
@@ -132,32 +126,6 @@ function parseCliArgs(argv) {
 }
 
 // ── Validation ───────────────────────────────────────────────────────────
-
-const OWNER_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
-const REPO_NAME_RE = /^[a-zA-Z0-9](?:[a-zA-Z0-9_.-]*[a-zA-Z0-9])?$/;
-
-function validateRepo(repo) {
-  if (!repo || typeof repo !== "string") {
-    throw Object.assign(new Error("--repo is required"), { code: "INVALID_REPO" });
-  }
-  const trimmed = repo.trim();
-  if (trimmed !== repo) {
-    throw Object.assign(
-      new Error(`--repo must not have leading/trailing whitespace, got "${repo}"`),
-      { code: "INVALID_REPO" },
-    );
-  }
-  const slashIdx = repo.indexOf("/");
-  if (slashIdx === -1) {
-    throw Object.assign(new Error(`--repo must be exactly owner/name, got "${repo}"`), { code: "INVALID_REPO" });
-  }
-  const owner = repo.slice(0, slashIdx);
-  const name = repo.slice(slashIdx + 1);
-  if (!owner || !name || !OWNER_RE.test(owner) || !REPO_NAME_RE.test(name)) {
-    throw Object.assign(new Error(`--repo must be exactly owner/name, got "${repo}"`), { code: "INVALID_REPO" });
-  }
-  return repo;
-}
 
 function parseItemNumber(raw, flag = "--item") {
   if (!raw || typeof raw !== "string" || raw.trim().length === 0) {
@@ -211,7 +179,7 @@ function resolveTargetColumn(args, cwd) {
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), syncBoardStatus = realSyncBoardStatus } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   const item = resolveItemNumber(args);
   const toColumn = resolveTargetColumn(args, cwd);
 
@@ -248,7 +216,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
   try {
     result = await main(args, { env, cwd, runChild, syncBoardStatus });
   } catch (err) {
-    if (err.code === "INVALID_REPO" || err.code === "INVALID_ITEM" || err.code === "INVALID_COLUMN" || err.code === "INVALID_ARGS") {
+    if (classifyQueueExitCode(err) === 1) {
       stderr.write(`${formatCliError(err)}\n`);
       process.exitCode = 1;
       return;

@@ -35,9 +35,9 @@ describe("archive-done — parseCliArgs", () => {
     assert.throws(() => parseCliArgs(["stray"]), (e) => e.code === "INVALID_ARGS");
   });
   it("requires a value for --repo / --project / --older-than", () => {
-    assert.throws(() => parseCliArgs(["--repo"]), (e) => e.code === "INVALID_REPO");
-    assert.throws(() => parseCliArgs(["--project"]), (e) => e.code === "INVALID_PROJECT");
-    assert.throws(() => parseCliArgs(["--older-than"]), (e) => e.code === "INVALID_DURATION");
+    assert.throws(() => parseCliArgs(["--repo"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --repo");
+    assert.throws(() => parseCliArgs(["--project"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --project");
+    assert.throws(() => parseCliArgs(["--older-than"]), (e) => e.code === "INVALID_ARGS" && e.message === "Missing value for --older-than");
   });
   it("rejects an explicit inline value on boolean --dry-run", () => {
     assert.throws(() => parseCliArgs(["--dry-run=false"]), (e) => e.code === "INVALID_ARGS");

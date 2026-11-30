@@ -11,7 +11,7 @@ import {
   statusField,
   existingProject,
   fieldsResponse as getFieldsResponse,
-  itemsByContentResponse as getItemsByContentResponse,
+  issueSideItemsResponse,
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -60,7 +60,7 @@ const STATUS_FIELD = statusField();
 const EXISTING_PROJECT = existingProject();
 
 function emptyItemsResponse() {
-  return getItemsByContentResponse([]);
+  return issueSideItemsResponse([]);
 }
 
 function resolveIssueResponse(issueId) {
@@ -259,7 +259,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
         // No resolve, add, or update calls expected
       ];
       const result = await main(
@@ -280,7 +280,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 20 },
@@ -299,7 +299,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
         // No resolve, add, or update calls expected — still an idempotent no-op.
       ];
       const result = await main(
@@ -320,7 +320,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
@@ -340,7 +340,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" },
@@ -353,15 +353,35 @@ describe("add-queue-item", () => {
       assert.equal("requestedColumn" in result.item, false);
     });
 
-    it("filters already-present check by repo", async () => {
-      // Item from different repo should not match
-      const otherRepoContent = { __typename: "Issue", number: 10, repository: { nameWithOwner: "other/repo" } };
-      const otherItem = makeItemNode("PVTI_other", otherRepoContent, "Backlog");
+    it("finds an already-present item through its own projectItems, at any board position, and does not move it", async () => {
+      const existingItem = makeItemNode("PVTI_deep", makeContent("Issue", 10), "Done");
+      const calls = [];
+      const mocked = mockRunChild([
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([existingItem]) },
+        // No resolve, add, or update calls expected.
+      ]);
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
+        { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+      );
+      assert.equal(result.item.itemId, "PVTI_deep");
+      assert.equal(result.item.alreadyPresent, true);
+      assert.equal(result.item.moved, false);
+      assert.equal(calls.length, 4);
+      assert.ok(calls[3].includes("projectItems(first:100"), "the lookup reads the item's own projectItems");
+      assert.ok(!calls.some((c) => c.includes("addProjectV2ItemById") || c.includes("updateProjectV2ItemFieldValue")));
+    });
+
+    it("adds the item when its projectItems hold no entry on this board", async () => {
+      const elsewhere = makeItemNode("PVTI_elsewhere", makeContent("Issue", 10), "Backlog");
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([otherItem]) },
+        { payload: { data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ ...elsewhere, isArchived: false, project: { id: "PVT_other" } }] } } } } } },
         { payload: resolveIssueResponse("I_kwDO_10") },
         { payload: addItemResponse("PVTI_new") },
         { payload: updateFieldResponse() },
@@ -1061,6 +1081,17 @@ describe("add-queue-item", () => {
         });
         assert.equal(process.exitCode, 0);
       });
+    });
+
+    it("runCli exits 1 with the shared missing-value text when --repo has no value", async () => {
+      let err = "";
+      await runCli(["--repo"], {
+        env: {}, cwd: defaultCwd, runChild: mockRunChild([]),
+        stdout: noopStream(), stderr: { write(s) { err += s; } },
+      });
+      assert.equal(process.exitCode, 1);
+      assert.match(err, /Missing value for --repo/);
+      process.exitCode = 0;
     });
 
     it("runCli fails closed (exit 1) when neither --project nor .devloops resolves", async () => {

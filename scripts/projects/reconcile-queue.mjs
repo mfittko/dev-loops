@@ -8,11 +8,13 @@
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
 import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { planReconcile, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <number|id|board-uri>]
        (dev-loops project reconcile … is a back-compat alias)
@@ -46,14 +48,6 @@ Exit codes:
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -83,13 +77,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError);
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError);
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
@@ -184,12 +178,6 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   return { ok: true, moved, unchanged, reconciled };
 }
 
-function classifyExitCode(err) {
-  if (err.code === "INVALID_ARGS" || err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT") return 1;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "FIELD_NOT_FOUND" || err.code === "COLUMN_NOT_FOUND") return 3;
-  return 2;
-}
-
 async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, cwd = process.cwd(), runChild } = {}) {
   let args;
   try {
@@ -209,7 +197,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

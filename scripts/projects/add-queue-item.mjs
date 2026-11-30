@@ -1,13 +1,21 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
-import { resolveProjectSelector, findProject, applyDevloopsBoard } from "./_resolve-project.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
+import { resolveProjectSelector, applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN, nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { runPickupRefinementGate } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, discoverProjects, listProjectFields, extractStatus, assertOnlyNotFoundErrors } from "@dev-loops/core/projects/projects-access";
+import { ghGraphql } from "@dev-loops/core/github/gh";
+import {
+  validateProjectsRepo,
+  extractStatus,
+  assertOnlyNotFoundErrors,
+  resolveProjectItem,
+  resolveBoardProject,
+  resolveStatusColumn,
+  classifyQueueExitCode,
+} from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue add --repo <owner/name> [--project <number|id>] --item <number>
        dev-loops project add … (back-compat alias for "queue add")
@@ -62,14 +70,6 @@ Exit codes:
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -104,13 +104,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError);
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError);
         break;
       case "item": {
-        const raw = requireValue(token, "--item requires a value (number)");
+        const raw = requireTokenValue(token, parseError);
         const val = Number(raw);
         if (!Number.isInteger(val) || val < 1) {
           throw Object.assign(
@@ -122,13 +122,13 @@ function parseCliArgs(argv) {
         break;
       }
       case "column":
-        args.column = requireValue(token, "--column requires a value");
+        args.column = requireTokenValue(token, parseError);
         break;
       case "status":
         // Back-compat alias for --column. Kept separate so a
         // conflicting `--column X --status Y` is rejected rather than silently
         // resolved by argv order.
-        args.status = requireValue(token, "--status requires a value");
+        args.status = requireTokenValue(token, parseError);
         break;
       case "next-up":
         if (token.value !== undefined) {
@@ -143,17 +143,13 @@ function parseCliArgs(argv) {
         args.auto = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
         throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
       }
     }
   }
   return args;
 }
-
-// ── Validation ───────────────────────────────────────────────────────────
-
-const validateRepo = validateProjectsRepo;
 
 // ── GraphQL fragments ────────────────────────────────────────────────────
 
@@ -189,55 +185,11 @@ const UPDATE_ITEM_FIELD = [
   "}"
 ].join("\n");
 
-// Check if an item already exists in the project by content ID
-const GET_PROJECT_ITEMS_BY_CONTENT = [
-  "query($projectId:ID!, $after:String) {",
-  "  node(id:$projectId) {",
-  "    ... on ProjectV2 {",
-  "      items(first:10, after:$after, orderBy:{field:POSITION, direction:ASC}) {",
-  "        pageInfo { hasNextPage endCursor }",
-  "        nodes {",
-  "          id",
-  "          fieldValues(first:20) {",
-  "            nodes {",
-  "              ... on ProjectV2ItemFieldSingleSelectValue {",
-  "                field { ... on ProjectV2SingleSelectField { id name } }",
-  "                name",
-  "              }",
-  "            }",
-  "          }",
-  "          content {",
-  "            ... on Issue { __typename number repository { nameWithOwner } }",
-  "            ... on PullRequest { __typename number repository { nameWithOwner } }",
-  "          }",
-  "        }",
-  "      }",
-  "    }",
-  "  }",
-  "}"
-].join("\n");
-
-// ── Paginated project + field listing (shared via projects-access) ────────
-
-const listAllProjects = discoverProjects;
-const listAllFields = listProjectFields;
-
-// ── Exit code classification ────────────────────────────────────────────
-
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT" || err.code === "INVALID_ITEM" ||
-      err.code === "INVALID_STATUS" || err.code === "INVALID_ARGS") return 1;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "FIELD_NOT_FOUND" || err.code === "COLUMN_NOT_FOUND" ||
-      err.code === "ITEM_NOT_FOUND" || err.code === "CONTENT_NOT_FOUND") return 3;
-  if (err.code === "MISSING_REFINEMENT_ARTIFACT") return 4;
-  return 2;
-}
-
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd() } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   const [owner, repoName] = repo.split("/");
   const selector = resolveProjectSelector(args);
   const itemNumber = args.item;
@@ -277,49 +229,27 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
     throw Object.assign(new Error("--column must not be empty"), { code: "INVALID_STATUS" });
   }
 
-  // 1. Resolve owner
-  // URI refs encode owner+kind directly; skip the API round-trip for owner resolution.
-  const projectOwner = selector.projectRef?.kind === "uri" ? selector.projectRef.owner : owner;
-  const ownerKind = selector.projectRef?.kind === "uri"
-    ? selector.projectRef.ownerKind
-    : (await resolveOwner(owner, env, child)).kind;
+  // 1. Resolve the project, its Status field and the target column
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const { statusField, option: targetOption } = await resolveStatusColumn({ project, column: targetStatus, env, runChild: child });
 
-  // 2. Resolve project
-  const projects = await listAllProjects(projectOwner, ownerKind, env, child);
-  const project = findProject(projects, selector, projectOwner);
-
-  // 3. Resolve Status field and target column
-  const fieldNodes = await listAllFields(project.id, env, child);
-  const statusField = fieldNodes.find((f) => f.name === "Status" && f.options);
-  if (!statusField) {
-    throw Object.assign(
-      new Error(`Status field not found in project "${project.title}" (number ${project.number})`),
-      { code: "FIELD_NOT_FOUND" },
-    );
+  // 2. Check if the item is already on the board, from the item's own projectItems
+  // (not the whole-board listing, which lags and pages by board position).
+  let existing = null;
+  try {
+    existing = await resolveProjectItem({
+      projectId: project.id,
+      projectTitle: project.title,
+      repo,
+      itemRef: { kind: "number", value: itemNumber },
+      env,
+      runChild: child,
+    });
+  } catch (err) {
+    if (err?.code !== "ITEM_NOT_FOUND") throw err;
   }
 
-  const targetOption = statusField.options.find((o) => o.name === targetStatus);
-  if (!targetOption) {
-    const available = statusField.options.map((o) => o.name).join(", ");
-    throw Object.assign(
-      new Error(`Column "${targetStatus}" not found in Status field. Available: ${available}`),
-      { code: "COLUMN_NOT_FOUND" },
-    );
-  }
-
-  // 4. Check if item already exists in the project
-  const existingItemsPayload = await ghGraphql(GET_PROJECT_ITEMS_BY_CONTENT, {
-    projectId: project.id,
-  }, env, child);
-  const existingItems = existingItemsPayload?.data?.node?.items?.nodes ?? [];
-
-  const alreadyPresent = existingItems.filter((it) => {
-    if (!it.content) return false;
-    return it.content.repository?.nameWithOwner === repo && it.content.number === itemNumber;
-  });
-
-  if (alreadyPresent.length > 0) {
-    const existing = alreadyPresent[0];
+  if (existing) {
     const existingStatus = extractStatus(existing);
     let issueNumber = null;
     let prNumber = null;
@@ -471,7 +401,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 
