@@ -16,8 +16,7 @@ import { fileURLToPath } from "node:url";
 import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
 import { BLOCKED_BY_OPERATOR_STEPS, VALID_SEVERITIES, normalizeSeverity, hasSeverityText, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { assertFixerReviewBaseline } from "@dev-loops/core/loop/work-order-digest";
-import { isDeltaBodyItem, normalizeThreadsPayload, operatorFocusActItems, startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
+import { isBodyActItem, normalizeThreadsPayload, operatorFocusActItems } from "@dev-loops/core/loop/gate-act-items";
 import { REVIEW_NODE_ID_PATTERN } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
@@ -58,7 +57,7 @@ The fixer commits, pushes, waits for CI and writes { headSha }, and the next gat
 the PR's own head branch (gh pr view headRefName) and the --allowed-path selectors
 (default "." = the whole repository). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
-An --act-list-file of only PR-body items refuses with delta_body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict).
+An --act-list-file of only PR-body items refuses with body_only_act_set (no fixer commit applies; edit the PR body and post the body-only converged verdict).
 It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef }.
@@ -333,7 +332,7 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (![prior.headSha, candidate].includes(headSha)) refuse(`PR head ${headSha} is neither the plan head ${prior.headSha} nor the local HEAD ${candidate}; run a full gate round`);
   const receiptTmpRoot = resolveGateArtifactTmpRoot(cwd);
   const read = async (file) => { const bytes = await capture.read(file); if (!bytes) throw Object.assign(new Error(`missing ${file}`), { code: "ENOENT" }); return bytes; };
-  const baselines = [prior.headSha, prior.authority?.reviewBaselineHead].filter(Boolean);
+  const baselines = [prior.headSha];
   // A second re-entry completes the same root execution as the first, so the root identity propagates.
   const root = original.workOrder?.completesExecution ?? { executionIdentity: original.executionIdentity, heads: baselines };
   if (prior.source === "act-list") {
@@ -689,8 +688,9 @@ async function emitPlan({
   }
   if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a cap-ledger act finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
   // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
-  if (actListFile && source.parsed.every(isDeltaBodyItem)) {
-    try { startDeltaSequence({ reviewBaselineHead: headSha, actList: source.parsed }); } catch (error) { throw error.message.startsWith("delta_body_only_act_set:") ? new WorkOrderRefusal("delta_body_only_act_set", error.message) : new Refusal(error.message); }
+  if (actListFile && source.parsed.every(isBodyActItem)) {
+    const refs = source.parsed.map((item, i) => item?.ref ?? item?.fingerprint ?? `act-${i + 1}`).join(", ");
+    throw new WorkOrderRefusal("body_only_act_set", `body_only_act_set: every act item is a PR-body item (no file, or remedyKind pr_body; items: ${refs}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
   }
   if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
   if (operatorFocusRaw?.items?.some((item) => (item.threadId !== undefined) !== Boolean(threadsFile))) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by ${threadsFile ? "threadId" : "fingerprint"} on this source`);
@@ -911,14 +911,9 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots }) {
         || jsonContentDigest(JSON.parse(bytes)) !== order.authority.sourceDigest) return { stale: `complete ${order.source} differs from its semantic or exact-byte authority` };
     } catch { return { stale: "complete source is unreadable or invalid JSON" }; }
   }
-  let baseline;
-  try { baseline = assertFixerReviewBaseline(order, bytesByRead); }
-  catch (error) { return { stale: error.message }; }
   let retired = null;
   if (order.source === "act-list" || (order.source === "ci-failure" && order.gate)) {
-    for (const head of new Set([headSha, ...(baseline ? [baseline.reviewBaselineHead] : [])])) {
-      for (const tmpRoot of tmpRoots) retired ??= await findRetirementAfter(tmpRoot, order.gate, head, emittedAt(executionIdentity));
-    }
+    for (const tmpRoot of tmpRoots) retired ??= await findRetirementAfter(tmpRoot, order.gate, headSha, emittedAt(executionIdentity));
   }
   const branch = order.mutationAuthority?.branch;
   let contained = false;

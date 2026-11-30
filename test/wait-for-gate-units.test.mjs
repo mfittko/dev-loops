@@ -440,9 +440,9 @@ test("--artifact requires an absolute --after with exit 1 and a remedy", () => {
   assert.throws(() => parseWaitArgs(["--after", "/a.ref", "--emit-plan", "p", "--tmp-root", "t"]), /--after applies only to --artifact; drop --after, or pass --artifact <absolute hand-back path>/);
 });
 
-test("the artifact timeout remedy is split by hand-back type and a stale artifact gets its own branch", async () => {
+test("the artifact timeout remedy names the full-phase fixer fallback and a stale artifact gets its own branch", async () => {
   const result = await waitForUnits({ artifact: "/nonexistent/x.json", after: process.execPath, timeoutMs: 0, ...fakeClock() });
-  assert.match(result.remedy, /Delta reviewer: re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes.*units_stalled.*Full-phase fixer: after one timeout, end your turn once.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*--timeout 0.*published report.*do not repeat the wait/);
+  assert.match(result.remedy, /^Full-phase fixer: after one timeout, end your turn once.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*--timeout 0.*published report.*do not repeat the wait/);
   assert.doesNotMatch(result.remedy.split("Full-phase fixer:")[1], /re-run the same command/i, "the full-phase branch carries no re-run instruction");
   await withDir(async (root) => {
     const file = path.join(root, "report.json");
@@ -453,16 +453,15 @@ test("the artifact timeout remedy is split by hand-back type and a stale artifac
     await setMtime(file, 1000);
     const stale = await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() });
     assert.equal(stale.stale, true);
-    assert.match(stale.remedy, /predates --after.*Fixer:.*current emission.*re-emit.*new joinRef.*Delta reviewer: use a fresh --result path.*input\.patchPath as --after/);
-    assert.match(stale.remedy, /Otherwise re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes.*units_stalled.*Full-phase fixer: follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK/);
+    assert.match(stale.remedy, /predates --after.*Fixer:.*current emission.*re-emit.*new joinRef.*Full-phase fixer: follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK/);
   });
 });
 
 test("--after equal to --artifact, a directory, or a missing path is refused", async () => {
-  assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/a.json"]), /--after must differ from --artifact.*emitted fixer plan.*input\.patchPath/);
+  assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/a.json"]), /--after must differ from --artifact.*emitted fixer plan/);
   assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/../x/a.json"]), /--after must differ from --artifact/);
   await withDir(async (root) => {
-    await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: root, timeoutMs: 0, ...fakeClock() }), /--after .* is not a regular file.*emitted fixer plan.*input\.patchPath/);
+    await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: root, timeoutMs: 0, ...fakeClock() }), /--after .* is not a regular file.*emitted fixer plan/);
     await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: path.join(root, "missing.ref"), timeoutMs: 0, ...fakeClock() }), /--after .* does not exist/);
   });
   assert.equal(parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/plan.json"]).after, "/x/plan.json");
@@ -495,14 +494,14 @@ test("--artifact: a JSON write with the terminal field gives all_done at once; a
     const wait = (timeoutMs = 0) => waitForUnits({ artifact: file, after, timeoutMs, ...fakeClock() });
     const absent = await wait();
     assert.equal(absent.outcome, "timeout");
-    assert.match(absent.remedy, /Delta reviewer: re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout.*units_stalled/);
+    assert.match(absent.remedy, /^Full-phase fixer: after one timeout/);
     await writeFile(file, "");
     assert.equal((await wait()).outcome, "timeout", "an empty file is pending");
     await writeFile(file, "{not json");
     assert.equal((await wait()).outcome, "timeout", "a non-JSON file is pending");
     await writeFile(file, JSON.stringify({ candidateHead: HEAD }));
     assert.equal((await wait()).outcome, "timeout", "an interim parseable write without the terminal field is pending");
-    await writeFile(file, JSON.stringify({ candidateHead: HEAD, outcome: "locally_clear" }));
+    await writeFile(file, JSON.stringify({ candidateHead: HEAD, outcome: "complete" }));
     assert.equal((await wait()).outcome, "all_done", "a final write with the terminal field satisfies the join");
   });
 });

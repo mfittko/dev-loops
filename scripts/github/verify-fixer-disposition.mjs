@@ -28,8 +28,7 @@ import {
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "@dev-loops/core/loop/fixer-disposition";
-// shortcut: the act-item reducer still lives in the delta module; D5 moves it when it deletes that module.
-import { isDeltaBodyItem, toDeltaActItems } from "@dev-loops/core/loop/pre-push-delta-review";
+import { isBodyActItem } from "@dev-loops/core/loop/gate-act-items";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
@@ -410,7 +409,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     const dispositionCoverage = handoff.dispositions.filter((entry) => entry.fingerprint && (entry.sites || entry.returnedSites || entry.noSitesReason));
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
     // A PR-body item is not an act item here (ADR 0271), so its coverage is not required either; the next gate round verifies the body.
-    const gaps = siteCoverageGaps(toDeltaActItems(actList).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
+    const gaps = siteCoverageGaps(actList.filter((item) => !isBodyActItem(item)), coverage);
     if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}`);
   }
   return {

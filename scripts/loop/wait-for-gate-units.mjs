@@ -41,7 +41,7 @@ Outcomes (JSON on stdout): all_done (exit 0), timeout (exit 2), pending (exit 2)
   --unit <scope>       repeatable; restrict the wait to these unit scopes
   --judge-plan <path>  the round's judge-emit-plan.json; waits on the one judge unit
   --artifact <path>    single-unit join (COORDINATOR-SINGLE-CHILD-JOIN): waits until this file parses as JSON and carries its terminal field (outcome), or, with no terminal field, stays unchanged for ${ARTIFACT_STABLE_MS / 1000} seconds; excludes the plan flags and --tmp-root. For a full-phase fixer pass its joinRef (the final-on-write report).
-  --after <path>       required with --artifact: an absolute path to a file written before the dispatch (the emitted fixer plan, or the delta reviewer's input.patchPath). An --artifact older than it is pending and the result reports stale: true.
+  --after <path>       required with --artifact: an absolute path to a file written before the dispatch (the emitted fixer plan). An --artifact older than it is pending and the result reports stale: true.
   --tmp-root <dir>     tmp root with the sentinels and retirement records (default: the nearest tmp directory above the plan path, else the gate tmp root resolved from the current directory; omit it)
   --timeout <seconds>  0 to ${MAX_TIMEOUT_MS / 1000} (default ${DEFAULT_TIMEOUT_MS / 1000}; 0 = single immediate check)`;
 
@@ -69,8 +69,8 @@ export function parseWaitArgs(argv) {
   if (values.artifact !== undefined) {
     if (values["emit-plan"] !== undefined || values["judge-plan"] !== undefined || values.unit !== undefined || values["tmp-root"] !== undefined) throw new Error("--artifact excludes --emit-plan, --judge-plan, --unit and --tmp-root");
     if (values.artifact.trim() === "" || values.artifact !== values.artifact.trim() || !path.isAbsolute(values.artifact)) throw new Error("--artifact must be a non-empty absolute path; pass the child's absolute hand-back path");
-    if (values.after === undefined || values.after.trim() === "" || values.after !== values.after.trim() || !path.isAbsolute(values.after)) throw new Error("--artifact requires --after <absolute path> of a file written before the dispatch (the emitted fixer plan, or the delta reviewer's input.patchPath); a stale hand-back from an earlier dispatch would otherwise read as done. Re-run with --after");
-    if (path.resolve(values.after) === path.resolve(values.artifact)) throw new Error("--after must differ from --artifact: the hand-back would always look current. Pass --after <absolute path> of a file written before the dispatch (the emitted fixer plan, or the delta reviewer's input.patchPath)");
+    if (values.after === undefined || values.after.trim() === "" || values.after !== values.after.trim() || !path.isAbsolute(values.after)) throw new Error("--artifact requires --after <absolute path> of a file written before the dispatch (the emitted fixer plan); a stale hand-back from an earlier dispatch would otherwise read as done. Re-run with --after");
+    if (path.resolve(values.after) === path.resolve(values.artifact)) throw new Error("--after must differ from --artifact: the hand-back would always look current. Pass --after <absolute path> of a file written before the dispatch (the emitted fixer plan)");
     return { artifact: values.artifact, after: values.after, timeoutMs, jq: values.jq, fields: values.fields, silent: values.silent };
   }
   if ((values["emit-plan"] === undefined) === (values["judge-plan"] === undefined)) throw new Error("pass exactly one of --emit-plan, --judge-plan and --artifact");
@@ -149,15 +149,15 @@ async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
   return { scope: unit.scope, executionIdentity: unit.executionIdentity, state, missingAngles };
 }
 
-export const ARTIFACT_TIMEOUT_REMEDY = "Delta reviewer: re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes, stop and return the typed observation units_stalled. Full-phase fixer: after one timeout, end your turn once to receive the fixer's completion notification (COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK; an interim or not-reported-yet notification is not the join, so end your turn again), then, only after the final notification, run the same command once with --timeout 0; if it returns all_done, act on the published report, otherwise act on the typed exit code or hand-back text the notification carries, and do not repeat the wait.";
+export const ARTIFACT_TIMEOUT_REMEDY = "Full-phase fixer: after one timeout, end your turn once to receive the fixer's completion notification (COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK; an interim or not-reported-yet notification is not the join, so end your turn again), then, only after the final notification, run the same command once with --timeout 0; if it returns all_done, act on the published report, otherwise act on the typed exit code or hand-back text the notification carries, and do not repeat the wait.";
 
-export const ARTIFACT_STALE_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef. Delta reviewer: use a fresh --result path and pass the current input.patchPath as --after. Otherwise re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes, stop and return the typed observation units_stalled. Full-phase fixer: follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK instead of re-running.";
+export const ARTIFACT_STALE_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef. Full-phase fixer: follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK instead of re-running.";
 
 // A capped stale join is pending and runs reissue unchanged, so its remedy carries only the stale-detection checks.
-export const ARTIFACT_STALE_PENDING_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef. Delta reviewer: use a fresh --result path and pass the current input.patchPath as --after.";
+export const ARTIFACT_STALE_PENDING_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef.";
 
 // Any hand-back type, with no writer obligation on the child: the artifact parses as JSON and carries its terminal field
-// (`outcome`, as a DeltaPrePushReviewResult does), or, with no terminal field, stays byte-identical for ARTIFACT_STABLE_MS.
+// (`outcome`), or, with no terminal field, stays byte-identical for ARTIFACT_STABLE_MS.
 // A missing, empty or non-JSON file is pending (a partial write reads as not done on this tick); any other read failure propagates.
 // A file strictly older than the dispatch reference (`afterMs`) is a stale leftover and is pending.
 async function artifactReady(file, seen, at, after) {
@@ -179,8 +179,8 @@ async function artifactReady(file, seen, at, after) {
 }
 
 async function waitForArtifact({ artifact, after, timeoutMs, now, delay }) {
-  const afterInfo = await stat(after).catch(() => { throw new Error(`--after ${after} does not exist; pass a file written before the dispatch (the emitted fixer plan, or the delta reviewer's input.patchPath)`); });
-  if (!afterInfo.isFile()) throw new Error(`--after ${after} is not a regular file; pass a file written before the dispatch (the emitted fixer plan, or the delta reviewer's input.patchPath)`);
+  const afterInfo = await stat(after).catch(() => { throw new Error(`--after ${after} does not exist; pass a file written before the dispatch (the emitted fixer plan)`); });
+  if (!afterInfo.isFile()) throw new Error(`--after ${after} is not a regular file; pass a file written before the dispatch (the emitted fixer plan)`);
   const started = now();
   const seen = {};
   for (;;) {

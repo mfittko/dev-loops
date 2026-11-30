@@ -158,10 +158,10 @@ test("a zero-thread emit whose only thread is trust-incomplete names that cause"
   });
 });
 
-test("an emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
+test("an emit for a malformed file-less act list refuses with the act-list error, not body_only_act_set", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "x", judgeDisposition: "defer" })]));
-    await assert.rejects(emit({}), (error) => error.refusal !== "delta_body_only_act_set" && /judgeDisposition/.test(error.message));
+    await assert.rejects(emit({}), (error) => error.refusal !== "body_only_act_set" && /judgeDisposition/.test(error.message));
   });
 });
 
@@ -223,7 +223,7 @@ for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${fie
   });
 });
 
-test("authenticateOriginalPlan accepts the full and legacy commit_only phases and refuses any other phase", async () => {
+test("authenticateOriginalPlan accepts the full phase and refuses any other phase", async () => {
   await withFixture(async ({ root, emit }) => {
     const old = await emit({ phase: "full" });
     const plan = JSON.parse(await readFile(old.planPath));
@@ -231,9 +231,9 @@ test("authenticateOriginalPlan accepts the full and legacy commit_only phases an
       const workOrder = { ...plan.workOrder, phase };
       return authenticateOriginalPlan({ plan: { ...plan, workOrder, workOrderDigest: workOrderDigest(workOrder) }, canonical: old.planPath, receiptTmpRoot: path.join(root, "tmp") });
     };
-    for (const phase of ["", "bogus", "Full"]) await assert.rejects(authenticate(phase), /original identity or semantic digest mismatch/);
-    // The accepted forms pass the identity check; later checks may still refuse for unrelated reasons.
-    for (const phase of ["full", "commit_only"]) await authenticate(phase).catch((error) => assert.doesNotMatch(error.message, /original identity or semantic digest mismatch/));
+    for (const phase of ["", "bogus", "Full", "unpushed"]) await assert.rejects(authenticate(phase), /original identity or semantic digest mismatch/);
+    // The accepted form passes the identity check; later checks may still refuse for unrelated reasons.
+    for (const phase of ["full"]) await authenticate(phase).catch((error) => assert.doesNotMatch(error.message, /original identity or semantic digest mismatch/));
   });
 });
 
@@ -631,7 +631,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
       assert.equal(unit.workOrder.siteCoverage, undefined);
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       const text = await readFile(unit.promptPath, "utf8");
-      assert.doesNotMatch(text, /pre-push-delta|delta review|delta record|--construct/);
+      assert.doesNotMatch(text, /delta review|delta record|--construct/);
       assert.match(text, /write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
       assert.match(text, /the next gate round judges the fix at the pushed head/);
       assert.match(text, /decline every item and make no commit, run no CI wait and no push:/);
@@ -647,7 +647,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
 test("an all-body act list refuses in the full phase", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "PR body claims an unshipped route", judgeDisposition: "act" })]));
-    await assert.rejects(emit({ phase: "full" }), (error) => error.refusal === "delta_body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
+    await assert.rejects(emit({ phase: "full" }), (error) => error.refusal === "body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
   });
 });
 

@@ -12,7 +12,6 @@ import {
   resolveAdditiveChangelog,
   resolvePrConflicts,
 } from "../../scripts/loop/resolve-pr-conflicts.mjs";
-import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
 
 describe("parseResolvePrConflictsCliArgs", () => {
@@ -766,23 +765,3 @@ describe("merge commit identity (#2832)", () => {
   });
 });
 
-describe("a stale sequence marker blocks no base merge (issue 2937 D3)", () => {
-  test("a leftover tmp/gate-delta/<baseline>.sequence file for this branch still merges the base", async () => {
-    const { tempDir, workDir } = await setupDivergedRepo({
-      baseFile: "CHANGELOG.md",
-      baseContent: CHANGELOG_BASE,
-      oursContent: CHANGELOG_BASE.replace("- shared earlier entry (#1)", "- shared earlier entry (#1)\n- ours added (#100)"),
-      theirsContent: CHANGELOG_BASE.replace("- shared earlier entry (#1)", "- shared earlier entry (#1)\n- theirs added (#101)"),
-    });
-    try {
-      const baseline = git(workDir, ["rev-parse", "HEAD"]).trim();
-      const dir = path.join(resolveGateArtifactTmpRoot(workDir), "gate-delta");
-      await mkdir(dir, { recursive: true });
-      await writeFile(path.join(dir, `${baseline}.sequence`), `${JSON.stringify({ baselineHead: baseline, fullGranted: false, branch: "feature" })}\n`, "utf8");
-      const result = await resolvePrConflicts({ repoRoot: workDir, base: "main", verify: false, push: false }, { env: GIT_ENV });
-      assert.equal(result.action, "resolved");
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-});
