@@ -25,7 +25,7 @@ with one fixed install command per lockfile name; a failed regenerate aborts the
 ANY other conflicted path (package.json and nested lockfiles included) — or a
 non-additive CHANGELOG edit — FAILS CLOSED, naming the conflicted paths. Never guesses.
 
-After an auto-resolved additive CHANGELOG it runs the commands that the default-branch
+After an auto-resolved additive CHANGELOG or root lockfile it runs the commands that the default-branch
 \`validation.paths\` in \`.devloops\` select for the resolved files (unless --no-verify)
 and, with --push, pushes the branch. The selected commands run deduplicated and sorted
 (as resolveTargetedValidation returns them), not in config order. A failed command or an unreadable base config resets
@@ -415,7 +415,13 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
   for (const file of lockfiles) {
     const checkout = await run("git", ["checkout", "--theirs", file], { cwd, env });
     if (checkout.code !== 0) await failMerge(`git checkout --theirs ${file} failed: ${checkout.stderr.trim() || `exit ${checkout.code}`}`);
-    const regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
+    const cmdText = LOCKFILE_COMMANDS[file].join(" ");
+    let regen;
+    try {
+      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
+    } catch (error) {
+      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+    }
     if (regen.code !== 0) {
       await failMerge(`Lockfile regeneration (${LOCKFILE_COMMANDS[file].join(" ")}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
     }

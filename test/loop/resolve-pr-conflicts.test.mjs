@@ -820,6 +820,42 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     }
   });
 
+  test("refuses a lockfile next to a NON-additive CHANGELOG conflict with no regenerate call, naming both", async () => {
+    const edit = (entry) => CHANGELOG_BASE.replace("- shared earlier entry (#1)", entry);
+    const { tempDir, workDir } = await setupMulti([
+      lock("package-lock.json"),
+      { file: "CHANGELOG.md", base: CHANGELOG_BASE, ours: edit("- ours rewrite (#100)"), theirs: edit("- theirs rewrite (#101)") },
+    ]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), (err) => {
+        assert.deepEqual(err.conflictFiles, ["CHANGELOG.md", "package-lock.json"]);
+        assert.match(err.message, /CHANGELOG\.md.*package-lock\.json/);
+        return true;
+      });
+      assert.equal(rec.calls.length, 0);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a regenerate step that throws (command not installed) aborts the merge and a re-run succeeds", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const thrower = async () => { throw new Error("spawn npm ENOENT"); };
+      await assert.rejects(() => resolveWith(workDir, thrower), /npm install --package-lock-only.*spawn npm ENOENT/);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+      const retry = recorder();
+      assert.equal((await resolveWith(workDir, retry.fn)).action, "resolved");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("a failing regenerate step aborts the merge and a re-run repeats it", async () => {
     const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
     try {
