@@ -46,6 +46,7 @@ test("automation pins Bun 1.4.1 and preserves intentional npm publication", asyn
   assert.match(docker, /^FROM node:24-/m);
   assert.match(docker, /ARG BUN_VERSION=1\.4\.1/);
   assert.match(docker, /bun install --frozen-lockfile/);
+  assert.match(docker, /^CMD \["node", "cli\/index\.mjs"\]$/m);
 });
 
 test("durable guidance records targeted validation, full-suite ownership, and accepted benchmark", async () => {

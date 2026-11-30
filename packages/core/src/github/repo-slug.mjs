@@ -103,6 +103,7 @@ export function parseGitHubRemoteSlug(url) {
   if (host.toLowerCase() !== "github.com") return null;
   const seg = path.match(/([^/]+)\/([^/]+?)(?:\.git)?\/?$/);
   if (!seg) return null;
+  if (!isSafeRepoSegment(seg[1]) || !isSafeRepoSegment(seg[2])) return null;
   return `${seg[1]}/${seg[2]}`;
 }
 

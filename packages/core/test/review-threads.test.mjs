@@ -4,8 +4,15 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import {
+  parseJsonText,
   parseReviewThreads,
 } from "../src/github/review-threads.mjs";
+
+test("parseJsonText names the label in its error, and says 'input' without one", () => {
+  assert.throws(() => parseJsonText("{", { label: "gh issue view" }), /^Error: Invalid JSON from gh issue view$/);
+  assert.throws(() => parseJsonText("{"), /^Error: Invalid JSON input$/);
+  assert.deepEqual(parseJsonText("[1]", { label: "x" }), [1]);
+});
 
 const fixturePath = fileURLToPath(new URL("./fixtures/github/review-threads/mixed-threads.json", import.meta.url));
 

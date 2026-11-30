@@ -194,7 +194,7 @@ docker build -t dev-loops .
 Smoke test the image with a minimal read-only info call:
 
 ```bash
-docker run --rm -e GH_TOKEN="$GH_TOKEN" dev-loops dev-loops loop info --repo mfittko/dev-loops --issue 1
+docker run --rm -e GH_TOKEN="$GH_TOKEN" dev-loops node cli/index.mjs loop info --repo mfittko/dev-loops --issue 1
 ```
 
 Verify the toolchain is reachable:
@@ -202,7 +202,7 @@ Verify the toolchain is reachable:
 ```bash
 docker run --rm dev-loops node --version
 docker run --rm dev-loops pi --version
-docker run --rm dev-loops dev-loops --version
+docker run --rm dev-loops node cli/index.mjs --version
 docker run --rm dev-loops gh --version
 ```
 
