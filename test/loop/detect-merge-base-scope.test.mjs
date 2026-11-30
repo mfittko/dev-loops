@@ -36,6 +36,21 @@ test("detectMergeBaseChangedFiles fails closed without base or head", () => {
   assert.equal(detectMergeBaseChangedFiles({}).ok, false);
 });
 
+test("detectMergeBaseChangedFiles fails closed with the git error when a ref does not resolve", async () => {
+  const dir = await makeRepo();
+  try {
+    await writeFile(path.join(dir, "a.txt"), "one\n", "utf8");
+    git(dir, "add", "-A");
+    git(dir, "commit", "-qm", "base");
+    const result = detectMergeBaseChangedFiles({ base: "no-such-ref", head: "HEAD", cwd: dir });
+    assert.equal(result.ok, false);
+    assert.equal(result.files, null);
+    assert.match(result.error, /no-such-ref/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("detectMergeBaseChangedFiles reports the merge-base diff's changed files for the head", async () => {
   const dir = await makeRepo();
   try {

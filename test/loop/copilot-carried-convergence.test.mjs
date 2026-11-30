@@ -1162,15 +1162,22 @@ describe("resolveCarriedConvergence converged-once predicate", () => {
   });
 
   it("refuses a never-reviewed PR, an unresolved thread, a body-only finding with no record, and an outstanding request", async () => {
-    assert.equal((await carry({ reviews: [] })).result.carried, false);
-    assert.equal((await carry({ delta: CODE_DELTA, threads: [thread({ isResolved: false })] })).result.carried, false);
-    assert.equal((await carry({ priorBody: YELLOW, delta: CODE_DELTA })).result.carried, false);
-    assert.equal((await carry({ delta: CODE_DELTA }, { copilotReviewRequestStatus: "requested" })).result.carried, false);
+    const refusal = async (...args) => {
+      const { result } = await carry(...args);
+      assert.equal(result.carried, false);
+      return result.reason;
+    };
+    assert.match(await refusal({ reviews: [] }), /no prior submitted Copilot review on an earlier head/);
+    assert.match(await refusal({ delta: CODE_DELTA, threads: [thread({ isResolved: false })] }), /unresolved review thread\(s\) remain; carried convergence refused \(COPILOT-STATE-CARRIED-CONVERGENCE\)/);
+    assert.match(await refusal({ priorBody: YELLOW, delta: CODE_DELTA }), /no trusted disposition record naming it/);
+    assert.match(await refusal({ delta: CODE_DELTA }, { copilotReviewRequestStatus: "requested" }), /a Copilot review request is outstanding on the current head/);
   });
 
   it("strict mode keeps the docs-only delta condition", async () => {
     const strict = { requireCopilotConvergenceAtLatestHead: true };
-    assert.equal((await carry({ delta: CODE_DELTA }, strict)).result.carried, false);
+    const refused = (await carry({ delta: CODE_DELTA }, strict)).result;
+    assert.equal(refused.carried, false);
+    assert.match(refused.reason, /the delta since the prior reviewed head is not provably docs-only or integrate-only/);
     const docs = (await carry({}, strict)).result;
     assert.equal(docs.carried, true);
     assert.equal(docs.source, "carried");
@@ -1275,6 +1282,7 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     assert.equal((await carry({ priorBody: YELLOW, threads: own, gatePassedRead }, below)).carried, true);
     const noMarker = await carry({ priorBody: YELLOW, threads: own, gatePassedRead: {} }, below);
     assert.equal(noMarker.carried, false);
+    assert.match(noMarker.reason, /COPILOT-STATE-CONVERGED-BELOW-CAP/);
   });
 
   it("AC4: with a pre_approval_gate marker on an earlier head, the request tool suppresses and the detector runs the gate on a new head", async () => {
@@ -1353,6 +1361,7 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
   it("below the cap it does not carry and the request tool re-requests", async () => {
     const refused = await carry({ gatePassedRead: {} }, below);
     assert.equal(refused.carried, false);
+    assert.match(refused.reason, /no trusted disposition record naming it/);
     const request = await runRequestTool(scenario({ priorBody: ZERO, delta: CODE_DELTA, gatePassedRead: {} }), { root: convergedOnceWideRoot });
     assert.equal(request.status, "requested");
   });

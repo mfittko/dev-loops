@@ -318,6 +318,8 @@ test("build-handoff-envelope exits 1 for unknown flag", async () => {
   assert.equal(result.code, 1);
   const parsed = JSON.parse(result.stderr.trim());
   assert.equal(parsed.ok, false);
+  assert.equal(parsed.error, "Unknown argument: --bogus");
+  assert.equal(parsed.hint, "run with --help for usage");
 });
 
 test("build-handoff-envelope builds envelope from resolver output", async () => {
@@ -411,7 +413,7 @@ test("build-handoff-envelope emits error JSON for invalid --input file", async (
   assert.equal(result.code, 1);
   const parsed = JSON.parse(result.stderr.trim());
   assert.equal(parsed.ok, false);
-  assert.ok(typeof parsed.error === "string", "should have error message");
+  assert.match(parsed.error, /^ENOENT\b.*resolver\.json/);
 });
 
 test("build-handoff-envelope emits error JSON for malformed JSON input", async () => {
@@ -424,6 +426,7 @@ test("build-handoff-envelope emits error JSON for malformed JSON input", async (
     assert.equal(result.code, 1);
     const parsed = JSON.parse(result.stderr.trim());
     assert.equal(parsed.ok, false);
+    assert.equal(parsed.error, "Invalid JSON input");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -443,9 +446,7 @@ test("build-handoff-envelope passes --overrides into the envelope", async () => 
     assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
 
     const envelope = JSON.parse(result.stdout.trim());
-    // mergeAuthorized=true in overrides should flip stopRules to include merge as authorized
-    assert.equal(envelope.stopRules.includes("merge"), true,
-      "merge should be in stopRules when mergeAuthorized override is set");
+    assert.deepEqual(envelope.overrides, { mergeAuthorized: true });
     assert.equal(envelope.target.repo, "owner/test-repo");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -510,7 +511,7 @@ test("build-handoff-envelope emits actionable error when auto-detected repo slug
     assert.equal(result.code, 1, `expected exit 1, got ${result.code} stdout:${result.stdout} stderr:${result.stderr}`);
     const parsed = JSON.parse(result.stderr.trim());
     assert.equal(parsed.ok, false);
-    assert.match(parsed.error, /--repo|origin|slug|resolver/i,
+    assert.match(parsed.error, /^Repository slug could not be resolved\. Pass --repo <owner\/name>/,
       `error should mention --repo or origin, got: ${parsed.error}`);
     assert.equal(parsed.hint, "run with --help for usage");
   } finally {

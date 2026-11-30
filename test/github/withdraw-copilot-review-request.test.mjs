@@ -149,7 +149,8 @@ describe("withdraw-copilot-review-request", () => {
     it("a PENDING Copilot review does not count as a submitted prior review", async () => {
       const gh = ghStub({
         copilotRequested: true,
-        reviews: [{ author: { login: "Copilot" }, state: "PENDING" }],
+        reviews: [{ author: { login: "Copilot" }, state: "PENDING", commit: { oid: "currentsha" } }],
+        threads: [],
       });
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild });
       assert.equal(result.status, "refused");
@@ -169,7 +170,9 @@ describe("withdraw-copilot-review-request", () => {
       for (const state of [undefined, null, "", "pending", "WEIRD_NEW_STATE"]) {
         const gh = ghStub({
           copilotRequested: true,
-          reviews: [{ author: { login: "Copilot" }, state }],
+          // Same-head commit and no threads: without the whitelist this PR would be withdrawable.
+          reviews: [{ author: { login: "Copilot" }, state, commit: { oid: "currentsha" } }],
+          threads: [],
         });
         const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild });
         assert.equal(result.status, "refused", `state ${JSON.stringify(state)} must not count as submitted`);

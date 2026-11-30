@@ -5,18 +5,18 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { resolveRepoRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { loadDevLoopConfig, resolveRefinementConfig } from "@dev-loops/core/config";
-import { initGitFixture } from "../_helpers.mjs";
+import { initGitFixture, runNode, runIdFreeEnv } from "../_helpers.mjs";
+
+const scriptPath = path.resolve("scripts/loop/detect-copilot-loop-state.mjs");
 
 function git(cwd, args) {
   execFileSync("git", args, { cwd, stdio: ["ignore", "pipe", "ignore"] });
 }
 
 // #1019: .devloops (and thus maxCopilotRounds) must resolve from the checkout's
-// git-toplevel, not the ambient cwd. A non-default value at the repo root must
-// be picked up even when the process cwd is a subdirectory.
-test("maxCopilotRounds resolves from worktree root via resolveRepoRoot, not cwd (#1019)", async () => {
+// git-toplevel, not the ambient cwd. The real script, run from a subdirectory,
+// must pick up the non-default cap at the repo root.
+test("detect-copilot-loop-state resolves maxCopilotRounds from the repo root when run from a subdirectory (#1019)", async () => {
   const repo = await realpath(await mkdtemp(path.join(os.tmpdir(), "dev-loops-1019-")));
   try {
     initGitFixture(repo, { commit: null });
@@ -27,14 +27,21 @@ test("maxCopilotRounds resolves from worktree root via resolveRepoRoot, not cwd 
 
     const sub = path.join(repo, "packages", "x");
     await mkdir(sub, { recursive: true });
+    const snapshotPath = path.join(repo, "snapshot.json");
+    await writeFile(snapshotPath, JSON.stringify({
+      prExists: true,
+      prNumber: 17,
+      copilotReviewPresent: true,
+      copilotReviewRoundCount: 2,
+      unresolvedThreadCount: 1,
+      ciStatus: "success",
+    }), "utf8");
 
-    // Reading cwd-relative from a subdir misses .devloops -> defaults to 5.
-    const cwdRelative = await loadDevLoopConfig({ repoRoot: sub });
-    assert.equal(resolveRefinementConfig(cwdRelative.config, "maxCopilotRounds"), 5, "cwd-relative misses .devloops");
+    const result = await runNode(scriptPath, ["--input", snapshotPath], { cwd: sub, env: runIdFreeEnv() });
 
-    // Worktree-relative via resolveRepoRoot finds .devloops -> 2.
-    const worktreeRelative = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(sub) });
-    assert.equal(resolveRefinementConfig(worktreeRelative.config, "maxCopilotRounds"), 2, "resolveRepoRoot finds .devloops");
+    assert.equal(result.code, 0, result.stderr);
+    // Cap 2 at the repo root: two rounds is the cap. With the built-in default (5) the state would not be capped.
+    assert.equal(JSON.parse(result.stdout).state, "round_cap_reached");
   } finally {
     await rm(repo, { recursive: true, force: true });
   }

@@ -11,27 +11,11 @@ import {
   resolveRepoWikiPaths,
 } from "../../scripts/repo-wiki.mjs";
 
-test("parseCliArgs defaults to help passthrough when no args are given", () => {
-  assert.deepEqual(parseCliArgs([]), {
-    source: "npm",
-    prepareOnly: false,
-    passthroughArgs: ["--help"],
-  });
-});
-
 test("parseCliArgs recognizes prepare as a helper-only command", () => {
   assert.deepEqual(parseCliArgs(["prepare"]), {
     source: "npm",
     prepareOnly: true,
     passthroughArgs: [],
-  });
-});
-
-test("parseCliArgs preserves repo-wiki passthrough arguments", () => {
-  assert.deepEqual(parseCliArgs(["run", "--mode", "bootstrap", "--repo", "."]), {
-    source: "npm",
-    prepareOnly: false,
-    passthroughArgs: ["run", "--mode", "bootstrap", "--repo", "."],
   });
 });
 

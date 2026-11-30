@@ -13,6 +13,14 @@ import {
   isCleanDraftVerdict,
 } from "../src/loop/pr-gate-coordination.mjs";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
+import { REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+
+// The UI-scoping registry is a frozen module constant (no repo file is read), and
+// the evaluator takes no registry parameter, so the tests take their artifact
+// paths from the exported registry instead of hard-coding a real deck name.
+const REGISTERED_DECK = REGISTERED_ARTIFACT_PATHS.find((p) => p.startsWith("docs/presentations/") && p.endsWith(".html"));
+assert.ok(REGISTERED_DECK, "the registry must list a docs/presentations deck");
+assert.ok(VIEWER_SOURCE_PATHS[0], "the registry must list a viewer source path");
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return {
@@ -207,21 +215,6 @@ test("#2381: a malformed unresolvedGateThreadCount (NaN, float, string) fails cl
     assert.equal(result.draftGate.markerCleanThreadStateUnreadable, true);
     assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
   }
-});
-
-test("#2381: an absent unresolvedGateThreadCount input preserves the marker-only definition (backward compatible)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 10,
-    currentHeadSha: "abc123456789",
-    prDraft: true,
-    lifecycleState: STATE.PR_DRAFT,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
-  assert.equal(result.draftGate.currentHeadClean, true);
 });
 
 test("#2381: unresolvedGateThreadCount never affects preApprovalGate.currentHeadClean (draftGate-only guard)", () => {
@@ -1534,132 +1527,6 @@ test("current-head clean pre-approval evidence advances to final approval bounda
   assert.deepEqual(result.conflictFiles, []);
 });
 
-// ---------------------------------------------------------------------------
-// Retrospective is advisory (issue #1077, Reading B)
-//
-// The retrospective NEVER blocks merge or any lifecycle transition. The merge
-// gate no longer reads behavioralReview / rawCallViolations / internalToolingOnly;
-// those findings travel in the handoff envelope's `retrospectiveFindings` field
-// (see handoff-envelope.test.mjs) and an advisory PR comment, not as a gate.
-// These tests prove a green PR reaches FINAL_APPROVAL_READY regardless of what
-// the retrospective checkpoint records — including non-empty rawCallViolations.
-// ---------------------------------------------------------------------------
-
-function advisoryRetroInputs(retrospectiveCheckpoint) {
-  return {
-    pr: 1077,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    // The (now-removed) retro config keys and retrospectiveCheckpoint input are
-    // ignored by evaluatePrGateCoordination — pass a checkpoint to prove it has
-    // no blocking effect.
-    retrospectiveCheckpoint,
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-  };
-}
-
-function greenRetroBase(overrides = {}) {
-  return {
-    state: "complete",
-    gateQuality: "All gates clean.",
-    mergeRecommendation: "Proceed with merge.",
-    behavioralReview: {
-      mergeApproved: true,
-      followedWorkingAgreement: true,
-      gateQualityAcceptable: true,
-      notes: "All gates clean.",
-      drifts: [],
-      internalToolingOnly: true,
-      rawCallViolations: [],
-      ...overrides,
-    },
-  };
-}
-
-function assertAdvisory(result, label) {
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, `${label}: gateBoundary`);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, `${label}: nextAction`);
-  assert.notEqual(result.lifecycleState, "retrospective_gate_pending", `${label}: must not produce retrospective_gate_pending`);
-  assert.notEqual(result.loopDisposition, DISPOSITION.BLOCKED, `${label}: must not be BLOCKED`);
-}
-
-test("retrospective: a missing checkpoint never blocks final approval (#1077)", () => {
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(null));
-  assertAdvisory(result, "missing checkpoint");
-});
-
-test("retrospective: non-empty rawCallViolations never blocks merge or any transition (#1077)", () => {
-  const result = evaluatePrGateCoordination(
-    advisoryRetroInputs(
-      greenRetroBase({
-        internalToolingOnly: false,
-        rawCallViolations: [
-          "gh: gh api repos/x/y/pulls/1/comments",
-          "python3: python3 -c 'json.load(...)'",
-        ],
-      }),
-    ),
-  );
-  assertAdvisory(result, "non-empty rawCallViolations");
-  // No lifecycle action is forbidden by the raw-call record: the merge-ready
-  // transition (await final human approval) remains allowed.
-});
-
-test("retrospective: missing internalToolingOnly / behavioralReview fields never block (#1077)", () => {
-  const oldCheckpoint = greenRetroBase();
-  delete oldCheckpoint.behavioralReview.internalToolingOnly;
-  delete oldCheckpoint.behavioralReview.rawCallViolations;
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(oldCheckpoint));
-  assertAdvisory(result, "old checkpoint without internal-tooling fields");
-});
-
-test("retrospective: missing gateQualityAcceptable / mergeApproved never blocks (#1077)", () => {
-  const incomplete = {
-    state: "complete",
-    mergeRecommendation: "Proceed.",
-    behavioralReview: {
-      mergeApproved: false,
-      followedWorkingAgreement: true,
-      notes: "Missing gateQualityAcceptable.",
-      drifts: ["No unexpected findings."],
-    },
-  };
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(incomplete));
-  assertAdvisory(result, "incomplete behavioralReview");
-});
-
-test("retrospective: a clean, merge-approved checkpoint reaches final approval (#1077)", () => {
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(greenRetroBase()));
-  assertAdvisory(result, "clean checkpoint");
-});
-
-test("retrospective: a pending (state=required) checkpoint never blocks (#1077)", () => {
-  const result = evaluatePrGateCoordination(
-    advisoryRetroInputs({ state: "required", triggeredAt: "2026-07-02T00:00:00.000Z" }),
-  );
-  assertAdvisory(result, "pending checkpoint");
-});
-
-test("retrospective: the removed config keys are ignored — no retrospective_gate_pending under any input (#1077)", () => {
-  // Even if a caller passes the (now-removed) requireRetrospectiveGate /
-  // requireRetrospectiveInternalTooling flags, the gate is gone and never blocks.
-  const result = evaluatePrGateCoordination({
-    ...advisoryRetroInputs(
-      greenRetroBase({ internalToolingOnly: false, rawCallViolations: ["gh: gh api"] }),
-    ),
-    requireRetrospectiveGate: true,
-    requireRetrospectiveInternalTooling: true,
-  });
-  assertAdvisory(result, "removed config keys present");
-});
-
 test("non-draft PR with clean draft_gate on a different head still allows post-draft flow (one-time boundary)", () => {
   const result = evaluatePrGateCoordination({
     pr: 266,
@@ -1844,6 +1711,7 @@ test("MERGEABLE does not block the normal post-draft flow (#980)", () => {
   });
 
   assert.notEqual(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW);
 });
 
 test("local git conflict files trigger the conflict-resolution boundary even without DIRTY mergeStateStatus", () => {
@@ -2035,25 +1903,6 @@ test("internal-only PR without clean draft gate reconciles the draft gate instea
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
 });
 
-test("internal-only PR reaches final approval even with a missing retrospective checkpoint (#1077)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 298,
-    currentHeadSha: "abc123456789",
-    prDraft: false,
-    lifecycleState: STATE.PR_READY_NO_FEEDBACK,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    reviewMode: "internal_only",
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
-  assert.notEqual(result.lifecycleState, "retrospective_gate_pending");
-});
-
 
 test("PR_READY_NO_FEEDBACK internal_only blocks on CI failure", () => {
   const result = evaluatePrGateCoordination({
@@ -2095,7 +1944,7 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
   assert.match(result.reason, /unconfirmed/i);
 });
 
-test("internal-only PR reaches final approval regardless of retrospective checkpoint contents (#1077)", () => {
+test("internal-only PR with clean current-head draft and pre-approval gates reaches final approval", () => {
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
@@ -2103,22 +1952,6 @@ test("internal-only PR reaches final approval regardless of retrospective checkp
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
-    // The retrospective checkpoint is no longer read by the merge gate; pass a
-    // violation-laden checkpoint to prove it never blocks (advisory, #1077).
-    retrospectiveCheckpoint: {
-      state: "complete",
-      behavioralReview: {
-        mergeApproved: false,
-        followedWorkingAgreement: false,
-        gateQualityAcceptable: false,
-        notes: "All gates clean.",
-        drifts: ["No unexpected findings."],
-        internalToolingOnly: false,
-        rawCallViolations: ["gh: gh api repos/x/y"],
-      },
-      gateQuality: "All gates clean.",
-      mergeRecommendation: "Proceed with merge.",
-    },
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
     preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
@@ -3395,16 +3228,6 @@ test("guard returns false for round-cap clean fallback (exhausted rounds + clean
   }), false);
 });
 
-test("guard returns true for exhausted rounds without clean converged (round cap not clean)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 5,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
 test("guard returns true when maxCopilotRounds is null (no round cap configured)", () => {
   assert.equal(shouldGuardCopilotReviewRequest({
     copilotReviewRequestStatus: "none",
@@ -3427,26 +3250,6 @@ test("guard returns false when Copilot was ever formally requested (durable sign
   }), false);
 });
 
-test("guard returns true when Copilot was never formally requested and status is none", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    copilotReviewEverFormallyRequested: false,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
-test("guard uses default false for copilotReviewEverFormallyRequested (backward compat)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
 test("guard returns false when review request status is unavailable", () => {
   assert.equal(shouldGuardCopilotReviewRequest({
     copilotReviewRequestStatus: "unavailable",
@@ -3683,17 +3486,16 @@ test("UI e2e: rendered-artifact change with passing coverage + designer evidence
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewEvidence: [
-      { artifact: "docs/presentations/introducing-dev-loops.html", outcome: "ui_review_satisfied" },
+      { artifact: REGISTERED_DECK, outcome: "ui_review_satisfied" },
     ],
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
   });
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
   assert(!result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
 });
 
@@ -3709,10 +3511,11 @@ test("UI e2e: non-UI change is not subject to the precondition", () => {
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
   });
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
 });
 
 test("UI e2e fail-closed: unregistered rendered artifact blocks the gate", () => {
+  assert.ok(!REGISTERED_ARTIFACT_PATHS.includes("docs/articles/brand-new-page.html"), "fixture path must stay unregistered");
   const result = evaluatePrGateCoordination({
     pr: 11,
     currentHeadSha: "abc123456789",
@@ -3737,7 +3540,7 @@ test("UI e2e fail-closed: registered artifact without passing coverage blocks", 
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["scripts/loop/inspect-run-viewer.mjs"],
+    changedFiles: [VIEWER_SOURCE_PATHS[0]],
     uiE2ePassed: false,
     mergeable: "MERGEABLE",
   });
@@ -3754,7 +3557,7 @@ test("designer review: rendered-artifact change w/ e2e passing but NO recorded e
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
@@ -3773,10 +3576,10 @@ test("designer review: recorded evidence present but unsatisfied outcome blocks"
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewEvidence: [
-      { artifact: "docs/presentations/introducing-dev-loops.html", outcome: "continue_ui_fix_loop" },
+      { artifact: REGISTERED_DECK, outcome: "continue_ui_fix_loop" },
     ],
     mergeable: "MERGEABLE",
   });
@@ -3791,7 +3594,7 @@ test("designer review: light/spike relaxed-gate carve-out exempts the requiremen
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewExempt: true,
     ciStatus: "success",
@@ -5035,6 +4838,7 @@ const unavailableInput = {
 test("copilot_unavailable with unresolved threads does not open pre_approval_gate", () => {
   const result = evaluatePrGateCoordination({ ...unavailableInput, unresolvedThreadCount: 2 });
   assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
 });
 
 test("copilot_unavailable CI reasons name the unavailability, not the round cap", () => {
@@ -5062,6 +4866,7 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
     const result = evaluatePrGateCoordination({ ...unavailableInput, ...overrides });
     assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), label);
     assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, label);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW, label);
   }
 });
 

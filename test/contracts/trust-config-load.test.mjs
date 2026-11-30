@@ -20,14 +20,16 @@ test("a valid trust block loads with no error", async () => {
   assert.deepEqual(await errorsFor("  githubActionsBot: false\n  reviewers:\n    - reviewdog[bot]\n    - external-reviewer"), []);
 });
 
-for (const [label, yaml] of [
-  ["a non-boolean githubActionsBot", "  githubActionsBot: 'no'"],
-  ["a reviewer with a space", "  reviewers:\n    - 'bad login'"],
-  ["a reviewer with a slash", "  reviewers:\n    - org/team"],
-  ["an over-long login", `  reviewers:\n    - ${"a".repeat(40)}`],
-  ["an unknown key", "  wildcard: true"],
+for (const [label, yaml, expected] of [
+  ["a non-boolean githubActionsBot", "  githubActionsBot: 'no'", /trust\.githubActionsBot/],
+  ["a reviewer with a space", "  reviewers:\n    - 'bad login'", /trust\.reviewers\.0.*GitHub login/],
+  ["a reviewer with a slash", "  reviewers:\n    - org/team", /trust\.reviewers\.0.*GitHub login/],
+  ["an over-long login", `  reviewers:\n    - ${"a".repeat(40)}`, /trust\.reviewers\.0.*GitHub login/],
+  ["an unknown key", "  wildcard: true", /trust.*wildcard/],
 ]) {
   test(`${label} is a config load error`, async () => {
-    assert.ok((await errorsFor(yaml)).length > 0);
+    const errors = await errorsFor(yaml);
+    assert.equal(errors.length, 1, JSON.stringify(errors));
+    assert.match(JSON.stringify(errors), expected);
   });
 }

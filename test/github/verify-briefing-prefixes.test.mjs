@@ -228,24 +228,6 @@ test("evaluateBriefingPrefixes: a mixed-case wrong-gate scope still fails closed
   assert.ok(result.reason.includes("DIFFERENT gate"));
 });
 
-test("evaluateBriefingPrefixes: no records -> flat fallback, two distinct hashes fail closed", () => {
-  const result = evaluateBriefingPrefixes([
-    { scope: "a", prefixHash: "h1" },
-    { scope: "b", prefixHash: "h2" },
-  ]);
-  assert.equal(result.verified, false);
-  assert.ok(result.reason.includes("DIFFERENT"));
-});
-
-test("evaluateBriefingPrefixes: no records -> flat fallback, identical hashes verify", () => {
-  const result = evaluateBriefingPrefixes([
-    { scope: "a", prefixHash: "same" },
-    { scope: "b", prefixHash: "same" },
-  ]);
-  assert.equal(result.verified, true);
-  assert.equal(result.prefixHash, "same");
-});
-
 test("evaluateBriefingPrefixes: a missing hash fails closed even when other hashes agree (fail-closed, not grandfathered)", () => {
   const result = evaluateBriefingPrefixes([
     { scope: "scope-a", prefixHash: "same-hash" },

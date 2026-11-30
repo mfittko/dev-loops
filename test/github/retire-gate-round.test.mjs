@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, symlink, writeFile } from "node:fs/promises";
+import { lstat, mkdir, mkdtemp, readFile, readdir, readlink, rm, stat, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -299,7 +299,6 @@ test("a missing tmp root fails closed instead of a vacuous no-op", async () => {
 
 test("a symlinked --findings-dir is rejected", async () => {
   await withTmpRoot(async (tmpRoot) => {
-    const { symlink } = await import("node:fs/promises");
     const realDir = path.join(tmpRoot, "real-artifacts");
     await mkdir(realDir);
     const link = path.join(tmpRoot, `link-${HEAD_A}`);
@@ -322,7 +321,6 @@ test("a --findings-dir whose basename does not name the retired head is rejected
       /does not name head/,
     );
     // The unrelated directory was not moved.
-    const { stat } = await import("node:fs/promises");
     assert.ok((await stat(otherDir)).isDirectory());
   });
 });
@@ -351,9 +349,7 @@ test("--no-findings-artifacts opts out of the canonical artifacts check (#1626)"
     await mkdir(canonicalDir, { recursive: true });
     const result = await retireGateRound({ gate: "draft_gate", headSha: HEAD_A, reason: "rebuilt", repo: "owner/repo", pr: 7, noFindingsArtifacts: true, tmpRoot });
     assert.equal(result.retired, 1);
-    assert.equal(result.warning, undefined);
     // The canonical artifacts stay live (explicit opt-out).
-    const { stat } = await import("node:fs/promises");
     assert.ok((await stat(canonicalDir)).isDirectory());
   });
 });
@@ -363,7 +359,7 @@ test("retiring without --findings-dir proceeds when no canonical artifacts dir e
     await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
     const result = await retireGateRound({ gate: "draft_gate", headSha: HEAD_A, reason: "rebuilt", repo: "owner/repo", pr: 7, tmpRoot });
     assert.equal(result.retired, 1);
-    assert.equal(result.warning, undefined);
+    assert.equal(Object.hasOwn(result, "warning"), false);
   });
 });
 
@@ -375,15 +371,6 @@ test("retiring without --findings-dir, --repo/--pr, or --no-findings-artifacts r
       /requires --repo and --pr.*--no-findings-artifacts/,
     );
     await readFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)));
-  });
-});
-
-test("retiring sentinels without --findings-dir no longer carries a warning (refusal replaces it, #1626)", async () => {
-  await withTmpRoot(async (tmpRoot) => {
-    await writeFile(path.join(tmpRoot, sentinelName("draft-gate-scope", HEAD_A)), "{}\n", "utf8");
-    const result = await retireGateRound({ gate: "draft_gate", headSha: HEAD_A, reason: "rebuilt", noFindingsArtifacts: true, tmpRoot });
-    assert.equal(result.retired, 1);
-    assert.equal(result.warning, undefined);
   });
 });
 

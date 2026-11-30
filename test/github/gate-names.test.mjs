@@ -3,7 +3,7 @@
 // drifts from the [...LIFECYCLE_GATES, REVIEW_GATE] derivation, "run through the
 // gates" disambiguation loses its code-level anchor and this test fails.
 import assert from "node:assert/strict";
-import test from "node:test";
+import { test } from "bun:test";
 
 import {
   GATE_NAMES,

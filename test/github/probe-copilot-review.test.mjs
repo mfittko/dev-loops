@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import { DEFAULT_POLL_INTERVAL_MS } from "@dev-loops/core/loop/policy-constants";
-import { buildAttemptBudget, buildPollDelayMs, findFreshCopilotActivity, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
+import { buildAttemptBudget, buildPollDelayMs, formatProbeConcise, parseWatchCliArgs, runCli, watchCopilotReview } from "../../scripts/github/probe-copilot-review.mjs";
 
 const scriptPath = path.resolve("scripts/github/probe-copilot-review.mjs");
 
@@ -76,19 +76,6 @@ async function writeGhStub(tempDir, entries) {
   return env;
 }
 
-function noChangePayload(status, attempts) {
-  return {
-    ok: true,
-    status,
-    repo: "owner/repo",
-    pr: 17,
-    attempts,
-    newComments: [],
-    newReviews: [],
-    newIssueComments: [],
-  };
-}
-
 
 test("buildAttemptBudget rounds up non-divisible timeout windows", () => {
   assert.equal(buildAttemptBudget(0, 60_000), 1);
@@ -129,22 +116,6 @@ test("probe-copilot-review --timeout 0 returns idle via the CLI (restored #1087)
 
 test("probe-copilot-review returns timeout after bounded polling with no fresh Copilot activity", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-timeout-"));
-  try {
-    const payload = createActivityPayload();
-    const env = await writeGhStub(tempDir, [
-      { stdout: JSON.stringify(payload) + "\n" },
-      { stdout: JSON.stringify(payload) + "\n" },
-    ]);
-    const result = await watchCopilotReview({ repo: "owner/repo", pr: 17, pollIntervalMs: 10, timeoutMs: 25 }, { env, ghCommand: "gh" });
-    assert.equal(result.status, "timeout");
-    assert.equal(result.attempts, 3);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("probe-copilot-review rounds up attempt budget so non-divisible timeout still covers full window", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-round-up-"));
   try {
     const payload = createActivityPayload();
     const env = await writeGhStub(tempDir, [
@@ -290,6 +261,7 @@ test("probe-copilot-review excludes untrusted Copilot-named review and conversat
 
 test("probe-copilot-review capped call returns pending, the re-issue keeps the baseline ids, and --concise prints the pending outcome", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-pending-"));
+  const resumeDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-resume-"));
   const bot = "copilot-pull-request-reviewer";
   const quiet = createActivityPayload({ reviews: [createReview("r-1", bot, "first", "Bot")] });
   const later = createActivityPayload({ reviews: [createReview("r-1", bot, "first", "Bot"), createReview("r-2", bot, "second", "Bot")] });
@@ -317,7 +289,7 @@ test("probe-copilot-review capped call returns pending, the re-issue keeps the b
     const split = spawnSync("sh", ["-c", 'eval "set -- $1"; printf "%s\\0" "$@"', "_", tail], { encoding: "utf8" });
     const resumed = split.stdout.split("\0").slice(0, -1);
     assert.equal(resumed.length, 8);
-    const env2 = await writeGhStub(await mkdtemp(path.join(os.tmpdir(), "dev-loops-watch-copilot-resume-")), [{ stdout: JSON.stringify(later) + "\n" }]);
+    const env2 = await writeGhStub(resumeDir, [{ stdout: JSON.stringify(later) + "\n" }]);
     const second = sink();
     await runCli(resumed, { stdout: second, ...deps(env2) });
     const changed = JSON.parse(second.text());
@@ -325,6 +297,7 @@ test("probe-copilot-review capped call returns pending, the re-issue keeps the b
     assert.deepEqual(changed.newReviews.map((r) => r.id), ["r-2"]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
+    await rm(resumeDir, { recursive: true, force: true });
   }
 });
 
@@ -410,7 +383,7 @@ test("probe-copilot-review --help prints usage and exits 0", async () => {
   assert(helpLong.stdout.includes("probe-copilot-review.mjs"), `expected script name in help, got: ${helpLong.stdout}`);
   assert(helpLong.stdout.includes("--repo"), `expected --repo in help`);
   assert(helpLong.stdout.includes("--pr"), `expected --pr in help`);
-  assert(!helpLong.stdout.includes("--poll-interval-ms"), `expected --poll-interval-ms in help`);
+  assert(!helpLong.stdout.includes("--poll-interval-ms"), `expected no --poll-interval-ms in help`);
   assert(helpLong.stdout.includes("--timeout <seconds>"), `expected --timeout in help`);
 
   const helpShort = await runNode(["-h"]);

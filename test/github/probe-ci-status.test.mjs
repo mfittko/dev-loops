@@ -263,7 +263,6 @@ test("watch-ci treats expected-but-unreported checks (rollup) as pending, not no
       // waits out the budget (timeout) instead of fabricating a success.
       assert.equal(result.status, "timeout");
       assert.equal(result.settled, false);
-      assert.notEqual(result.status, "success");
     },
   );
 });
@@ -282,7 +281,6 @@ test("watch-ci never fabricates success from a gh-api error on check-runs", asyn
     async (env) => {
       const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 30 }, fastDeps(env));
       assert.equal(result.status, "timeout");
-      assert.notEqual(result.status, "success");
       assert.equal(result.ciStatus, "pending");
     },
   );

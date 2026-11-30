@@ -403,9 +403,11 @@ test('a merged defect is credited to its primary (winning) criterion; the loser 
 
 test('coverage audit reports per-AC covered/uncovered and which findings map to each', () => {
   const twoAc = ['first criterion', 'second criterion'];
-  const { coverage } = convergeUiReviewLenses(lensSet({
+  const { outcome, coverage } = convergeUiReviewLenses(lensSet({
     a11y: [F({ acceptanceCriterionRef: 'AC1', severity: 'low' })],
   }), opts({ acceptanceCriteria: twoAc }));
+  // A coverage gap (an AC covered by neither a finding nor a check) continues rather than satisfies.
+  assert.equal(outcome, UI_REVIEW_OUTCOMES.CONTINUE);
   assert.deepEqual(coverage.covered, ['AC1']);
   assert.deepEqual(coverage.uncovered, ['AC2']);
   assert.equal(coverage.satisfiedBarMet, false);
@@ -425,15 +427,6 @@ test('coverage-met by findings over every AC (no must-fix) ⇒ satisfied', () =>
   }), opts({ acceptanceCriteria: twoAc }));
   assert.equal(coverage.satisfiedBarMet, true);
   assert.equal(outcome, UI_REVIEW_OUTCOMES.SATISFIED);
-});
-
-test('coverage-gap (an AC covered by neither a finding nor a check) ⇒ NOT satisfied (continue)', () => {
-  const twoAc = ['first criterion', 'second criterion'];
-  const { outcome, coverage } = convergeUiReviewLenses(lensSet({
-    a11y: [F({ acceptanceCriterionRef: 'AC1', severity: 'low' })],
-  }), opts({ acceptanceCriteria: twoAc }));
-  assert.equal(outcome, UI_REVIEW_OUTCOMES.CONTINUE);
-  assert.deepEqual(coverage.uncovered, ['AC2']);
 });
 
 test('coverage by a PASS: findings on some ACs + affirmative checks on the rest ⇒ satisfied', () => {

@@ -2,6 +2,13 @@ import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { renderHandoffEnvelopeSection } from "../../scripts/loop/inspect-run-viewer/handoff-envelope-renderer.mjs";
 
+// The visible text of one `<div data-field="...">` row's `<dd>`, tags stripped.
+function fieldValue(html, field) {
+  const row = new RegExp(`data-field="${field}">\\s*<dt>[^<]*</dt>\\s*<dd>(.*?)</dd>`, "s").exec(html);
+  assert.ok(row, `row ${field} should render`);
+  return row[1].replace(/<[^>]+>/g, "").trim();
+}
+
 describe("renderHandoffEnvelopeSection", () => {
   it("returns unavailable message when envelope is null", () => {
     const html = renderHandoffEnvelopeSection(null);
@@ -44,10 +51,11 @@ describe("renderHandoffEnvelopeSection", () => {
       },
     };
     const html = renderHandoffEnvelopeSection(envelope);
-    assert.ok(html.includes("draft"), "should show current gate");
-    assert.ok(html.includes("abc123def"), "should show head SHA");
-    assert.ok(html.includes("success"), "should show CI status");
-    assert.ok(html.includes("5"), "should show maxCopilotRounds");
+    assert.equal(fieldValue(html, "currentGate"), "draft");
+    assert.equal(fieldValue(html, "currentHeadSha"), "abc123def");
+    assert.equal(fieldValue(html, "ciStatus"), "success");
+    assert.equal(fieldValue(html, "copilotRoundCount"), "2");
+    assert.equal(fieldValue(html, "maxCopilotRounds"), "5");
   });
 
   it("renders work directive section", () => {
@@ -164,6 +172,7 @@ describe("renderHandoffEnvelopeSection", () => {
     };
     const html = renderHandoffEnvelopeSection(envelope);
     assert.ok(html.includes("Explicit overrides"), "should show overrides section");
+    assert.equal(fieldValue(html, "copilotRound"), "2");
   });
 
   it("shows not set for null/undefined field values", () => {
@@ -177,8 +186,10 @@ describe("renderHandoffEnvelopeSection", () => {
       requireDraftFirst: null,
     };
     const html = renderHandoffEnvelopeSection(envelope);
-    // Should render without errors even with many nulls
     assert.ok(html.includes("Agent handoff"), "should still render heading");
+    for (const field of ["currentGate", "currentHeadSha", "ciStatus", "executionMode", "asyncStartMode", "requireDraftFirst"]) {
+      assert.equal(fieldValue(html, field), "not set", field);
+    }
   });
 
   it("escapes HTML in envelope values", () => {

@@ -99,19 +99,15 @@ test("git: ignoreGateTooling carries a .devloops base move that the default rule
   const ev = await advance(setup(), ".devloops", { ignoreGateTooling: true });
   assert.equal(ev.decision, "carry_verdict", ev.reason);
   assert.deepEqual(ev.gateToolingPaths, [".devloops"]);
-  assert.equal((await advance(setup(), ".devloops")).decision, "full_regate");
+  const gated = await advance(setup(), ".devloops");
+  assert.equal(gated.decision, "full_regate");
+  assert.deepEqual(gated.gateToolingPaths, [".devloops"]);
 });
 
 test("git: unrelated base move carries", async () => {
   const ev = await advance(setup(), "docs/other.md");
   assert.equal(ev.decision, "carry_verdict", ev.reason);
   assert.deepEqual(ev.prBlobsBefore, ev.prBlobsAfter);
-});
-
-test("git: .devloops base move forces full re-gate", async () => {
-  const ev = await advance(setup(), ".devloops");
-  assert.equal(ev.decision, "full_regate");
-  assert.deepEqual(ev.gateToolingPaths, [".devloops"]);
 });
 
 test("git: distant base edit in a PR file partial-carries that file only", async () => {
@@ -576,7 +572,8 @@ test("main: writes the keyed evidence artifact and refuses a short prev-head", a
     await main(args.map((a) => (a === prev ? prev.slice(0, 7) : a)), { repoRoot: s.dir });
   } finally { process.stderr.write = realErr; }
   assert.equal(process.exitCode, 1);
-  process.exitCode = saved;
+  assert.match(errs.join(""), /Missing or invalid arguments \(full SHAs required\)/);
+  process.exitCode = saved ?? 0;
 });
 
 test("pure: a narrowed prDiffPaths input cannot turn a base-touched PR path into carry", () => {
