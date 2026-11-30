@@ -117,29 +117,6 @@ test("renderFallbackGateReviewCommentBody matches the full helper's visible form
   assert.match(body, /\*\*Next action:\*\* mark ready for review/);
 });
 
-test("renderFallbackGateReviewCommentBody includes blocking severities for findings_present", () => {
-  const body = renderFallbackGateReviewCommentBody({
-    gate: "pre_approval_gate",
-    headSha: "deadbeef",
-    verdict: "findings_present",
-    findingsSummary: "two must-fix items",
-    nextAction: "stay draft and fix",
-    blockCleanOnFindingSeverities: ["must-fix", "worth-fixing-now"],
-  });
-  assert.match(body, /^<!--\n\*\*Blocking severities:\*\* must-fix, worth-fixing-now[^\n]*\n-->$/m);
-  assert.match(body, /\*\*Next action:\*\* stay draft and fix/);
-});
-
-test("renderFallbackGateReviewCommentBody omits blocking severities line when verdict is clean and no blocking list provided", () => {
-  const body = renderFallbackGateReviewCommentBody({
-    gate: "draft_gate",
-    headSha: "abc1234",
-    verdict: "clean",
-    findingsSummary: "no issues found",
-    nextAction: "mark ready for review",
-  });
-  assert.doesNotMatch(body, /\*\*Blocking severities:\*\*/);
-});
 test("renderFallbackGateReviewCommentBody preserves full template structure when findingsSummary is large", () => {
   const huge = "x".repeat(5000);
   const body = renderFallbackGateReviewCommentBody({

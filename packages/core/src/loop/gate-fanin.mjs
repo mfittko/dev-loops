@@ -804,6 +804,10 @@ export function baseAngleName(angle) {
   return angle.replace(/-delta-at-.+$/, "");
 }
 
+// Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
+// must not read as missing); the one rule of both coverage checks and reviewerBudgetPreflight.
+const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
+
 /**
  * Validate a recorded fan-out angle list against a gate's angle contract: every
  * mandatory angle must be represented, and — when a pool is supplied — every
@@ -823,12 +827,12 @@ export function checkFanoutAngleCoverage(recordedAngles, { mandatoryAngles = [],
       .map((e) => (e && typeof e === "object" && typeof e.angle === "string" ? e.angle.trim() : ""))
       .filter((a) => a.length > 0)
     : [];
-  const recordedBases = new Set(recorded.map(baseAngleName));
-  const missingMandatory = mandatoryAngles.filter((a) => !recordedBases.has(a));
+  const recordedBases = new Set(recorded.map(normalizeAngleBase));
+  const missingMandatory = mandatoryAngles.filter((a) => !recordedBases.has(normalizeAngleBase(a)));
   let foreignAngles = [];
   if (Array.isArray(pool) && pool.length > 0) {
-    const poolSet = new Set([...pool, ...FANIN_SYNTHETIC_ANGLES]);
-    foreignAngles = [...new Set(recorded.filter((a) => !poolSet.has(baseAngleName(a))))];
+    const poolSet = new Set([...pool, ...FANIN_SYNTHETIC_ANGLES].map(normalizeAngleBase));
+    foreignAngles = [...new Set(recorded.filter((a) => !poolSet.has(normalizeAngleBase(a))))];
   }
   return { missingMandatory, foreignAngles };
 }
@@ -872,10 +876,6 @@ export function checkResolvedAngleEvidence(resolvedAngles, { recordedAngles, car
       .map((e) => (e && typeof e === "object" && typeof e.angle === "string" ? e.angle.trim() : ""))
       .filter((a) => a.length > 0)
     : [];
-  // Matched base+lowercase (per-angle artifacts are independently authored, so a
-  // case difference must not read as missing), same rule as
-  // checkFanoutAngleCoverage's callers and reviewerBudgetPreflight.
-  const normalizeAngleBase = (a) => baseAngleName(a).toLowerCase();
   const recordedBases = new Set(recorded.map(normalizeAngleBase));
   const carriedBases = new Set(
     [...(carriedAngles ?? [])].map((a) => normalizeAngleBase(String(a).trim())),
@@ -1031,7 +1031,7 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
         };
         if (typeof f.file === "string" && f.file.trim().length > 0) entry.file = f.file.trim();
         if (Array.isArray(f.files)) entry.files = f.files.filter((file) => typeof file === "string" && file.trim().length > 0).map((file) => file.trim());
-        if (typeof f.line === "number" && Number.isFinite(f.line)) entry.line = f.line;
+        if (Number.isInteger(f.line) && f.line > 0) entry.line = f.line;
         if (typeof f.recommendation === "string" && f.recommendation.trim().length > 0) {
           entry.recommendation = f.recommendation.trim();
         }

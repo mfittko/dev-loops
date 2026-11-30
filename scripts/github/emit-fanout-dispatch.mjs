@@ -24,7 +24,7 @@ import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig, resol
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { preFanoutCiObservation } from "../loop/_coordinator-handback.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mjs";
-import { dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mjs";
+import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 
 const USAGE = `Usage: emit-fanout-dispatch.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--pending [--retry-crashed <unit>]...] [--operator-focus-file <path>] [--ci-file <path>] [--tmp-root <path>] [--help]
 The SANCTIONED one-shot gate fan-out dispatch step: given a gate +
@@ -795,7 +795,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         throw new Error("zero-unit plan cannot carry configured mandatory angles");
       }
     }
-    configuredGroupNames = new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+    configuredGroupNames = configuredFanoutGroupNames(config);
     // The concurrency bound the coordinator MUST wave the EMITTED (split) units
     // by — the artifact's fanout.wavePlan is computed over the UNSPLIT
     // resolveFanoutGroups units and no longer matches this step's unit set.

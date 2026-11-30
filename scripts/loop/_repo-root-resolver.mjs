@@ -29,7 +29,7 @@ import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, 
 // `git worktree list` would resolve that repo instead of the checkout under
 // operation — mis-anchoring the ledger for the writer AND letting the merge-time
 // reader (resolveLedgerCheckouts) enumerate the wrong repo and report missing
-// provenance. Mirrors write-gate-context.mjs's gitEnvWithoutDirOverrides.
+// provenance.
 export function gitEnvNoDirOverrides(env = process.env) {
   return { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined };
 }

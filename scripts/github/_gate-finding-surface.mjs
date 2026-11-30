@@ -973,17 +973,7 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
   if (!Array.isArray(threads)) {
     throw new Error(`countUnresolvedGateAuthoredThreads: threads must be an array, got ${typeof threads}`);
   }
-  // Any falsy login (null/undefined/"") falls back to the MARKER-ONLY proxy —
-  // it must over-count and block (fail-closed), never silently skip threads.
-  const loginKnown = typeof login === "string" && login.length > 0;
-  let count = 0;
-  for (const thread of threads) {
-    if (thread.isResolved) continue;
-    if (loginKnown && thread.author !== login) continue;
-    if (!parseFindingMarker(thread.body)) continue;
-    count += 1;
-  }
-  return count;
+  return countUnresolvedGateAuthoredThreadsBySeverity(threads, login).total;
 }
 
 /**

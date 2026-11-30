@@ -119,19 +119,21 @@ async function readDispatchPromptRecords(tmpRoot, headSha) {
 }
 
 /**
- * Re-discover the REAL on-disk invariant-prefix bytes for `gate`/`headSha`
- * under `<tmpRoot>/gate-context/**` (write-gate-context.mjs's
- * `<gate>-<headSha>.briefing-prefix.txt`, the same record
- * verify-briefing-prefixes.mjs treats as authoritative) — never the caller's
- * stored path, so a dispatch-prompt record naming a stale/tampered directory
- * can never smuggle in different ground-truth bytes. Returns `null` when no
- * such record exists.
+ * Re-discover the REAL on-disk bytes of the gate artifact named `targetName`
+ * under `<tmpRoot>/gate-context/**` — never the caller's stored path, so a
+ * dispatch-prompt record naming a stale/tampered directory or an arbitrary file
+ * can never smuggle in different ground-truth bytes. Two names are looked up:
+ * write-gate-context.mjs's `<gate>-<headSha>.briefing-prefix.txt` (the record
+ * verify-briefing-prefixes.mjs treats as authoritative) and the sanctioned
+ * emitter's `<gate>-<headSha>.dispatch-prompt-<scope>.txt`
+ * (`compose-reviewer-prompt.mjs`/`emit-fanout-dispatch.mjs`); an absent emitted
+ * file means the dispatch did NOT go through the emitter, so the caller fails
+ * closed. Returns `null` when no such file exists.
  * @param {string} tmpRoot
- * @param {string} gate
- * @param {string} headSha — lowercase hex, already validated
+ * @param {string} targetName
  * @returns {Promise<string|null>}
  */
-async function findGateBriefingPrefixBytes(tmpRoot, gate, headSha) {
+async function findGateArtifactBytes(tmpRoot, targetName) {
   const root = path.join(tmpRoot, "gate-context");
   let entries;
   try {
@@ -140,45 +142,6 @@ async function findGateBriefingPrefixBytes(tmpRoot, gate, headSha) {
     if (err.code === "ENOENT") return null;
     throw err;
   }
-  const targetName = `${gate}-${headSha}.briefing-prefix.txt`;
-  const matches = entries
-    .filter((e) => e.isFile() && e.name === targetName)
-    .sort((a, b) => (a.parentPath ?? "").localeCompare(b.parentPath ?? ""));
-  if (matches.length === 0) return null;
-  const dir = matches[0].parentPath ?? root;
-  try {
-    return await readFile(path.join(dir, targetName), "utf8");
-  } catch {
-    return null;
-  }
-}
-
-/**
- * Re-discover the sanctioned emitter's canonical emitted-prompt FILE for
- * `gate`/`scope`/`headSha` on disk — the `<gate>-<headSha>.dispatch-prompt-<scope>.txt`
- * file `compose-reviewer-prompt.mjs`/`emit-fanout-dispatch.mjs` write next to the
- * invariant prefix. Located by name under `<tmpRoot>/gate-context/**`, NEVER
- * trusted from the record's own stored path (same posture as
- * `findGateBriefingPrefixBytes`), so a record cannot point the binding check at
- * an arbitrary file. Returns the emitted bytes, or `null` when no such emitted
- * file exists (a dispatch that did NOT go through the sanctioned emitter — its
- * provenance cannot be verified, so the caller fails closed).
- * @param {string} tmpRoot
- * @param {string} gate
- * @param {string} scope
- * @param {string} headSha — lowercase hex, already validated
- * @returns {Promise<string|null>}
- */
-async function findEmittedPromptBytes(tmpRoot, gate, scope, headSha) {
-  const root = path.join(tmpRoot, "gate-context");
-  let entries;
-  try {
-    entries = await readdir(root, { withFileTypes: true, recursive: true });
-  } catch (err) {
-    if (err.code === "ENOENT") return null;
-    throw err;
-  }
-  const targetName = `${gate}-${headSha}.dispatch-prompt-${scope}.txt`;
   const matches = entries
     .filter((e) => e.isFile() && e.name === targetName)
     .sort((a, b) => (a.parentPath ?? "").localeCompare(b.parentPath ?? ""));
@@ -282,7 +245,7 @@ export async function verifyDispatchPromptLayoutForHead(tmpRoot, headSha) {
     const check = validateBriefingPrefixPath(r.prefixPath, headSha);
     if (!check.ok) continue; // left unset -> evaluateDispatchPromptLayout fails closed on it
     if (!prefixBytesByPath.has(r.prefixPath)) {
-      const bytes = await findGateBriefingPrefixBytes(tmpRoot, check.gate, headSha);
+      const bytes = await findGateArtifactBytes(tmpRoot, `${check.gate}-${headSha}.briefing-prefix.txt`);
       if (bytes !== null) prefixBytesByPath.set(r.prefixPath, bytes);
     }
     // Re-discover the sanctioned emitter's emitted unit on disk (never trusted
@@ -291,7 +254,7 @@ export async function verifyDispatchPromptLayoutForHead(tmpRoot, headSha) {
     // whose bytes differ, or that is not inline-aligned fails closed.
     if (!emittedByScope.has(r.scope)) {
       const prefixBytes = prefixBytesByPath.get(r.prefixPath);
-      const emittedBytes = await findEmittedPromptBytes(tmpRoot, check.gate, r.scope, headSha);
+      const emittedBytes = await findGateArtifactBytes(tmpRoot, `${check.gate}-${headSha}.dispatch-prompt-${r.scope}.txt`);
       if (emittedBytes === null || prefixBytes === undefined) {
         emittedByScope.set(r.scope, { contentHash: null, inlineAligned: false });
       } else {

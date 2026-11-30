@@ -6,6 +6,11 @@ import { createHash } from "node:crypto";
 import { resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { gateScopePrefix } from "./_gate-names.mjs";
 
+/** The set of configured fanout group names (non-empty strings only). */
+export function configuredFanoutGroupNames(config) {
+  return new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+}
+
 /**
  * Collapse any run of non-alphanumeric characters to a single hyphen and trim
  * leading/trailing hyphens, so an arbitrary unit name becomes a VALID_SCOPE_RE

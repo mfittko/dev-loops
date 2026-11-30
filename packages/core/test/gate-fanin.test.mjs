@@ -2215,3 +2215,34 @@ describe("recorded reviewer-unit bound in fan-in (missing means 5)", () => {
     assert.equal(reviewerBudgetPreflight(five, null, { unitBound: 10 }).pendingGroups[1].group, null);
   });
 });
+
+describe("angle matching and finding lines (issue 3471)", () => {
+  test("checkFanoutAngleCoverage and checkResolvedAngleEvidence match angles by base name plus lowercase", () => {
+    const recorded = [{ angle: "Coverage" }, { angle: "Scope-delta-at-ABC123" }, { angle: "Rogue" }];
+    const coverage = checkFanoutAngleCoverage(recorded, { mandatoryAngles: ["coverage", "scope"], pool: ["coverage", "scope"] });
+    assert.deepEqual(coverage.missingMandatory, []);
+    assert.deepEqual(coverage.foreignAngles, ["Rogue"]);
+    assert.deepEqual(checkResolvedAngleEvidence(["coverage", "scope"], { recordedAngles: recorded }).missingAngles, []);
+  });
+
+  test("consolidateFanin and toFindingsLogShape keep a finding line only when it is a positive integer", () => {
+    const result = consolidateFanin({
+      angleResults: [{
+        angle: "correctness",
+        verdict: "findings_present",
+        findings: [
+          { severity: "medium", summary: "zero", line: 0 },
+          { severity: "medium", summary: "fraction", line: 1.5 },
+          { severity: "medium", summary: "kept", line: 3 },
+        ],
+      }],
+    });
+    const bySummary = (list, summary) => list.find((f) => f.summary === summary);
+    const shaped = toFindingsLogShape(result.findings);
+    for (const list of [result.findings, shaped]) {
+      assert.equal("line" in bySummary(list, "zero"), false);
+      assert.equal("line" in bySummary(list, "fraction"), false);
+      assert.equal(bySummary(list, "kept").line, 3);
+    }
+  });
+});

@@ -181,6 +181,39 @@ test("rejects a bare non-issue #<digits> enumeration", async () => {
   }
 });
 
+test("ignores the diff text below the scissors line that git commit -v appends (issue 3471)", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const explanations = [
+      ["#", "Do not modify or remove the line above."],
+      [";", "Do not modify or remove the line above."],
+      ["//", "Do not modify or remove the line above."],
+      ["#", "Ändern oder entfernen Sie nicht die obige Zeile."],
+    ];
+    for (const [c, explanation] of explanations) {
+      const scissors = `${c} ------------------------ >8 ------------------------\n${c} ${explanation}\n${c} Everything below it will be ignored.`;
+      const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
+      const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+      assert.equal(result.blocked, false, `${c}: ${result.stderr}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("still checks text after a bare scissors line in a user-authored message", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n# ------------------------ >8 ------------------------\nsee #42`;
+    const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+    assert.equal(result.blocked, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("allows a genuine Closes/Fixes/Refs #N reference", async () => {
   const { dir, gitDir } = await repoFixture();
   try {

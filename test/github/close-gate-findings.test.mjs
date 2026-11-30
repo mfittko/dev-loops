@@ -847,6 +847,29 @@ test("an answered, judge-rejected question thread is reject-closed, citing the j
   ));
 });
 
+test("the reject-close reply ends with exactly one period when the judge rationale already ends in one (issue 3471)", async () => {
+  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Decided in the linked issue." };
+  const fp = fingerprintFinding(finding);
+  const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
+  const thread = threadNode({ id: "THREAD_Q_ONE_PERIOD", commentId: 6271, body: questionBody, replies: [{ body: "Here is my answer.", author: "operator" }] });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      {
+        assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6271/replies`, "--input", "-"],
+        assertStdinIncludes: ["Decided in the linked issue.\""],
+        assertStdinNotIncludes: ["issue.."],
+        stdout: `${JSON.stringify({ id: 7271, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7271` })}\n`,
+      },
+      resolveThreadEntry("THREAD_Q_ONE_PERIOD"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.rejectClosed, 1);
+    },
+  ));
+});
+
 // #2381: judgeRationale is untrusted free text, same trust boundary as a
 // finding's summary/angle (formatDeferredFindingEntry) — a rationale citing a
 // bare `#123` must not throw inside replyAndMaybeResolve's own

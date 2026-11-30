@@ -230,7 +230,7 @@ const REF = `fixer:${REPO}#${PR}:${HEAD_SHA}:f1-0000abcd`;
 // receipt under <repoRoot>/tmp, and the disposition handoff at the plan's outputRef.
 async function deliver(repoRoot, dispositions, {
   handoffHead = HEAD_SHA, orderHead = HEAD_SHA, phase = "full", receipt = {}, writeReceipt = true, writeHandoff = true, pulledAt = new Date(Date.now() - 1000).toISOString(),
-  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null,
+  receiptMtime = null, handoffText = null, actList = null, editActListAfter = false, threads = null, review = null, operatorFocus = null, source = null, reviewShaPrefix = "",
 } = {}) {
   const dir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${PR}`);
   const outputRef = path.join(dir, "f1-0000abcd", "fixer-disposition.json");
@@ -248,7 +248,7 @@ async function deliver(repoRoot, dispositions, {
   if (review) {
     // A review-body order pins the snapshot the emitter wrote (reviewId, bodySha256).
     const reviewSource = path.join(dir, "review-body.json");
-    Object.assign(workOrder, { source: "review-body", authority: { sourceDigest: sha256Hex(review).slice(7) }, requiredReads: [{ kind: "review-body", path: reviewSource, sha256: createHash("sha256").update(JSON.stringify(review)).digest("hex") }] });
+    Object.assign(workOrder, { source: "review-body", authority: { sourceDigest: sha256Hex(review).slice(7) }, requiredReads: [{ kind: "review-body", path: reviewSource, sha256: `${reviewShaPrefix}${createHash("sha256").update(JSON.stringify(review)).digest("hex")}` }] });
     await mkdir(dir, { recursive: true });
     await writeFile(reviewSource, JSON.stringify(review));
     plan.workOrderDigest = workOrderDigest(workOrder);
@@ -309,6 +309,15 @@ test("review-body: the verifier posts one marker comment citing the fixing commi
     assert.equal(result.complete, true, JSON.stringify(result));
     assert.equal(posts(calls).length, reentry ? 0 : 1);
     if (!reentry) assert.ok(posts(calls)[0].args.some((arg) => arg.includes(`Addressed review PRR_R1 in commit ${FIX_SHA}.`)));
+  });
+});
+
+test("review-body: a snapshot bound with a sha256:-prefixed hash and one bound with a bare hash both verify (issue 3471)", async () => {
+  for (const reviewShaPrefix of ["", "sha256:"]) await withRepoRoot(async (repoRoot) => {
+    const fixerPlan = await deliver(repoRoot, REVIEW_HANDOFF, { review: REVIEW, reviewShaPrefix });
+    const { deps } = runtime(reviewBodyEntries(commentsEntry(markerLine())), repoRoot, { live: false });
+    const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan }, deps);
+    assert.equal(result.complete, true, `${JSON.stringify(reviewShaPrefix)}: ${JSON.stringify(result)}`);
   });
 });
 
