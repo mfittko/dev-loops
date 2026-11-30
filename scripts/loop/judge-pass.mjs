@@ -399,6 +399,14 @@ export function validateCliArgs(options) {
   return options;
 }
 
+// Issue 3723: each question the round newly disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
+// A repeat the operator already deferred (judgeReason operator_defer) is omitted.
+export function questionsForHandback(enriched) {
+  return [...new Map(enriched
+    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question" && !String(f.judgeReason ?? "").startsWith("operator_defer"))
+    .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
+}
+
 /**
  * Apply a valid, current-head judge verdict to a consolidated findings ledger and
  * derive the fixer's ACT list. Pure + fail-closed:
@@ -1115,10 +1123,7 @@ export async function judgePassCli(
     if (changed) overridden.push({ index: d.index, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
   }
 
-  // Issue 3723: each question the round disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
-  const questions = [...new Map(result.enriched
-    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question")
-    .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
+  const questions = questionsForHandback(result.enriched);
 
   const payload = {
     ok: true,

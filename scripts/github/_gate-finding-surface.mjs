@@ -609,7 +609,7 @@ export function buildNonLocatableFindingMarker(finding, { round, issue }) {
 export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (finding.judgeDisposition === "act") return true;
   const severity = normalizeSeverity(finding.severity);
-  // A question never folds (its thread blocks gate-close) and an unrecognized severity fails open.
+  // A question never folds (it stays visible; a judge-deferred one closes through the deferral close) and an unrecognized severity fails open.
   if (severity === "question" || !SEVERITY_ORDER.includes(severity)) return true;
   if (blockingSeverities.some((s) => normalizeSeverity(s) === severity)) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);

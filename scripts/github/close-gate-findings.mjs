@@ -467,12 +467,11 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
 // judge-rejected medium, low or nit defect thread (ADR 0144)
 // ---------------------------------------------------------------------------
 //
-// A `question` thread is NEVER selected by selectDispositionTargets above
-// (a question is never deferred, whatever the ledger says) —
-// it is answered, never deferred. Without this pass, a question the judge
+// A judge-deferred `question` thread (an act coerced to defer, issue 3723) is selected by
+// selectDispositionTargets above and closes through the deferral close. A question the judge
 // REJECTED (so it never entered the fixer's act list — GATE-EXEC-ACT-LIST-SCOPE,
-// out of scope to change) had no sanctioned resolution path at all once
-// someone answered it: unresolvedGateThreadCount could never reach 0. This
+// out of scope to change) has no deferral to close through: without this pass
+// unresolvedGateThreadCount could never reach 0 once someone answered it. This
 // pass closes that case and, per ADR 0144, a medium, low or nit defect thread whose
 // every marker resolves to reject (a high is never reject-closed). An
 // unanswered question, or an answered question the judge did NOT reject, is
@@ -1022,7 +1021,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // total minus deferredResolved (only the targets runDispositionPass actually
   // replied+resolved — a per-target failure is recorded in dispositionFailures
   // and stays counted here rather than deadlocking the batch). This is high
-  // not yet closed by the fixed-act close, in-window medium, an unanswered question, or any
+  // not yet closed by the fixed-act close, in-window medium, a question the judge did not defer or reject, or any
   // triaged-but-not-closed gate-authored thread. Folded findings never create
   // a thread (they fold into the verdict body's <details> block instead), so
   // they never enter this count either way. The gate-close assertion

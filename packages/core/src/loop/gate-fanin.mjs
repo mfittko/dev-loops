@@ -230,8 +230,8 @@ export function isValidDefectKey(value) {
   return typeof value === "string" && DEFECT_KEY_RE.test(value);
 }
 
-// The non-defect subset of SEVERITY_ORDER: a "question" is answered and a
-// "nit" never blocks regardless of any gate's blockCleanOnFindingSeverities;
+// The non-defect subset of SEVERITY_ORDER: a "question" is deferred to the operator
+// (issue 3723) and a "nit" never blocks regardless of any gate's blockCleanOnFindingSeverities;
 // neither belongs in a defect-only blocking vocabulary. The single source for that
 // partition, so a consumer derives "defect severities" as SEVERITY_ORDER minus
 // this set. Object.freeze on a Set locks only its OWN properties, not the
@@ -1311,7 +1311,9 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       }
     }
     // Issue 3723: a question never blocks. An act on an all-question cluster stands as defer (a reject by the operator took reject above); the coordinator hand-back asks the operator.
+    let isQuestionDefer = false;
     if (disposition === "act" && memberIndices.every((i) => originalSeverities[i] === "question")) {
+      isQuestionDefer = true;
       disposition = "defer";
       reason = "question_defer (issue 3723)";
       followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
@@ -1349,7 +1351,8 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       if (promote) target.severity = "medium";
       // The judge-marked failOpen reaches the ledger (pastCapBlockers reads it); an all-nit cluster ignores it (ADR 0188).
       delete target.failOpen;
-      if (failOpen && !allNit) target.failOpen = true;
+      // A question deferred by the coercion carries no failOpen: pastCapBlockers would count the closed item as a blocker.
+      if (failOpen && !allNit && !isQuestionDefer) target.failOpen = true;
       delete target.resurfaces;
       if (typeof d.resurfaces === "string" && d.resurfaces.trim().length > 0) target.resurfaces = d.resurfaces.trim();
       target.judgeDisposition = disposition;

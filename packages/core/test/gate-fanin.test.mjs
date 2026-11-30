@@ -1530,6 +1530,15 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.equal(run(["question"], { disposition: "act", resurfaces: "fp-old" }, { operatorRejected: ["fp-old"] })[0].judgeDisposition, "reject");
     });
 
+    test("a failOpen act on an all-question cluster stamps no failOpen, so the closed question raises no cap blocker", () => {
+      const out = run(["question", "question"], { disposition: "act", failOpen: true }, { round: 1 });
+      for (const f of out) {
+        assert.equal(f.judgeDisposition, "defer");
+        assert.equal(f.failOpen, undefined);
+      }
+      assert.deepEqual(fanin.pastCapBlockers(out,{ round: 1, cap: 1 }), []);
+    });
+
     test("a judge defer and an operator defer repeat on a question cluster take defer", () => {
       assert.equal(run(["question"], { disposition: "defer", followUpDraft: { title: "t", body: "b" } })[0].judgeDisposition, "defer");
       assert.equal(run(["question"], { disposition: "act", resurfaces: "fp-old" }, { operatorDeferred: ["fp-old"] })[0].judgeDisposition, "defer");

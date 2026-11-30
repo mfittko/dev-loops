@@ -831,6 +831,27 @@ test("issue 3723: a judge-deferred question thread is defer-closed like a medium
   ));
 });
 
+test("issue 3723: a question marker already stamped disposition=deferred with a ledger defer does not throw the scan", async () => {
+  const { finding, fp } = deferEvidence("why this approach?", "question");
+  const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1, disposition: "deferred", issue: 9500, operatorVisible: true })}\n**question** (\`perf\`): why this approach? — judge: defer`;
+  const thread = threadNode({ id: "THREAD_QUESTION_STAMPED", path: "src/scope.mjs", line: 4, commentId: 6262, body });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      ...deferralCommentEntries(9500),
+      getReviewCommentEntry(6262, body),
+      patchReviewCommentEntry(6262),
+      postReplyEntry(6262, { id: 7262 }),
+      resolveThreadEntry("THREAD_QUESTION_STAMPED"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      // The violation scan accepts a question stamp backed by a ledger defer.
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.round, 1);
+    },
+  ));
+});
+
 // ---------------------------------------------------------------------------
 // #2381: reject-close for an ANSWERED, judge-REJECTED question thread
 // ---------------------------------------------------------------------------

@@ -11,6 +11,7 @@ import {
   judgePassCli as judgePassCliRaw,
   parseJudgePassCliArgs,
   runJudgePass,
+  questionsForHandback,
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
@@ -2388,6 +2389,12 @@ test("issue 3723: judgePassCli returns questions[] for a question disposed defer
   assert.match(withQuestion.questions[0].fingerprint, /^[0-9a-f]{16}$/);
   const onlyMedium = await run([finding({ severity: "medium", summary: "med one", clusterId: 0 })], [act(0)]);
   assert.equal("questions" in onlyMedium, false);
+});
+
+test("issue 3723: questionsForHandback lists a judge-deferred question once and omits an operator-deferred repeat", () => {
+  const q = (over) => ({ severity: "question", judgeDisposition: "defer", summary: "why", fingerprint: "aaaaaaaaaaaaaaaa", ...over });
+  assert.deepEqual(questionsForHandback([q({}), q({}), q({ fingerprint: "bbbbbbbbbbbbbbbb", judgeReason: "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old" }), q({ judgeDisposition: "act", fingerprint: "cccccccccccccccc" }), q({ severity: "medium", fingerprint: "dddddddddddddddd" })]),
+    [{ fingerprint: "aaaaaaaaaaaaaaaa", summary: "why" }]);
 });
 
 async function clusterVerdictRun(indexes, overrides = {}) {

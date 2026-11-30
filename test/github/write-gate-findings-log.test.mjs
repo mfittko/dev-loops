@@ -581,6 +581,24 @@ for (const severity of ["high", "nit"]) {
   });
 }
 
+test("issue 3723: writeGateFindingsLog accepts a defer judgeDisposition on a question finding without --judge-verdict", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-defer-question-"));
+  try {
+    const result = await writeGateFindingsLog({
+      repo: "a/b",
+      pr: 1,
+      gate: "draft_gate",
+      headSha: "abc1234500000000000000000000000000000000",
+      verdict: "findings_present",
+      findings: JSON.stringify([{ severity: "question", angle: "scope", summary: "why", judgeDisposition: "defer", followUpDraft: { title: "t", body: "b" } }]),
+      tmpRoot: dir,
+    });
+    assert.equal(JSON.parse(await readFile(result.path, "utf8")).findings[0].judgeDisposition, "defer");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog accepts a defer judgeDisposition carrying a followUpDraft", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-defer-draft-"));
   try {
