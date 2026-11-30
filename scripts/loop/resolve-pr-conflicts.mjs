@@ -378,6 +378,9 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
   // CHANGELOG resolver needs it to tell a true insertion from a modify/delete.
   // Tracked paths already dirty before the merge are the operator's edits: the regenerate check must never restore them.
   const baselineDiff = await run("git", ["diff", "--name-only", "-z"], { cwd, env });
+  if (baselineDiff.code !== 0) {
+    throw new Error(`git diff --name-only failed: ${baselineDiff.stderr.trim() || `exit ${baselineDiff.code}`}; merge not started, branch unchanged.`);
+  }
   const baselineDirty = new Set(baselineDiff.stdout.split("\0").filter(Boolean));
   const merge = await run("git", [...identity, "-c", "merge.conflictStyle=diff3", "merge", "--no-edit", `origin/${base}`], { cwd, env });
   if (merge.code === 0) {

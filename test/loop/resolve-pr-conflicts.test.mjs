@@ -1076,6 +1076,31 @@ describe("merge commit identity (#2832)", () => {
     }
   });
 
+  test("a failing baseline git diff throws before git merge is ever called", async () => {
+    const { tempDir, workDir } = await setup();
+    try {
+      const realGit = spawnSync("which", ["git"], { encoding: "utf8" }).stdout.trim();
+      const binDir = path.join(tempDir, "fakebin");
+      const logFile = path.join(tempDir, "git-calls.log");
+      await mkdir(binDir, { recursive: true });
+      await writeFile(
+        path.join(binDir, "git"),
+        `#!/bin/sh\necho "$*" >> "${logFile}"\ncase "$*" in\n  *"diff --name-only -z"*) echo boom >&2; exit 1;;\nesac\nexec "${realGit}" "$@"\n`,
+        { mode: 0o755 },
+      );
+      const env = { ...isolatedEnv(), PATH: `${binDir}${path.delimiter}${process.env.PATH}` };
+      await assert.rejects(
+        () => resolvePrConflicts({ repoRoot: workDir, base: "main", verify: false, push: false }, { env }),
+        /git diff --name-only failed: boom/,
+      );
+      const calls = await readFile(logFile, "utf8");
+      assert.match(calls, /diff --name-only -z/);
+      assert.doesNotMatch(calls, /\bmerge\b/);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("keeps the ambient identity on a clean (non-conflicting) merge", async () => {
     const base = "1\n2\n3\n4\n5\n6\n7\n8\n";
     const { tempDir, workDir } = await setupDivergedRepo({
