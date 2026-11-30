@@ -1699,7 +1699,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const unknown = configError.unknownKeys.length ? ` Unknown key(s): ${configError.unknownKeys.join(", ")}.` : "";
     const nextAction = `Stop. dev-loops ${configError.runningVersion ?? "(unknown version)"} could not load .devloops (config_load_failed).${unknown} ${configError.errors.join("; ")} Fix .devloops or run a dev-loops that supports it, then rerun startup.`;
     const result = buildNeedsReconcileStartupResult({ configError, loopState: "unknown", executionMode: "bounded_handoff" }, nextAction);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;
   }
   const asyncStartMode = resolveWorkflowConfig(devLoopConfig, "asyncStartMode");
@@ -1765,12 +1765,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     claim: options.claim,
   }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr });
   if (result.ok === false) {
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
     return;
   }
   // Emit the deterministic bundle FIRST, before the best-effort self-heal below,
   // so a slow or hung gh reconcile can never delay the startup result.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   // Best-effort startup self-heal — converge the board from live GitHub
   // state so merged→Done / ready→In Progress land deterministically. Gated on a
   // configured board so it never shells out to gh in the no-.devloops unit tests;

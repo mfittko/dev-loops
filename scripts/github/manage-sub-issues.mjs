@@ -441,7 +441,7 @@ export async function runCli(
   } else if (command === "verify") {
     result = await runVerify({ repo, issue, expected, ordered }, { env, ghCommand });
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {

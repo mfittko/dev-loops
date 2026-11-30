@@ -2,7 +2,8 @@
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { verifyPromptLeadingAlignment, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { validateBriefingPrefixPath } from "./record-dispatch-prompt-layout.mjs";
@@ -63,13 +64,12 @@ Exit codes:
 const RECORD_PREFIX = "checkpoint-dispatch-prompt-";
 const parseError = buildParseError(USAGE);
 
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) return "";
-  return val;
-}
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  "head-sha": { type: "string" },
+  "tmp-root": { type: "string" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
 
 // A dispatch-prompt record is a regular file; shared with the fan-in records-floor count.
 export function isDispatchPromptRecordEntry(entry, headSha) {
@@ -318,29 +318,24 @@ export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(p
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const headShaArg = resolveFlagValue(argv, "--head-sha");
-  if (headShaArg === null || headShaArg === "" || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError));
+  } catch (err) {
+    process.stderr.write(`${formatCliError(err)}\n`);
+    return 2;
+  }
+  const headShaArg = values.get("head-sha") ?? null;
+  if (headShaArg === null || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
     process.stderr.write(`${formatCliError(parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`))}\n`);
     return 2;
   }
   const headSha = headShaArg.toLowerCase();
-  const tmpRootArg = resolveFlagValue(argv, "--tmp-root");
-  if (tmpRootArg === "") {
-    process.stderr.write(`${formatCliError(parseError("Invalid --tmp-root value: must be non-empty."))}\n`);
-    return 2;
-  }
-  const resolvedTmpRoot = tmpRootArg ?? tmpRoot;
-  const jqArg = resolveFlagValue(argv, "--jq");
-  if (jqArg === "") {
-    process.stderr.write(`${formatCliError(parseError("Invalid --jq value: must be non-empty."))}\n`);
-    return 2;
-  }
-  const jq = jqArg === null ? undefined : jqArg;
-  const silent = argv.includes("--silent") || argv.includes("-s");
+  const resolvedTmpRoot = values.get("tmp-root") ?? tmpRoot;
 
   const verdict = await verifyDispatchPromptLayoutForHead(resolvedTmpRoot, headSha);
   const payload = { ok: true, ...verdict };
-  return emitResult(payload, { jq, silent, ok: verdict.verified });
+  return emitResult(payload, { jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields"), ok: verdict.verified });
 }
 
 if (isDirectCliRun(import.meta.url)) {

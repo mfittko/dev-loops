@@ -114,7 +114,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   let result;
   try { result = await recordDecision(options, { env, ghCommand, run }); } catch (e) { result = refuse("recorder_error", e instanceof Error ? e.message : String(e)); }
   if (result.refused) { stderr.write(`${JSON.stringify(result)}\n`); return 1; }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) runCli().then((code) => { process.exitCode = code; });

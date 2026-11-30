@@ -440,7 +440,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd);
     
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo }, { jq: opts.jq, silent: opts.silent, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
       stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + "\n");
     }
@@ -448,7 +448,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
 
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules }, { jq: opts.jq, silent: opts.silent, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
       stdout.write(formatPrSummary(prData, handoffResult, branchRules) + "\n");
     }

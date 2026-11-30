@@ -190,7 +190,7 @@ export async function runCli(
       checks: { worktree: true, branch: "skipped", subagents: "skipped" },
       summary: "pre-flight gate bypassed via DEVLOOPS_PREFLIGHT_BYPASS=1",
     };
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return payload;
   }
   const checks = { worktree: false, branch: "skipped", subagents: "skipped" };
@@ -231,7 +231,7 @@ export async function runCli(
       guidance: errors.map((e) => e.guidance).join("\n\n"),
       errors,
     };
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
     return payload;
   }
   const payload = {
@@ -239,7 +239,7 @@ export async function runCli(
     checks,
     summary: "all checks passed",
   };
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 if (isDirectCliRun(import.meta.url)) {

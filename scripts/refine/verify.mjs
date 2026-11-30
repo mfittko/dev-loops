@@ -183,7 +183,7 @@ export async function runCli(
   };
 
   if (options.json) {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
   } else {
     writeHumanOutput(result, tree, { stdout });
     if (!result.ok) {

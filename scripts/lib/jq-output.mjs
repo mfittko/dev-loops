@@ -589,7 +589,7 @@ export function emitResult(
     }
     let line;
     try {
-      line = renderFieldsTsv(result, fields);
+      line = renderFieldsTsv(jqRoot ?? result, fields);
     } catch (error) {
       if (error instanceof JqFilterError) {
         stderr.write(`${formatFieldsErrorEnvelope(error)}\n`);
@@ -670,5 +670,5 @@ export async function runReadCommandCli(
   // value. Without --jq the output shape is unchanged.
   const inner = jqRootKey === undefined ? undefined : result?.[jqRootKey];
   const jqRoot = inner !== null && typeof inner === "object" && !Array.isArray(inner) ? { ...inner, ...result } : undefined;
-  return emitResult(result, { jq: options.jq, silent: options.silent, jqRoot, strictPaths: true, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths: true, stdout, stderr });
 }

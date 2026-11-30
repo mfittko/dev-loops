@@ -16,6 +16,14 @@ import path from "node:path";
 
 export const FRAGMENTS_DIR = "changes";
 
+// The one `## Unreleased` heading matcher (test it per line) and the one `## <version>` heading
+// builder: "## " + exact version token (optional "v"), then whitespace or end of line, so "0.5.0"
+// never matches "0.5.0-rc1" or "0.5.01".
+export const UNRELEASED_HEADING_RE = /^##\s+Unreleased\b/i;
+export function versionHeadingRe(version, flags = "") {
+  return new RegExp(`^##\\s+v?${version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?=\\s|$)`, flags);
+}
+
 /**
  * Whether a fragment body would prematurely CLOSE the changelog section it is
  * spliced into. `stampChangelog`/`extractChangelogSection` treat the next line
@@ -191,7 +199,7 @@ export function readFragments(repoRoot) {
  * @returns {{ headingIdx: number, tail: number }}
  */
 function locateUnreleased(lines) {
-  const headingIdx = lines.findIndex((l) => /^##\s+Unreleased\b/i.test(l));
+  const headingIdx = lines.findIndex((l) => UNRELEASED_HEADING_RE.test(l));
   let tail = lines.length;
   if (headingIdx !== -1) {
     for (let i = headingIdx + 1; i < lines.length; i += 1) {

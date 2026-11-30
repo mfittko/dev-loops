@@ -1097,7 +1097,7 @@ export async function runCli(
   // --silent exit-code contract (see USAGE "Status contract" above): 0 only
   // for status "requested", never derived from `ok`.
   const silentOk = options.silent ? result.status === "requested" : undefined;
-  setExitCode(emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: silentOk }));
+  setExitCode(emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: silentOk }));
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseRequestCliArgs(process.argv.slice(2)).help);

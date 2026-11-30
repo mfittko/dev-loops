@@ -3,10 +3,11 @@ import process from "node:process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { parseArgs } from "node:util";
 import { interpretTrackerLoopState } from "@dev-loops/core/loop/tracker-first-loop-state";
+import { buildParseError, formatCliError } from "../_core-helpers.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
-function showHelp() {
-  process.stdout.write(`Usage: detect-tracker-first-loop-state.mjs --repo <owner/name> --issue <number>
+const USAGE = `Usage: detect-tracker-first-loop-state.mjs --repo <owner/name> --issue <number>
 Detect tracker-first loop state for a GitHub issue.
 Options:
   --repo <owner/name>   GitHub repository slug
@@ -19,7 +20,11 @@ Exit codes:
   0   Success
   1   Error
   2   Invalid --jq filter
-`);
+`;
+const parseError = buildParseError(USAGE);
+
+function showHelp() {
+  process.stdout.write(USAGE);
   process.exit(0);
 }
 
@@ -39,23 +44,20 @@ function parseCliArgs(argv) {
 
   const opts = { repo: null, issue: null };
   for (const token of tokens) {
-    if (token.kind === "option") {
-      if (token.name === "help") {
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        showHelp();
+    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind !== "option") continue;
+    if (token.name === "help") {
+      if (token.value !== undefined) {
+        throw parseError(`unknown argument: ${token.rawName}=${token.value}`);
       }
-      if (token.name === "repo") {
-        opts.repo = token.value ?? null;
-        continue;
-      }
-      if (token.name === "issue") {
-        opts.issue = token.value ?? null;
-        continue;
-      }
-      if (matchJqOutputToken(token, opts)) continue;
+      showHelp();
     }
+    if (token.name === "repo" || token.name === "issue") {
+      opts[token.name] = requireTokenValue(token, parseError);
+      continue;
+    }
+    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
+    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   return opts;
 }
@@ -96,13 +98,13 @@ async function main() {
     return;
   }
   const result = interpretTrackerLoopState({ trackerState: rawState, prContext });
-  process.exitCode = emitResult(result, { jq: rawOpts.jq, silent: rawOpts.silent });
+  process.exitCode = emitResult(result, { jq: rawOpts.jq, silent: rawOpts.silent, fields: rawOpts.fields });
 }
 const isDirectRun =
   process.argv[1] && process.argv[1].includes("detect-tracker-first-loop-state.mjs");
 if (isDirectRun) {
   main().catch((err) => {
-    process.stderr.write(`${err.message}\n`);
+    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
     process.exitCode = 1;
   });
 }

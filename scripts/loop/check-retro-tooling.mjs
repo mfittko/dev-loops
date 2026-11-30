@@ -303,7 +303,7 @@ export async function run(argv, { stdout, stderr, stdin = process.stdin }) {
 
   if (values.json) {
     const payload = { ok: internalToolingOnly, internalToolingOnly, rawCallViolations: violations, allowedWriteOps };
-    return emitResult(payload, { jq: values.jq, silent: values.silent, stdout, stderr });
+    return emitResult(payload, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   }
   if (internalToolingOnly) {
     stdout.write(`internalToolingOnly: true — no agent-level raw gh/python/node -e calls found.\n`);
