@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -8,7 +8,7 @@ import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper } from "../_he
 
 // Stubs `git fetch` so the base-branch fetch succeeds without a remote.
 async function writeGhStub(tempDir, entries) {
-  const stub = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true });
+  const stub = await writeGhStubHelper(tempDir, entries, { repeatLastOnOverflow: true, logCalls: true });
   const realGit = execFileSync("which", ["git"], { encoding: "utf8" }).trim();
   const gitBin = path.join(tempDir, "fetch-stub");
   await mkdir(gitBin, { recursive: true });
@@ -43,9 +43,11 @@ test("create-pr refuses a Refs slice body that lacks the spec sections", async (
 test("create-pr accepts a conformant Refs slice body without the sibling-PR probe", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-refs-slice-pass-"));
   try {
-    const { env } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
     const result = await runNode([...baseArgs, "--body", CONFORMANT], { env });
     assert.equal(result.code, 0, result.stderr);
+    const log = await readFile(ghLogPath, "utf8");
+    assert.ok(!log.includes("timelineItems"), log);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

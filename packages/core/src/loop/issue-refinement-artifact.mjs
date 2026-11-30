@@ -1248,9 +1248,9 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   }
 
   const closesIssues = extractClosingIssueNumbers(bodyText);
-  // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body.
-  const sliceIssue = extractSliceRef(bodyText)?.issue;
-  if (!issueLess && sliceIssue !== undefined && !closesIssues.includes(sliceIssue)) closesIssues.push(sliceIssue);
+  // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body only when no closing keyword is present.
+  const slice = extractSliceRef(bodyText);
+  if (!issueLess && closesIssues.length === 0 && slice?.keyword === "Refs") closesIssues.push(slice.issue);
   if (issueLess) {
     if (closesIssues.length > 0) {
       errors.push({

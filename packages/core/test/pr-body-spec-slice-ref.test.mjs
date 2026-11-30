@@ -40,6 +40,12 @@ test("a Refs slice line naming another issue is closes_wrong_issue", () => {
   assert.ok(result.errors.some((e) => e.code === "closes_wrong_issue"));
 });
 
+test("a Closes line plus a Refs slice naming the expected issue stays closes_wrong_issue", () => {
+  const body = REFS_BODY.replace("Refs #900 [slice: m1]", "Closes #899\nRefs #900 [slice: m1]");
+  const result = validatePrBodySpec({ body, expectedIssue: 900, requireOpenQuestions: false });
+  assert.ok(result.errors.some((e) => e.code === "closes_wrong_issue"));
+});
+
 test("issue-less mode ignores a Refs slice line", () => {
   const result = validatePrBodySpec({ body: REFS_BODY, issueLess: true, requireOpenQuestions: false });
   assert.ok(!result.errors.some((e) => e.code === "unexpected_closing_issue_reference"));

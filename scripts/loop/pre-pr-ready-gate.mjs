@@ -309,7 +309,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
   if (prBodySpec && !prBodySpec.ok) {
     return {
       ok: false,
-      error: `PR #${options.pr} closes ${prState.closingIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference.`,
+      error: `PR #${options.pr} closes ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference.`,
       repo: options.repo,
       pr: options.pr,
       currentHeadSha: headSha,

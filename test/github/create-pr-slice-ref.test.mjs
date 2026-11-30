@@ -16,6 +16,15 @@ test("a slice line naming the issue skips the sibling-PR check", async () => {
   assert.deepEqual(await resolveLinkedPrGuard({ ...args, body: "Closes #7 [slice: x]\n" }), { refusal: null });
 });
 
+test("a requested replacement still probes with a Closes slice line", async () => {
+  const { refusal } = await resolveLinkedPrGuard({ ...args, allowReplacementPr: 90, body: "Closes #7 [slice: x]\n" });
+  assert.equal(refusal, null);
+  let probed = false;
+  const probe = { runChild: async () => { probed = true; return { code: 0, stdout: payload, stderr: "" }; } };
+  await resolveLinkedPrGuard({ ...args, allowReplacementPr: 90, body: "Closes #7 [slice: x]\n", runtime: probe });
+  assert.equal(probed, true);
+});
+
 test("a plain closing body still refuses on an open sibling PR", async () => {
   const { refusal } = await resolveLinkedPrGuard({ ...args, body: "Closes #7\n" });
   assert.match(refusal, /FACADE-LINKED-PR-SINGLE-ARTIFACT/);

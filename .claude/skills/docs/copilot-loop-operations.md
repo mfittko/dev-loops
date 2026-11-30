@@ -121,7 +121,7 @@ implementation-focused, test-aware instructions.
 
 This section governs tracker-backed (Copilot-handoff) PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
 
-Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done, explicit non-goals, and `Closes #N` (or `Fixes #N`) for the linked issue.
+Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done, explicit non-goals, and `Closes #N` (or `Fixes #N`, or a `Refs #N [slice: <id>]` line for a slice PR) for the linked issue.
 
 Checkbox rule: acceptance criteria, definition-of-done items, and any task list must be rendered as real GitHub markdown checkboxes inside list items (`- [ ]` / `- [x]`, also `* [ ]` / `* [x]`). Do not wrap checkbox markers (e.g. `[x]`) in backticks. Do not place checkbox markers inside table cells — task lists are not interactive there even with a leading `- `.
 
@@ -130,7 +130,7 @@ reusing `validatePrBodySpec`) runs at BOTH ends of the lifecycle: `create-pr.mjs
 closed at PR-creation time on a non-conformant tracker-backed body, and `ready-for-review.mjs`
 re-checks it at draft exit. For a PR closing an issue, its OWN body must contain an Objective/why section, an In scope section,
 Acceptance criteria and Definition of done checklists, explicit Non-goals, and
-`Closes #N`/`Fixes #N`; otherwise it fails closed. A linked issue's criteria or reviewer
+`Closes #N`/`Fixes #N` (or a `Refs #N [slice: <id>]` line for a slice PR); otherwise it fails closed. A linked issue's criteria or reviewer
 judgment cannot substitute. The
 [PR Body Skeleton](../dev-loop/templates/pr-body.md) is conformant.
 

@@ -788,11 +788,11 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     // requires. Run the SAME shared validateTrackerBackedPrBodySpec the ready
     // boundary uses so a non-conformant body fails closed here with identical
     // error codes, instead of being discovered only at ready-for-review. One
-    // validator, run at both ends, never drifting. Issue-less --lightweight PRs
-    // carry no closing reference (closingIssue === null) and are exempt.
+    // validator, run at both ends, never drifting. A PR with no linked issue
+    // (neither a closing reference nor a Refs slice line) is exempt.
     const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference. See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
     }
   }
   if (closingIssue !== null) {
