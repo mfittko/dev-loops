@@ -2099,11 +2099,12 @@ test("checkProvenanceAngleCoverage rejects a missing mandatory angle (fail-close
   });
 });
 
-test("checkProvenanceAngleCoverage checks a review gate against the draft angle contract (issue 3471)", async () => {
+test("checkProvenanceAngleCoverage checks a review gate against the review angle pool with no mandatory floor (issue 3471)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
+    await checkProvenanceAngleCoverage({ perAngle: [{ angle: "scope" }, { angle: "pr-checklist" }] }, "review", { repoRoot });
     await assert.rejects(
-      () => checkProvenanceAngleCoverage({ perAngle: [{ angle: "scope" }] }, "review", { repoRoot }),
-      /missing mandatory angle\(s\) for review: pr-description \(configured in gates\.draft\.mandatoryAngles\)/,
+      () => checkProvenanceAngleCoverage({ perAngle: [{ angle: "bogus" }] }, "review", { repoRoot }),
+      /bogus/,
     );
   });
 });
