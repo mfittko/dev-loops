@@ -993,6 +993,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
   }
   // The writer resolves the round before it retains the live same-head ledger, so it counts that ledger itself, but only when retention will keep it (the shared isInRoundRewrite predicate): every later reader counts it as the retained round.
+  // The operator-decided fingerprints the judge plan pins; a `resurfaces` that names one stays whatever the reason text says (GATE-EXEC-OPERATOR-FOCUS).
+  let operatorDecided = new Set();
   if (options.judgeVerdict) {
     const judgePath = path.resolve(repoRoot, options.judgeVerdict);
     let judgeVerdict;
@@ -1035,6 +1037,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
     // The plan must belong to this repo, PR, gate and head, as judge-pass verifyJudgeDelivery requires.
     const planOrder = judgePlan?.workOrder;
+    operatorDecided = new Set([...(planOrder?.operatorDeferred ?? []), ...(planOrder?.operatorRejected ?? [])]);
     if (judgePlan && (planOrder?.target?.repo !== options.repo || planOrder.target.pr !== Number(options.pr) || planOrder.roundIdentity?.gate !== options.gate || String(planOrder.headSha).toLowerCase() !== String(options.headSha).trim().toLowerCase())) {
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} is not the judge plan for ${options.repo}#${options.pr} ${options.gate} at ${options.headSha}; re-emit the judge work order`);
     }
@@ -1085,7 +1088,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     const priorFiles = new Map((await listPriorActItems(priorOptions, { repoRoot })).map((item) => [item.fingerprint, item.file]));
     for (const f of findings) {
       // An operator-decided repeat keeps its binding whatever file the rewording cites (GATE-EXEC-OPERATOR-FOCUS).
-      if (f.resurfaces !== undefined && !/^operator_(defer|reject) /.test(f.judgeReason ?? "") && !(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
+      if (f.resurfaces !== undefined && !operatorDecided.has(f.resurfaces) &&!(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
     }
   }
   // One completed rule for the cap count and the ledger stamp, so a repeated judged write is not counted as an extra round.

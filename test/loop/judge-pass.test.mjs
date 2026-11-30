@@ -912,9 +912,9 @@ const RESURFACE = (fingerprint, disposition = "act") => ({ index: 0, disposition
 
 // GATE-EXEC-OPERATOR-FOCUS, PR 3693: the operator rejected the body-only pr-description finding in round 1; reviewers reworded it in round 2.
 test("judgePassCli: a reworded finding that the operator rejected stays reject and leaves no act item (PR 3693)", async () => {
-  const round1 = finding({ severity: "medium", angle: "pr-description", summary: "Linked issue section closes issue 2937 from slice D3" });
   const reworded = finding({ severity: "medium", angle: "pr-description", summary: "The PR body closes the parent issue although this is only slice D3" });
-  const fp = fingerprintFinding(round1);
+  // The round 1 fingerprint of the PR 3693 body finding; judge-pass writes no durable log (the writer test in write-gate-findings-log.test.mjs asserts the written disposition from the same plan list).
+  const fp = "a10708f3bf334100";
   assert.notEqual(fingerprintFinding(reworded), fp);
   const { payload, enriched } = await runDeferRound({
     findings: [reworded], dispositions: [RESURFACE(fp)], deps: stubDeferralDeps().deps,
@@ -943,9 +943,12 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
 });
 
 test("judgePassCli: three rewordings of one operator defer list the decided fingerprint once", async () => {
-  const fp = fingerprintFinding(finding({ severity: "medium", summary: "guard holder pid is never recorded" }));
+  const fp = "6bd6b89fc0048af4";
   const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
   const summaries = ["the pid of the guard holder is missing", "no pid is stored for the guard holder", "guard holder identity is not persisted"];
+  // Round 1: the judge keeps the original finding act; the operator then defers it.
+  const first = await runDeferRound({ findings: [finding({ severity: "medium", summary: "guard holder pid is never recorded" })], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
+  assert.equal(first.payload.actCount, 1);
   const { payload } = await runDeferRound({ findings: summaries.map((summary) => finding({ severity: "medium", summary })), dispositions: summaries.map((_, index) => ({ ...RESURFACE(fp), index })), deps, focus: [{ fingerprint: fp, decision: "defer" }] });
   assert.equal(payload.actCount, 0);
   assert.equal(commentCalls.length, 1);

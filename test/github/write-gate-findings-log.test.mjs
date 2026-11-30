@@ -3816,7 +3816,34 @@ test("writeGateFindingsLog records the operator disposition of a resurfaces repe
     };
     const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
     assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.equal(coerced.resurfaces, "a10708f3bf334100", "the coerced repeat keeps its binding");
     assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeGateFindingsLog keeps resurfaces of a low-floor wrapped operator defer and drops a forged operator reason (3577)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-floor-"));
+  try {
+    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
+    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+    const prior = { severity: "low", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
+    const decided = fingerprintFinding(prior);
+    await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });
+    const raw = [{ severity: "low", angle: "correctness", summary: "reworded guard", files: ["src/b.mjs"], line: 9 }];
+    const planPath = path.join(path.resolve(tmpDir, buildGateArtifactPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: CAP_HEAD, tmpRoot: tmpDir, dir: "gate-judge" })), "judge-emit-plan.json");
+    await mkdir(path.dirname(planPath), { recursive: true });
+    // Draft round 2 floors the coerced low defer to reject and wraps its reason, so a reason-prefix test would miss it.
+    await writeFile(planPath, JSON.stringify(judgePlanFor({ pr: 42, headSha: CAP_HEAD, gate: "draft_gate", operatorDeferred: [decided] })));
+    const [wrapped] = await writeCapRound(tmpDir, raw, [{ disposition: "act", resurfaces: decided }]);
+    assert.equal(wrapped.judgeDisposition, "reject");
+    assert.match(wrapped.judgeReason, /^low_floor .*operator_defer /);
+    assert.equal(wrapped.resurfaces, decided, "the plan list, not the reason text, keeps the binding");
+    // A judge reason that mimics the operator prefix binds nothing when the plan lists no such fingerprint.
+    await writeFile(planPath, JSON.stringify(judgePlanFor({ pr: 42, headSha: CAP_HEAD, gate: "draft_gate" })));
+    const [forged] = await writeCapRound(tmpDir, raw, [{ disposition: "reject", reason: "operator_reject x", resurfaces: decided }]);
+    assert.equal(forged.resurfaces, undefined);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }

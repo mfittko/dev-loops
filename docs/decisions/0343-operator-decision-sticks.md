@@ -16,7 +16,7 @@ A fingerprint item whose trimmed `decision` starts with `reject:` (case-insensit
 
 The judge emitter lists the deferred and the rejected fingerprints in the work order as `operatorDeferred` and `operatorRejected`. When a cluster repeats a `priorActItems` entry, also in other words, the judge sets `resurfaces`. `applyJudgeDispositions` turns an `act` whose `resurfaces` names such a fingerprint into `reject` or `defer`, before the low floor. A `high`, a `question` and an all-nit cluster keep the judge disposition on a prior defer. A reject has no such guard. `judge-pass.mjs` and `write-gate-findings-log.mjs` pass both lists from the plan, so the act list and the durable ledger agree. A deferral entry of a coerced defer uses the decided fingerprint, so a target that lists it gains no second entry.
 
-The fixer emitter drops a closed fingerprint item that the act list lacks. The verdict poster treats a non-act finding whose `resurfaces` names a posted fingerprint as suppressed.
+The fixer emitter drops a closed fingerprint item that the act list lacks. Only a decision other than `defer` or `reject:` adds a withheld recurrence-escalated cap-ledger act finding to the fixer act list; a closed decision leaves it out. The verdict poster treats a non-act finding whose `resurfaces` names a posted fingerprint as suppressed.
 
 ## Consequences
 

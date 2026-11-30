@@ -8989,7 +8989,10 @@ test("upsert-checkpoint-verdict --findings-ledger suppresses a non-act repeat bo
   await withTempDir(async (tempDir) => {
     const reworded = { severity: "worth-fixing-now", angle: "dry", summary: "the query builder concatenates input into SQL again", files: ["src/utils.mjs"], judgeDisposition: "reject", resurfaces: fingerprintFinding(LOCATABLE_FINDING) };
     const unbound = { severity: "worth-fixing-now", angle: "dry", summary: "duplicated validation logic", files: ["src/utils.mjs"], judgeDisposition: "reject" };
-    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [reworded, unbound]);
+    const rewordedDefer = { ...reworded, summary: "query builder interpolates user text into SQL again", judgeDisposition: "defer" };
+    // An act repeat stays visible: only a non-act disposition suppresses (ng:5).
+    const actRepeat = { ...reworded, summary: "the SQL builder still trusts raw input", judgeDisposition: "act" };
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [reworded, rewordedDefer, actRepeat, unbound]);
     const posted = { id: "THREAD_gate-bot", isResolved: true, isOutdated: false, path: LOCATABLE_FINDING.files[0], line: LOCATABLE_FINDING.line ?? null, comments: { nodes: [{ id: "gid-1", databaseId: 601, body: buildFindingMarker({ fp: fingerprintFinding(LOCATABLE_FINDING), severity: LOCATABLE_FINDING.severity, angle: LOCATABLE_FINDING.angle, round: 1 }), authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } };
     const { runChild, calls } = makeGhMock([
       ...singleSurfaceLeadingEntries({ threads: [posted] }),
@@ -8999,9 +9002,11 @@ test("upsert-checkpoint-verdict --findings-ledger suppresses a non-act repeat bo
       repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "2 findings",
       findingsLedger: ledgerPath, nextAction: "stay draft and fix", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
     }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-    assert.equal(result.suppressed, 1);
+    assert.equal(result.suppressed, 2);
     const body = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText).body;
     assert.doesNotMatch(body, /concatenates input into SQL/);
+    assert.doesNotMatch(body, /interpolates user text into SQL/);
+    assert.match(body, /still trusts raw input/);
     assert.match(body, /duplicated validation logic/);
   }, { prefix: "dev-loops-upsert-resurfaces-suppress-" });
 });
