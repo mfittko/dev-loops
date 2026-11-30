@@ -344,7 +344,7 @@ export async function runCli(argv = process.argv.slice(2), {
       detail: prCreate.stdout.trim() || null,
       planFile: planPath,
       branch,
-      recovery: `A draft PR was opened on branch ${branch} but its number could not be parsed from gh output. Find it with: gh pr list --head "${branch}" --json number,url. Then record the link with: node scripts/refine/promote-plan.mjs is idempotent only once the front-matter prNumber is set, so add it manually (prNumber: <n>) and commit ${planDocRelPath}.`,
+      recovery: `A draft PR was opened on branch ${branch} but its number could not be parsed from gh output. Run: gh pr list --head "${branch}" --json number,url. Then add "prNumber: <n>" to the front-matter of ${planDocRelPath}. Then run: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #<n>" && git push origin ${branch}.`,
     };
     emit(stdout, options, summary, [
       `promote-plan: FAIL (pr_number_unparseable)`,
@@ -360,7 +360,7 @@ export async function runCli(argv = process.argv.slice(2), {
   // hint instead of reporting success — otherwise the uncommitted link leaves a
   // partial state that defeats idempotency (a re-run sees no prNumber, re-enters
   // promote, and gh rejects the already-open head).
-  const failAfterPrOpen = (reason, detail) => {
+  const failAfterPrOpen = (reason, detail, recovery) => {
     const summary = {
       ok: false,
       reason,
@@ -368,19 +368,20 @@ export async function runCli(argv = process.argv.slice(2), {
       planFile: planPath,
       branch,
       prNumber,
-      recovery: `PR #${prNumber} is open but the plan->PR link commit failed. ${planDocRelPath} now carries prNumber: ${prNumber} in its front-matter; record the link with: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #${prNumber}" && git push.`,
+      recovery,
     };
     emit(stdout, options, summary, [
       `promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`,
-      `  pr: #${prNumber} (open; plan->PR link NOT committed — recover manually)`,
+      `  pr: #${prNumber} (open; plan->PR link not pushed — recover manually)`,
     ]);
     return summary;
   };
+  const linkCommitRecovery = `PR #${prNumber} is open but the plan->PR link commit failed. ${planDocRelPath} now carries prNumber: ${prNumber} in its front-matter; record the link with: git add -- "${planDocRelPath}" && git commit -m "docs(plan): link to PR #${prNumber}" && git push origin ${branch}.`;
   const linkedMarkdown = writeLinkedPrNumber(markdownText, prNumber);
   await writeFile(planPath, linkedMarkdown, "utf8");
   const linkAdd = await runChildFn("git", ["add", "--", planPath], env);
   if (linkAdd.code !== 0) {
-    return failAfterPrOpen("git_link_add_failed", linkAdd.stderr.trim());
+    return failAfterPrOpen("git_link_add_failed", linkAdd.stderr.trim(), linkCommitRecovery);
   }
   const linkCommit = await runChildFn(
     "git",
@@ -388,7 +389,15 @@ export async function runCli(argv = process.argv.slice(2), {
     env,
   );
   if (linkCommit.code !== 0) {
-    return failAfterPrOpen("git_link_commit_failed", linkCommit.stderr.trim());
+    return failAfterPrOpen("git_link_commit_failed", linkCommit.stderr.trim(), linkCommitRecovery);
+  }
+  const linkPush = await runChildFn("git", ["push", "origin", branch], env);
+  if (linkPush.code !== 0) {
+    return failAfterPrOpen(
+      "git_link_push_failed",
+      linkPush.stderr.trim() || linkPush.stdout.trim(),
+      `PR #${prNumber} is open and the plan->PR link is committed locally on ${branch}, but pushing it failed. Push it with: git push origin ${branch}.`,
+    );
   }
 
   const summary = {

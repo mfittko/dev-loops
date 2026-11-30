@@ -250,6 +250,15 @@ test("refuses a cross-repo closing reference", async () => {
   await assertRefusal({ fetchPr: async () => ({ body: PR_BODY, headRefOid: HEAD, baseRefName: "main", closingIssuesReferences: { nodes: [{ number: 7, repository: { name: "repo", owner: { login: "other" } } }] } }) }, "not_exactly_one_tracker_issue");
 });
 
+test("a cross-repo closing keyword inside a fence or code span is no cross-repo closing reference", async () => {
+  const body = `${PR_BODY}\n\`\`\`\nCloses other/repo#9\n\`\`\`\n\nAlso \`Fixes other/repo#10\` as an example.\n`;
+  const { run } = harness({
+    fetchPr: async () => ({ body, headRefOid: HEAD, baseRefName: "main", closingIssuesReferences: { nodes: [{ number: 7 }] } }),
+  });
+  const result = await run();
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
 test("refuses when the tripwire does not block", async () => {
   await assertRefusal({ evaluateAdrTripwire: async () => ({ outcome: "pass", satisfiedBy: "adr", triggers: [] }) }, "tripwire_not_blocking");
 });

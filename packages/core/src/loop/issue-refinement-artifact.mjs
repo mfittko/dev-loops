@@ -731,10 +731,11 @@ export function detectLinkedRefinementDoc(body) {
  * projected from the matrix rows.
  *
  * `resolveLinkedDoc` (optional): a `(path) => boolean` callback verifying that a
- * linked `tmp/refinement/*.md` doc actually resolves (e.g. `existsSync`). When
- * not supplied the predicate stays pure/no-I/O and `linkedDoc` carries no
- * `resolves` field; when supplied and the doc does not resolve, the linked doc
- * does not satisfy the check (other artifact sources still count).
+ * linked `tmp/refinement/*.md` doc actually resolves (e.g. `existsSync`). A
+ * linked doc satisfies the check only when this callback confirms it: when not
+ * supplied the predicate stays pure/no-I/O, `linkedDoc` carries no `resolves`
+ * field and the linked doc does not satisfy the check (other artifact sources
+ * still count).
  *
  * @param {object} input
  * @param {string} [input.body]  Raw issue body Markdown.
@@ -797,7 +798,7 @@ export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = nu
   const dodItems = dodSection ? extractChecklistItems(dodSection.bodyLines.join("\n")) : [];
 
   let linkedDoc = detectLinkedRefinementDoc(body);
-  let linkedDocResolves = linkedDoc.found;
+  let linkedDocResolves = false;
   if (linkedDoc.found && typeof resolveLinkedDoc === "function") {
     linkedDocResolves = resolveLinkedDoc(linkedDoc.path) === true;
     linkedDoc = { ...linkedDoc, resolves: linkedDocResolves };
@@ -970,8 +971,8 @@ export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
  * `#N` or the cross-repo `owner/repo#N` form. Required linkage on the PR body:
  * five lightweight PRs merged without this and none auto-closed their issue.
  */
-const CLOSING_ISSUE_REFERENCE_PATTERN =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
+export const CLOSING_ISSUE_REFERENCE_PATTERN =
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
 
 export function extractClosingIssueNumbers(body) {
   const text = stripFencesAndCodeSpans(body);
@@ -1116,6 +1117,13 @@ function scanPlainBullets(sections, patterns) {
   return items;
 }
 
+// Parsed checklist items from the same section union `scanPlainBullets` reads,
+// so a checkbox under a `###` sub-heading or a duplicate heading counts.
+function parseChecklistItemsDeep(sections, patterns) {
+  const matched = findAllSectionsByPatterns(sections, patterns);
+  return sections.flatMap((section, i) => (matched.includes(section) ? parseChecklistItems(flattenSectionDeep(sections, i)) : []));
+}
+
 /**
  * Validate that a PR body carries every invariant required to serve as the
  * lightweight spec-of-record: Objective/why, in-scope, explicit non-goals,
@@ -1216,8 +1224,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   // gating the scan on "items found" would misreport that case as
   // missing_acceptance_criteria/missing_definition_of_done instead of the
   // distinct *_not_checkboxes code.
-  const acSection = findSectionByPatterns(sections, ACCEPTANCE_SECTION_PATTERNS);
-  const acParsed = acSection ? parseChecklistItems(acSection.bodyLines.join("\n")) : [];
+  const acParsed = parseChecklistItemsDeep(sections, ACCEPTANCE_SECTION_PATTERNS);
   const acItems = acParsed.filter((item) => item.checked !== null).map((item) => item.text);
   const acPlainBullets = scanPlainBullets(sections, ACCEPTANCE_SECTION_PATTERNS);
   if (acPlainBullets.length > 0) {
@@ -1232,8 +1239,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
     });
   }
 
-  const dodSection = findSectionByPatterns(sections, DOD_SECTION_PATTERNS);
-  const dodParsed = dodSection ? parseChecklistItems(dodSection.bodyLines.join("\n")) : [];
+  const dodParsed = parseChecklistItemsDeep(sections, DOD_SECTION_PATTERNS);
   const dodItems = dodParsed.filter((item) => item.checked !== null).map((item) => item.text);
   const dodPlainBullets = scanPlainBullets(sections, DOD_SECTION_PATTERNS);
   if (dodPlainBullets.length > 0) {

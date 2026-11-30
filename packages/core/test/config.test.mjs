@@ -977,7 +977,9 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing config");
+      assert.deepEqual(result.warnings, [], "a missing .pi/dev-loop/defaults layer adds no warning");
+      const missingExtension = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath: path.join(tmpDir, "no-such-extension-defaults") });
+      assert.ok(missingExtension.warnings.some((w) => w.startsWith("extensionDefaults config not found")), "a missing extension-defaults layer still warns");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1590,7 +1592,7 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing defaults");
+      assert.deepEqual(result.warnings, []);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }

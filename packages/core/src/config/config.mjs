@@ -373,7 +373,7 @@ function formatConfigValue(value) {
 // The three GatesConfig keys whose value is a GateConfig (carries its own
 // blockCleanOnFindingSeverities); a fourth would need both this and the gates
 // object below updated.
-const GATE_KEYS_WITH_BLOCKING_SEVERITIES = /** @type {const} */ (["draft", "preApproval", "spike"]);
+const GATE_KEYS = Object.freeze(/** @type {const} */ (["draft", "preApproval", "spike"]));
 
 const GateConfig = z.strictObject({
   angles: z.array(GateAngleEntry).optional().describe("Review lenses this gate fans out to. A bare string is sugar for { name }; an object may set mandatory/enabled/persona/prompt/model/tier/scope/categories/kinds/developer-checklist."),
@@ -782,25 +782,39 @@ const WorktreeConfig = z.strictObject({
  * and the guard is inert, so such a project MUST set a `destructivePattern`
  * matching its own status format (or make statusCommand emit the SQL/marker).
  */
+// Validate under the exact flags the runtime compile uses at the
+// destructive-migration safety boundary (inspectMigrations), so a pattern valid
+// bare but invalid under `u` is rejected at load time.
+const iuRegex = (label) => z
+  .string()
+  .trim()
+  .min(1)
+  .refine((p) => {
+    try {
+      new RegExp(p, "iu");
+      return true;
+    } catch {
+      return false;
+    }
+  }, `${label} must be a valid regex`);
+
+const httpUrl = (label) => z
+  .string()
+  .trim()
+  .url()
+  .refine((u) => {
+    try {
+      const p = new URL(u).protocol;
+      return p === "http:" || p === "https:";
+    } catch {
+      return false;
+    }
+  }, `${label} must be an http(s) URL`);
+
 const UiReviewMigrateConfig = z.strictObject({
   statusCommand: z.string().trim().min(1),
   applyCommand: z.string().trim().min(1),
-  destructivePattern: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((p) => {
-      try {
-        // Validate under the exact flags the runtime compile uses at the
-        // destructive-migration safety boundary (inspectMigrations), so a
-        // pattern valid bare but invalid under `u` is rejected at load time.
-        new RegExp(p, "iu");
-        return true;
-      } catch {
-        return false;
-      }
-    }, "destructivePattern must be a valid regex")
-    .optional(),
+  destructivePattern: iuRegex("destructivePattern").optional(),
 });
 
 /**
@@ -822,18 +836,7 @@ const UiReviewRowTeardownConfig = z.strictObject({
  */
 const UiReviewRunConfig = z.strictObject({
   command: z.string().trim().min(1),
-  readyUrl: z
-    .string()
-    .trim()
-    .url()
-    .refine((u) => {
-      try {
-        const p = new URL(u).protocol;
-        return p === "http:" || p === "https:";
-      } catch {
-        return false;
-      }
-    }, "readyUrl must be an http(s) URL"),
+  readyUrl: httpUrl("readyUrl"),
   readyTimeoutMs: z.number().int().min(1).max(600000).default(60000),
   readyIntervalMs: z.number().int().min(1).max(60000).default(1000),
   cwd: z.string().trim().min(1).optional(),
@@ -850,18 +853,7 @@ const UiReviewRunConfig = z.strictObject({
  * without it the drive stage cannot confirm auth and fails closed.
  */
 const UiReviewLoginConfig = z.strictObject({
-  loginUrl: z
-    .string()
-    .trim()
-    .url()
-    .refine((u) => {
-      try {
-        const p = new URL(u).protocol;
-        return p === "http:" || p === "https:";
-      } catch {
-        return false;
-      }
-    }, "loginUrl must be an http(s) URL"),
+  loginUrl: httpUrl("loginUrl"),
   usernameSelector: z.string().trim().min(1).optional(),
   usernameValue: z.string().min(1).optional(),
   passwordSelector: z.string().trim().min(1).optional(),
@@ -941,19 +933,7 @@ const UiReviewConfig = z.strictObject({
   // Filesystem path (worktree-relative or absolute) to the project's server log.
   // The drive stage tails it so a swallowed 500 the UI hid is still recorded.
   serverLogPath: z.string().trim().min(1).optional(),
-  serverLogExceptionPattern: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((p) => {
-      try {
-        new RegExp(p, "iu");
-        return true;
-      } catch {
-        return false;
-      }
-    }, "serverLogExceptionPattern must be a valid regex")
-    .optional(),
+  serverLogExceptionPattern: iuRegex("serverLogExceptionPattern").optional(),
 });
 
 // Default/ceiling bounds for a post-merge action's run/verify timing.
@@ -1168,32 +1148,11 @@ export const FileConfigSchema = z.strictObject({
 // resolveReviewerRole).
 // ============================================================================
 
-const BUILTIN_PERSONAS = Object.freeze({
-  scope:       { persona: "review", defaultModel: null },
-  coverage:    { persona: "review", defaultModel: null },
-  correctness: { persona: "review", defaultModel: null },
-  docs:        { persona: "docs", defaultModel: null },
-  deep:        { persona: "review", defaultModel: null },
-  dry:         { persona: "review", defaultModel: null },
-  kiss:        { persona: "review", defaultModel: null },
-  srp:         { persona: "review", defaultModel: null },
-  ocp:         { persona: "review", defaultModel: null },
-  lsp:         { persona: "review", defaultModel: null },
-  isp:         { persona: "review", defaultModel: null },
-  dip:         { persona: "review", defaultModel: null },
-  soc:         { persona: "review", defaultModel: null },
-  yagni:       { persona: "review", defaultModel: null },
-  "contract-surface":  { persona: "review", defaultModel: null },
-  "input-validation":  { persona: "review", defaultModel: null },
-  "threat-model":      { persona: "review", defaultModel: null },
-  "packaging-runtime": { persona: "review", defaultModel: null },
-  "state-concurrency": { persona: "review", defaultModel: null },
-  "renderer-security": { persona: "review", defaultModel: null },
-  determinism:          { persona: "review", defaultModel: null },
-  "acceptance-criteria": { persona: "review", defaultModel: null },
-  "ac-dod":              { persona: "review", defaultModel: null },
-  deslop:                { persona: "review", defaultModel: null },
-});
+const BUILTIN_PERSONAS = Object.freeze(new Set([
+  "scope", "coverage", "correctness", "docs", "deep", "dry", "kiss", "srp", "ocp", "lsp", "isp", "dip", "soc", "yagni",
+  "contract-surface", "input-validation", "threat-model", "packaging-runtime", "state-concurrency", "renderer-security",
+  "determinism", "acceptance-criteria", "deslop",
+]));
 
 const DEFAULT_REVIEWER_PERSONA = "default-reviewer";
 
@@ -1286,8 +1245,7 @@ function normalizeAngleEntries(raw) {
  */
 export function findAngleEntry(config, name, preferGate) {
   let disabled = null;
-  const order = ["draft", "preApproval", "spike"];
-  for (const gate of preferGate ? [preferGate, ...order.filter((g) => g !== preferGate)] : order) {
+  for (const gate of preferGate ? [preferGate, ...GATE_KEYS.filter((g) => g !== preferGate)] : GATE_KEYS) {
     const entries = normalizeAngleEntries(config?.gates?.[gate]?.angles);
     for (const e of entries) {
       if (e.name !== name) continue;
@@ -1362,14 +1320,14 @@ export function resolveReviewerRole(config, angle) {
   }
 
   const entry = findAngleEntry(config, angle);
-  const builtinPersona = BUILTIN_PERSONAS[angle] ?? null;
-  const personaName = entry?.persona ?? builtinPersona?.persona ?? null;
+  const builtinPersona = BUILTIN_PERSONAS.has(angle) ? (angle === "docs" ? "docs" : "review") : null;
+  const personaName = entry?.persona ?? builtinPersona;
   const modelOverride = entry?.model ?? null;
 
   if (personaName) {
     return {
       persona: personaName,
-      model: modelOverride || builtinPersona?.defaultModel || null,
+      model: modelOverride || null,
       prompt: withChecklist(entry?.prompt ?? null, entry?.["developer-checklist"]),
       fallback: false,
     };
@@ -1619,15 +1577,13 @@ function mergeConfigLayers(target, source) {
   return result;
 }
 
-const MERGE_BY_NAME_GATE_KEYS = Object.freeze(["draft", "preApproval", "spike"]);
-
 /** Merge the `gates` family: draft/preApproval/spike get the gate-object merge
  * ({@link mergeGateObject}, angle-array-by-name aware); every other `gates.*`
  * key (`anglePool`, `requireFanoutEvidence`, ...) merges shallowly as before. */
 function mergeGatesFamily(target, source) {
   const result = { ...(target || {}) };
   for (const key of Object.keys(source || {})) {
-    if (MERGE_BY_NAME_GATE_KEYS.includes(key) && isPlainObject(source[key]) && isPlainObject(result[key])) {
+    if (GATE_KEYS.includes(key) && isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = mergeGateObject(result[key], source[key]);
     } else if (isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = { ...(result[key] || {}), ...(source[key] || {}) };
@@ -1930,20 +1886,18 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     // Only append the raw-key migration hint when the offending keys actually
     // include the raw mandatoryAngles/excludeAngles names, so an unrelated
     // failure does not get misleading guidance.
-    const hasRawGateKey = offendingKeys.some((k) => /mandatoryAngles|excludeAngles/.test(k));
-    const migrationHint = hasRawGateKey
-      ? ` Migrate raw gates.<gate>.mandatoryAngles/excludeAngles to the canonical angle-entry shape ` +
-        `(gates.<gate>.angles with { name, mandatory: true } / { name, enabled: false }).`
+    const unknownKeys = validation.error.issues.flatMap((i) =>
+      i.code === "unrecognized_keys" && Array.isArray(i.keys)
+        ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
+        : []);
+    const migrationHint = unknownKeys.some((k) => RAW_ANGLE_KEY.test(k))
+      ? ` ${RAW_ANGLE_HINT}`
       : ` Fix or remove the offending key(s) to restore this config layer.`;
     warnings.push(
       `${path.basename(filePath)}: config layer rejected by schema — the whole layer was dropped, so this layer's overrides are not applied (previously merged layers remain in effect). ` +
       `Offending key(s): ${offendingKeys.length ? offendingKeys.join(", ") : "(unknown)"}.` +
       migrationHint
     );
-    const unknownKeys = validation.error.issues.flatMap((i) =>
-      i.code === "unrecognized_keys" && Array.isArray(i.keys)
-        ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
-        : []);
     const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot)}` : "";
     errors.push({
       path: filePath,
@@ -2012,10 +1966,7 @@ export async function loadDevLoopConfig(options = {}) {
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
-  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, {
-    warnOnMissing: true,
-    repoRoot,
-  });
+  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, { repoRoot });
 
   // `devloopsOverride` sources the devloops (primary override) layer's
   // content directly instead of reading this checkout's disk file — used to
@@ -2039,30 +1990,11 @@ export async function loadDevLoopConfig(options = {}) {
       }
     }
     // raw == null: no .devloops present at the overridden source — leave
-    // `merged` at extensionDefaults+defaults, mirroring primaryExists: false
-    // below.
+    // `merged` at extensionDefaults+defaults.
   } else {
-    // .devloops (primary override) existence: only ENOENT means genuinely absent.
-    // Any other error (EACCES/EISDIR) means it exists but is unreadable, so
-    // select the .devloops path and let applyLayer record the structured error.
-    let primaryExists = false;
-    for (const ext of ["", ".yaml", ".yml", ".json"]) {
-      try {
-        await readFile(devloopsPath + ext, "utf8");
-        primaryExists = true;
-        break;
-      } catch (err) {
-        if (err?.code !== "ENOENT") {
-          primaryExists = true;
-          break;
-        }
-        // ENOENT — genuinely absent, try next extension
-      }
-    }
-
-    if (primaryExists) {
-      merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
-    }
+    // A missing .devloops leaves `merged` unchanged; an unreadable one is
+    // recorded as a structured error by applyLayer.
+    merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
   }
 
   // Validate final merged config
@@ -2353,7 +2285,7 @@ export function resolveGateConfig(config, gate) {
   // Eagerly validate every gate's blockCleanOnFindingSeverities (not just the
   // requested one) so an invalid list on ANY gate refuses up front. See @throws.
   let blockCleanOnFindingSeverities = ["high"];
-  for (const g of GATE_KEYS_WITH_BLOCKING_SEVERITIES) {
+  for (const g of GATE_KEYS) {
     const resolved = resolveBlockingSeverities(config, g);
     if (g === gate) blockCleanOnFindingSeverities = resolved;
   }
@@ -3068,11 +3000,11 @@ export function resolveAnglePool(config) {
   if (Array.isArray(explicit) && explicit.length > 0) {
     return [...new Set(explicit.map(a => (typeof a === "string" ? a.trim() : "")).filter(a => a.length > 0))];
   }
-  const configured = ["draft", "preApproval", "spike"].flatMap((gate) => {
+  const configured = GATE_KEYS.flatMap((gate) => {
     const gateConfig = resolveGateConfig(config, gate);
     return [...(gateConfig.angles ?? []), ...gateConfig.mandatoryAngles];
   });
-  return [...new Set([...Object.keys(BUILTIN_PERSONAS), ...configured])];
+  return [...new Set([...BUILTIN_PERSONAS, ...configured])];
 }
 
 /**

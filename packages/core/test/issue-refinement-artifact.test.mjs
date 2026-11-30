@@ -467,6 +467,7 @@ test("detectIssueRefinementArtifact detects a linked refinement doc path (a comp
   const result = detectIssueRefinementArtifact({
     body: "## Problem\n\nX\n\nSee `tmp/refinement/532-plan.md` for the matrix.\n" + NGOALS,
     issueNumber: 532,
+    resolveLinkedDoc: () => true,
   });
   assert.equal(result.hasACs, true);
   assert.equal(result.source, REFINEMENT_SOURCE.LINKED_DOC);
@@ -498,6 +499,7 @@ test("decideEnqueueRefinementGate enqueues a matrix-refined issue into the picku
 test("decideEnqueueRefinementGate enqueues a linked-doc-only refined issue into the pickup column", () => {
   const artifact = detectIssueRefinementArtifact({
     body: "## Plan\n\nSee tmp/refinement/10-plan.md for details.\n" + NGOALS,
+    resolveLinkedDoc: () => true,
   });
   const decision = decideEnqueueRefinementGate({ artifact, targetIsPickup: true, auto: false });
   assert.deepEqual(decision, { action: "enqueue" });
@@ -641,13 +643,32 @@ test("#1951 a resolvable linked doc WITHOUT an explicit Non-goals section fails 
   assert.equal(artifact.finding, MISSING_EXPLICIT_NON_GOALS_FINDING);
 });
 
-test("#1866 without resolveLinkedDoc the predicate stays pure and unchanged (no resolves field)", () => {
-  const artifact = detectIssueRefinementArtifact({
-    body: "## Plan\n\nSee tmp/refinement/532-plan.md for details.\n" + NGOALS,
-  });
-  assert.equal(artifact.hasACs, true);
-  assert.equal(artifact.linkedDoc.found, true);
-  assert.equal("resolves" in artifact.linkedDoc, false);
+test("a linked doc with no resolveLinkedDoc callback does not satisfy the floor; a confirming callback does", () => {
+  const body = "## Plan\n\nSee tmp/refinement/532-plan.md for details.\n" + NGOALS;
+  const unconfirmed = detectIssueRefinementArtifact({ body });
+  assert.equal(unconfirmed.hasACs, false);
+  assert.equal(unconfirmed.linkedDoc.found, true);
+  assert.equal("resolves" in unconfirmed.linkedDoc, false);
+
+  const confirmed = detectIssueRefinementArtifact({ body, resolveLinkedDoc: () => true });
+  assert.equal(confirmed.hasACs, true);
+  assert.equal(confirmed.source, REFINEMENT_SOURCE.LINKED_DOC);
+});
+
+test("validatePrBodySpec accepts AC and DoD checkboxes nested under a ### sub-heading", () => {
+  const body = [
+    "## Objective", "", "Why.", "",
+    "## In scope", "", "- thing", "",
+    "## Non-goals", "", "- nothing else", "",
+    "## Acceptance criteria", "", "### Behavior", "", "- [ ] nested AC", "",
+    "## Definition of done", "", "### Checks", "", "- [ ] nested DoD", "",
+    "## Open questions", "", "- none", "",
+    "Closes #12", "",
+  ].join("\n");
+  const result = validatePrBodySpec({ body, expectedIssue: 12 });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.acItems, ["nested AC"]);
+  assert.deepEqual(result.dodItems, ["nested DoD"]);
 });
 
 test("#1866 an unresolved linked doc falls back to the matrix artifact when present", () => {

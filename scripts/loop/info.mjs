@@ -8,6 +8,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { runContextEnv } from "@dev-loops/core/loop/run-context";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -298,7 +299,7 @@ export function formatPrSummary(prData, handoffResult, branchRules = null) {
   return lines.join("\n");
 }
 
-function formatIssueSummary(issueData, startupBundle, linkedPrData) {
+export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   const lines = [];
   lines.push(`Issue #${issueData.number}: ${issueData.title}`);
   lines.push(`  State: ${issueData.state}`);
@@ -319,8 +320,7 @@ function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   }
   
   if (issueData.body) {
-    const hasAc = /##\s*Acceptance Criteria|##\s*AC\b|###\s*Acceptance Criteria|###\s*AC\b/i.test(issueData.body);
-    lines.push(`  Acceptance criteria: ${hasAc ? "present" : "missing"}`);
+    lines.push(`  Acceptance criteria: ${detectIssueRefinementArtifact({ body: issueData.body }).hasACs ? "present" : "missing"}`);
   }
   
   if (linkedPrData) {
