@@ -2391,10 +2391,10 @@ test("issue 3723: judgePassCli returns questions[] for a question disposed defer
   assert.equal("questions" in onlyMedium, false);
 });
 
-test("issue 3723: questionsForHandback lists a judge-deferred question once and omits an operator-deferred repeat", () => {
+test("issue 3723: questionsForHandback lists a judge-deferred question once, including an operator_defer entry", () => {
   const q = (over) => ({ severity: "question", judgeDisposition: "defer", summary: "why", fingerprint: "aaaaaaaaaaaaaaaa", ...over });
   assert.deepEqual(questionsForHandback([q({}), q({}), q({ fingerprint: "bbbbbbbbbbbbbbbb", judgeReason: "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old" }), q({ judgeDisposition: "act", fingerprint: "cccccccccccccccc" }), q({ severity: "medium", fingerprint: "dddddddddddddddd" })]),
-    [{ fingerprint: "aaaaaaaaaaaaaaaa", summary: "why" }]);
+    [{ fingerprint: "aaaaaaaaaaaaaaaa", summary: "why" }, { fingerprint: "bbbbbbbbbbbbbbbb", summary: "why" }]);
 });
 
 async function clusterVerdictRun(indexes, overrides = {}) {

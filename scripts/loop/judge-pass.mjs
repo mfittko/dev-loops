@@ -112,7 +112,7 @@ Inputs:
                                commit is not in the repository, and overridden ({ index, applied, reason })
                                when a judge act cluster left the act list, and questions
                                ([{ fingerprint, summary }] for each question finding the round
-                               disposes defer, except a repeat the operator already deferred; omitted when none), so the durable disposition ledger
+                               disposes defer; omitted when none), so the durable disposition ledger
                                carries what the judge consciously marked act/defer/reject.
                                Every disposed finding also carries a \`fingerprint\`; a
                                \`defer\` finding additionally carries \`followUpIssueNumber\`
@@ -400,10 +400,9 @@ export function validateCliArgs(options) {
 }
 
 // Issue 3723: each question the round newly disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
-// A repeat the operator already deferred (judgeReason operator_defer) is omitted.
 export function questionsForHandback(enriched) {
   return [...new Map(enriched
-    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question" && !String(f.judgeReason ?? "").startsWith("operator_defer"))
+    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question")
     .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
 }
 
