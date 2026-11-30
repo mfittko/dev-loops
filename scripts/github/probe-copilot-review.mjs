@@ -238,33 +238,20 @@ function normalizeAuthorLogin(author) {
 function normalizeBody(body) {
   return typeof body === "string" ? body.trim() : "";
 }
-function extractCopilotReviews(payload) {
-  const reviews = payload?.data?.repository?.pullRequest?.reviews?.nodes;
-  if (!Array.isArray(reviews)) {
+// The trusted sanctioned-Copilot nodes (reviews or issue comments) of one pull request connection.
+function extractCopilotNodes(payload, connection) {
+  const nodes = payload?.data?.repository?.pullRequest?.[connection]?.nodes;
+  if (!Array.isArray(nodes)) {
     return [];
   }
-  return reviews
-    .filter((review) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(review?.author)) && isTrustedGraphqlComment(review, { allowCopilot: true }))
-    .map((review) => ({
-      id: String(review?.id ?? ""),
-      authorLogin: normalizeAuthorLogin(review?.author),
-      body: normalizeBody(review?.body),
+  return nodes
+    .filter((node) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(node?.author)) && isTrustedGraphqlComment(node, { allowCopilot: true }))
+    .map((node) => ({
+      id: String(node?.id ?? ""),
+      authorLogin: normalizeAuthorLogin(node?.author),
+      body: normalizeBody(node?.body),
     }))
-    .filter((review) => review.id.length > 0);
-}
-function extractCopilotIssueComments(payload) {
-  const comments = payload?.data?.repository?.pullRequest?.comments?.nodes;
-  if (!Array.isArray(comments)) {
-    return [];
-  }
-  return comments
-    .filter((comment) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(comment?.author)) && isTrustedGraphqlComment(comment, { allowCopilot: true }))
-    .map((comment) => ({
-      id: String(comment?.id ?? ""),
-      authorLogin: normalizeAuthorLogin(comment?.author),
-      body: normalizeBody(comment?.body),
-    }))
-    .filter((comment) => comment.id.length > 0);
+    .filter((node) => node.id.length > 0);
 }
 function parseCopilotActivity(payload) {
   const parsedThreads = parseReviewThreads(payload);
@@ -278,8 +265,8 @@ function parseCopilotActivity(payload) {
     }));
   return {
     reviewThreadComments: newComments,
-    reviews: extractCopilotReviews(payload),
-    issueComments: extractCopilotIssueComments(payload),
+    reviews: extractCopilotNodes(payload, "reviews"),
+    issueComments: extractCopilotNodes(payload, "comments"),
   };
 }
 export function findFreshCopilotActivity(baseline, current) {

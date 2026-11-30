@@ -166,16 +166,16 @@ stateDiagram-v2
 
 Type: `sankey-beta`
 
-Each band counts the result sites in the evaluator that pair a `gateBoundary` checkpoint with a literal `nextAction`. `report_blocked` has 15 sites: 10 literal `return buildResult(...)` sites plus 5 calls to `buildTitleMarkerBlockedResult`, which shows how many paths fail closed. The 5 calls to `buildDraftGateNeededForMergeResult` produce `draft_gate_needed` with `reconcile_draft_gate`. The `pre_approval_gate_needed` band is the single rewrite site in the script wrapper. It converts a pre-approval or final-approval boundary when no contract-complete `pre_approval_gate` marker exists. Ternary sites (draft gate versus mark ready, the two wait actions, the round-cap action list) are not literal and are left out. The literal counts come from an `awk` scan of `packages/core/src/loop/pr-gate-coordination.mjs` lines 1290 to 2718 piped to `sort | uniq -c`. The helper counts come from `grep -c "return buildTitleMarkerBlockedResult("` and `grep -c "return buildDraftGateNeededForMergeResult("` on the same file. The wrapper site is in `scripts/loop/detect-pr-gate-coordination-state.mjs`.
+Each band counts the result sites in the evaluator that pair a `gateBoundary` checkpoint with a literal `nextAction`. `report_blocked` has 10 sites: 9 literal result sites plus 1 call to `buildTitleMarkerBlockedResult`, which shows how many paths fail closed. The `draft_gate_needed` band is the single rewrite site in `applyDraftGateEvidenceGuard`, which sends the guarded boundaries to `reconcile_draft_gate` when no clean `draft_gate` evidence exists. The `pre_approval_gate_needed` band is the single rewrite site in the script wrapper. It converts a pre-approval or final-approval boundary when no contract-complete `pre_approval_gate` marker exists. Ternary sites (draft gate versus mark ready, the two wait actions, the round-cap action list) are not literal and are left out. The literal counts come from an `awk` scan of `packages/core/src/loop/pr-gate-coordination.mjs` lines 1188 to 2040 piped to `sort | uniq -c`. The helper count comes from `grep -c "return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult("` on the same file. The wrapper site is in `scripts/loop/detect-pr-gate-coordination-state.mjs`.
 
 ```mermaid
 sankey-beta
-blocked,report_blocked,15
+blocked,report_blocked,10
 conflict_resolution,resolve_merge_conflicts,1
 conflict_resolution,wait_for_ci,1
 designer_review_scoping,record_designer_review,1
 done,report_done,1
-draft_gate_needed,reconcile_draft_gate,5
+draft_gate_needed,reconcile_draft_gate,1
 draft_review,address_review_feedback,1
 draft_review,wait_for_ci,1
 feedback_resolution,address_review_feedback,1
@@ -183,9 +183,9 @@ feedback_resolution,reply_resolve_review_threads,3
 final_approval_ready,await_final_human_approval,5
 post_draft_external_review,request_copilot_review,1
 post_draft_external_review,rerequest_copilot_review,1
-post_draft_external_review,wait_for_ci,3
+post_draft_external_review,wait_for_ci,1
 pre_approval_gate_needed,run_pre_approval_gate,1
-pre_approval_gate_window,run_pre_approval_gate,5
+pre_approval_gate_window,run_pre_approval_gate,6
 ui_e2e_scoping,run_ui_e2e_suite,1
 ```
 
