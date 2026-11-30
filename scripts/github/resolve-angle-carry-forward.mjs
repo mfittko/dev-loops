@@ -670,7 +670,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       repoRoot, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot,
     });
     // Report the written absolute path so the coordinator passes it to --carry-forward-plan-file instead of rebuilding it by convention.
-    process.exitCode = emitResult({ ...result, carryForwardPlanPath }, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult({ ...result, carryForwardPlanPath }, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // FAIL-CLOSED full-fallback: record a marker ONLY for a genuine carry-forward

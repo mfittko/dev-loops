@@ -685,7 +685,7 @@ export async function runCli(
     // The re-issue deducts actual elapsed time, not the cap: a default-poll slice ends before the cap.
     result = { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv, carry: options.commit !== undefined ? {} : carry }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

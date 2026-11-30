@@ -284,7 +284,7 @@ async function main() {
   } catch (error) {
     result = parseError(error instanceof Error ? error.message : String(error));
   }
-  const code = emitResult(result, { jq: options.jq ?? undefined, silent: options.silent ?? false });
+  const code = emitResult(result, { jq: options.jq ?? undefined, silent: options.silent ?? false, fields: options.fields });
   process.exitCode = code;
 }
 

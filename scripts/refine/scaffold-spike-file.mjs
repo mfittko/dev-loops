@@ -164,7 +164,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr }
   }
   try {
     const result = await main(args);
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(`${formatCliError(err)}\n`);
     process.exitCode = err.code === "INVALID_ARGS" ? 1 : 2;

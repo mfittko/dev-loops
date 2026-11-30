@@ -812,7 +812,7 @@ export async function runSubmit(
       acknowledgement: validationRejection.acknowledgement,
       result: validationRejection.result,
       steeringState,
-    }, { jq: options.jq, silent: options.silent, stdout, stderr });
+    }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;
   }
   const { steeringState: newState, result } = await withStateFileLock(stateFilePath, async () => {
@@ -842,7 +842,7 @@ export async function runSubmit(
     safePointCategory,
     readbackPath,
   });
-  process.exitCode = emitResult({ ok: true, acknowledgement, result, steeringState: newState }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, acknowledgement, result, steeringState: newState }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runStatus(argv = [], { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   const options = parseStatusCliArgs(argv);
@@ -857,7 +857,7 @@ export async function runStatus(argv = [], { stdout = process.stdout, stderr = p
   const stateFilePath = options.stateFile ?? (target ? defaultStateFilePathForTarget(target, cwd) : defaultStateFilePath(runId, cwd));
   const steeringState = await loadOrCreateSteeringState(stateFilePath, runId, target);
   const status = getSteeringStatus(steeringState);
-  process.exitCode = emitResult({ ok: true, status }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, status }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runPromote(argv = [], { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   const options = parsePromoteCliArgs(argv);
@@ -883,7 +883,7 @@ export async function runPromote(argv = [], { stdout = process.stdout, stderr = 
     promotedCount: promotedState.promoted.length,
     promoted: promotedState.promoted,
     steeringState: promotedState.steeringState,
-  }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runCli(
   argv = process.argv.slice(2),

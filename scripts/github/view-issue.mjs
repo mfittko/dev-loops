@@ -54,7 +54,8 @@ export function parseViewIssueCliArgs(argv) {
     help: false,
     repo: undefined,
     issue: undefined,
-    fields: DEFAULT_FIELDS,
+    ghFields: DEFAULT_FIELDS,
+    fields: undefined,
     jq: undefined,
     silent: false,
   };
@@ -88,7 +89,7 @@ export function parseViewIssueCliArgs(argv) {
       if (fields.some((f) => !/^[A-Za-z][A-Za-z0-9]*$/.test(f))) {
         throw parseError("--json fields must be gh issue view field names (letters/digits)");
       }
-      options.fields = fields.join(",");
+      options.ghFields = fields.join(",");
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -106,7 +107,7 @@ export function parseViewIssueCliArgs(argv) {
 }
 
 export async function viewIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
-  return coreViewIssue(options, { env, ghCommand, run });
+  return coreViewIssue({ ...options, fields: options.ghFields ?? options.fields }, { env, ghCommand, run });
 }
 
 export async function runCli(argv = process.argv.slice(2), io = {}) {

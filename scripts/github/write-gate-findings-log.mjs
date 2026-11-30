@@ -1390,7 +1390,7 @@ async function main() {
     if (result.warning && !options.silent) {
       process.stderr.write(`WARNING: ${result.warning}\n`);
     }
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;

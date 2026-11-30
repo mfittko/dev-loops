@@ -221,6 +221,7 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
   return emitResult(result, {
     jq: values.jq,
     silent: values.silent,
+    fields: values.fields,
     stdout: io.stdout,
     stderr: io.stderr,
   });

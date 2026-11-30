@@ -173,7 +173,7 @@ export async function runCli(
   }
   try {
     const result = await detectIssueRefinementArtifactFromOptions(options, { env, ghCommand });
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

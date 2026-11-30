@@ -815,7 +815,7 @@ export async function runCli(
     stdout.write(`${formatWatchCycleConcise(result)}\n`);
     return result.ok === false ? 1 : 0;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseWatchCycleCliArgs(process.argv.slice(2)).help);

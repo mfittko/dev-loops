@@ -96,7 +96,7 @@ async function main() {
     return;
   }
   const result = interpretTrackerLoopState({ trackerState: rawState, prContext });
-  process.exitCode = emitResult(result, { jq: rawOpts.jq, silent: rawOpts.silent });
+  process.exitCode = emitResult(result, { jq: rawOpts.jq, silent: rawOpts.silent, fields: rawOpts.fields });
 }
 const isDirectRun =
   process.argv[1] && process.argv[1].includes("detect-tracker-first-loop-state.mjs");

@@ -619,7 +619,7 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = process.
     approvedBy: options.approvedBy,
     rules: resolveClassifyRules(config),
   });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   return result;
 }
 

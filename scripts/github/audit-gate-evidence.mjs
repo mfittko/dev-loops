@@ -182,7 +182,7 @@ async function main() {
     // outcome rather than always exiting 0. Verbose mode always exits 0 (the
     // audit completed and printed its report).
     const ok = options.silent ? result.allVerdictsPosted : result.ok !== false;
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

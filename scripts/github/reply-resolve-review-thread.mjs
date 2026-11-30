@@ -12,7 +12,7 @@ import {
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -92,6 +92,7 @@ function parseCliArgs(argv) {
     disposition: values.disposition,
     allowedRefs: values["allowed-refs"] ? parseAllowedRefsCsv(values["allowed-refs"], "--allowed-refs", parseError) : [],
     jq: values.jq,
+    fields: values.fields,
     silent: values.silent === true,
   };
 }
@@ -109,6 +110,8 @@ async function run(argv) {
   // ok:false on a call that already succeeded -> a caller retry double-applies).
   const jqSyntaxError = preflightJqFilter(parsed.jq, { stderr: process.stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsError = preflightFieldsSpec(parsed.fields, { jq: parsed.jq, silent: parsed.silent });
+  if (fieldsError !== undefined) return fieldsError;
 
   const { repo: repoSlug, pr, commentId, threadId, bodyFile, allowedRefs, disposition } = parsed;
   const rawBody = await readFile(bodyFile, "utf8");
@@ -127,7 +130,7 @@ async function run(argv) {
   return emitResult({
     ok: true, repo: repoSlug, pr, commentId, threadId,
     replyId: result.replyId, replyUrl: result.replyUrl, resolved: true,
-  }, { jq: parsed.jq, silent: parsed.silent });
+  }, { jq: parsed.jq, silent: parsed.silent, fields: parsed.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

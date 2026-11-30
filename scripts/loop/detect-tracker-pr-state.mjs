@@ -111,7 +111,7 @@ export async function runCli(
   const { state, allowedTransitions, nextAction, reverseSyncAction } = interpretTrackerPrState(snapshot);
   process.exitCode = emitResult(
     { ok: true, snapshot, state, allowedTransitions, nextAction, reverseSyncAction },
-    { jq: options.jq, silent: options.silent, stdout, stderr },
+    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
   );
 }
 const isDirectRun =

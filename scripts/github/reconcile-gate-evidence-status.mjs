@@ -256,7 +256,7 @@ async function main() {
   }
   try {
     const result = await reconcileGateEvidenceStatus(options);
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

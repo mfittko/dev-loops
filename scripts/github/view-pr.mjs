@@ -53,7 +53,8 @@ export function parseViewPrCliArgs(argv) {
     help: false,
     repo: undefined,
     pr: undefined,
-    fields: DEFAULT_FIELDS,
+    ghFields: DEFAULT_FIELDS,
+    fields: undefined,
     jq: undefined,
     silent: false,
   };
@@ -87,7 +88,7 @@ export function parseViewPrCliArgs(argv) {
       if (fields.some((f) => !/^[A-Za-z][A-Za-z0-9]*$/.test(f))) {
         throw parseError("--json fields must be gh pr view field names (letters/digits)");
       }
-      options.fields = fields.join(",");
+      options.ghFields = fields.join(",");
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -107,7 +108,7 @@ export function parseViewPrCliArgs(argv) {
 export async function viewPr(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   const result = await run(
     ghCommand,
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", options.fields],
+    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", options.ghFields ?? options.fields],
     env,
   );
   if (result.code !== 0) {

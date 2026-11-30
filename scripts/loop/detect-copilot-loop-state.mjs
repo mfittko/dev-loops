@@ -402,7 +402,7 @@ export async function runCli(
     copilotUnavailableReason: interpretation.copilotUnavailableReason,
     loopDisposition: interpretationSummary.loopDisposition,
     terminal: interpretationSummary.terminal,
-  }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseDetectCliArgs(process.argv.slice(2)).help);

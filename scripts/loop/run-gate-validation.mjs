@@ -589,7 +589,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     });
     await writeFile(path.resolve(repoRoot, artifactPath), `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
 
-    process.exitCode = emitResult(artifact, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(artifact, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(JSON.stringify({
       ok: false,

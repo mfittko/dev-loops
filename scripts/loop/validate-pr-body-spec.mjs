@@ -209,7 +209,7 @@ export async function runCli(
   try {
     const result = await validatePrBodySpecFromOptions(options, { env, ghCommand });
     // Fail closed: a body missing any invariant maps result.ok=false to exit 1.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

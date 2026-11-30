@@ -323,7 +323,7 @@ export async function runCli(
     result = { ...result, ...pendingFields({ remainingMs: pendingRemainingMs, command: scriptCommand(import.meta.url), argv, carry }) };
   }
   if (options.jq !== undefined || options.silent) {
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: result.status === "success" });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.status === "success" });
   }
   stdout.write(`${JSON.stringify(result)}\n`);
   return exitCodeForWaitResult(result);

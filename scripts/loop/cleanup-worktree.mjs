@@ -320,7 +320,7 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
   // non-jq path, even when `ok:false` (path refused) — it must never break a
   // merge-completion caller. Force ok:true here so the default path keeps that
   // contract; --jq/--silent can still read the real `ok` field explicitly.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: true });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: true });
 }
 
 if (isDirectCliRun(import.meta.url)) {

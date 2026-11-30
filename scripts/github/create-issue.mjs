@@ -10,6 +10,7 @@ import {
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
@@ -184,6 +185,8 @@ export async function runCli(
   // that already succeeded -> a caller retry double-creates).
   const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
     result = await createIssue(options, { env, ghCommand, run });
@@ -213,7 +216,7 @@ export async function runCli(
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);
   }
-  return emitResult({ ...result, board }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult({ ...result, board }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

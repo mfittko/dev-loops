@@ -185,7 +185,7 @@ export async function runCli(
       reason: interpretation.reason,
       bypass: interpretation.bypass,
     },
-    { jq: options.jq, silent: options.silent, stdout, stderr },
+    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
   );
 }
 

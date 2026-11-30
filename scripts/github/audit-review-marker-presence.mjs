@@ -231,7 +231,7 @@ async function main() {
     // whole-object run exits 0). --silent/--jq still follow the standard base-CLI
     // predicate exit-code contract (BASE-JQ-OUTPUT-GUARANTEE): a --silent run with
     // a falsy --jq predicate maps to exit 1 as a query result, NOT a gate failure.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok: true });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: true });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

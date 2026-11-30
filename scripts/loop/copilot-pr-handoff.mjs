@@ -1093,7 +1093,7 @@ export async function runCli(
     return;
   }
   const result = await runHandoff(options, { env, ghCommand });
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseHandoffCliArgs(process.argv.slice(2)).help);

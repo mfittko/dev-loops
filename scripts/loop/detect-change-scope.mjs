@@ -165,7 +165,7 @@ async function main() {
   // as emitResult's default so --jq/--silent compose without changing that.
   process.exitCode = emitResult(
     { ...scope, eligibleForLightMode: eligible, threshold },
-    { jq: opts.jq, silent: opts.silent, ok: true },
+    { jq: opts.jq, silent: opts.silent, fields: opts.fields, ok: true },
   );
 }
 const isDirectRun =

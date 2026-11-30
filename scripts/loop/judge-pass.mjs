@@ -1209,7 +1209,7 @@ function main() {
   loadCommentTrustConfigOrExit({ repoRoot: opts.repoRoot });
   judgePassCli(opts)
     .then((payload) => {
-      process.exitCode = emitResult(payload, { jq: opts.jq, silent: opts.silent });
+      process.exitCode = emitResult(payload, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
     })
     .catch((err) => {
       process.stderr.write(`${err.message}\n`);
