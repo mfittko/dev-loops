@@ -51,9 +51,9 @@ describe("draft_gate round cap", () => {
       assert.deepEqual(blockerReasons([act("high", fix)], { round: 4, cap: 0 }), ["new_act"]);
     });
 
-    test("a question-severity act item blocks, even with judgeFix at the cap round", () => {
-      assert.deepEqual(blockerReasons([act("question", fix)], at(4)), ["new_act"]);
-      assert.deepEqual(blockerReasons([act("question", { resurfaces: "abcd" })], at(4)), ["resurfaced"]);
+    test("a question-severity act item never blocks, below the cap, at it and after it; the scoped round still blocks it", () => {
+      for (const round of [3, 4, 5]) assert.deepEqual(pastCapBlockers([act("question", fix), act("question")], at(round)), [], String(round));
+      assert.deepEqual(blockerReasons([act("question")], { ...at(5), scoped: true }), ["new_act"]);
     });
 
     test("mediums, lows and nits after the cap round do not block but a high does", () => {
