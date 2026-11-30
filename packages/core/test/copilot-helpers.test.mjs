@@ -1277,6 +1277,13 @@ test("classifyCopilotReviewBodyDisposition: the captured Copilot error body clas
     classifyCopilotReviewBodyDisposition("COMMENTED", readOverviewFixture("review-error.md")),
     COPILOT_DISPOSITION.REVIEW_ERROR,
   );
+  assert.equal(
+    classifyCopilotReviewBodyDisposition(
+      "COMMENTED",
+      "Copilot was unable to review this pull request because the user who requested the review has insufficient remaining quota.",
+    ),
+    COPILOT_DISPOSITION.REVIEW_ERROR,
+  );
 });
 
 test("classifyCopilotReviewBodyDisposition: a disposition header wins over a quoted error sentence", () => {
