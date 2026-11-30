@@ -56,7 +56,7 @@
   "scripts/loop/judge-pass.mjs": 1,
   "scripts/loop/pre-commit-branch-guard.mjs": 3,
   "scripts/loop/pre-flight-gate.mjs": 5,
-  "scripts/loop/pre-pr-ready-gate.mjs": 7,
+  "scripts/loop/pre-pr-ready-gate.mjs": 1,
   "scripts/loop/pre-write-remote-freshness-guard.mjs": 5,
   "scripts/loop/resolve-pr-conflicts.mjs": 1,
   "scripts/loop/resolve-validation.mjs": 4,
