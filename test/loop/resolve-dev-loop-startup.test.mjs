@@ -459,7 +459,7 @@ test("buildResolveDevLoopStartupResult returns reconcile reads when authoritativ
   assert.equal(result.selectedStrategy, "none");
   assert.deepEqual(result.requiredReads, ["skills/docs/public-dev-loop-contract.md"]);
   assert.match(result.nextAction, /reconcile/i);
-  assert.equal(result.canonicalStateSummary.loopState, "unknown");
+  assert.equal(result.canonicalStateSummary.loopState, "active");
 });
 
 test("summarizeCanonicalState keeps the public status summary fields stable", () => {
@@ -1609,8 +1609,8 @@ test("AC5 (3127): a failed spec-change read stops startup on prefer_local with a
   assert.ok(routed.warnings.some((w) => /spec-change read failed: \S/.test(w)));
 });
 
-test("AC5 (3127): the freshness check runs when the issue body has no AC heading", async () => {
-  const noAcBody = grilledFacts({ body: PROSE_BODY }).body; // a linked refinement doc and no AC-like heading
+test("AC5 (3127): the freshness check runs when the issue body has an AC / DoD matrix and no 'Acceptance Criteria' heading", async () => {
+  const noAcBody = grilledFacts().body; // the AC / DoD matrix heading only
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\n" + GRILL_REVIEW_LINE, createdAt: "2026-11-06T10:00:00Z" };
   const changed = await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -1625,14 +1625,14 @@ test("AC5 (3127): the freshness check runs when the issue body has no AC heading
   assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
 });
 
-test("3462: a clean linked-doc body without an AC heading is ready", async () => {
+test("3462: a clean body with an AC / DoD matrix and no 'Acceptance Criteria' heading is ready", async () => {
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\n" + GRILL_REVIEW_LINE, createdAt: "2026-11-06T10:00:00Z" };
   const ready = await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
-        stdout: JSON.stringify({ body: PROSE_BODY, lastEditedAt: null, comments: { nodes: [results] } }) },
+        stdout: JSON.stringify({ body: grilledFacts().body, lastEditedAt: null, comments: { nodes: [results] } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
     ], { matchMode: "claims" });
     return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
@@ -1654,7 +1654,8 @@ function grilledFacts({ section = true, review = true, matrix = true, body: over
 
 const GRILL_STOP_CASES = [
   ["never grilled", { comments: [] }, "provenance_missing"],
-  ["never grilled, prose-only body", { body: PROSE_BODY, comments: [] }, "provenance_missing"],
+  // Issue 3472: startup passes no resolveLinkedDoc callback, so a linked doc alone is no refinement artifact.
+  ["never grilled, prose-only body", { body: PROSE_BODY, comments: [] }, "await_answers"],
   ["no Simplest design section", { section: false }, "simplest_design_missing"],
   ["no simplicity-review line", { review: false }, "simplicity_review_missing"],
   ["no AC / DoD matrix", { matrix: false }, "await_answers"],
