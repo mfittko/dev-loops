@@ -217,6 +217,39 @@ export function collectFingerprints(text, set) {
   }
 }
 
+/**
+ * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
+ * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
+ * `repliedAt` holds the creation time (ms) of each later comment. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
+ */
+export function resolvedGateThreadsOf(threadsPayload, login) {
+  if (!login || !Array.isArray(threadsPayload)) return [];
+  return threadsPayload.flatMap((node) => {
+    const [root, ...replies] = node?.comments?.nodes ?? [];
+    if (!node?.isResolved || root?.author?.login !== login) return [];
+    const marker = parseFindingMarker(root.body);
+    if (!marker) return [];
+    const fps = new Set([marker.fp]);
+    collectFingerprints(root.body, fps);
+    return [{ fps: [...fps], repliedAt: replies.map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
+  });
+}
+
+/**
+ * GATE-EXEC-THREAD-DISPOSITION: the fingerprints the coordinator closed with a decline reply for the round logged at `since` (ms).
+ * One reply posted after the round's ledger was logged binds the thread to that round: an earlier round's close replies predate it.
+ * A merged thread counts only when every member fingerprint is in `actFps`, as the coordinator replies `rejected` only then.
+ * No usable `since` closes nothing.
+ */
+export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
+  const closed = new Set();
+  if (!Number.isFinite(since)) return closed;
+  for (const { fps, repliedAt } of resolvedGateThreads ?? []) {
+    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.forEach((fp) => closed.add(fp));
+  }
+  return closed;
+}
+
 // ---------------------------------------------------------------------------
 // Deferral comment target for deferred findings (GATE-EXEC-DEFERRAL-RECORD)
 // ---------------------------------------------------------------------------

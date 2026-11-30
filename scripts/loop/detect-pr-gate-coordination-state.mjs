@@ -43,7 +43,7 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
-import { collectFingerprints, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker } from "../github/_gate-finding-surface.mjs";
+import { collectFingerprints, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mjs";
@@ -1362,16 +1362,11 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
     gateEvidence,
     unresolvedGateThreadCount,
     unresolvedUndeferredGateThreadCount,
-    // shortcut: a resolved gate thread counts as a decline-closed act item for routing without reading the reply text; a thread resolved at the head's own ledger can only come from a coordinator decline or an operator, so upgrade only if a third closer appears.
-    resolvedGateFingerprints: threadsPayload.flatMap((node) => {
-      if (!node?.isResolved) return [];
-      const body = node?.comments?.nodes?.[0]?.body;
-      const marker = parseFindingMarker(body);
-      if (!marker) return [];
-      const fps = new Set([marker.fp]);
-      collectFingerprints(body, fps);
-      return [...fps];
-    }),
+    // Resolved gate-authored threads (root author is the gate login) with their reply times; resolveDraftOpenActList binds them to the current head's round.
+    // The login lookup runs only when a resolved thread carries a finding marker.
+    resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
+      ? resolvedGateThreadsOf(threadsPayload, await resolveAuthenticatedLogin(runtime).catch(() => null))
+      : [],
     staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
@@ -1475,6 +1470,18 @@ export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = pr
 }
 
 /**
+ * GATE-EXEC-THREAD-DISPOSITION: the fingerprints of `items` the coordinator closed with a decline reply for the current head's round.
+ * The detector and the clean verdict poster both read this set, so they agree on which act items are closed.
+ * `logs` are the gate's round logs; the one at the current head fixes the round time the decline reply must follow.
+ */
+export function declineClosedActFps(context, logs, items) {
+  if (!context?.resolvedGateThreads?.length) return new Set();
+  const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
+  const log = logs.find((entry) => String(entry.headSha).trim().toLowerCase() === head);
+  return declineClosedFingerprints(context.resolvedGateThreads, Date.parse(log?.loggedAt), new Set(items.map((f) => fingerprintFinding(f))));
+}
+
+/**
  * Issue 3105 AC15 (ADR 0288): the open act list of the current head's live draft_gate ledger, or null.
  * Null when the head has no live ledger with an open act item, past the cap (cap > 0 and round > cap) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the cap an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
@@ -1494,8 +1501,10 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const allOpen = log ? listOpenActItems(log.findings) : [];
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing.
   // Fingerprinting runs only with a deferral, so a malformed finding never throws on the no-focus path.
-  // An act item whose gate thread the coordinator resolved with a rejected decline reply is closed the same way, so an all-declined list reaches the clean post.
-  const closedFps = new Set([...deferred, ...(context.resolvedGateFingerprints ?? [])]);
+  // An act item the coordinator declined for this head's list is closed the same way, so an all-declined list reaches the clean post.
+  const declined = declineClosedActFps(context, logs, allOpen);
+  const closedFps = new Set([...deferred, ...declined]);
+  const operatorClosed = allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
   let ledgerHead = head;
@@ -1515,7 +1524,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
       if (baseOnly) break;
     }
   }
-  if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, blockers: [] } : null;
+  if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the cap the earlier routing holds.

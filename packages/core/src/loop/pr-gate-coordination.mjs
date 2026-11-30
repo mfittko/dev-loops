@@ -1504,10 +1504,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...remedyOrOperator(input, (r, n) => ({
-          command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review" --operator-focus-file '<operator focus file>' --execution-mode fanout_fanin`,
-          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected (GATE-EXEC-OPERATOR-FOCUS); once it exists, the ready flip is legal.",
+          command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION); once it exists, the ready flip is legal.",
         })),
-        reason: "The PR is still draft and every open `draft_gate` act item of the current head is closed by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs --operator-focus-file; no further draft_gate round or fixer runs for it.",
+        reason: `The PR is still draft and every open \`draft_gate\` act item of the current head is closed, by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS) or by a coordinator decline reply that resolved its gate thread (GATE-EXEC-THREAD-DISPOSITION). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further draft_gate round or fixer runs for it.`,
       });
     }
 

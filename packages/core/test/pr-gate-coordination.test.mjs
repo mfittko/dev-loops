@@ -5120,7 +5120,11 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
-  const deferredList = { headSha: head, openActCount: 0, deferredAll: true, blockers: [] };
+  const deferredList = { headSha: head, openActCount: 0, deferredAll: true, operatorClosed: true, blockers: [] };
+  // 3651: a list the coordinator declined needs no operator focus file.
+  const declined = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined } });
+  assert.match(declined.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean /);
+  assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
   const deferred = evaluatePrGateCoordination({ ...base, draftOpenActList: deferredList });
   assert.equal(deferred.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, deferred.reason);
   assert(!deferred.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));

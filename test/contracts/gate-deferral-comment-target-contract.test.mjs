@@ -67,6 +67,7 @@ test("GATE-EXEC-THREAD-DISPOSITION states the act-thread exclusion and that a ga
     ["`declined` array", "`{ id, reason }`"],
     ["`reply-resolve-review-thread.mjs`", "`--disposition rejected`", "`--disposition fixed`"],
     ["a question the judge disposed `reject`", "answered or not"],
+    ["count a declined act item as closed", "need no operator focus file"],
   ], "GATE-EXEC-THREAD-DISPOSITION");
   assert.doesNotMatch(section, /strict ancestor|resolving answer reply/);
   assert.doesNotMatch(section, /PR's tracked follow-up issue/);

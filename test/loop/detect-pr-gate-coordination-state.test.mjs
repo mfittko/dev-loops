@@ -19,7 +19,7 @@ import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposi
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
 import { writeSuppressionMarker } from "../../scripts/loop/_post-convergence-review-suppression.mjs";
 import { resolvePostConvergenceReviewSuppressed } from "../../scripts/loop/_copilot-convergence-carry.mjs";
-import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, resolvedGateThreadsOf } from "../../scripts/github/_gate-finding-surface.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { isRoundCapReachedCleanGrant } from "@dev-loops/core/loop/pr-gate-coordination";
 import { main as writeGateContextMain, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
@@ -4484,7 +4484,7 @@ async function seedCapFixedRepo(repoRoot, { headSha }) {
 }
 
 // threads: -1 seeds one gate thread whose login lookup fails, so the gate thread count is unreadable (-1).
-async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, files, threads = 0, threadFp, threadExtraFp, reviews = [], linkedIssueBody, failedLaterIssue = false }) {
+async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, files, threads = 0, resolvedThreads = [], threadFp, threadExtraFp, reviews = [], linkedIssueBody, failedLaterIssue = false }) {
   const threadNodes = Array.from({ length: Math.abs(threads) }, (_, i) => ({ id: `PRRT_${i}`, isResolved: false, isOutdated: false, path: "src/scope.mjs", line: 4, comments: { nodes: [{ id: `PRRC_${i}`, databaseId: 9000 + i, body: `${buildFindingMarker({ fp: threadFp ?? String(i).repeat(16), severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why?${threadExtraFp ? `\n${buildFindingMarker({ fp: threadExtraFp, severity: "question", angle: "scope", round: 1 })}` : ""}`, author: { login: "dev-loops-gate[bot]", __typename: "Bot" } }] } }));
   return writeGhStub(tempDir, [
     {
@@ -4495,7 +4495,7 @@ async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, f
       }) + "\n",
     },
     { stdout: "{\"users\":[]}\n" },
-    { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: threadNodes, pageInfo: { hasNextPage: false } } } } } }) },
+    { stdout: jsonLine({ data: { repository: { pullRequest: { reviewThreads: { nodes: [...threadNodes, ...resolvedThreads], pageInfo: { hasNextPage: false } } } } } }) },
     ...(threads ? [threads < 0 ? { assertArgs: ["api", "user"], stdout: "", exitCode: 1, stderr: "HTTP 500" } : { assertArgs: ["api", "user"], stdout: jsonLine({ login: "dev-loops-gate[bot]" }) }] : []),
     { stdout: jsonLine({ headRefOid: headSha }) },
     { stdout: jsonLine([[{ id: 11, body: draftGateBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
@@ -4504,6 +4504,8 @@ async function capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody, f
     // The detector reads the review-request status before the linked issue body.
     ...(linkedIssueBody === undefined ? [] : [{ assertArgs: ["issue", "view", "900", "--repo", "owner/repo", "--json", "body"], ...(linkedIssueBody === null ? { stdout: "", exitCode: 1, stderr: "HTTP 502" } : { stdout: JSON.stringify({ body: linkedIssueBody }) + "\n" }) }]),
     ...(failedLaterIssue ? [{ assertArgs: ["issue", "view", "901", "--repo", "owner/repo", "--json", "body"], stdout: "", exitCode: 1, stderr: "HTTP 502" }] : []),
+    // The decline-closed set resolves the gate login last, once the context holds a resolved marker thread.
+    ...(resolvedThreads.length > 0 ? [{ assertArgs: ["api", "user"], stdout: jsonLine({ login: "dev-loops-gate[bot]" }) }] : []),
   ]);
 }
 
@@ -4632,15 +4634,52 @@ test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all
     const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha };
     const [a, b] = [ACT, second].map(fingerprintFinding);
     assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set([a]) }), { headSha: fixture.headSha, openActCount: 1, blockers: [] });
-    assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set([a, b]) }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
+    assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0, deferred: new Set([a, b]) }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, operatorClosed: true, blockers: [] });
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
-test("3651: an act item whose gate thread is resolved by a decline counts as closed for routing", async () => {
+// A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
+const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true } = {}) => ({
+  id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,
+  comments: { nodes: [
+    { id: "PRRC_d1", databaseId: 8001, body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "Bot" } },
+    { id: "PRRC_d2", databaseId: 8002, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: "dev-loops-gate[bot]", __typename: "Bot" } },
+  ] },
+});
+
+test("3651: an act item whose gate thread the coordinator declined for this head's round counts as closed for routing", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
   try {
-    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateFingerprints: [fingerprintFinding(ACT)] };
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
     assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0 }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3651: a thread closed before the round was logged, by a foreign author, without an author or unresolved leaves the act item open", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const cases = [
+      ["an earlier round's close", declinedThread(ACT, { repliedAt: "2026-11-15T00:00:00.000Z" })],
+      ["a foreign root author", declinedThread(ACT, { root: "someone-else" })],
+      ["a missing root author", declinedThread(ACT, { root: null })],
+      ["an unresolved thread", declinedThread(ACT, { isResolved: false })],
+    ];
+    for (const [label, node] of cases) {
+      const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([node], "dev-loops-gate[bot]") };
+      assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0 }), { headSha: fixture.headSha, openActCount: 1, blockers: [] }, label);
+    }
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3651: the detector builds the decline-closed set from the live threads and names the clean post without an operator focus file", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const env = await capFixedDetectorEnv(fixture.tempDir, { isDraft: true, headSha: fixture.headSha, draftGateBody: renderGateReviewCommentBody({ gate: "draft_gate", headSha: fixture.headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction: "fix" }), resolvedThreads: [declinedThread(ACT)] });
+    const result = await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: fixture.tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE }));
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+    assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean /);
+    assert.doesNotMatch(result.agentRemedy.command, /--operator-focus-file/);
+    assert.doesNotMatch(result.reason, /operator focus file/);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
