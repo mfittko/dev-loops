@@ -66,6 +66,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mjs";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mjs";
+import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 // The requested-reviewers read that verifies a `gh pr edit --remove-reviewer`
@@ -188,12 +189,6 @@ function parseCliArgs(argv) {
     }
   }
   return args;
-}
-
-async function fetchCopilotRequested(args, { env, runChild }) {
-  const requested = await ghJson(["api", `repos/${args.repo}/pulls/${args.pr}/requested_reviewers`], { env, runChild });
-  const users = Array.isArray(requested?.users) ? requested.users : [];
-  return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));
 }
 
 async function collectState(args, { env, runChild }) {

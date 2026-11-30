@@ -189,6 +189,24 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
 
   errors.push(...detectIndexErrors(names));
 
+  // ADR-TEMPLATE-SECTIONS: every record carries a Status and a Context section. Decision and
+  // Consequences stay unchecked here: accepted record 0089 has no Consequences section and an
+  // accepted record may only change inside Status (ADR-SUPERSEDE-NOT-REWRITE).
+  for (const name of names) {
+    if (name === TEMPLATE || !FILENAME_RE.test(name)) continue;
+    const text = await readFile(path.join(dir, name), "utf8");
+    for (const section of ["Status", "Context"]) {
+      if (!new RegExp(`^##\\s+${section}\\s*[:;]?\\s*$`, "m").test(text)) {
+        errors.push({
+          kind: "adr_missing_section",
+          rule: "ADR-TEMPLATE-SECTIONS",
+          file: `${DECISIONS_DIR}/${name}`,
+          message: `record '${name}' has no '## ${section}' section; recovery: add a '## ${section}' heading (ADR-TEMPLATE-SECTIONS)`,
+        });
+      }
+    }
+  }
+
   let rule3 = { state: "not_run", notice: null };
   // Only base-resolution failures degrade rule 3 (the legitimate no-history case).
   // Any error inside the per-record loop is a real failure and must surface
@@ -252,12 +270,6 @@ function resolveDefaultRepoRoot() {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-function renderError(error) {
-  // error.message already embeds the rule (and, where relevant, the file); the
-  // `file` field is a structured convenience for tests, not a second prefix.
-  return error.message;
-}
-
 /**
  * Run the validator end to end, returning the process exit code. Injectable
  * `root`/`git`/`env`/`out` keep the CLI path unit-testable (so the CI-degrade
@@ -278,14 +290,11 @@ export async function run({ root = resolveDefaultRepoRoot(), git = createGitClie
     return 0;
   }
   out.write(`Decision record validation failed (${result.errors.length}):\n`);
-  for (const error of result.errors) out.write(`- ${renderError(error)}\n`);
+  // error.message already embeds the rule (and, where relevant, the file).
+  for (const error of result.errors) out.write(`- ${error.message}\n`);
   return 1;
 }
 
-async function main() {
-  return run();
-}
-
 if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await run();
 }

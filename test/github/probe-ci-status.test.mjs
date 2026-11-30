@@ -147,6 +147,26 @@ test("watch-ci returns timeout when CI stays pending past the budget", async () 
   );
 });
 
+test("watch-ci reports its last poll on timeout without a further head and checks read", async () => {
+  let headReads = 0;
+  await withGhStub(
+    {
+      routes: [
+        { match: ["pr", "view"], stdout: () => { headReads += 1; return prView("sha-a", ["build"]); } },
+        { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
+        { match: ["/status"], stdout: statuses([]) },
+      ],
+    },
+    async (env) => {
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 25 }, fastDeps(env));
+      assert.equal(result.status, "timeout");
+      assert.equal(result.headSha, "sha-a");
+      // One baseline read plus one read per poll: none after the last poll.
+      assert.equal(headReads, result.attempts + 1);
+    },
+  );
+});
+
 test("watch-ci returns changed when the head SHA advances mid-wait", async () => {
   // Poll 1 sees sha-a (pending); poll 2 sees the advanced sha-b -> changed.
   await withGhStub(
