@@ -2487,8 +2487,8 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
 
 /**
  * The delta refs of a ledger's open act items, as the fixer act list yields them: clusters reduce as judge-pass.mjs does (the stamped grouping only when
- * every finding is stamped, else clusterFindings), dedupeActListByCluster keeps one finding per cluster, and toDeltaActItems suffixes a repeated
- * fingerprint (fp, fp#2, ...). Returns a Map from each open act finding (every cluster member) to its cluster's ref.
+ * every finding is stamped, else clusterFindings), dedupeActListByCluster keeps one finding per cluster, and a repeated
+ * fingerprint gets a suffix (fp, fp#2, ...). Returns a Map from each open act finding (every cluster member) to its cluster's ref.
  */
 function capRoundActSet(findings, headSha) {
   const all = Array.isArray(findings) ? findings : [];
@@ -2518,7 +2518,7 @@ function capRoundActRefs(findings, headSha) {
 }
 
 /**
- * The cap round's open act list in the shape toDeltaActItems accepts: one entry per acted cluster, its `ref` the same cluster ref capRoundActRefs yields.
+ * The cap round's open act list in the fixer act-list shape: one entry per acted cluster, its `ref` the same cluster ref capRoundActRefs yields.
  * Remediation scope fields are left out: there is no fixer plan or coverage record.
  */
 export function capRoundActList(findings, headSha) {
