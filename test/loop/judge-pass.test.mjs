@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -15,7 +15,8 @@ import {
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
@@ -911,17 +912,33 @@ const writeFocusFile = async (dir, items) => {
 const RESURFACE = (fingerprint, disposition = "act") => ({ index: 0, disposition, title: "t", detail: "d", fix: "f", reason: "r", rationale: "the same defect in other words", resurfaces: fingerprint, ...(disposition === "defer" ? { followUpDraft: { title: "t", body: "b" } } : {}) });
 
 // GATE-EXEC-OPERATOR-FOCUS, PR 3693: the operator rejected the body-only pr-description finding in round 1; reviewers reworded it in round 2.
-test("judgePassCli: a reworded finding that the operator rejected stays reject and leaves no act item (PR 3693)", async () => {
-  const reworded = finding({ severity: "medium", angle: "pr-description", summary: "The PR body closes the parent issue although this is only slice D3" });
-  // The round 1 fingerprint of the PR 3693 body finding; judge-pass writes no durable log (the writer test in write-gate-findings-log.test.mjs asserts the written disposition from the same plan list).
+test("judgePassCli: a reworded finding that the operator rejected stays reject, leaves no act item and is written reject (PR 3693)", async () => {
+  // The PR 3693 pr-description finding as the gate ledgers recorded it: round 1 (draft_gate at 902a2bde) and round 2 (draft_gate at 7fa02a32).
+  const round1 = finding({ severity: "medium", angle: "pr-description", summary: "The Linked issue section says `Closes 2937`, but this PR is slice D3 of five. The body's own AC8 table assigns the remaining hits to D4 and D5, and issue 2937 lists AC9 to AC12 for those slices. A merge would close the umbrella issue while two slices remain open." });
+  const round2 = finding({ severity: "medium", angle: "pr-description", summary: "The Linked issue section says \"Closes 2937\", but this PR is slice D3 of five. Slices D4 and D5 (AC9 to AC12) are still open, so merging this PR would close the umbrella issue before its remaining slices ship." });
   const fp = "a10708f3bf334100";
-  assert.notEqual(fingerprintFinding(reworded), fp);
-  const { payload, enriched } = await runDeferRound({
-    findings: [reworded], dispositions: [RESURFACE(fp)], deps: stubDeferralDeps().deps,
+  assert.equal(fingerprintFinding(round1), fp);
+  assert.equal(fingerprintFinding(round2), "6bd6b89fc0048af4");
+  const first = await runDeferRound({ findings: [round1], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
+  assert.equal(first.payload.actCount, 1);
+  assert.equal(first.enriched.findings[0].fingerprint, fp);
+  const { payload, enriched, tmpDir } = await runDeferRound({
+    findings: [round2], dispositions: [RESURFACE(fp)], deps: stubDeferralDeps().deps,
     focus: [{ fingerprint: fp, decision: "reject: keep Closes" }],
   });
   assert.equal(payload.actCount, 0);
   assert.deepEqual([enriched.findings[0].judgeDisposition, enriched.findings[0].judgeReason], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  // The durable ledger: write-gate-findings-log reads the same emitted plan and the same verdict.
+  const tmpRoot = path.join(tmpDir, "tmp");
+  const judgeDir = buildGateArtifactPath({ repo: "mfittko/dev-loops", pr: 1658, gate: "draft_gate", headSha: HEAD, tmpRoot, dir: "gate-judge" });
+  const [execution] = (await readdir(judgeDir)).filter((name) => /^j\d+-[0-9a-f]+$/.test(name));
+  const written = await writeGateFindingsLog({
+    repo: "mfittko/dev-loops", pr: 1658, gate: "draft_gate", headSha: HEAD, verdict: "findings_present",
+    findings: JSON.stringify([round2]), judgeVerdict: path.join(judgeDir, execution, "judge-verdict.json"), tmpRoot,
+  }, { repoRoot: tmpDir });
+  const [logged] = JSON.parse(await readFile(written.path, "utf8")).findings;
+  assert.deepEqual([logged.judgeDisposition, logged.judgeReason, logged.resurfaces], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`, fp]);
+  assert.equal(fingerprintFinding(logged), "6bd6b89fc0048af4", "the written round 2 entry is the reworded finding");
 });
 
 test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and lists the round 1 fingerprint once", async () => {
