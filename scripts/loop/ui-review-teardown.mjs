@@ -15,16 +15,14 @@
  * (packages/core/src/loop/ui-review-teardown.mjs), reading the prior-stage
  * result JSON from disk.
  */
-import { readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mjs";
+import { readResultJson } from "./ui-review-diagnose.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-
-const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
 const USAGE = `Usage:
   ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app]
@@ -99,23 +97,6 @@ export function parseUiReviewTeardownCliArgs(argv) {
   return options;
 }
 
-/** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
- * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
- * stat/read/parsed FAILS CLOSED (throws). A supplied-but-unreadable path silently
- * nulled would let teardown proceed on an incomplete ledger, misreporting rows as
- * none/may-remain off missing input even though a path was explicitly provided. */
-function readResultJson(file) {
-  if (file === undefined) return null;
-  let size;
-  try {
-    size = statSync(file).size;
-  } catch (err) {
-    throw parseError(`cannot read ${file}: ${(err.message ?? err).toString()}`);
-  }
-  if (size > MAX_RESULT_BYTES) throw parseError(`${file} is too large (${size} bytes > ${MAX_RESULT_BYTES} cap)`);
-  return JSON.parse(readFileSync(file, "utf8"));
-}
-
 /** Read + validate an explicit `--row-manifest`. Absent (`undefined`) is the
  * honest "no manifest" path -> null. When a manifest path IS supplied, it must
  * parse to a JSON array or `{ rows: [...] }`; any other shape is a user/config
@@ -124,7 +105,7 @@ function readResultJson(file) {
  * a manifest file was provided. */
 function readRowManifest(file) {
   if (file === undefined) return null;
-  const manifestJson = readResultJson(file); // present but unreadable/unparseable throws
+  const manifestJson = readResultJson(file, parseError); // present but unreadable/unparseable throws
   if (Array.isArray(manifestJson)) return manifestJson;
   if (Array.isArray(manifestJson?.rows)) return manifestJson.rows;
   throw parseError(`--row-manifest ${file} is malformed: expected a JSON array or { "rows": [...] }`);
@@ -295,9 +276,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const options = parseUiReviewTeardownCliArgs(argv);
   if (options.help) { stdout.write(`${USAGE}\n`); return; }
 
-  const provisionResult = readResultJson(options.provisionResult);
-  const driveResult = readResultJson(options.driveResult);
-  const reportResult = readResultJson(options.reportResult);
+  const provisionResult = readResultJson(options.provisionResult, parseError);
+  const driveResult = readResultJson(options.driveResult, parseError);
+  const reportResult = readResultJson(options.reportResult, parseError);
   const rowManifest = readRowManifest(options.rowManifest);
 
   // The row-delete command lives in the branch's (worktree) config and runs in the

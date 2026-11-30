@@ -13,20 +13,16 @@
 
 import { readFile } from "node:fs/promises";
 import path from "node:path";
-import { fileURLToPath } from "node:url";
-import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { DebtSignalSchema } from "@dev-loops/core/debt/signal";
 import { clusterSignalsEnriched } from "@dev-loops/core/debt/cluster";
 import { shapeFindings } from "@dev-loops/core/debt/shape";
 import { createRemediationIssue } from "@dev-loops/core/debt/remediation-to-issue";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const USAGE = `Usage:
   debt-remediate.mjs --input <path>
@@ -89,23 +85,6 @@ function validateSignals(signals) {
 // ============================================================================
 // Detect repo from git remote
 // ============================================================================
-
-function detectRepo() {
-  try {
-    const remote = execFileSync("git", ["remote", "get-url", "origin"], {
-      cwd: REPO_ROOT,
-      encoding: "utf-8",
-    }).trim();
-    // parseRepoSlug expects owner/name; extract from common remote URL formats
-    const match = remote.match(/(?:github\.com[:/])([^/]+\/[^/]+?)(?:\.git)?$/);
-    if (match) {
-      return parseRepoSlug(match[1]);
-    }
-    return null;
-  } catch {
-    return null;
-  }
-}
 
 // ============================================================================
 // Build summary report
@@ -247,7 +226,8 @@ export async function runCli(argv) {
       return failEarly({ ok: false, error: `Invalid repo slug: ${options.repo}` });
     }
   } else {
-    repo = detectRepo();
+    const slug = detectRepoSlug(process.cwd());
+    repo = slug ? parseRepoSlug(slug) : null;
   }
 
   if (!repo) {
@@ -330,4 +310,4 @@ if (isDirectCliRun(import.meta.url)) {
   });
 }
 
-export { validateSignals, buildReport, detectRepo };
+export { validateSignals, buildReport };

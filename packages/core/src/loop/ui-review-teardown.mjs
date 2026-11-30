@@ -112,9 +112,10 @@ function driveMayHaveCreatedRows(driveResult) {
  * @returns {Promise<{ok:boolean,confirmed:boolean,ledger:object,errors:string[],logs:string[]}>}
  */
 export async function teardown(
-  { provisionResult, driveResult = null, rowManifest = null, gist = null, confirm = false, stopApp = true },
+  { provisionResult, driveResult = null, rowManifest: explicitRowManifest = null, gist = null, confirm = false, stopApp = true },
   { killProcess, dropRows, removeWorktree, deleteGist, log = () => {} } = {},
 ) {
+  const rowManifest = explicitRowManifest ?? driveResult?.rowManifest;
   const logs = [];
   const errors = [];
   const record = (msg) => {

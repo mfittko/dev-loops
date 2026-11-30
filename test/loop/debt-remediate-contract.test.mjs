@@ -219,7 +219,25 @@ test("debt-remediate non-actionable outcomes produce zero issue entries", async 
   });
 });
 
-test("debt-remediate unknown flag exits with error", async () => {
+test("debt-remediate without --repo targets the repository of the working directory", async () => {
+  const fixture = await mkdtemp(path.join(os.tmpdir(), "debt-remediate-cwd-"));
+  try {
+    spawnSync("git", ["init", "-q", fixture]);
+    spawnSync("git", ["remote", "add", "origin", "git@github.com:fixture-owner/fixture-repo.git"], { cwd: fixture });
+    await withInputFile([buildSignal({ id: uuid(1) })], async (inputPath) => {
+      const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath, "--dry-run"], {
+        cwd: fixture,
+        encoding: "utf8",
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).repo, "fixture-owner/fixture-repo");
+    });
+  } finally {
+    await rm(fixture, { recursive: true, force: true });
+  }
+});
+
+test("debt-remediate unknown flag exits with error",async () => {
   const signals = [buildSignal()];
   await withInputFile(signals, async (inputPath) => {
     const result = runCli(["--input", inputPath, "--unknown-flag"]);
