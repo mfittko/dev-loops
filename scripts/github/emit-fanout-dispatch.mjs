@@ -442,7 +442,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   const lenient = lenientParsed.values;
   const optionTokens = lenientParsed.tokens.filter((token) => token.kind === "option");
   // A flag-like next token is not a value: it maps to "" so the empty-value refusals fire before any filesystem step.
-  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("--") ? lenient[name] : "");
+  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("-") ? lenient[name] : "");
   const repo = flagValue("repo");
   if (repo === null || repo === "") {
     process.stderr.write(`${formatCliError(parseError("--repo is required and must be non-empty (owner/name)."))}\n`);
@@ -556,7 +556,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // refusal — including an explicitly empty --jq value — leaves no stale plan.
   let strictValues;
   try {
-    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError));
+    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;

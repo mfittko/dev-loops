@@ -111,7 +111,7 @@ export function parseRetireGateRoundArgs(argv) {
   if (argv.includes("--help") || argv.includes("-h")) {
     return { help: true };
   }
-  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError);
+  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u });
   const flagValue = (name) => values.get(name) ?? null;
   const gate = flagValue("gate");
   if (gate === null || !VALID_GATES.has(gate)) {

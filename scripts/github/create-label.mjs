@@ -41,6 +41,7 @@ export function parseCreateLabelCliArgs(argv) {
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     parseError,
+    { flagPattern: /^-/u },
   );
   const values = Object.fromEntries(parsed);
   if (values.help) {
