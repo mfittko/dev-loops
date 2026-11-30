@@ -151,13 +151,6 @@ test("a zero-thread threads emit refuses without an operator focus round; with o
   });
 });
 
-test("a zero-thread emit whose only thread is trust-incomplete names that cause", async () => {
-  await withFixture(async ({ files, emit }) => {
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [{ ...THREADS.threads[0], trustIncomplete: true }] }));
-    await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }), /every thread is trust-incomplete/);
-  });
-});
-
 test("an emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "x", judgeDisposition: "defer" })]));
@@ -522,13 +515,15 @@ const LIST_SHAPE = { ok: true, repo: REPO, pr: PR, threads: [{ trusted: true, th
 
 test("a list-shaped threads file is refused with the capture recovery and nothing is written", async () => {
   await withFixture(async ({ root, files, emit }) => {
-    await writeFile(files.threads, JSON.stringify(LIST_SHAPE));
+    await writeFile(files.threads, JSON.stringify({ ...LIST_SHAPE, threads: [{ ...LIST_SHAPE.threads[0], trustIncomplete: true }] }));
     await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }), (error) => {
       assert.match(error.message, new RegExp(`is not a github-sourced capture-review-threads --unresolved --bodies file for ${REPO}#${PR}`));
       assert.equal(error.recovery, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${REPO} --pr ${PR} --unresolved --bodies --output <path>`);
       return true;
     });
     assert.equal(existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), false);
+    const written = (await readdir(path.join(root, "tmp"), { recursive: true })).filter((p) => p.endsWith("threads.json"));
+    assert.deepEqual(written, [path.join("src", "threads.json")]);
   });
 });
 
@@ -538,30 +533,6 @@ test("a capture for another PR or repo, or an unbound input-sourced capture, is 
       await writeFile(files.threads, JSON.stringify(CAPTURE(source)));
       await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }), /is not a github-sourced capture-review-threads --unresolved --bodies file/);
     }
-  });
-});
-
-test("ADR 0238: a trust-incomplete thread is dropped from the pinned threads read so the read matches the digested payload", async () => {
-  await withFixture(async ({ files, emit }) => {
-    const incomplete = { ...THREADS.threads[0], threadId: "T2", trustIncomplete: true, bodies: [] };
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [THREADS.threads[0], incomplete] }));
-    const { workOrder } = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads });
-    const read = workOrder.requiredReads.find((r) => r.kind === "threads");
-    assert.notEqual(read.path, files.threads, "the pinned read is the work-order-owned filtered file");
-    const bytes = await readFile(read.path);
-    assert.equal(sha256Hex(bytes).replace(/^sha256:/, ""), read.sha256);
-    assert.deepEqual(JSON.parse(bytes).threads.map((t) => t.threadId), ["T1"]);
-    assert.equal(sha256Hex(JSON.parse(bytes)).replace(/^sha256:/, ""), workOrder.authority.sourceDigest, "the verifier recomputes this digest from the pinned read");
-  });
-});
-
-test("an operator focus pin on a trust-incomplete thread refuses as a thread outside the filtered source", async () => {
-  await withFixture(async ({ root, files, emit }) => {
-    const incomplete = { ...THREADS.threads[0], threadId: "T2", trustIncomplete: true, bodies: [] };
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [THREADS.threads[0], incomplete] }));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T2", replyDisposition: "deferred", replyNote: "x" }] }));
-    await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /not a thread of the --threads-file source/);
   });
 });
 
@@ -1204,7 +1175,7 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     await rm(path.join(wt, ".devloops.json"));
     await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, repo: "o/other" }), /is not a github-sourced capture-review-threads --unresolved --bodies file/);
     // A failed capture or a thread without bodies is not the capture source.
-    for (const bad of [{ ...THREADS, ok: false }, { ...THREADS, threads: [{ threadId: "T2" }] }]) {
+    for (const bad of [{ ...THREADS, ok: false }, { ...THREADS, threads: [{ threadId: "T2" }] }, { ...THREADS, threads: [{ ...THREADS.threads[0], bodies: [] }] }, { ...THREADS, threads: [{ ...THREADS.threads[0], bodies: [42] }] }, { ...THREADS, threads: [{ ...THREADS.threads[0], trustIncomplete: true, bodies: [] }] }]) {
       await writeFile(files.threads, JSON.stringify(bad));
       await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads }), /is not a github-sourced capture-review-threads --unresolved --bodies file/);
     }
