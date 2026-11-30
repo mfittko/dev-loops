@@ -99,7 +99,7 @@ export async function main(argv = process.argv.slice(2), { mkdirFn = mkdir, writ
   }
   let values;
   try {
-    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError));
+    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;

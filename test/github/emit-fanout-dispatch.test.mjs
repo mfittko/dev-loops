@@ -1094,10 +1094,12 @@ test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps it
 
 test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)", async () => {
   await withTmpDir(async (tmpDir) => {
-    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "--pending"], { cwd: tmpDir });
-    assert.equal(result.status, 2);
-    assert.match(result.stderr, /--tmp-root/);
-    assert.equal(existsSync(path.join(tmpDir, "--pending")), false);
+    for (const value of ["--pending", "-s"]) {
+      const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", value], { cwd: tmpDir });
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /--tmp-root/);
+      assert.equal(existsSync(path.join(tmpDir, value)), false);
+    }
   });
 });
 
