@@ -230,10 +230,9 @@ export const isDeltaBodyItem = (entry) => entry?.angle !== "review-thread" && en
  * Open a delta sequence for one gate round. The baseline is the head that gate
  * round reviewed and stays pinned for every invocation in the sequence; a new
  * gate round opens a new sequence.
- * @param {{ reviewBaselineHead: string, actList: unknown, reviewerOnly?: boolean }} input
- * `reviewerOnly` opens the code-range clearing sequence (ADR 0255): the act list is the one derived from the cap-round ledger, or empty for a clean cap round or a chain-end baseline.
+ * @param {{ reviewBaselineHead: string, actList: unknown }} input
  */
-export function startDeltaSequence({ reviewBaselineHead, actList, reviewerOnly = false } = {}) {
+export function startDeltaSequence({ reviewBaselineHead, actList } = {}) {
   if (!nonEmpty(reviewBaselineHead)) throw new Error("delta sequence requires reviewBaselineHead");
   // A PR-body act item (no file, or remedyKind pr_body) is one the file-reading delta reviewer can never resolve; the next gate round verifies the body (ADR 0271).
   // A thread item is exempt: its ref is the thread id the full-phase binding checks.
@@ -241,11 +240,10 @@ export function startDeltaSequence({ reviewBaselineHead, actList, reviewerOnly =
   const all = Array.isArray(actList) && actList.length > 0 ? toDeltaActItems(actList) : null;
   const bodyItems = all ? all.filter((_, i) => isDeltaBodyItem(actList[i])).map((item) => item.ref) : [];
   const codeItems = all ? all.filter((_, i) => !isDeltaBodyItem(actList[i])) : [];
-  // reviewerOnly reviews the PR-own commit range and accepts an empty act set, so an all-body list yields the empty code set instead of refusing.
-  if (bodyItems.length > 0 && codeItems.length === 0 && !reviewerOnly) {
+  if (bodyItems.length > 0 && codeItems.length === 0) {
     throw new Error(`delta_body_only_act_set: every act item is a PR-body item (no file, or remedyKind pr_body; items: ${bodyItems.join(", ")}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
   }
-  const actItems = all ? codeItems : reviewerOnly && Array.isArray(actList) && actList.length === 0 ? [] : toDeltaActItems(actList);
+  const actItems = all ? codeItems : toDeltaActItems(actList);
   const actSetId = createHash("sha256")
     .update(JSON.stringify(actItems.map((item) => {
       const { ref, angle, severity, file, line, summary } = item;
@@ -257,7 +255,7 @@ export function startDeltaSequence({ reviewBaselineHead, actList, reviewerOnly =
     })))
     .digest("hex")
     .slice(0, 16);
-  return Object.freeze({ reviewBaselineHead: reviewBaselineHead.trim(), actSetId, actItems, bodyItems, ...(reviewerOnly ? { reviewerOnly: true } : {}) });
+  return Object.freeze({ reviewBaselineHead: reviewBaselineHead.trim(), actSetId, actItems, bodyItems });
 }
 
 /**
@@ -301,7 +299,7 @@ export function buildDeltaInput({ sequence, candidateHead, runId, specIdentity =
       candidateHead: head,
       actSetId: sequence.actSetId,
       ...(runId ? { runId } : {}),
-      actionableItems: sequence.reviewerOnly && sequence.actItems.length === 0 ? [] : [{ ref: "<act item ref>", status: DELTA_ITEM_STATUSES.join("|"), evidence: ["<non-empty string>"] }],
+      actionableItems: [{ ref: "<act item ref>", status: DELTA_ITEM_STATUSES.join("|"), evidence: ["<non-empty string>"] }],
       newFindings: [{
         severity: [...VALID_SEVERITIES].join("|"),
         summary: "<non-empty string>",
@@ -342,10 +340,10 @@ export function deltaFixerFindings(result) {
  * @param {{ actionableItems?: Array<{status?: string}>, newFindings?: Array<{severity?: string}> }} result
  * @returns {"locally_clear"|"needs_fix"}
  */
-export function deriveDeltaOutcome(result, { reviewerOnly = false } = {}) {
+export function deriveDeltaOutcome(result) {
   const items = Array.isArray(result?.actionableItems) ? result.actionableItems : [];
   const findings = Array.isArray(result?.newFindings) ? result.newFindings : [];
-  const allResolved = (items.length > 0 || reviewerOnly) && items.every((item) => item?.status === "resolved");
+  const allResolved = items.length > 0 && items.every((item) => item?.status === "resolved");
   const blockingFinding = findings.some((f) => isOpenResidue(f) || (!nonEmpty(f?.residueOf) && severityRank(f?.severity) <= MEDIUM_RANK));
   return allResolved && !blockingFinding ? "locally_clear" : "needs_fix";
 }
@@ -385,7 +383,7 @@ export function deltaResultShapeErrors(result, { checkOutcome = true } = {}) {
     if (!nonEmpty(read?.path) || !nonEmpty(read?.reason)) errors.push(`widenedReads[${i}] needs a path and a reason`);
   }
   if (!DELTA_OUTCOMES.includes(r.outcome)) errors.push(`outcome ${JSON.stringify(r.outcome)} is unknown`);
-  else if (checkOutcome && r.outcome === "locally_clear" && deriveDeltaOutcome(r, { reviewerOnly: true }) !== "locally_clear") {
+  else if (checkOutcome && r.outcome === "locally_clear" && deriveDeltaOutcome(r) !== "locally_clear") {
     errors.push("locally_clear requires every act item resolved (a cannot_verify or not_resolved item forbids it), no new finding of severity medium or higher, and no residueOf finding without a skipReason");
   }
   return errors;
@@ -446,7 +444,7 @@ export function validateDeltaResult(result, { sequence, siteCoverage = [], valid
 
   // The outcome-consistency check belongs to a full validation: a membershipOnly caller accepts a sealed bounded_out downgrade of a locally_clear result.
   if (membershipOnly) return errors;
-  if (result.outcome === "locally_clear" && deriveDeltaOutcome(result, { reviewerOnly: sequence?.reviewerOnly === true }) !== "locally_clear") {
+  if (result.outcome === "locally_clear" && deriveDeltaOutcome(result) !== "locally_clear") {
     errors.push("locally_clear requires every act item resolved, no new finding of severity medium or higher, and no residueOf finding without a skipReason equal to the recorded reason, at any severity");
   } else if (result.outcome === "locally_clear") {
     const open = unaddressedStaleSurfaceHits(staleSurfaceHits, { newFindings: findings ?? [], siteCoverage: validationCoverage });

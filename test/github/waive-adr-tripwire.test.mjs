@@ -57,7 +57,6 @@ function harness(over = {}) {
     evaluateAdrTripwire: blockUntilWaived,
     fetchDraftGateEvidence: async () => ({ currentHeadClean: true }),
     readRecordedSpecDigest: async () => DIGEST,
-    resolveCapRoundFixed: async () => null,
     editPr: async (opts, rt) => { edits.push({ opts, rt }); return { ok: true }; },
     ...over,
   };
@@ -406,7 +405,7 @@ const NO_VERDICT = { fetchDraftGateEvidence: async () => ({ currentHeadClean: fa
 test("no clean verdict refuses no_clean_draft_gate and names gate-coordination, never a cap-round proof (ADR 0324)", async () => {
   const result = await assertRefusal(NO_VERDICT, "no_clean_draft_gate");
   assert.match(result.detail, /loop gate-coordination --repo o\/n --pr 9/);
-  assert.doesNotMatch(result.detail, /cap-round|extend-cap-round-chain/);
+  assert.doesNotMatch(result.detail, /cap-round/);
 });
 
 test("parse and CLI: --repo and --pr are required; a refusal exits 1 with a typed stderr reason", async () => {

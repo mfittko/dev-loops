@@ -26,7 +26,7 @@ import { OperatorFocusRefusal, bindOperatorFocusItems, operatorFocusDigestEntry,
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { fingerprintFinding, readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
-import { closureFromHeadOf, clearingChainWalk, countCapRounds, effectiveRounds, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
+import { closureFromHeadOf, countCapRounds, effectiveRounds, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, listWorktreeEntries, resolveGateArtifactTmpRoot, resolveRepoRoot } from "./_repo-root-resolver.mjs";
@@ -613,7 +613,6 @@ async function emitPlan({
         round -= closed.length - (await effectiveRounds(closed, { prBase: baseRefName, repoRoot: resolveRepoRoot(cwd) })).length;
       } catch { /* an unreadable round keeps the raw count */ }
     }
-    let laterPass = false; // the head is a sealed chain candidate (a later cap-round pass)
     if (gate === "draft_gate" && !existsSync(ledgerPath(headSha)) && await carryOriginHead()) {
       ({ lowFixCapped, round, cap } = await resolveDraftRoundCap({ repo, pr, gate, headSha: await carryOriginHead(), tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: (await memoFetchBase())?.baseRefName ?? null }));
       seamCounted = true;
@@ -627,19 +626,8 @@ async function emitPlan({
         // An unreadable ledger counts toward the cap but is dropped above, so the cap-round authority could be an earlier round: fail closed.
         if (unreadable > 0) throw new Error("unreadable prior ledger");
         const baseRefName = (await memoFetchBase())?.baseRefName;
-        // ADR 0218: the chain's last clearing candidate (the fixer commit that followed the cap round) counts as a base of the merge as well.
-        let baseOnly = false;
-        if (typeof baseRefName === "string" && baseRefName) {
-          const { ends, candidates } = await clearingChainWalk({ tmpRoot: resolveGateArtifactTmpRoot(cwd), capHead: fromHead, repo, pr, baseRefName, repoRoot: cwd });
-          // A second or later cap-round fixer pass: a record candidate head of the sealed clearing chain (ADR 0254/0261) is covered by a sealed clearing record of the cap round since the cap-round head (ADR 0287 residual risk).
-          // A seeded base-only merge (a record baseline) is no candidate: the base-only loop below decides it.
-          // A retained current-head ledger (a write that stopped after the live file was claimed) can hold a blocked round: fail closed like the carry seam.
-          if (candidates.includes(headSha)) { if (currentHeadLedgerExists()) throw new Error("retained current-head ledger"); gitIn(cwd, "merge-base", "--is-ancestor", fromHead, headSha); baseOnly = true; laterPass = true; }
-          else for (const from of [...ends, fromHead]) {
-            if (!from || from === headSha) continue; // a chain end equal to the head is no merge base: it would read as a base-only merge and fail open
-            if (await isBaseOnlyMergeSince({ fromHead: from, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd })) { baseOnly = true; break; }
-          }
-        }
+        const baseOnly = typeof baseRefName === "string" && Boolean(baseRefName) && Boolean(fromHead) && fromHead !== headSha
+          && await isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd });
         if (baseOnly) {
           round = cap;
           capRoundHead = fromHead;
@@ -660,13 +648,6 @@ async function emitPlan({
       }
       const { findings: ledgerFindings } = !ledgerExists ? { findings: [] } : await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-ROUND-CAP): ${m}; failing closed at the cap round`) });
       capLedgerActs = ledgerFindings.filter((f) => f.judgeDisposition === "act");
-      // A later cap-round pass fixes only the cap round's findings: an act item outside the cap-round ledger would open a new round past the cap.
-      // The bound limits the act items of each pass. The ADR 0197 base-only merge path skips this bound.
-      if (laterPass) {
-        const capRefs = new Set(ledgerFindings.filter((f) => f.judgeDisposition === "act").map(fingerprintFinding));
-        const extra = guardParsed.find((f) => !capRefs.has(fingerprintFinding(f)));
-        if (extra) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-ROUND-CAP): act item ${JSON.stringify(extra.summary)} is not a finding of the cap-round ledger ${ledgerFile}; a later cap-round pass fixes only the cap round's act list`);
-      }
       const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round, cap });
       if (blockers.length > 0) {
         throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);

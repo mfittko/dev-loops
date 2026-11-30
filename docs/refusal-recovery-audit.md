@@ -183,7 +183,6 @@ One row per refusal site (line numbers drift; the baseline counts per file). The
 | `scripts/loop/emit-judge-work-order.mjs:438` | MISSING |
 | `scripts/loop/ensure-worktree.mjs:547` | MISSING |
 | `scripts/loop/ensure-worktree.mjs:606` | MISSING |
-| `scripts/loop/extend-cap-round-chain.mjs:76` | present |
 | `scripts/loop/gate-runbook.mjs:146` | present |
 | `scripts/loop/inspect-run-viewer/server.mjs:89` | MISSING |
 | `scripts/loop/inspect-run-viewer/server.mjs:732` | MISSING |
