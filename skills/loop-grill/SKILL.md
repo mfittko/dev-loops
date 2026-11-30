@@ -199,7 +199,7 @@ Three distinct artifacts for tracker-first AND PR-body (two for local-planning, 
 
 1. **Rewritten description** (issue/PR/plan body): the fully rewritten, locked spec — context, decided approach, the authoritative `## AC / DoD matrix`, `## Non-goals`, `## Size forecast`, and `## Simplest design` (optional human-readable AC/DoD prose may accompany the matrix). No raw Q&A, no rationale narrative, no unresolved "suggested … or …" phrasing, no bare non-issue `#<number>`.
 
-2. **Results comment** (issue AND PR surfaces, posted separately per Step 4; its FIRST LINE MUST be exactly `## 🔬 Grill / refinement results`): the rationale. On an issue, a `grill-clean` verdict adds the line `simplicity-review: <n> findings, <n> corrected, <n> rejected`. For an interactive run the `source:` line reads `source: <handle> answers via operator Q&A` using the same resolved handle (fallback: `source: human answers via operator Q&A`).
+2. **Results comment** (issue AND PR surfaces, posted separately per Step 4; its FIRST LINE MUST be exactly `## 🔬 Grill / refinement results`): the rationale. On an issue, a `grill-clean` verdict adds the line `simplicity-review: <n> findings, <n> corrected, <n> rejected`. A results comment that names an open watchpoint, an unconfirmed claim or an open question carries no `simplicity-review:` line and no `grill-clean` verdict (Step 5 check 6, `GRILL-SUBLOOP-HONEST-HANDOFF`). For an interactive run the `source:` line reads `source: <handle> answers via operator Q&A` using the same resolved handle (fallback: `source: human answers via operator Q&A`).
 
 3. **Raw Q&A transcript** (ephemeral `tmp/issues/issue-<n>/grill/<timestamp>.md` only — never the body, never the comment):
 
@@ -227,13 +227,14 @@ Replace `grill-clean` with `N unresolved items` when unresolved gaps remain.
 
 ## Step 5 — Emit verdict
 
-Before emitting the verdict for a tracker-first or PR-body grill whose semantic pass ran (Steps 2–4), verify the write-back contract and fail closed if any check fails — stop and report the specific violation instead of emitting a verdict:
+Before emitting the verdict for a tracker-first or PR-body grill whose semantic pass ran (Steps 2–4), verify the write-back contract and fail closed if any check fails — stop and report the specific violation instead of emitting a verdict. Check 6 is the one exception: when it fails, emit `N unresolved items` instead of stopping:
 
 1. The rewritten description has no `Refinement notes` / `Grill findings` / rationale narrative section. (Applies only when the body was rewritten — i.e. at least one gap was filled.)
 2. The rewritten description has no unresolved "suggested … or …" / "option A or B" marker for a gap this run decided. (Applies only when the body was rewritten.)
 3. Neither the rewritten description nor the results comment contains a bare non-issue `#<number>`.
 4. A `🔬 Grill / refinement results` comment was actually posted. (Applies to every semantic pass, skip this check only for the provenance-recorded zero-iteration `grill_clean` path from Step 1, which has no rationale to post; a zero-gap semantic pass still MUST post one.)
 5. On an issue, a `grill-clean` results comment has the `simplicity-review: <n> findings, <n> corrected, <n> rejected` line with findings equal to corrected plus rejected. Never emit `grill-clean` without it.
+6. The results comment names no open watchpoint, unconfirmed claim or open question (`GRILL-SUBLOOP-HONEST-HANDOFF`). Never emit `grill-clean` while it does. Emit `N unresolved items` instead.
 
 After write-back (and, for tracker-first or PR-body, after the above verification passes), emit the verdict line to stdout:
 

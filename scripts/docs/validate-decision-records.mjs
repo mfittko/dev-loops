@@ -97,56 +97,6 @@ export function detectIndexErrors(names) {
   return errors;
 }
 
-/**
- * Merge-time number collision check (ADR-PATH-NUMBERING): the base tip listing
- * minus removed names, plus each added name not already on the tip, must keep
- * every added record's number unique. Returns one entry per added name that
- * shares its number with another record. Filename shape and the template stay
- * with detectIndexErrors.
- */
-export function findAdrNumberCollisions({ tipNames = [], addedNames = [], removedNames = [] }) {
-  const removed = new Set(removedNames);
-  const added = new Set(addedNames);
-  const names = tipNames.filter((n) => !removed.has(n));
-  for (const n of addedNames) if (!names.includes(n)) names.push(n);
-  const highest = Math.max(0, ...names.filter((n) => FILENAME_RE.test(n)).map((n) => Number(n.slice(0, 4))));
-  return detectIndexErrors(names)
-    .filter((e) => e.kind === "adr_duplicate_prefix" && added.has(e.file))
-    // Two added records sharing a number the tip lacks: test:docs on the branch owns that collision.
-    .filter((e) => tipNames.some((n) => n !== e.file && n.startsWith(`${e.prefix}-`) && !removed.has(n)))
-    // Each collision gets its own free number so renumbering them all cannot recreate a duplicate.
-    .map((e, i) => ({ file: e.file, prefix: e.prefix, holder: names.find((n) => n !== e.file && n.startsWith(`${e.prefix}-`)), nextFree: String(highest + 1 + i).padStart(4, "0") }));
-}
-
-/**
- * ADR-PATH-NUMBERING repair path: a number collision that already merged is fixed
- * by renaming one record to a free number. The deleted base record counts as that
- * rename only when another record that already held its number at the base still
- * holds it (the collision was merged, not created by this change) and exactly one
- * current record carries its slug under a new number with the base text unchanged
- * apart from the title number. The new path must be absent at the base and must not
- * use the reserved 0000 prefix.
- */
-export async function isCollisionRepairRename(root, names, baseName, baseText, git, base) {
-  const prefix = baseName.slice(0, 4);
-  const slug = baseName.slice(5);
-  const holders = names.filter((n) => n !== baseName && n.startsWith(`${prefix}-`));
-  let mergedCollision = false;
-  for (const n of holders) {
-    if (await git.pathExistsIn(base, `${DECISIONS_DIR}/${n}`)) {
-      mergedCollision = true;
-      break;
-    }
-  }
-  if (!mergedCollision) return false;
-  const renamed = names.filter((n) => n !== TEMPLATE && n.slice(5) === slug && !n.startsWith(`${prefix}-`));
-  if (renamed.length !== 1) return false;
-  // The destination must be a free number: never the reserved 0000, never a path already present at the base.
-  if (renamed[0].startsWith("0000-") || (await git.pathExistsIn(base, `${DECISIONS_DIR}/${renamed[0]}`))) return false;
-  const text = await readFile(path.join(root, DECISIONS_DIR, renamed[0]), "utf8");
-  return text === baseText.replace(new RegExp(`^# ${prefix}\\.`), `# ${renamed[0].slice(0, 4)}.`);
-}
-
 // createGitClient + resolveBaseRef are shared with validate-changelog-completeness.mjs
 // via ./_doc-git-client.mjs so the two base-ref-dependent validators cannot
 // drift. This validator scopes diffNameOnly to the decisions dir and, unlike the
@@ -237,7 +187,6 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
         currentText = await readFile(path.join(root, rel), "utf8");
       } catch (err) {
         if (err.code === "ENOENT") {
-          if (await isCollisionRepairRename(root, names, baseName, baseText, git, base)) continue;
           // Deleting an Accepted/Superseded record is itself a post-acceptance
           // rewrite; refuse it instead of passing silently.
           errors.push({

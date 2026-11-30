@@ -286,7 +286,12 @@ test("head round: same scope across commits passes on each new head, fails close
     // Same head, same scope -> contamination fail-closed.
     const r1b = runScript(["--scope", "correctness", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(r1b.status, 1, r1b.stderr);
-    assert.equal(JSON.parse(r1b.stdout.trim()).fresh, false);
+    const out1b = JSON.parse(r1b.stdout.trim());
+    assert.equal(out1b.fresh, false);
+    assert.match(out1b.recovery, /emit-fanout-dispatch\.mjs/);
+    assert.match(out1b.recovery, /--pending --retry-crashed <unit>/);
+    assert.match(out1b.recovery, /emitted unit name/);
+    assert.match(out1b.recovery, /retire-gate-round\.mjs/);
 
     // New commit -> new head -> fresh again, no manual clear step.
     await writeFile(path.join(tmpDir, "a.txt"), "2", "utf8");
