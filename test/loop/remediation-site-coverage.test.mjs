@@ -206,7 +206,7 @@ test("a matcher act item needs one input_form site per accepted and rejected for
   assert.throws(() => record([coverageItem({
     returnedSites: [...sites.map((s) => s.site), "prose mention"],
     sites: [...sites, { site: "prose mention", status: "skipped", kind: "input_form" }],
-  })]), /skipped site "prose mention" records no skip reason/);
+  })]), /skipped site "prose mention" records no skip reason; record the site as fixed with a test, or as skipped with a reason/);
   const tested = record([coverageItem({
     returnedSites: [...sites.map((s) => s.site), "prose mention"],
     sites: [...sites, { site: "prose mention", status: "fixed", kind: "input_form", test: "t3" }],

@@ -96,15 +96,15 @@ Required:
                         base-only merge passes; other uncertainty names
                         pre_approval_gate (ready PR) or the next draft_gate round
                         (draft PR) with --known-findings.
-Optional:
-  A plan that has a source refuses when the head's checks are not settled green:
+CI guard: a plan that has a source refuses when the head's checks are not settled green:
   ci_failed (red), ci_pending (pending), ci_unknown (unreadable or unsupported).
   The guard judges only check runs listed in the PR statusCheckRollup, the set
   wait-pr-checks uses. A pushed head with no checks is judged against the order
   head: ci_pending when the order head ran CI, otherwise it passes. A ci_pending
   refusal publishes no report. Resolve no thread and hand back the code; on a
   first ci_pending refusal follow its recovery once.
-  --check                   Read-only delivery and live-state check; never
+Optional:
+  --check                      Read-only delivery and live-state check; never
                                write a checkpoint or reply/resolve a thread.
   --report-path <path>         Absolute path of the join report. Valid only with --check
                                (refused otherwise, and when it equals the

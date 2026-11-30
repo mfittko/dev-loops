@@ -215,7 +215,7 @@ Plan-bound ACT results additionally require top-level `coverageProtocol`, `siteC
 `handbackBytesDigest` and `origin`, copied unchanged from `input.resultShape` as defined above.
 The recorded decision and stdout carry that same ACT-only tuple; THREAD cannot claim it.
 
-After the push is confirmed and CI is green (ADR 0166), the full worker writes its disposition handoff and runs
+After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
 `verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
 follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written and reads no delta record.
 
