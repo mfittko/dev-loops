@@ -1133,9 +1133,7 @@ site for every `statedSurfaces[]` entry. A matcher item needs one
 `input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a
 reason, and `ruleCitations[]` entries MUST be rule IDs in the dev-loops registry `skills/docs/required-rules.json` (no consumer registry is consulted). A fixer that finds a remedy in conflict
 with a registered rule applies the compliant form and cites the rule ID in `ruleCitations[]`.
-By default every input form requires `fixed` status and test evidence. Only authenticated
-bounded-out full completion permits skipped residual forms, as defined under
-`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` below; query-site and form accounting remain required.
+An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. Query-site and form accounting remain required.
 
 <!-- rule: GATE-EXEC-RECURRENCE-ESCALATION -->
 `GATE-EXEC-RECURRENCE-ESCALATION`: `judge-pass.mjs` counts, for each act item, the gate rounds
