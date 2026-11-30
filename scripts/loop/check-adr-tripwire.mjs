@@ -62,6 +62,7 @@ import { parse as parseYaml } from "yaml";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
 import { classifyWaiverReason } from "./adr-waiver-markers.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 
@@ -520,10 +521,7 @@ export async function evaluateAdrTripwire({
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  // Inline the dir-override strip (a shared env helper
-  // reads process.env directly and cannot honor an injected env) so
-  // the env param here actually reaches the git subprocesses.
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.

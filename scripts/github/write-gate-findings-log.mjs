@@ -16,6 +16,7 @@ import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, apply
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
+import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { isInRoundRewrite, listPriorActItems, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
@@ -456,7 +457,10 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
 export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot = process.cwd() } = {}) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const gateKey = resolveGateAngleCatalogKey(gate);
-  const { mandatoryAngles, pool } = resolveGateAngleContract(config, gateKey);
+  // Standalone review dispatches the draft + pre-approval union and has no mandatory floor of its own.
+  const { mandatoryAngles, pool } = gate === "review"
+    ? { mandatoryAngles: [], pool: resolveOperationAnglePool(config, "review") }
+    : resolveGateAngleContract(config, gateKey);
   const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(provenance.perAngle, {
     mandatoryAngles,
     pool,
@@ -1222,7 +1226,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (executionMode === "fanout_fanin" && provenance === undefined) {
     const gateKey = resolveGateAngleCatalogKey(options.gate);
     const { config } = await loadDevLoopConfigStrict({ repoRoot });
-    const { mandatoryAngles } = resolveGateAngleContract(config, gateKey);
+    const mandatoryAngles = options.gate === "review" ? [] : resolveGateAngleContract(config, gateKey).mandatoryAngles;
     if (mandatoryAngles.length > 0) {
       throw parseError(
         `Cannot write a fanout_fanin findings log for ${options.gate} (pr ${options.pr}, head ${options.headSha}): gates.${gateKey}.angles configures mandatory angle(s) (${mandatoryAngles.join(", ")}) whose coverage this ledger must prove, but no provenance was supplied. Pass --provenance <json> covering the mandatory angles, or write through a --findings/--findings-file wrapper that already carries its own "provenance".`,

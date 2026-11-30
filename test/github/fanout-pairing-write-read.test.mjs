@@ -734,10 +734,9 @@ describe("standalone review gate: the write-side pairing re-derivation mirrors t
   test("ACCEPT: a review-gate round whose leftover angles auto-chunk shares one reviewer, and the real writer persists the ledger", async () => {
     await withConfig(REVIEW_DEVLOOPS, async (dir) => {
       const { config } = await loadDevLoopConfig({ repoRoot: dir });
-      // The writer checks a review round against the draft angle contract (resolveGateAngleCatalogKey), so
-      // the recorded angles stay inside the draft pool; "beta" (pre-approval only) would be foreign there.
-      const draft = resolveGateAngleContract(config, "draft");
-      const union = resolveOperationAnglePool(config, "review").filter((angle) => draft.pool.includes(angle) || draft.mandatoryAngles.includes(angle));
+      // The full review union, as resolveReviewGateAngles dispatches it: "beta" is pre-approval only and must be accepted.
+      const union = resolveOperationAnglePool(config, "review");
+      assert.ok(union.includes("beta"));
       const { error, plan, provenance } = await writeDispatched(dir, "review", "draft", union);
       assert.equal(error, null, error ?? "");
       // The dispatch ordered the leftover custom angles by the DRAFT catalog
@@ -747,6 +746,16 @@ describe("standalone review gate: the write-side pairing re-derivation mirrors t
         `expected the draft-catalog auto-chunk unit, got: ${plan.groups.map((g) => g.name).join(" | ")}`,
       );
       assert.ok(provenance && Array.isArray(provenance.perAngle), "the ledger records the provenance");
+    });
+  });
+
+  test("ACCEPT: a review union that omits a draft-mandatory angle writes (no draft mandatory floor)", async () => {
+    const config = REVIEW_DEVLOOPS.replace("      - zeta\n", "      - name: zeta\n        mandatory: true\n");
+    await withConfig(config, async (dir) => {
+      const { config: loaded } = await loadDevLoopConfig({ repoRoot: dir });
+      assert.ok(resolveGateAngleContract(loaded, "draft").mandatoryAngles.includes("zeta"));
+      const { error } = await writeDispatched(dir, "review", "draft", ["alpha", "beta"]);
+      assert.equal(error, null, error ?? "");
     });
   });
 

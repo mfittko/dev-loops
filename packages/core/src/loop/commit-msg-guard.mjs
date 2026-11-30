@@ -64,8 +64,12 @@ import { readFileSync } from "node:fs";
 // its own recognizable shape rather than forced through a conventional-commit
 // subject and trailers it was never meant to carry.
 const [, , msgPath] = process.argv;
-// git commit -v appends the diff below a scissors line; only the text above it is the message.
-const message = readFileSync(msgPath, "utf8").split(/^# -{24} >8 -{24}$/mu, 1)[0];
+// git commit -v appends the diff below a scissors line (written with core.commentChar) and git's own
+// "Do not modify or remove the line above." line; only the text above it is the message. A bare scissors
+// line in a -m/-F message is user text that git commits, so it stays checked.
+const rawMessage = readFileSync(msgPath, "utf8");
+const scissors = /^(\S) -{24} >8 -{24}\n\1 Do not modify or remove the line above\./mu.exec(rawMessage);
+const message = scissors ? rawMessage.slice(0, scissors.index) : rawMessage;
 const subjectLine = message.split("\n", 1)[0] || "";
 if (
   /^Merge (branch|tag|remote-tracking branch|pull request) /u.test(subjectLine) ||

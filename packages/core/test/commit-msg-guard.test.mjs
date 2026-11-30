@@ -185,10 +185,24 @@ test("ignores the diff text below the scissors line that git commit -v appends (
   const { dir, gitDir } = await repoFixture();
   try {
     installCommitMsgGuard({ gitDir });
-    const scissors = "# ------------------------ >8 ------------------------";
-    const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
+    for (const c of ["#", ";"]) {
+      const scissors = `${c} ------------------------ >8 ------------------------\n${c} Do not modify or remove the line above.\n${c} Everything below it will be ignored.`;
+      const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
+      const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+      assert.equal(result.blocked, false, `${c}: ${result.stderr}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("still checks text after a bare scissors line in a user-authored message", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n# ------------------------ >8 ------------------------\nsee #42`;
     const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
-    assert.equal(result.blocked, false, result.stderr);
+    assert.equal(result.blocked, true);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
