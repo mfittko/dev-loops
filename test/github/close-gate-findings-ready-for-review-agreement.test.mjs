@@ -388,8 +388,8 @@ test("#2381 shared fixture: an unreadable thread state (-1) refuses ready-for-re
 });
 
 // An answer authored by THE GATE'S OWN LOGIN (single-account setup, #2381
-// item 1) must still count as a resolving answer reply — identity is never
-// the criterion.
+// item 1) must not change the reject-close: a judge-rejected question closes
+// without an answer reply, and identity is never the criterion.
 test("#2381 shared fixture: an answer authored by the gate's own login still reject-closes the question (single-account setup)", async () => {
   const threadState = {
     threadId: QUESTION_THREAD_ID,

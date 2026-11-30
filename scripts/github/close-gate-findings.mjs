@@ -55,17 +55,8 @@ severity or round. Severity and round never defer a thread: the medium fix windo
 (default 3, set per gate via gates.<gate>.mediumFixWindow) is an
 input to the judge, and an unjudged or ambiguous thread stays open. A question act
 stands as defer (issue 3723) and closes through the deferral close; a question thread is also
-closed here by the reject-close (ADR 0088) when BOTH
-hold: (a) it carries a resolving ANSWER REPLY — a non-empty, non-automation, non-bot
-comment on the thread other than its own finding/marker comment (identity is never
-"author != this gate's login": a single-account setup can post the finding AND every
-reply under the same login, so the reply is recognized by what it is — not gate
-automation output, not a bot/System comment, and containing no unescaped @copilot or
-/copilot* summon anywhere in its body (post the answer and any re-review summon as
-separate replies) — never by who posted it; an unanswered question carries no such
-comment and keeps blocking);
-and (b) the judge's own disposition for that finding was
-\`reject\` (resolved current-ledger-first, then a prior local findings-log
+closed here by the reject-close (ADR 0088) when the judge's own
+disposition for that finding was \`reject\`, answered or not (resolved current-ledger-first, then a prior local findings-log
 ledger for the same PR/gate, then the \` — judge: reject\` suffix already
 rendered on the thread's own posted comment as a last resort — see
 resolveJudgeRejection). The closing reply cites the judge's rejection
@@ -945,7 +936,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     gh,
   );
 
-  // 4b. Reject-close pass (ADR 0088, widened by ADR 0144): an answered,
+  // 4b. Reject-close pass (ADR 0088, widened by ADR 0144): a
   // judge-rejected `question` thread or a judge-rejected medium/low defect
   // thread has no other sanctioned resolution path. Runs against the SAME
   // pre-defer `threads` snapshot as the disposition pass above —

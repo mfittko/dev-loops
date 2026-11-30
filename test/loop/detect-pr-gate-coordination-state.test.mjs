@@ -4636,6 +4636,14 @@ test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+test("3651: an act item whose gate thread is resolved by a decline counts as closed for routing", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateFingerprints: [fingerprintFinding(ACT)] };
+    assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0 }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 test("3652: the detector with a real focus file that defers the only act item names the clean-verdict poster, not the fixer", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
   try {

@@ -978,8 +978,8 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
  * bucket ("question", "nit", and every other (defect: high/medium/low)
  * gate-authored severity) so a refusal surface (ready-for-review.mjs) can
  * name a remedy specific to each reported blocking reason, instead of one
- * generic instruction that cannot clear every case: a judge-rejected-but-
- * unanswered question cannot be cleared by fixer triage alone
+ * generic instruction that cannot clear every case: a judge-rejected
+ * question is closed by a close-gate-findings rerun, not by fixer triage
  * (GATE-EXEC-FINDING-THREADS, ADR 0088), and a nit is never a fixer target
  * at all — it is closed by the disposition
  * pass (close-gate-findings.mjs) on a judge reject, a judge defer or an evidence-only judge act, unlike a defect severity, which the fixer

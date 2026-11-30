@@ -49,10 +49,10 @@ review (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or
 read live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,
 and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
-its handoff is { headSha } and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
+its handoff is { headSha } (with the declined array when an act-list order declines an item) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub: it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file or --threads-file source; no --allowed-path or --operator-focus-file, the plan pins them) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
-The fixer commits, pushes, waits for CI and writes { headSha }, and the next gate round judges the fix at the pushed head. The mutation authority is
+The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item), and the next gate round judges the fix at the pushed head. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the --allowed-path selectors
 (default "." = the whole repository). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
@@ -187,13 +187,13 @@ const CI_RED_HANDBACK = "hand back `ci_failed` with the failing check names";
 const CI_UNSETTLED_HANDBACK = "hand back `ci_pending` (`ci_unknown` when the checks cannot be read)";
 
 // The push, remote-head, CI-wait and one-line-handoff steps that end a ci-failure order, a gate fix order and a delivery-only order.
-function pushWaitHandoffSteps(workOrder, dispositionPath, push) {
+function pushWaitHandoffSteps(workOrder, dispositionPath, push, handoffTail = "") {
   const { branch, wait } = branchAndWait(workOrder);
   return `Do these steps in this order; none may be skipped or reordered:
 1. ${push}
 2. Confirm the remote head equals the pushed commit: run \`git ls-remote origin\` with the ref ${JSON.stringify(`refs/heads/${branch}`)}; it must print the pushed commit SHA. If it does not, stop and report.
 3. Run \`${wait}\`. ${WAIT_STEP_RULES} If CI is red (\`failure\`), ${CI_RED_HANDBACK}. If it is still not settled, reports \`stuck\` or \`changed\`, or exits 1 with an error, ${CI_UNSETTLED_HANDBACK}.
-4. Only when CI is green, write the handoff \`{ "headSha": "<full pushed SHA>" }\` to \`${dispositionPath}\` with the Write tool. This is the last step.
+4. Only when CI is green, write the handoff \`{ "headSha": "<full pushed SHA>" }\`${handoffTail} to \`${dispositionPath}\` with the Write tool. This is the last step.
 Edit rule: write file content only with the Edit and Write tools. Never write file content through Bash (heredoc, redirect, \`sed -i\`, or cp/mv onto a tracked file).`;
 }
 
@@ -209,7 +209,7 @@ ${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push th
 function gateFixFullTask(workOrder, dispositionPath) {
   const read = workOrder.requiredReads.find((entry) => entry.kind === workOrder.source);
   return `Fix every item the \`${workOrder.source}\` read (${JSON.stringify(read.path)}) names, per agents/fixer.agent.md.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""} Post no thread reply and resolve no thread: the next gate round judges the fix at the pushed head. When you decline an item, add a \`declined\` array to the handoff, one \`{ "id": "<${workOrder.source === "threads" ? "thread id" : "fingerprint"}>", "reason": "<text>" }\` per declined item; the coordinator posts the replies. When you decline every item and make no commit, run no CI wait and no push: write the \`{ "headSha": "<unchanged head SHA>" }\` handoff, with the \`declined\` array.
-${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`)}`;
+${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`, " plus the `declined` array when you declined any item")}`;
 }
 
 // The numbered full-phase steps (issue 2787 C1): push, confirm the remote head, wait for CI, write the handoff, verify, --check.

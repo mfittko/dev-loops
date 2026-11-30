@@ -1362,6 +1362,16 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
     gateEvidence,
     unresolvedGateThreadCount,
     unresolvedUndeferredGateThreadCount,
+    // shortcut: a resolved gate thread counts as a decline-closed act item for routing without reading the reply text; a thread resolved at the head's own ledger can only come from a coordinator decline or an operator, so upgrade only if a third closer appears.
+    resolvedGateFingerprints: threadsPayload.flatMap((node) => {
+      if (!node?.isResolved) return [];
+      const body = node?.comments?.nodes?.[0]?.body;
+      const marker = parseFindingMarker(body);
+      if (!marker) return [];
+      const fps = new Set([marker.fp]);
+      collectFingerprints(body, fps);
+      return [...fps];
+    }),
     staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
@@ -1484,7 +1494,9 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const allOpen = log ? listOpenActItems(log.findings) : [];
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing.
   // Fingerprinting runs only with a deferral, so a malformed finding never throws on the no-focus path.
-  const notDeferred = (items) => (deferred.size === 0 ? items : items.filter((f) => !deferred.has(fingerprintFinding(f))));
+  // An act item whose gate thread the coordinator resolved with a rejected decline reply is closed the same way, so an all-declined list reaches the clean post.
+  const closedFps = new Set([...deferred, ...(context.resolvedGateFingerprints ?? [])]);
+  const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
   let ledgerHead = head;
   // GATE-EXEC-NO-DEAD-END: a head with no live ledger that is a base-only merge of the reviewed head A keeps A's body-only list, so the post stays reachable after the base merge.

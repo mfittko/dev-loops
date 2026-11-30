@@ -630,6 +630,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
       const text = await readFile(unit.promptPath, "utf8");
       assert.doesNotMatch(text, /delta review|delta record|--construct/);
       assert.match(text, /write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
+      assert.match(text, /plus the `declined` array when you declined any item to /);
       assert.match(text, /the next gate round judges the fix at the pushed head/);
       assert.match(text, /decline every item and make no commit, run no CI wait and no push:/);
       assert.match(text, /write the `\{ "headSha": "<unchanged head SHA>" \}` handoff/);
