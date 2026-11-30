@@ -172,8 +172,6 @@ async function loadReviewBodySnapshot({ repo, pr, reviewId, headSha, fetchReview
 }
 
 const shellQuote = (value) => `'${value.replaceAll("'", "'\\''")}'`;
-const EDIT_RULE = "Edit rule: write file content only with the Edit and Write tools. Never write file content through Bash (heredoc, redirect, `sed -i`, or cp/mv onto a tracked file). Scripts the order names, such as the asset generator and `--construct`, may write files. Never write `fixer-disposition*.json` (the verifier's --construct writes it; a hand-written report is refused). Only after the verifier refuses this execution's report as hand-written, rm that report and its corresponding stale `.constructed` marker; no other delete is allowed. Preserve accepted construction evidence and unrelated files.";
-
 const REVIEW_BODY_EDIT_RULE = "Edit rule: write file content only with the Edit and Write tools. Never write file content through Bash (heredoc, redirect, `sed -i`, or cp/mv onto a tracked file). Write the handoff only at step 4; the verifier posts the reply comment.";
 
 // Step 3 wait rules shared by the ci-failure order and the numbered full-phase steps.
@@ -216,18 +214,18 @@ function gateFixFullTask(workOrder, dispositionPath) {
 ${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`)}`;
 }
 
-// The numbered full-phase steps (issue 2787 C1): push, confirm the remote head, wait for CI, --construct, verify, --check.
-function fullPhaseSteps(workOrder, verifier, { push, handoffStep = null }) {
+// The numbered full-phase steps (issue 2787 C1): push, confirm the remote head, wait for CI, write the handoff, verify, --check.
+function fullPhaseSteps(workOrder, verifier, { push, handoffStep }) {
   const { branch, wait } = branchAndWait(workOrder);
   return `Do these steps in this order; none may be skipped or reordered:
 1. ${push}
 2. Confirm the remote head equals the candidate: run \`git ls-remote origin\` with the ref ${JSON.stringify(`refs/heads/${branch}`)}; it must print the pushed candidate SHA. If it does not, stop and report.${verifier.includes("<pushed-head-sha>") ? " Replace `<pushed-head-sha>` in steps 4 to 6 with the confirmed SHA." : ""}
 3. Run \`${wait}\`. ${WAIT_STEP_RULES} If CI is red (\`failure\`), resolve no thread, run no verifier step, and ${CI_RED_HANDBACK}. If it is still not settled, reports \`stuck\` or \`changed\`, or exits 1 with an error, resolve no thread, run no verifier step, and ${CI_UNSETTLED_HANDBACK}.
-4. ${handoffStep ?? `Run \`${verifier} --construct\`. If it fails because the output exists, go to step 5. If step 5 refuses the report as hand-written, rm only this execution's refused outputRef and its corresponding stale \`<outputRef>.constructed\` marker, then re-run step 4. Preserve accepted construction evidence and unrelated files.`}
+4. ${handoffStep}
 5. Run \`${verifier}\`.
 6. Run \`${verifier} --check --report-path ${shellQuote(fixerReportPath(workOrder.outputRefs[0]))}\`. It publishes the final join report there, last; no earlier step writes it.
 On a \`ci_pending\` refusal from step 5 or 6, follow its recovery once; a second \`ci_pending\` refusal hands back \`ci_pending\` with the refusal text.
-${handoffStep ? REVIEW_BODY_EDIT_RULE : EDIT_RULE}`;
+${REVIEW_BODY_EDIT_RULE}`;
 }
 
 // A review body has no thread: the fixer writes the handoff entry itself and verify-fixer-disposition.mjs posts the reply comment.

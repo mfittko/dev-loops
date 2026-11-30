@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-11-03 ([PR 3037](https://github.com/mfittko/dev-loops/pull/3037))
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-11-03 ([PR 3037](https://github.com/mfittko/dev-loops/pull/3037)). Slice D4 of issue 2937 deleted `seal-evidence.mjs` and `evidence-seal.mjs`.
 
 ## Context
 

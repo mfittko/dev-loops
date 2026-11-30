@@ -69,8 +69,6 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
   RESOLVED_NOTE_REPLY_MISSING: "resolved_note_reply_missing",
   // A delivered tackled handoff for the live head with no verification checkpoint: verify-fixer-disposition never completed.
   NOT_VERIFIED: "not_verified",
-  // The delta review of the fix left the thread not_resolved or cannot_verify; the status rides in `deltaStatus`.
-  DELTA_BLOCKED: "delta_blocked",
   // A review-body marker comment exists for the fixing commit, but its author is not a trusted one (OWNER, MEMBER or COLLABORATOR human).
   MARKER_AUTHOR_UNTRUSTED: "marker_author_untrusted",
   // A review-body entry cites a fixing commit that the reviewed commit already contains, so it cannot be a fix for the review.
@@ -79,10 +77,6 @@ export const FIXER_DISPOSITION_FAILED_STEP = Object.freeze({
 
 /** The review node id a review-body handoff entry and `emit-fixer-work-order.mjs --review-id` both accept. */
 export const REVIEW_NODE_ID_PATTERN = /^PRR_[A-Za-z0-9_-]+$/;
-
-/** The runnable full-phase emission; each part the caller does not know stays a placeholder. */
-export const fullPhaseEmitCommand = ({ repo = "<owner/name>", pr = "<number>", head = "<head sha>" } = {}) =>
-  `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --phase full --repo ${repo} --pr ${pr} --head-sha ${head} (--act-list-file <act list> --gate <gate> | --threads-file <threads file>) --allowed-path <path> --harness <claude|pi|codex>`;
 
 // The only legal next action while disposition is incomplete. Kept as a plain
 // literal (not imported from pr-gate-coordination.mjs) so this module stays a
@@ -131,7 +125,7 @@ function normalizeSiteCoverage(entry, label, ruleIds) {
     if (!site || typeof site !== "object" || !(verbatim || isNonEmptyString(site.site))) throw new Error(`${label} sites[${i}] needs a site`);
     const status = typeof site.status === "string" ? site.status.trim().toLowerCase() : "";
     if (!Object.values(SITE_STATUS).includes(status)) throw new Error(`${label} site ${JSON.stringify(site.site)} has status ${JSON.stringify(site.status)}, expected fixed or skipped`);
-    if (status === SITE_STATUS.SKIPPED && !isNonEmptyString(site.reason)) throw new Error(`${label} skipped site ${JSON.stringify(site.site)} records no skip reason`);
+    if (status === SITE_STATUS.SKIPPED && !isNonEmptyString(site.reason)) throw new Error(`${label} skipped site ${JSON.stringify(site.site)} records no skip reason; record the site as fixed with a test, or as skipped with a reason`);
     if (status === SITE_STATUS.FIXED && site.kind === "input_form" && !isNonEmptyString(site.test)) {
       throw new Error(`${label} fixed input form ${JSON.stringify(site.site)} names no test`);
     }
@@ -200,13 +194,12 @@ function normalizeSiteCoverageRecords(raw, ruleIds) {
  * Gaps between the act items' authorized remediations and a normalized site coverage record.
  * An act item with a `siteQuery` needs a record that lists the sites the query returned, or a `noSitesReason`.
  * A doc_lag item needs a fixed or skipped site for every `statedSurfaces` entry. A matcher
- * item (`acceptedForms` / `rejectedForms`) needs one fixed `input_form` site with a test per listed form.
+ * item (`acceptedForms` / `rejectedForms`) needs one `input_form` site per listed form, fixed with a test or skipped with a reason that is not a `FILL:` placeholder.
  * @param {Array<object>} actItems delta act items (each with `fingerprint` or `ref`)
  * @param {Array<object>|undefined} siteCoverage normalized `siteCoverage` of a handoff
- * @param {Set<string>} [residualRefs] full-completion item refs authenticated by a bounded-out Delta decision
  * @returns {string[]}
  */
-export function siteCoverageGaps(actItems, siteCoverage, residualRefs = new Set()) {
+export function siteCoverageGaps(actItems, siteCoverage) {
   const byFingerprint = new Map((siteCoverage ?? []).map((record) => [record.fingerprint, record]));
   const gaps = [];
   for (const item of actItems) {
@@ -225,8 +218,8 @@ export function siteCoverageGaps(actItems, siteCoverage, residualRefs = new Set(
     for (const form of [...(item.acceptedForms ?? []), ...(item.rejectedForms ?? [])]) {
       const site = disposed.get(form);
       if (site?.kind !== "input_form") gaps.push(`act item ${key} records no input_form site for form ${JSON.stringify(form)}`);
-      else if (residualRefs.has(item.ref ?? item.fingerprint) && site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason.trim().startsWith("FILL:")) continue;
-      else if (site.status !== SITE_STATUS.FIXED || !isNonEmptyString(site.test)) gaps.push(`act item ${key} input_form site ${JSON.stringify(form)} needs a fixed status and a test`);
+      else if (site.status === SITE_STATUS.SKIPPED && isNonEmptyString(site.reason) && !site.reason.trim().startsWith("FILL:")) continue;
+      else if (site.status !== SITE_STATUS.FIXED || !isNonEmptyString(site.test)) gaps.push(`act item ${key} input_form site ${JSON.stringify(form)} needs a fixed status and a test; record the site as fixed with a test, or as skipped with a reason`);
     }
   }
   return gaps;

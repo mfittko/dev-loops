@@ -82,7 +82,7 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
     "cd /w/tree && dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     "dev-loops-run --repo-root /w/tree scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     'dev-loops-run --repo-root "/Users/x/My Projects/dev-loops/tmp/worktrees/a" scripts/github/verify-fresh-review-context.mjs',
-    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "dev-loops-run scripts/loop/seal-evidence.mjs --kind delta --file /w/r.json", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD']) {
+    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD']) {
     assert.deepEqual(await callAs("review", cmd), { block: false }, cmd);
   }
   for (const cmd of ["bun run test", "npm test", "bun run build", "node script.mjs", "cat a > b", "git push", "grep x $(id)", "ls; bun test",

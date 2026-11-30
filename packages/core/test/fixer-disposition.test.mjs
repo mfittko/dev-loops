@@ -16,27 +16,21 @@ import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
 
 const SHA = "abc1234def567000000000000000000000000000";
 
-test("input forms stay strict except explicitly accounted authenticated residuals", () => {
+test("a skipped input-form site passes with an operator document decision as its reason", () => {
   const items = [{ fingerprint: "fp", siteQuery: "query", acceptedForms: ["--flag"] }];
-  const coverage = [{ fingerprint: "fp", returnedSites: ["--flag"], sites: [{ site: "--flag", kind: "input_form", status: "skipped", reason: "still fails at the bound" }] }];
-  assert.match(siteCoverageGaps(items, coverage)[0], /fixed status and a test/);
-  assert.deepEqual(siteCoverageGaps(items, coverage, new Set(["fp"])), []);
-  coverage[0].sites[0].reason = "";
-  assert.match(siteCoverageGaps(items, coverage, new Set(["fp"]))[0], /fixed status and a test/);
-  coverage[0].sites[0].reason = "FILL: reason";
-  assert.match(siteCoverageGaps(items, coverage, new Set(["fp"]))[0], /fixed status and a test/);
-  coverage[0].sites = [];
-  assert.match(siteCoverageGaps(items, coverage, new Set(["fp"]))[0], /no input_form/);
+  const coverage = [{ fingerprint: "fp", returnedSites: ["--flag"], sites: [{ site: "--flag", kind: "input_form", status: "skipped", reason: "operator document decision: the flag stays undocumented" }] }];
+  assert.deepEqual(siteCoverageGaps(items, coverage), []);
 });
 
-test("residual permission uses each Delta ref while repeated fingerprints share coverage", () => {
-  const items = ["--first", "--second"].map((form, index) => ({ fingerprint: "fp", ref: index ? "fp#2" : "fp", siteQuery: "query", acceptedForms: [form] }));
-  const coverage = [{ fingerprint: "fp", returnedSites: ["--first", "--second"], sites: ["--first", "--second"].map((site) => ({ site, kind: "input_form", status: "skipped", reason: "still fails at the bound" })) }];
-  assert.deepEqual(siteCoverageGaps(items, coverage, new Set(["fp"])), ['act item fp input_form site "--second" needs a fixed status and a test']);
-  assert.deepEqual(siteCoverageGaps(items, coverage, new Set(["fp#2"])), ['act item fp input_form site "--first" needs a fixed status and a test']);
-  assert.deepEqual(siteCoverageGaps(items, coverage, new Set(["fp", "fp#2"])), []);
-  coverage[0].sites = coverage[0].sites.map((site) => ({ ...site, status: "fixed", test: "targeted form test" }));
-  assert.deepEqual(siteCoverageGaps(items, coverage), []);
+test("a skipped input-form site with an empty or FILL: reason fails and the gap names the recovery", () => {
+  const items = [{ fingerprint: "fp", siteQuery: "query", acceptedForms: ["--flag"] }];
+  const coverage = [{ fingerprint: "fp", returnedSites: ["--flag"], sites: [{ site: "--flag", kind: "input_form", status: "skipped", reason: "" }] }];
+  const gap = 'act item fp input_form site "--flag" needs a fixed status and a test; record the site as fixed with a test, or as skipped with a reason';
+  assert.deepEqual(siteCoverageGaps(items, coverage), [gap]);
+  coverage[0].sites[0].reason = "FILL: reason";
+  assert.deepEqual(siteCoverageGaps(items, coverage), [gap]);
+  coverage[0].sites = [];
+  assert.match(siteCoverageGaps(items, coverage)[0], /no input_form/);
 });
 
 // ---------------------------------------------------------------------------

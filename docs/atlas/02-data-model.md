@@ -278,7 +278,7 @@ classDiagram
 
 Type: `flowchart`
 
-The order in which a gate round writes its records, and which script writes each one. Fan-in never disposes a finding: it writes `disposition: unjudged` and only the judge sets `judgeDisposition`. The act list is always a bare array. The pinned spec-authority identity rides on the ledgers as one `specAuthority` key, never on the act list. The verifier's `--construct` step writes `fixer-disposition.json`; the fixer agent must not write it by hand. A well-formed empty fan-in ledger with no pinned Copilot body ends the lineage early: `emit-judge-work-order.mjs` writes no order and returns `judgeSkipped`, and no judge or `judge-pass.mjs` runs. Derived from `packages/core/src/loop/gate-fanin.mjs` (`consolidateFanin`, `UNJUDGED_DISPOSITION`), `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/judge-pass.mjs` and `scripts/loop/emit-fixer-work-order.mjs`.
+The order in which a gate round writes its records, and which script writes each one. Fan-in never disposes a finding: it writes `disposition: unjudged` and only the judge sets `judgeDisposition`. The act list is always a bare array. The pinned spec-authority identity rides on the ledgers as one `specAuthority` key, never on the act list. The fixer agent writes `fixer-disposition.json` with the Write tool; the verifier reads it. A well-formed empty fan-in ledger with no pinned Copilot body ends the lineage early: `emit-judge-work-order.mjs` writes no order and returns `judgeSkipped`, and no judge or `judge-pass.mjs` runs. Derived from `packages/core/src/loop/gate-fanin.mjs` (`consolidateFanin`, `UNJUDGED_DISPOSITION`), `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/judge-pass.mjs` and `scripts/loop/emit-fixer-work-order.mjs`.
 
 ```mermaid
 flowchart LR
@@ -296,7 +296,7 @@ flowchart LR
     P --> AL[("act list<br/>bare array")]
     AL --> F["emit-fixer-work-order.mjs"]
     F --> WF[("fixer work order")]
-    WF --> X["fixer agent + verifier --construct"]
+    WF --> X["fixer agent + verifier"]
     X --> D[("fixer-disposition.json")]
 ```
 
