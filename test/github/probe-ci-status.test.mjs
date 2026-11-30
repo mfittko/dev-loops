@@ -149,12 +149,14 @@ test("watch-ci returns timeout when CI stays pending past the budget", async () 
 
 test("watch-ci reports its last poll on timeout without a further head and checks read", async () => {
   let headReads = 0;
+  let checkRunReads = 0;
+  let statusReads = 0;
   await withGhStub(
     {
       routes: [
         { match: ["pr", "view"], stdout: () => { headReads += 1; return prView("sha-a", ["build"]); } },
-        { match: ["check-runs"], stdout: checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]) },
-        { match: ["/status"], stdout: statuses([]) },
+        { match: ["check-runs"], stdout: () => { checkRunReads += 1; return checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]); } },
+        { match: ["/status"], stdout: () => { statusReads += 1; return statuses([]); } },
       ],
     },
     async (env) => {
@@ -163,6 +165,9 @@ test("watch-ci reports its last poll on timeout without a further head and check
       assert.equal(result.headSha, "sha-a");
       // One baseline read plus one read per poll: none after the last poll.
       assert.equal(headReads, result.attempts + 1);
+      // Each poll reads checks and status once; none follows the last poll.
+      assert.equal(checkRunReads, result.attempts);
+      assert.equal(statusReads, result.attempts);
     },
   );
 });
