@@ -8,6 +8,7 @@ import {
   detectClosingKeyword,
   extractClosingIssueNumber,
   extractIssueFromBranchSlug,
+  extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
 import { parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
@@ -345,7 +346,11 @@ export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, 
 // Return value: `{ refusal: string | null, replaced?: number }` — `refusal`
 // non-null refuses with that reason (null = allow); `replaced` records the
 // prior PR number when a replacement override was honored.
-export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, runtime = {} }) {
+export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, body = null, runtime = {} }) {
+  // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
+  // A requested replacement is never swallowed by the skip.
+  const slice = extractSliceRef(body);
+  if (allowReplacementPr === null && slice?.keyword === "Closes" && slice.issue === issue) return { refusal: null };
   // Treat an absent OR empty/whitespace repo slug as missing — an empty
   // `--repo=`/`--repo ""` would otherwise reach the network probe and be
   // misreported as "API unavailable" instead of the honest fail-closed
@@ -773,23 +778,29 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // duplicate. A matching --allow-replacement-pr <prior> records the intent and
   // lets the replacement through.
   const closingIssue = issue ?? extractClosingIssueNumber(body);
-  if (closingIssue !== null) {
+  // A Refs slice body carries no closing reference; its slice issue is the linked issue for the body check.
+  const refsSlice = extractSliceRef(body);
+  const linkedIssue = closingIssue ?? (refsSlice?.keyword === "Refs" ? refsSlice.issue : null);
+  if (linkedIssue !== null) {
     // PR-description spec contract at CREATE time: a tracker-backed PR (a
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary
     // requires. Run the SAME shared validateTrackerBackedPrBodySpec the ready
     // boundary uses so a non-conformant body fails closed here with identical
     // error codes, instead of being discovered only at ready-for-review. One
-    // validator, run at both ends, never drifting. Issue-less --lightweight PRs
-    // carry no closing reference (closingIssue === null) and are exempt.
-    const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [closingIssue] });
+    // validator, run at both ends, never drifting. A PR with no linked issue
+    // (neither a closing reference nor a Refs slice line) is exempt.
+    const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${closingIssue}/Fixes #${closingIssue} reference. See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference (or a Refs #${linkedIssue} [slice: <id>] line). See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
     }
+  }
+  if (closingIssue !== null) {
     const guard = await resolveLinkedPrGuard({
       repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN),
       issue: closingIssue,
       allowReplacementPr,
+      body,
       runtime,
     });
     if (guard.refusal) {

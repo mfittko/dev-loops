@@ -5,7 +5,9 @@
 // would then close the wrong issue — this is the fail-closed backstop against
 // that data-integrity hole.
 
-import { extractClosingIssueNumbers as extractCanonicalClosingRefs } from "../loop/issue-refinement-artifact.mjs";
+import { extractClosingIssueNumbers as extractCanonicalClosingRefs, extractSliceRef } from "../loop/issue-refinement-artifact.mjs";
+
+export { extractSliceRef };
 
 // Every issue number the body's closing references name. Delegates to the ONE
 // canonical body-spec parser so the closing-keyword vocabulary (close/closes/
