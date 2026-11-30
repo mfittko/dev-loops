@@ -19,7 +19,7 @@ for (const file of ["agents/judge.agent.md", ".claude/agents/judge.md"]) {
     assert.doesNotMatch(text, /one decision per cluster index/);
     assert.match(text, /No code path defers or rejects a finding from severity or round alone/);
     assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
-    assert.match(text, /question coercion \(ADR 0344/);
+    assert.match(text, /question coercion \(ADR 0345/);
   });
 }
 

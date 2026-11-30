@@ -1,4 +1,4 @@
-# 0344. A question-severity gate finding never blocks
+# 0345. A question-severity gate finding never blocks
 
 ## Status
 
