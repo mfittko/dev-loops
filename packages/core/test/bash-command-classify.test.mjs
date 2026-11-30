@@ -2102,3 +2102,8 @@ test("commandContainsCodeVerificationEntrypoint matches the run-bun-test wrapper
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run --repo-root /x/wt scripts/run-bun-test.mjs a.test.mjs"), true);
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run scripts/loop/other.mjs"), false);
 });
+
+test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
+  assert.equal(commandIsSleepPollLoop("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
+  assert.equal(commandIsSleepPollLoop("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
+});

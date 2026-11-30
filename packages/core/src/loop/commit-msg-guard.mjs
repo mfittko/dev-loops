@@ -64,7 +64,8 @@ import { readFileSync } from "node:fs";
 // its own recognizable shape rather than forced through a conventional-commit
 // subject and trailers it was never meant to carry.
 const [, , msgPath] = process.argv;
-const message = readFileSync(msgPath, "utf8");
+// git commit -v appends the diff below a scissors line; only the text above it is the message.
+const message = readFileSync(msgPath, "utf8").split(/^# -{24} >8 -{24}$/mu, 1)[0];
 const subjectLine = message.split("\n", 1)[0] || "";
 if (
   /^Merge (branch|tag|remote-tracking branch|pull request) /u.test(subjectLine) ||

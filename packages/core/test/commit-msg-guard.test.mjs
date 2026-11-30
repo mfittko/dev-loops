@@ -181,6 +181,19 @@ test("rejects a bare non-issue #<digits> enumeration", async () => {
   }
 });
 
+test("ignores the diff text below the scissors line that git commit -v appends (issue 3471)", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const scissors = "# ------------------------ >8 ------------------------";
+    const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
+    const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+    assert.equal(result.blocked, false, result.stderr);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("allows a genuine Closes/Fixes/Refs #N reference", async () => {
   const { dir, gitDir } = await repoFixture();
   try {

@@ -159,6 +159,18 @@ async function fetchPrState({ repo, pr }, { env, ghCommand, runChild: runChildIm
   return { id: d.id, isDraft: d.isDraft === true, headRefOid: typeof d.headRefOid === "string" ? d.headRefOid.trim() : null, baseRefName: typeof d.baseRefName === "string" ? d.baseRefName.trim() : null, state: typeof d.state === "string" ? d.state.trim() : null, mergeStateStatus: typeof d.mergeStateStatus === "string" ? d.mergeStateStatus.trim() : null, title: typeof d.title === "string" ? d.title : null, body: typeof d.body === "string" ? d.body : "", closingIssues };
 }
 
+export function normalizeCheckBucket(check = {}) {
+  const bucket = typeof check.bucket === "string" ? check.bucket.trim().toLowerCase() : "";
+  if (bucket) return bucket;
+  const state = typeof check.state === "string" ? check.state.trim().toLowerCase() : "";
+  if (["success", "passed", "pass"].includes(state)) return "pass";
+  if (["skipped", "skipping"].includes(state)) return "skipping";
+  if (["pending", "queued", "in_progress", "waiting", "requested", "expected", "action_required"].includes(state)) return "pending";
+  if (["failure", "failed", "fail", "error", "timed_out", "startup_failure"].includes(state)) return "fail";
+  if (["cancel", "cancelled", "canceled"].includes(state)) return "cancel";
+  return state || "unknown";
+}
+
 export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: runChildImpl }) {
   const result = await runChildImpl(ghCommand, ["pr", "checks", String(pr), "--repo", repo, "--json", "bucket,state,name,workflow"], env);
   if (result.code !== 0 && result.code !== 1 && result.code !== 8) throw new Error(`gh pr checks failed`);
@@ -166,8 +178,7 @@ export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: ru
   if (!stdout) return { status: "none" };
   const payload = parseJsonText(stdout);
   if (!Array.isArray(payload)) return { status: "none" };
-  const buck = (c = {}) => { const b = typeof c?.bucket === "string" ? c.bucket.trim().toLowerCase() : ""; if (b) return b; const s = typeof c?.state === "string" ? c.state.trim().toLowerCase() : ""; if (["success","passed","pass"].includes(s)) return "pass"; if (["skipped","skipping"].includes(s)) return "skipping"; if (["pending","queued","in_progress","waiting"].includes(s)) return "pending"; if (["failure","failed","fail","error","timed_out","startup_failure"].includes(s)) return "fail"; if (["cancel","cancelled"].includes(s)) return "cancel"; return s||"unknown"; };
-  const checks = payload.map(c => ({ bucket: buck(c) }));
+  const checks = payload.map(c => ({ bucket: normalizeCheckBucket(c) }));
   const blocking = checks.filter(c => !["pass","skipping"].includes(c.bucket));
   return { status: blocking.length === 0 ? "success" : "blocked", blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
 }
@@ -288,12 +299,6 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   if (commentDiscipline.outcome === "block") {
     throw new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`);
   }
-  if (sizeBudget.waiver.t1Valid || sizeBudget.waiver.defaultValid) {
-    await postSizeBudgetWaiverComment(
-      { repo: options.repo, pr: options.pr, headSha, sizeBudget, reason: options.reason, approvedBy: options.approvedBy },
-      { env, ghCommand, runChild: runChildImpl },
-    );
-  }
   // Fail-closed PR-description contract for a TRACKER-BACKED PR (issue #1863):
   // mirrors pre-pr-ready-gate.mjs's guard on the raw `gh pr ready` path — no
   // waiver surface for this check (unlike size budget, a stripped-down PR
@@ -318,6 +323,12 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     if (recheck.headRefOid !== headSha) {
       throw new Error(`PR #${options.pr} head changed from ${headSha.slice(0,7)} to ${recheck.headRefOid ? recheck.headRefOid.slice(0,7) : "unknown"} since draft_gate evidence was read; refusing to restore ready. Re-run restore-ready.`);
     }
+  }
+  if (sizeBudget.waiver.t1Valid || sizeBudget.waiver.defaultValid) {
+    await postSizeBudgetWaiverComment(
+      { repo: options.repo, pr: options.pr, headSha, sizeBudget, reason: options.reason, approvedBy: options.approvedBy },
+      { env, ghCommand, runChild: runChildImpl },
+    );
   }
   const readyResult = await runChildImpl(ghCommand, ["pr", "ready", String(options.pr), "--repo", options.repo], env);
   if (readyResult.code !== 0) throw new Error(`gh pr ready failed: ${readyResult.stderr?.trim() || `exit code ${readyResult.code}`}`);
@@ -347,5 +358,5 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
 
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReadyForReviewCliArgs(process.argv.slice(2)).help);
-  main().then(c => { process.exitCode = c; }).catch(e => { process.stderr.write(`${formatCliError(e, { usage: USAGE })}\n`); process.exitCode = 1; });
+  main().then(c => { process.exitCode = c; }).catch(e => { process.stderr.write(`${formatCliError(e)}\n`); process.exitCode = 1; });
 }

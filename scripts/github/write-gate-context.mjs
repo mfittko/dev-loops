@@ -36,8 +36,9 @@ import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName, isOpenActItem, isPastRoundCap, listOpenActItems, orderAnglesByCatalog, pastCapBlockers, resolveFindingFile, resolveGateAngleCatalogKey, reviewerBudgetPreflight, scheduleFanoutWaves } from "@dev-loops/core/loop/gate-fanin";
 import { anchorBaseRef, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
 import { checkBaseFreshness as checkBaseFreshnessDefault } from "../loop/pre-write-remote-freshness-guard.mjs";
-import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
-import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
+import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
+import { HARNESS_VALUES, REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
+import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
 import { bodyOnlySupersededDigest, buildLiveRoundRecovery, buildRetireCommand, findUnfinishedSentinels, isFinishedArtifact, retireStaleRound } from "./_stale-round-retirement.mjs";
 import { buildAngleRequestGroups, buildReviewDispatchPlan, filterDiffForInline, normalizeHarnessCapabilities, splitDiffIntoParts, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES } from "@dev-loops/core/loop/review-dispatch-plan";
@@ -60,13 +61,13 @@ import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_c
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor, validatePathSegments } from "./_gate-artifact-paths.mjs";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { clusterFindings, clustersFromStampedIds, dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
 import { decideCapRound, describeCapStop } from "@dev-loops/core/loop/review-round-cap";
 import { workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
-import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, runGitCommand } from "../lib/git-delta.mjs";
+import { captureMainRelativeChangedFilesSince, isBaseOnlyMergeSince, normalizeBaseRef, parseChangedFiles, runGitCommand } from "../lib/git-delta.mjs";
 import { existsSync } from "node:fs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -176,19 +177,6 @@ export function resolveReviewGateAngles(config, { hasClosingIssue, hasAcChecklis
 }
 
 /**
- * The env every `git` child process spawned by this module (and by
- * resolve-angle-carry-forward.mjs, which shares assertWorktreeAtHead) must run
- * with: process.env minus GIT_DIR/GIT_WORK_TREE. An exported GIT_DIR overrides
- * repo discovery outright — `git -C <cwd> rev-parse HEAD` with GIT_DIR set
- * elsewhere resolves the OTHER repo's HEAD regardless of cwd. Route every git
- * spawn through this one helper so the worktree guard and the diff/delta it
- * gates can never disagree about which repo they mean.
- */
-export function gitEnvWithoutDirOverrides() {
-  return { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
-}
-
-/**
  * Map a resolveGateAnglesDynamic result into the persisted artifact fields.
  * Does NOT re-derive angles — it only reshapes the resolver's output.
  *
@@ -240,7 +228,7 @@ export function rationaleFromResolver(resolverResult) {
   return { resolvedAngles: [...recommended], rationale };
 }
 
-const USAGE = `Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--rationale <json>] [--branch <name>] [--touched-files <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>]
+const USAGE = `Usage: write-gate-context.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--harness <pi|claude|codex>] [--angles <json>] [--base <ref>] [--acceptance-criteria <pointer>] [--pr-body <text>] [--issue-body <text>] [--prefix-file <path>] [--validation-posture <text>] [--tmp-root <path>] [--operator-focus-file <path>]
 Write a deterministic gate-review context-builder handoff artifact under tmp/ paths.
 Required:
   --repo <owner/name>
@@ -250,9 +238,6 @@ Required:
 Optional:
   --harness <pi|claude|codex> Active reviewer harness (default: active CLI harness).
   --angles <json>               JSON array of review-angle name strings. OPTIONAL: when omitted, angles resolve dynamically from the loaded config (.devloops) + the --base diff via resolveGateAnglesDynamic (the same path buildGateContext uses). When supplied, the list is a verbatim explicit override only when no proportionality floor fires, and a SECURITY_SENSITIVE_SEAM diff adds threat-model to the explicit set (draft round, or pre_approval round at a head where no draft round ran threat-model); a fired floor refuses it and continues with tier-or-best-effort selection. An empty list (\`[]\`) is refused (exit 1, no artifact written) at every entry point — the CLI dynamic path, this flag, and the exported buildGateContext/writeGateContext API — because a gate-context bundle must carry at least one review angle; the non-empty verbatim/floor behavior is unchanged.
-  --rationale <json>             JSON array of {angle, action, reason} entries
-  --branch <name>                Source branch name
-  --touched-files <json>         JSON array of changed file path strings (separate from the diff-derived scope.changedFiles)
   --base <ref>                   Git ref to diff against (git diff <ref>...HEAD); a --base naming the PR base branch diffs against the fetched origin/<base>; any other bare branch uses origin/<branch> when that commit resolves. Explicit remote refs and revision expressions stay unchanged for the diff.  Populates scope.diffPath, scope.changedFiles, and adjacentCode (the full build-once bundle). Without it, the CLI emits an explicit thin briefing (scope.diffSource="none") — see skills/docs/gate-review-sub-loop-contract.md.
   Base freshness (every run, with or without --base): the PR's base branch (baseRefName) is fetched from origin (bounded, no prompt) and the PR head must contain it. A stale head refuses with base_stale_integrate_first, a failed fetch with base_fetch_failed, a --head-sha that is not a local commit with base_head_unresolved; each writes no artifact for pre_approval_gate, and a failed fetch or unresolved head writes none for draft_gate either. An unreadable PR base (base_unresolved) refuses on every gate, review included. The draft_gate (stale head only) and review gates record the non-current status in baseFreshness and continue. The artifact records baseFreshness {status, base} on every path.
   --acceptance-criteria <ptr>    Pointer to acceptance criteria (issue ref, doc path, URL); also used as the linked-issue label in the rendered briefing evidence file. OPTIONAL: when omitted, every of the PR's closing issue references is resolved, comma-joined and cross-repo-qualified (e.g. #1496, #1511 or owner/other#12) — an umbrella PR resolves all of them. The linked issues' bodies are fetched only when --issue-body is also omitted (see below). An unreadable PR or linked issue FAILS CLOSED (exit 1, no artifact written) rather than rendering absence. A whitespace-only value is treated as absent (resolves exactly as if the flag were omitted, never recorded as caller-provided).
@@ -283,26 +268,6 @@ function parseError(message) {
 const normalizeGate = normalizeGateShared;
 const normalizeHeadSha = normalizeHeadShaShared;
 
-// ponytail: a DENYLIST, not an allowlist — the `git diff` call runs via
-// execFileSync's argv array (no shell), so `base` cannot inject shell syntax
-// and we don't need to enumerate every valid git revision grammar. We reject
-// only what is genuinely unsafe or malformed for OUR use, and let `git diff`
-// itself resolve validity (a syntactically-allowed but nonexistent ref fails
-// closed via the unresolvable-base path). Rejected: empty/whitespace-only; a
-// leading "-" (flag-injection shape, never a valid ref); and ".." (ambiguous
-// with our own "<base>...HEAD" triple-dot construction). Everything else —
-// including HEAD@{upstream}, main@{1}, tag-peel v1.0.0^{commit}, HEAD~3 — is
-// accepted.
-// Revisit toward an explicit allowlist if `base` ever reaches a shell (or any
-// call without execFileSync's no-shell argv guarantee), or if a malformed ref
-// shape is found slipping past these checks into `git diff`.
-export function normalizeBaseRef(value) {
-  const trimmed = String(value).trim();
-  if (trimmed.length === 0 || trimmed.startsWith("-") || trimmed.includes("..")) return null;
-  return trimmed;
-}
-
-const VALID_ACTIONS = new Set(["kept", "added", "dropped", "joined"]);
 
 // Shared by the CLI's --angles parser AND writeGateContext's programmatic
 // entrypoint (buildGateContext/writeGateContext callers may pass options.angles
@@ -337,46 +302,6 @@ function parseAnglesJson(raw) {
   return validateAngleList(parsed);
 }
 
-function parseRationaleJson(raw) {
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw parseError("--rationale must be valid JSON");
-  }
-  if (!Array.isArray(parsed)) {
-    throw parseError("--rationale must be a JSON array");
-  }
-  return parsed.map((r, i) => {
-    if (!r || typeof r !== "object" || Array.isArray(r)) {
-      throw parseError(`--rationale[${i}] must be an object`);
-    }
-    if (!r.angle || typeof r.angle !== "string" || r.angle.trim().length === 0) {
-      throw parseError(`--rationale[${i}].angle is required`);
-    }
-    if (!r.action || !VALID_ACTIONS.has(r.action)) {
-      throw parseError(`--rationale[${i}].action must be one of: kept, added, dropped, joined`);
-    }
-    if (!r.reason || typeof r.reason !== "string" || r.reason.trim().length === 0) {
-      throw parseError(`--rationale[${i}].reason is required`);
-    }
-    return { angle: r.angle.trim(), action: r.action, reason: r.reason.trim() };
-  });
-}
-
-function parseStringArrayJson(raw, label) {
-  let parsed;
-  try {
-    parsed = JSON.parse(raw);
-  } catch {
-    throw parseError(`${label} must be valid JSON`);
-  }
-  if (!Array.isArray(parsed)) {
-    throw parseError(`${label} must be a JSON array`);
-  }
-  return parsed.filter((x) => typeof x === "string" && x.trim().length > 0).map((x) => x.trim());
-}
-
 export function parseWriteGateContextCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
@@ -388,9 +313,6 @@ export function parseWriteGateContextCliArgs(argv) {
       harness: { type: "string" },
       "head-sha": { type: "string" },
       angles: { type: "string" },
-      rationale: { type: "string" },
-      branch: { type: "string" },
-      "touched-files": { type: "string" },
       base: { type: "string" },
       "acceptance-criteria": { type: "string" },
       "validation-posture": { type: "string" },
@@ -418,8 +340,6 @@ export function parseWriteGateContextCliArgs(argv) {
     headSha: undefined,
     angles: undefined,
     rationale: [],
-    branch: null,
-    touchedFiles: [],
     base: null,
     acceptanceCriteria: null,
     validationPosture: null,
@@ -470,7 +390,7 @@ export function parseWriteGateContextCliArgs(argv) {
     }
     if (token.name === "harness") {
       const harness = requireTokenValue(token, parseError).trim();
-      if (!["pi", "claude", "codex"].includes(harness)) throw parseError(`--harness must be one of pi|claude|codex (got ${JSON.stringify(harness)})`);
+      if (!HARNESS_VALUES.includes(harness)) throw parseError(`--harness must be one of ${HARNESS_VALUES.join("|")} (got ${JSON.stringify(harness)})`);
       options.harness = harness;
       continue;
     }
@@ -482,18 +402,6 @@ export function parseWriteGateContextCliArgs(argv) {
     }
     if (token.name === "angles") {
       options.angles = parseAnglesJson(requireTokenValue(token, parseError));
-      continue;
-    }
-    if (token.name === "rationale") {
-      options.rationale = parseRationaleJson(requireTokenValue(token, parseError));
-      continue;
-    }
-    if (token.name === "branch") {
-      options.branch = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "touched-files") {
-      options.touchedFiles = parseStringArrayJson(requireTokenValue(token, parseError), "--touched-files");
       continue;
     }
     if (token.name === "base") {
@@ -883,9 +791,7 @@ export function buildValidationResultsPath({ repo, pr, gate, headSha, tmpRoot = 
  * (same path-segment params).
  */
 export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  const repoSlug = repoSlugFor(repo);
-  const { pr: safePr, gate: safeGate, headSha: safeSha } = validatePathSegments({ pr, gate, headSha });
-  return path.join(tmpRoot, "gate-context", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.briefing-volatile.txt`);
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".briefing-volatile.txt" });
 }
 
 /**
@@ -897,9 +803,7 @@ export function buildGateBriefingVolatilePath({ repo, pr, gate, headSha, tmpRoot
  * params).
  */
 export function buildGateRequestPlanPath({ repo, pr, gate, headSha, tmpRoot = "tmp" }) {
-  const repoSlug = repoSlugFor(repo);
-  const { pr: safePr, gate: safeGate, headSha: safeSha } = validatePathSegments({ pr, gate, headSha });
-  return path.join(tmpRoot, "gate-context", repoSlug, `pr-${safePr}`, `${safeGate}-${safeSha}.dispatch-plan.json`);
+  return buildGateArtifactPath({ repo, pr, gate, headSha, tmpRoot, suffix: ".dispatch-plan.json" });
 }
 
 /**
@@ -1566,6 +1470,31 @@ function renderCapRoundResidueLines(residue) {
   return lines;
 }
 
+// The `## Linked issue` section shared by the evidence file and the scoped variants. Structured
+// per-issue data, not a pre-joined string: each `### <label>` heading is a plain line outside any
+// fence and each body gets its OWN pickFence-sized block, so a hostile body in issue A's fence
+// cannot forge issue B's heading.
+function renderLinkedIssueLines({ issueRef, issueSections, issueBody }) {
+  const lines = [];
+  const hasIssueSections = Array.isArray(issueSections) && issueSections.length > 0;
+  const hasIssueBody = !hasIssueSections && typeof issueBody === "string" && issueBody.trim().length > 0;
+  if (hasIssueSections || hasIssueBody) lines.push(`## Linked issue${issueRef ? ` ${issueRef}` : ""}`, "");
+  if (hasIssueSections) {
+    for (const section of issueSections) {
+      const text = typeof section?.body === "string" && section.body.trim().length > 0
+        ? section.body.trim()
+        : ISSUE_BODY_ABSENT_SENTINEL;
+      const fence = pickFence(text);
+      lines.push(`### ${section?.label}`, "", fence, text, fence, "");
+    }
+  } else if (hasIssueBody) {
+    const trimmedIssueBody = issueBody.trim();
+    const issueBodyFence = pickFence(trimmedIssueBody);
+    lines.push(issueBodyFence, trimmedIssueBody, issueBodyFence, "");
+  }
+  return lines;
+}
+
 /**
  * Render the referenced evidence file: linked-issue body (when
  * present), a pointer to the filtered diff at the reviewed head (`diffPath`,
@@ -1637,40 +1566,7 @@ export function renderBriefingEvidence({
   if (worktreeRoot) lines.push(`worktree: ${worktreeRoot}`);
   lines.push(`prefixMode: ${prefixMode}`);
   lines.push("");
-  const hasIssueSections = Array.isArray(issueSections) && issueSections.length > 0;
-  const hasIssueBody = !hasIssueSections && typeof issueBody === "string" && issueBody.trim().length > 0;
-  if (hasIssueSections) {
-    // Structured per-issue data, not a pre-joined string: each `### <label>`
-    // heading below is emitted by THIS renderer as a plain line outside any
-    // fence, and each issue's body gets its OWN pickFence-sized block — so a
-    // hostile body in issue A's fence cannot forge issue B's `### <label>`
-    // heading (the delimiter never lives inside the untrusted region it
-    // wraps).
-    lines.push(`## Linked issue${issueRef ? ` ${issueRef}` : ""}`);
-    lines.push("");
-    for (const section of issueSections) {
-      const label = section?.label;
-      const text = typeof section?.body === "string" && section.body.trim().length > 0
-        ? section.body.trim()
-        : ISSUE_BODY_ABSENT_SENTINEL;
-      const fence = pickFence(text);
-      lines.push(`### ${label}`);
-      lines.push("");
-      lines.push(fence);
-      lines.push(text);
-      lines.push(fence);
-      lines.push("");
-    }
-  } else if (hasIssueBody) {
-    const trimmedIssueBody = issueBody.trim();
-    const issueBodyFence = pickFence(trimmedIssueBody);
-    lines.push(`## Linked issue${issueRef ? ` ${issueRef}` : ""}`);
-    lines.push("");
-    lines.push(issueBodyFence);
-    lines.push(trimmedIssueBody);
-    lines.push(issueBodyFence);
-    lines.push("");
-  }
+  lines.push(...renderLinkedIssueLines({ issueRef, issueSections, issueBody }));
   lines.push(...renderCapRoundResidueLines(capRoundResidue));
   lines.push(...renderScopedFinalRoundLines(closureRound));
   lines.push(`## Diff at reviewed head (${headSha})`);
@@ -1787,34 +1683,7 @@ export function renderScopedBriefingVariant(scope, {
   lines.push("");
   lines.push(renderSiblingSweepSection());
   lines.push("");
-  const hasIssueSections = Array.isArray(issueSections) && issueSections.length > 0;
-  const hasIssueBody = !hasIssueSections && typeof issueBody === "string" && issueBody.trim().length > 0;
-  if (hasIssueSections) {
-    lines.push(`## Linked issue${issueRef ? ` ${issueRef}` : ""}`);
-    lines.push("");
-    for (const section of issueSections) {
-      const label = section?.label;
-      const text = typeof section?.body === "string" && section.body.trim().length > 0
-        ? section.body.trim()
-        : ISSUE_BODY_ABSENT_SENTINEL;
-      const fence = pickFence(text);
-      lines.push(`### ${label}`);
-      lines.push("");
-      lines.push(fence);
-      lines.push(text);
-      lines.push(fence);
-      lines.push("");
-    }
-  } else if (hasIssueBody) {
-    const trimmedIssueBody = issueBody.trim();
-    const issueBodyFence = pickFence(trimmedIssueBody);
-    lines.push(`## Linked issue${issueRef ? ` ${issueRef}` : ""}`);
-    lines.push("");
-    lines.push(issueBodyFence);
-    lines.push(trimmedIssueBody);
-    lines.push(issueBodyFence);
-    lines.push("");
-  }
+  lines.push(...renderLinkedIssueLines({ issueRef, issueSections, issueBody }));
 
   lines.push(...renderCapRoundResidueLines(capRoundResidue));
   lines.push(...renderScopedFinalRoundLines(closureRound));
@@ -2099,7 +1968,7 @@ export async function readClosedPriorRoundLogs(options, { repoRoot, onUnreadable
     if (!name.startsWith(namePrefix) || !name.endsWith(".json")) continue;
     const retained = /\.round-\d+\.json$/.test(name);
     const sha = name.slice(namePrefix.length, -".json".length).replace(/\.round-\d+$/, "").toLowerCase();
-    if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha) || ((retained ? !includeRetainedCurrentHead : !includeLiveCurrentHead) && (sha.startsWith(head) || head.startsWith(sha)))) continue;
+    if (!FULL_HEAD_SHA_RE.test(sha) || ((retained ? !includeRetainedCurrentHead : !includeLiveCurrentHead) && (sha.startsWith(head) || head.startsWith(sha)))) continue;
     let log;
     try {
       log = JSON.parse(await readSealed(path.join(ledgerDir, name)));
@@ -2588,62 +2457,6 @@ export function renderKnownFindings(capture) {
 }
 
 /**
- * Parse `git diff --name-status` output into full repo-relative changed file
- * paths. Handles rename/copy entries (R100 old new, C75 old new) by recording
- * the destination path. Tolerates blank lines and malformed rows.
- * @param {string} nameStatusOutput
- * @returns {string[]}
- */
-export function parseChangedFiles(nameStatusOutput) {
-  if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
-    return [];
-  }
-  const files = [];
-  for (const line of nameStatusOutput.split("\n")) {
-    const trimmed = line.replace(/\r$/, "");
-    if (trimmed.trim().length === 0) continue;
-    const cols = trimmed.split("\t");
-    if (cols.length < 2) continue;
-    const status = cols[0].trim();
-    let dest;
-    if (/^[RC]\d*$/i.test(status)) {
-      // Rename (Rxxx) / copy (Cxxx) entries carry status + old + new paths and
-      // must have >= 3 columns; record the new (last) path. A malformed 2-column
-      // rename/copy row (e.g. "R100\told-path", missing the new path) is skipped
-      // rather than misrecording the OLD path as the changed file.
-      if (cols.length < 3) continue;
-      dest = cols[cols.length - 1];
-    } else {
-      dest = cols[1];
-    }
-    const file = (dest ?? "").trim();
-    if (file.length > 0) files.push(file);
-  }
-  return files;
-}
-
-/**
- * True when `git diff --name-status` output contains ANY rename (Rxxx) or copy
- * (Cxxx) row. The carry-forward CLI uses this to force the RENAME_ONLY-mapped
- * angles to re-run: `parseChangedFiles` records only a rename's DESTINATION
- * path, so classifying that path alone would miss what the rename itself
- * implicates (a moved doc breaking a link, a moved test/code file shifting
- * scope/contract-surface). Tolerates blank lines and malformed rows.
- * @param {string} nameStatusOutput
- * @returns {boolean}
- */
-export function hasRenameEntry(nameStatusOutput) {
-  if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
-    return false;
-  }
-  for (const line of nameStatusOutput.split("\n")) {
-    const status = line.replace(/\r$/, "").split("\t")[0]?.trim() ?? "";
-    if (/^[RC]\d*$/i.test(status)) return true;
-  }
-  return false;
-}
-
-/**
  * Build the deterministic artifact object (no I/O). Exported for callers that
  * want the artifact shape without writing it.
  *
@@ -2806,7 +2619,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   let tierPacked = false;
   if (tierDecision.tier) {
     const tierBound = resolveReviewerUnitBound(tierDecision.tier.maxAnglesPerUnit);
-    const tierNames = new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+    const tierNames = configuredFanoutGroupNames(config);
     const carried = new Set(carriedAnglesList.map((a) => baseAngleName(a).trim().toLowerCase()));
     const dispatchable = groups.filter((g) => !(Array.isArray(g?.angles) && g.angles.length > 0 && g.angles.every((a) => carried.has(baseAngleName(String(a)).trim().toLowerCase()))));
     const harness = requestedHarness ?? resolveRuntimeHarness(env);
@@ -2839,7 +2652,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   // No tier backs a recorded bound above the default, so existing grouping never inherits one from an earlier tiered build at this head.
   if (!tierPacked) unitBound = Math.min(unitBound, REVIEWER_UNIT_MAX_ANGLES);
   if (!tierPacked && singleWave && !sequential && !perAngleMode) {
-    const configuredGroupNames = new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+    const configuredGroupNames = configuredFanoutGroupNames(config);
     const baseUnits = expandDispatchUnits(groups, configuredGroupNames, unitBound);
     if (baseUnits.length > effectiveConcurrency) {
       // The DISPATCHABLE set: the resolved units minus every group whose angles
@@ -2890,7 +2703,7 @@ export function resolveFanoutDispatch(config, configGate, resolvedAngles, { full
   // Issue 2511: the preflight strips carried angles per unit, so it must see the
   // cap-split dispatch units (each a subset of one recorded unit), never the
   // unsplit group: stripping before the split moved angles across a part boundary.
-  const dispatchGroupNames = new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+  const dispatchGroupNames = configuredFanoutGroupNames(config);
   const preflight = reviewerBudgetPreflight(expandDispatchUnits(groups, dispatchGroupNames, unitBound), availableReviewers, { completedAngles, carriedAngles: carriedAnglesList, unitBound });
   const wavePlan = scheduleFanoutWaves(groups, effectiveConcurrency);
   const pendingGroups = preflight.pendingGroups;
@@ -2913,9 +2726,7 @@ export function buildGateContextArtifact(options) {
     resolvedAngles: [...options.angles],
     rationale: Array.isArray(options.rationale) ? options.rationale : [],
     scope: {
-      branch: options.branch ?? null,
       headSha: options.headSha,
-      touchedFiles: Array.isArray(options.touchedFiles) ? options.touchedFiles : [],
       changedFiles: Array.isArray(options.changedFiles) ? options.changedFiles : [],
       diffPath: options.diffPath ?? null,
       acceptanceCriteria: options.acceptanceCriteria ?? null,
@@ -3114,10 +2925,10 @@ export function captureDiffFromBase(base, { repoRoot, maxBuffer = 64 * 1024 * 10
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
-    // See gitEnvWithoutDirOverrides: without this, an inherited GIT_DIR/GIT_WORK_TREE
+    // See gitEnvNoDirOverrides: without this, an inherited GIT_DIR/GIT_WORK_TREE
     // would resolve this diff against a DIFFERENT repo than the worktree-HEAD guard
     // (assertWorktreeAtHead, above) just validated.
-    env: gitEnvWithoutDirOverrides(),
+    env: gitEnvNoDirOverrides(),
   });
   // FAIL-CLOSED: --name-status feeds changedFiles + adjacentCode (the bundle's core).
   let nameStatusOutput;
@@ -3518,7 +3329,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     const names = tmpDirEntries.filter((e) => {
       if (!e.isFile() || !e.name.startsWith(sentinelScopePrefix) || !e.name.endsWith(".json")) return false;
       const shaComponent = e.name.slice(0, -".json".length).split("-").at(-1) ?? "";
-      return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(shaComponent) && shaComponent.startsWith(headPrefix);
+      return FULL_HEAD_SHA_RE.test(shaComponent) && shaComponent.startsWith(headPrefix);
     }).map((e) => e.name);
     return { names, scanError };
   };
@@ -3532,7 +3343,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const liveRoundRecovery = async (names) => {
     const heads = new Set(names.map((n) => n.slice(0, -".json".length).split("-").at(-1)));
     const given = String(options.headSha).trim().toLowerCase();
-    const head = heads.size === 1 ? [...heads][0] : heads.size === 0 && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(given) ? given : null;
+    const head = heads.size === 1 ? [...heads][0] : heads.size === 0 && FULL_HEAD_SHA_RE.test(given) ? given : null;
     if (head === null) return `stop: no single full head names the live ${options.gate} round for ${options.headSha}; list tmp/ for its sentinels, then run dev-loops-run scripts/github/retire-gate-round.mjs for that full head`;
     const findingsDir = buildGateReviewsDir({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: head, tmpRoot: findingsRoot });
     const retire = { gate: options.gate, headSha: head, tmpRoot: scanRoot, findingsDir: existsSync(findingsDir) ? findingsDir : null, repo: options.repo, pr: options.pr };
@@ -3632,16 +3443,13 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // (breakpointControl/barrierSignal/cacheTtlControl/usageTelemetry) — a
   // capability missing a dimension, or carrying a typo'd value, fails closed
   // here rather than silently deriving a wrong TTL default.
-  // options.harnessCapabilities may supply explicit per-dimension overrides
-  // on top of the named harness's defaults.
-  const capabilities = normalizeHarnessCapabilities({ harness, capabilities: options.harnessCapabilities });
+  const capabilities = normalizeHarnessCapabilities({ harness });
   // TTL intent by capability: only a harness whose cache-TTL control is
   // caller-selectable (cacheTtlControl "5m_1h") may pick an explicit TTL
   // (defaulting to "5m"); every other posture (fixed/opaque) is
   // harness-managed — the caller cannot honestly claim a TTL it does not
-  // control. An explicit options.ttlIntent override still wins.
-  const ttlIntent = options.ttlIntent
-    ?? (capabilities.cacheTtlControl === "5m_1h" ? "5m" : "harness_managed");
+  // control.
+  const ttlIntent = capabilities.cacheTtlControl === "5m_1h" ? "5m" : "harness_managed";
   const requestGroups = buildAngleRequestGroups({
     angleModels,
     // sha256:-prefixed, matching requestPrefixFingerprint's own format (one
@@ -3831,7 +3639,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
       const pendingScopes = new Set(options.fanoutDispatch.pendingGroups.map((unit) => dispatchUnitScope(options.gate, unit)));
       // Iterate the cap-split dispatch units: an oversized group runs as <name>-partN sub-units with their own sentinels.
       // A carried angle is never dispatched (reviewerBudgetPreflight strips it), so the dispatched membership drops it before the scope and artifacts derive.
-      const configuredGroupNames = new Set((options.config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+      const configuredGroupNames = configuredFanoutGroupNames(options.config);
       // The dispatched membership is the earlier round's, so both loops strip the prior context's carried set, never the current build's.
       const priorCarried = new Set(priorCarriedAngles.map((angle) => String(angle).trim().toLowerCase()));
       // The earlier round's recorded units (its own packing, its carried set stripped) are what its sentinels and artifacts belong to.
@@ -3992,8 +3800,6 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
  * @param {string} input.repo — owner/name
  * @param {number|string} input.pr
  * @param {string} input.headSha
- * @param {string|null} [input.branch]
- * @param {string[]} [input.touchedFiles]
  * @param {string|null} [input.acceptanceCriteria]
  * @param {string|null} [input.validationPosture]
  * @param {string|null} [input.prBody] — PR description text, written to the round-bound `pr-body` read (`<gate>-<headSha>.pr-body-<digest12>.md`), never into the evidence file
@@ -4189,8 +3995,6 @@ export async function buildGateContext(input, { repoRoot = process.cwd() } = {})
       angleScopes,
       fanoutDispatch,
       replanFanout: () => planFanout(),
-      branch: input.branch ?? null,
-      touchedFiles: input.touchedFiles ?? [],
       changedFiles,
       diffPath,
       diffToWrite,
@@ -4285,10 +4089,10 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
     actualHead = execFileSync("git", ["rev-parse", "HEAD"], {
       cwd: repoRoot,
       encoding: "utf8",
-      // See gitEnvWithoutDirOverrides: an inherited GIT_DIR/GIT_WORK_TREE would
+      // See gitEnvNoDirOverrides: an inherited GIT_DIR/GIT_WORK_TREE would
       // resolve a DIFFERENT repo than `repoRoot`, so this guard and the diff it
       // gates could pass/fail against two different repos. Scrub both here too.
-      env: gitEnvWithoutDirOverrides(),
+      env: gitEnvNoDirOverrides(),
     }).trim().toLowerCase();
   } catch (err) {
     throw new Error(
@@ -4313,7 +4117,7 @@ export function assertWorktreeAtHead(headSha, { repoRoot }) {
  */
 export function reviewedWorktreeRoot(headSha, { repoRoot }) {
   try {
-    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvWithoutDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
+    const git = (...args) => execFileSync("git", args, { cwd: repoRoot, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] }).trim();
     const declared = String(headSha).trim().toLowerCase();
     if (!/^[0-9a-f]{7,64}$/.test(declared) || !git("rev-parse", "HEAD").toLowerCase().startsWith(declared)) return null;
     return git("rev-parse", "--show-toplevel");
@@ -4606,8 +4410,8 @@ export async function main(
     // AC3: the CLI only produces the full build-once bundle
     // (scope.diffPath + scope.changedFiles + adjacentCode) when it has a
     // resolvable diff source. --base is OPTIONAL rather than required — making
-    // it required would break any existing caller that only ever passed
-    // --touched-files (angles + scope already resolved elsewhere) — so a run
+    // it required would break any existing caller that passed no diff source
+    // (angles + scope already resolved elsewhere) — so a run
     // without --base does not fail closed; it explicitly WARNS and records the
     // thin-briefing posture in scope.diffSource so it is never mistaken for a
     // full bundle. A run WITH --base that then fails to resolve (bad ref, not a
@@ -4784,16 +4588,9 @@ export async function main(
       const union = await unionMustRerunAngles(resolvedAngles, { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot, config });
       options.angles = union.angles;
       const rationale = unionRationale(resolverRationale, union);
-      // Resolver-derived rationale is authoritative here: it reflects whatever
-      // the resolver actually decided (dynamic selection, a floor override, or
-      // an explicit set plus any mandatory-floor addition), which a caller's
-      // own --rationale cannot describe — so any --rationale supplied is
-      // ignored in favor of it.
-      if (options.rationale.length > 0) {
-        process.stderr.write(
-          "[write-gate-context] warning: --rationale is ignored in favor of the resolver-derived rationale (angle resolution — dynamic, floor-forced, or an explicit --angles set — always determines rationale).\n",
-        );
-      }
+      // Resolver-derived rationale is authoritative: it reflects whatever the
+      // resolver actually decided (dynamic selection, a floor override, or an
+      // explicit set plus any mandatory-floor addition).
       options.rationale = rationale;
     }
     // AC3: resolve each angle's declared scope from local config —

@@ -5,7 +5,8 @@ import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { isScopeCountExcluded } from "@dev-loops/core/config";
 
 const USAGE = `Usage: detect-change-scope.mjs [--base <ref>] [--head <ref>]
@@ -86,7 +87,7 @@ export function parseGitNumstat(output) {
   }
   return { filesChanged, linesChanged, rawFilesChanged, rawLinesChanged };
 }
-// Isolated from ambient GIT_DIR/GIT_WORK_TREE (gitEnvWithoutDirOverrides) and
+// Isolated from ambient GIT_DIR/GIT_WORK_TREE (gitEnvNoDirOverrides) and
 // diff-config drift (DIFF_ISOLATION_FLAGS), matching detectMergeBaseChangedFiles:
 // an inherited GIT_DIR/GIT_WORK_TREE would otherwise resolve this diff against a
 // DIFFERENT repo than `cwd`, letting a poisoned env under-report scope and
@@ -102,7 +103,7 @@ function detectScope({ base, head, cwd } = {}) {
   }
   let output;
   try {
-    output = execFileSync("git", diffArgs, { encoding: "utf8", maxBuffer: 1_000_000, cwd: cwd || undefined, env: gitEnvWithoutDirOverrides() });
+    output = execFileSync("git", diffArgs, { encoding: "utf8", maxBuffer: 1_000_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides() });
   } catch (err) {
     return { ok: false, filesChanged: 0, linesChanged: 0, error: err instanceof Error ? err.message : String(err) };
   }
@@ -117,7 +118,7 @@ function isEligibleForLightMode(scope, threshold) {
  * time (detect-checkpoint-evidence.mjs). Fails CLOSED: `{ ok: false, files: null }`
  * on a missing base/head or any git failure, never a silently-empty list.
  *
- * Isolated from ambient `GIT_DIR`/`GIT_WORK_TREE` (`gitEnvWithoutDirOverrides`)
+ * Isolated from ambient `GIT_DIR`/`GIT_WORK_TREE` (`gitEnvNoDirOverrides`)
  * and diff-config drift (`DIFF_ISOLATION_FLAGS`), matching the worktree-bound
  * reads in write-gate-context.mjs: an inherited `GIT_DIR`/`GIT_WORK_TREE`
  * would otherwise resolve this diff against a DIFFERENT repo than `cwd`, so a
@@ -133,7 +134,7 @@ function detectMergeBaseChangedFiles({ base, head, cwd } = {}) {
     output = execFileSync(
       "git",
       [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "-z", "--no-renames", `${base}...${head}`],
-      { encoding: "utf8", maxBuffer: 10_000_000, cwd: cwd || undefined, env: gitEnvWithoutDirOverrides() },
+      { encoding: "utf8", maxBuffer: 10_000_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides() },
     );
   } catch (err) {
     return { ok: false, files: null, error: err instanceof Error ? err.message : String(err) };
@@ -182,7 +183,7 @@ function detectWorkingTreeChangedFiles({ base, cwd } = {}) {
     output = execFileSync(
       "git",
       [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "-z", "--no-renames", base],
-      { encoding: "utf8", maxBuffer: 10_000_000, cwd: cwd || undefined, env: gitEnvWithoutDirOverrides() },
+      { encoding: "utf8", maxBuffer: 10_000_000, cwd: cwd || undefined, env: gitEnvNoDirOverrides() },
     );
   } catch (err) {
     return { ok: false, files: null, error: err instanceof Error ? err.message : String(err) };

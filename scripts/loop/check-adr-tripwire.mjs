@@ -520,8 +520,8 @@ export async function evaluateAdrTripwire({
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  // Inline the dir-override strip (the shared gitEnvWithoutDirOverrides
-  // helper reads process.env directly and cannot honor an injected env) so
+  // Inline the dir-override strip (a shared env helper
+  // reads process.env directly and cannot honor an injected env) so
   // the env param here actually reaches the git subprocesses.
   const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
   const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });

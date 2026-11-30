@@ -2099,6 +2099,34 @@ test("checkProvenanceAngleCoverage rejects a missing mandatory angle (fail-close
   });
 });
 
+test("checkProvenanceAngleCoverage checks a review gate against the draft angle contract (issue 3471)", async () => {
+  await withAngleContractRepo(async (repoRoot) => {
+    await assert.rejects(
+      () => checkProvenanceAngleCoverage({ perAngle: [{ angle: "scope" }] }, "review", { repoRoot }),
+      /missing mandatory angle\(s\) for review: pr-description \(configured in gates\.draft\.mandatoryAngles\)/,
+    );
+  });
+});
+
+test("a keyed emit plan with no provenance.perAngle fails through parseError and names the recovery (issue 3471)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-no-perangle-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const contextDir = path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-52");
+    await mkdir(contextDir, { recursive: true });
+    // No mandatory angle: the fanout_fanin no-provenance guard stays quiet and the emit-plan check is reached.
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.emit-plan.json`), JSON.stringify({ ok: true, repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, count: 1, units: [{ angles: ["scope"], group: null }] }), "utf8");
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.fanin-ledger.json`), JSON.stringify({ overallVerdict: "clean", findings: [] }), "utf8");
+    await assert.rejects(
+      () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, findings: "[]" }, { repoRoot }),
+      (err) => !(err instanceof TypeError) && /consolidate-fanin/.test(err.message) && /--provenance/.test(err.message) && typeof err.usage === "string",
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
   await withAngleContractRepo(async (repoRoot) => {
     await assert.rejects(

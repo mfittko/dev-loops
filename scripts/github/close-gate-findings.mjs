@@ -814,7 +814,7 @@ const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; 
 // neutralizeBareIssuePrIds runs on the raw text, before escapeProse, for
 // the same reason formatDeferredFindingEntry orders them that way.
 function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
-  const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT));
+  const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT)).replace(/[.\s]+$/u, "");
   const head = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): `;
   if (severity === "question") return `${head}this question was answered, and the judge rejected the finding — ${rationaleText}.`;
   const summary = escapeProse(extractFindingSummary(body)).replace(/"/g, "'");

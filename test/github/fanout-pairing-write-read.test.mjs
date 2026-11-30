@@ -734,7 +734,10 @@ describe("standalone review gate: the write-side pairing re-derivation mirrors t
   test("ACCEPT: a review-gate round whose leftover angles auto-chunk shares one reviewer, and the real writer persists the ledger", async () => {
     await withConfig(REVIEW_DEVLOOPS, async (dir) => {
       const { config } = await loadDevLoopConfig({ repoRoot: dir });
-      const union = resolveOperationAnglePool(config, "review");
+      // The writer checks a review round against the draft angle contract (resolveGateAngleCatalogKey), so
+      // the recorded angles stay inside the draft pool; "beta" (pre-approval only) would be foreign there.
+      const draft = resolveGateAngleContract(config, "draft");
+      const union = resolveOperationAnglePool(config, "review").filter((angle) => draft.pool.includes(angle) || draft.mandatoryAngles.includes(angle));
       const { error, plan, provenance } = await writeDispatched(dir, "review", "draft", union);
       assert.equal(error, null, error ?? "");
       // The dispatch ordered the leftover custom angles by the DRAFT catalog

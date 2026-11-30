@@ -31,7 +31,7 @@ export const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
  * of `prefixPath` is NEVER trusted as ground truth — only the gate name it
  * encodes is extracted, and the ACTUAL bytes are always re-discovered from the
  * real on-disk `<tmp-root>/gate-context/**` record (see
- * verify-dispatch-prompt-layout.mjs's `findGateBriefingPrefixBytes`), so a
+ * verify-dispatch-prompt-layout.mjs's `findGateArtifactBytes`), so a
  * captured record naming a directory that doesn't exist (or has since moved)
  * can never smuggle in different ground-truth bytes. Shared by
  * recordDispatchPromptLayout and by verify-dispatch-prompt-layout.mjs so the

@@ -485,34 +485,6 @@ function extractPrNumberFromSegment(segment, verb) {
   return null;
 }
 
-/** Extract repo flag from a single already-isolated segment. */
-function extractRepoFlagFromSegment(segment, verb) {
-  const re = ghPrVerbRegex(verb);
-  if (!segment || !re.test(segment)) return null;
-  const remainder = segment.replace(re, "").trim();
-  if (!remainder) {
-    return null;
-  }
-  const tokens = remainder.split(/\s+/);
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const lower = token.toLowerCase();
-    if (lower === "-r" || lower === "--repo") {
-      if (i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
-        return stripSurroundingQuotes(tokens[i + 1]);
-      }
-    }
-    const repoEqMatch = token.match(/^(?:--repo|-R)=(.+)$/i);
-    if (repoEqMatch) {
-      return stripSurroundingQuotes(repoEqMatch[1]);
-    }
-  }
-  // No explicit --repo/-R flag: fall back to an inline GH_REPO= env assignment (flag wins,
-  // mirroring gh's own precedence). Applied here too so gh pr ready/merge/create scope checks get
-  // consistent GH_REPO handling — the root-cause fix, not just the external-write path.
-  return extractGhRepoEnvAssignment(segment);
-}
-
 /** First-segment extractor for `gh pr <verb>` PR number — Pi extension public API. */
 function extractPrNumberFromGhPrVerb(command, verb) {
   return extractPrNumberFromSegment(firstShellSegment(command), verb);
@@ -520,7 +492,7 @@ function extractPrNumberFromGhPrVerb(command, verb) {
 
 /** First-segment extractor for `gh pr <verb>` --repo flag — Pi extension public API. */
 function extractRepoFlagFromGhPrVerb(command, verb) {
-  return extractRepoFlagFromSegment(firstShellSegment(command), verb);
+  return extractRepoFlagFromSubcmdSegment(firstShellSegment(command), "pr", verb);
 }
 
 /** @param {string} command @returns {boolean} */
@@ -574,7 +546,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrReadyAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "ready"), "ready");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "ready"), "pr", "ready");
 }
 
 /** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
@@ -584,7 +556,7 @@ export function extractPrNumberFromGhPrMergeAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrMergeAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "merge"), "merge");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "merge"), "pr", "merge");
 }
 
 /**
@@ -602,7 +574,7 @@ export function commandContainsGhPrCreate(command) {
 
 /** Extract repo flag from `gh pr create` in any shell segment — PreToolUse gate use only. */
 export function extractRepoFlagFromGhPrCreateAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "create"), "create");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "create"), "pr", "create");
 }
 
 /**
@@ -1557,6 +1529,9 @@ export function tokenizeShellCommand(command) {
   return { segments, spans, ticks, comments, incomplete: incompleteAt >= 0, incompleteAt };
 }
 
+/** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
+const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
+
 /**
  * Whether COMMAND is (or contains) a sleep-poll loop over `gh`/`loop-state` — a `while`/`until`/
  * `for` loop whose body contains both a `sleep` and a `gh` or `loop-state` call. Checked on the
@@ -1570,7 +1545,7 @@ export function tokenizeShellCommand(command) {
 export function commandIsSleepPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /\bgh(?=\s|$)|(?:^|[;&|(])\s*loop-state(?=\s|$)/.test(whole)
   );
@@ -1593,7 +1568,7 @@ export function commandIsSleepPollLoop(command) {
 export function commandIsFileMarkerPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /(?:\[\[?|\btest\b)\s+(?:!\s+)?-[a-hkprsuwxGLNOS]\b/.test(whole)
   );
@@ -1615,7 +1590,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  */
 export function commandIsSleepLoop(command) {
   const { segments, incomplete } = tokenizeShellCommand(command);
-  if (incomplete) return /\b(?:while|until|for)\b/.test(command) && /\bsleep\b/.test(command);
+  if (incomplete) return LOOP_KEYWORD_RE.test(command) && /\bsleep\b/.test(command);
   const heads = [];
   const SKIP = /^(?:do|then|\{|command|builtin|!|else|elif|if|\()$/;
   // Index past SKIP words, assignments and leading redirections (`2>/dev/null`, `> f`) at or after k.
