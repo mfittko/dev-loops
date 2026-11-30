@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -15,7 +15,8 @@ import {
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
 import { dedupeActListByCluster } from "@dev-loops/core/loop/finding-cluster";
@@ -39,6 +40,7 @@ async function judgePassCli(options, { pinned = {}, ...deps } = {}) {
     repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha,
     findingsFile: options.findingsFile, specFile: pinned.specFile ?? options.specFile, contentDigest: pinned.contentDigest ?? options.contentDigest,
   });
+  if (pinned.operatorFocusFile) sources.operatorFocusFile = path.resolve(root, pinned.operatorFocusFile);
   if (pinned.prBodyFile) await bindEvidenceToPrBody(root, sources, await readFile(path.resolve(root, pinned.prBodyFile), "utf8"));
   const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
   const delivered = { judgePlan: plan.planPath, ...options };
@@ -796,7 +798,7 @@ function stubDeferralDeps({ closing = [], listed = [] } = {}) {
   return { deps: { run, commentIssue }, runCalls, commentCalls };
 }
 
-async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable }) {
+async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable, focus }) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-defer-"));
   // A durable findings log written before the pass (write-gate-findings-log --judge-verdict never records a defer target).
   const durablePath = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${pr}`, `${gate}-${HEAD}.json`);
@@ -809,7 +811,7 @@ async function runDeferRound({ findings, dispositions, deps, config, pr = "1658"
   await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions })));
   const payload = await judgePassCli(
     { repo: "mfittko/dev-loops", pr, gate, headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", ...(gate === "review" ? {} : { out: "./act.json" }), ledgerOut: "./enriched.json", ...(durable ? { tmpRoot: "./tmp" } : {}) },
-    { repoRoot: tmpDir, ...deps },
+    { repoRoot: tmpDir, ...(focus ? { pinned: { operatorFocusFile: await writeFocusFile(tmpDir, focus) } } : {}), ...deps },
   );
   const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8"));
   return { payload, enriched, tmpDir, durableLog: Array.isArray(durable) ? JSON.parse(await readFile(durablePath, "utf8")) : undefined };
@@ -900,6 +902,89 @@ test("judgePassCli: tracker.provider other than github — no deferral comment, 
   assert.equal(commentCalls.length, 0);
   assert.equal(enriched.findings[0].followUpIssueNumber, 1658);
   assertNoIssueCreate(runCalls);
+});
+
+const writeFocusFile = async (dir, items) => {
+  const file = path.join(dir, "operator-focus.json");
+  await writeFile(file, JSON.stringify({ items }));
+  return file;
+};
+const RESURFACE = (fingerprint, disposition = "act") => ({ index: 0, disposition, title: "t", detail: "d", fix: "f", reason: "r", rationale: "the same defect in other words", resurfaces: fingerprint, ...(disposition === "defer" ? { followUpDraft: { title: "t", body: "b" } } : {}) });
+
+// GATE-EXEC-OPERATOR-FOCUS, PR 3693: the operator rejected the body-only pr-description finding in round 1; reviewers reworded it in round 2.
+test("judgePassCli: a reworded finding that the operator rejected stays reject, leaves no act item and is written reject (PR 3693)", async () => {
+  // The PR 3693 pr-description finding as the gate ledgers recorded it: round 1 (draft_gate at 902a2bde) and round 2 (draft_gate at 7fa02a32).
+  const round1 = finding({ severity: "medium", angle: "pr-description", summary: "The Linked issue section says `Closes 2937`, but this PR is slice D3 of five. The body's own AC8 table assigns the remaining hits to D4 and D5, and issue 2937 lists AC9 to AC12 for those slices. A merge would close the umbrella issue while two slices remain open." });
+  const round2 = finding({ severity: "medium", angle: "pr-description", summary: "The Linked issue section says \"Closes 2937\", but this PR is slice D3 of five. Slices D4 and D5 (AC9 to AC12) are still open, so merging this PR would close the umbrella issue before its remaining slices ship." });
+  const fp = "a10708f3bf334100";
+  assert.equal(fingerprintFinding(round1), fp);
+  assert.equal(fingerprintFinding(round2), "6bd6b89fc0048af4");
+  const first = await runDeferRound({ findings: [round1], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
+  assert.equal(first.payload.actCount, 1);
+  assert.equal(first.enriched.findings[0].fingerprint, fp);
+  const { payload, enriched, tmpDir } = await runDeferRound({
+    findings: [round2], dispositions: [RESURFACE(fp)], deps: stubDeferralDeps().deps,
+    focus: [{ fingerprint: fp, decision: "reject: keep Closes" }],
+  });
+  assert.equal(payload.actCount, 0);
+  assert.deepEqual([enriched.findings[0].judgeDisposition, enriched.findings[0].judgeReason], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  // The durable ledger: write-gate-findings-log reads the same emitted plan and the same verdict.
+  const tmpRoot = path.join(tmpDir, "tmp");
+  const judgeDir = buildGateArtifactPath({ repo: "mfittko/dev-loops", pr: 1658, gate: "draft_gate", headSha: HEAD, tmpRoot, dir: "gate-judge" });
+  const [execution] = (await readdir(judgeDir)).filter((name) => /^j\d+-[0-9a-f]+$/.test(name));
+  const written = await writeGateFindingsLog({
+    repo: "mfittko/dev-loops", pr: 1658, gate: "draft_gate", headSha: HEAD, verdict: "findings_present",
+    findings: JSON.stringify([round2]), judgeVerdict: path.join(judgeDir, execution, "judge-verdict.json"), tmpRoot,
+  }, { repoRoot: tmpDir });
+  const [logged] = JSON.parse(await readFile(written.path, "utf8")).findings;
+  assert.deepEqual([logged.judgeDisposition, logged.judgeReason, logged.resurfaces], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`, fp]);
+  assert.equal(fingerprintFinding(logged), "6bd6b89fc0048af4", "the written round 2 entry is the reworded finding");
+});
+
+test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and lists the round 1 fingerprint once", async () => {
+  const round1 = finding({ severity: "medium", summary: "guard holder pid is never recorded" });
+  const fp = fingerprintFinding(round1);
+  const focus = [{ fingerprint: fp, decision: "defer" }];
+  const roundTwo = stubDeferralDeps({ closing: [2425] });
+  const second = await runDeferRound({ findings: [finding({ severity: "medium", summary: "the pid of the guard holder is missing" })], dispositions: [RESURFACE(fp)], deps: roundTwo.deps, focus });
+  assert.equal(second.payload.actCount, 0);
+  assert.deepEqual([second.enriched.findings[0].judgeDisposition, second.enriched.findings[0].judgeReason], ["defer", `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  assert.equal(roundTwo.commentCalls.length, 1);
+  assert.match(roundTwo.commentCalls[0].body, new RegExp(fp), "the deferral entry carries the round 1 fingerprint");
+  // Round 3: the target already lists the round 1 fingerprint, so a further rewording adds no comment.
+  const listed = [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
+  const roundThree = stubDeferralDeps({ closing: [2425], listed });
+  const third = await runDeferRound({ findings: [finding({ severity: "medium", summary: "no pid is stored for whoever holds the guard" })], dispositions: [RESURFACE(fp)], deps: roundThree.deps, focus });
+  assert.equal(third.payload.actCount, 0);
+  assert.equal(roundThree.commentCalls.length, 0);
+});
+
+test("judgePassCli: three rewordings of one operator defer list the decided fingerprint once", async () => {
+  const round1 = finding({ severity: "medium", summary: "guard holder pid is never recorded" });
+  const fp = fingerprintFinding(round1);
+  const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
+  const summaries = ["the pid of the guard holder is missing", "no pid is stored for the guard holder", "guard holder identity is not persisted"];
+  // Round 1: the judge keeps the original finding act; the operator then defers its fingerprint.
+  const first = await runDeferRound({ findings: [round1], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
+  assert.equal(first.payload.actCount, 1);
+  assert.equal(first.enriched.findings[0].fingerprint, fp, "the decided fingerprint is the round 1 finding's own");
+  const { payload } = await runDeferRound({ findings: summaries.map((summary) => finding({ severity: "medium", summary })), dispositions: summaries.map((_, index) => ({ ...RESURFACE(fp), index })), deps, focus: [{ fingerprint: fp, decision: "defer" }] });
+  assert.equal(payload.actCount, 0);
+  assert.equal(commentCalls.length, 1);
+  assert.equal(commentCalls[0].body.split(fp).length - 1, 1, "one entry for the decided fingerprint");
+});
+
+test("judgePassCli: a judge defer with an operator_defer reason and no resurfaces lists the finding's own fingerprint", async () => {
+  const f = finding({ severity: "medium", summary: "forged reason prefix" });
+  const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
+  await runDeferRound({ findings: [f], dispositions: [{ index: 0, ...DEFER, reason: "operator_defer x" }], deps });
+  assert.equal(commentCalls.length, 1);
+  assert.match(commentCalls[0].body, new RegExp(fingerprintFinding(f)));
+});
+
+test("judgePassCli: a work order without operator lists coerces nothing", async () => {
+  const { payload } = await runDeferRound({ findings: [finding({ severity: "medium", summary: "x" })], dispositions: [RESURFACE("0123456789abcdef")], deps: stubDeferralDeps().deps });
+  assert.equal(payload.actCount, 1);
 });
 
 test("judgePassCli: a re-run does not re-append a fingerprint the target already lists", async () => {

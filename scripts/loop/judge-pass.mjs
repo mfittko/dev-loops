@@ -474,7 +474,7 @@ export function validateCliArgs(options) {
  * @returns {{ enriched: Array<object>, act: Array<object>, scopeDrift: object,
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
-export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false, round = 0 } = {}) {
+export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false, round = 0, operatorDeferred, operatorRejected } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const verdictHead = validated.headSha.trim().toLowerCase();
   const currentHead = String(headSha).trim().toLowerCase();
@@ -486,7 +486,7 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
   // applyJudgeDispositions fails closed on both an out-of-range index and an
   // undisposed finding (the coverage check lives in that shared pure seam),
   // so runJudgePass inherits fail-closed coverage without restating it here.
-  const applied = applyJudgeDispositions(findings, judgeVerdict, { pastCap, round });
+  const applied = applyJudgeDispositions(findings, judgeVerdict, { pastCap, round, operatorDeferred, operatorRejected });
   // Cluster duplicate root-cause findings, then project the representative
   // member's judge disposition onto every other member — one judge decision
   // per root cause, not one per reviewer that happened to report it.
@@ -569,19 +569,21 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
   // A nit member of a deferred mixed cluster is never filed (matches selectFoldedFileableEntries).
   const deferred = enriched.filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) !== "nit");
   if (deferred.length === 0) return;
+  const seen = new Set();
   const entries = deferred.map((f) => ({
-    fingerprint: f.fingerprint,
+    // An inherited operator defer lists the decided fingerprint, so a target that already holds it adds no second entry.
+    fingerprint: typeof f.resurfaces === "string" && operatorDeferred.includes(f.resurfaces) ? f.resurfaces : f.fingerprint,
     severity: f.severity,
     angle: f.angle,
     summary: f.summary,
-  }));
+  })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
   // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
@@ -990,7 +992,7 @@ export async function judgePassCli(
   // The durable log is written after this pass, and its writer counts the completed live same-head ledger of an earlier round: count it here too, with this judge execution as the round identity (a repeated write of this round is not counted).
   const judgeExecution = /^j\d+-[0-9a-f]+$/.exec(path.basename(path.dirname(path.resolve(resolvedRoot, options.judgeVerdict))))?.[0] ?? null;
   const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), roundIdentity: { roundId: await emitPlanRoundId(options, resolvedRoot), judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true, contextTmpRoot: options.contextTmpRoot });
-  const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round });
+  const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round, operatorDeferred: pinned.order.operatorDeferred, operatorRejected: pinned.order.operatorRejected });
 
   // Only the pinned work order's sliceLinkageIssues arm the coercion; the emitter already read the spec and PR body Non-goals.
   if (rejectClosingRefRemoval(result.enriched, pinned.sliceLinkageIssues) > 0) {
@@ -1077,7 +1079,7 @@ export async function judgePassCli(
   } else {
     await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider },
+      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);
