@@ -1026,8 +1026,6 @@ const LAUNCHER_VALUE_FLAG_RE = {
   gtimeout: /^-[sk]$/,
   xargs: /^(?:-[InPLsdEa]|--(?:max-args|max-procs|delimiter|arg-file))$/,
   nice: /^-n$/,
-  stdbuf: /^-[oei]$/,
-  exec: /^-a$/,
 };
 const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
 const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
@@ -1259,9 +1257,11 @@ export function shellWriteTargets(command) {
 }
 
 const MERGE_SCRIPT_WORD_RE = /^(?:.*\/)?merge-pr(?:\.mjs)?$/;
-const SHELL_KEYWORD_RE = /^(?:then|do|else|elif|while|until|if|!|\{)$/;
+const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls", "diff", "jq"]);
+const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
+const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
- * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment's command word names the script, or a `node`/`bun`/`dev-loops-run` command word is followed by a word that names it.
+ * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
  * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
  * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
@@ -1270,7 +1270,7 @@ const SHELL_KEYWORD_RE = /^(?:then|do|else|elif|while|until|if|!|\{)$/;
 export function commandRunsMergeScript(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
-  // One segment rule: a launcher word anywhere before a script word, or a script word as the command word (after env assignments, shell keywords and wrapper launchers with their flags).
+  // One segment rule: the command word is the first word after env assignments and shell keywords.
   const runs = (words) => {
     const vals = [];
     const opens = [];
@@ -1288,20 +1288,15 @@ export function commandRunsMergeScript(command) {
     const named = (v) => MERGE_SCRIPT_WORD_RE.test(v);
     // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
     const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
+    // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
+    const readOnly = (h) => {
+      const tool = vals[h].split("/").pop();
+      return READ_ONLY_TOOLS.has(tool) || (tool === "git" && READ_ONLY_GIT_SUBCOMMANDS.has(vals[h + 1]));
+    };
     return starts.some((s) => {
-      let h = -1;
-      let wrapper = "";
-      for (let i = s; i < vals.length && h < 0; i++) {
-        const v = vals[i];
-        const name = v.split("/").pop();
-        if (SHELL_KEYWORD_RE.test(v)) continue;
-        if (LAUNCHER_NAMES.has(name)) wrapper = name;
-        else if (/^-|^\d+$/.test(v)) i += LAUNCHER_VALUE_FLAG_RE[wrapper]?.test(v) ? 1 : 0; // skip the value of a wrapper value flag
-        else h = i;
-      }
-      if (h < 0) return false;
-      // The launcher must be the command word: a launcher name as a search term or argument of another command never runs the script.
-      return /^(?:node|bun|dev-loops-run)$/.test(vals[h].split("/").pop()) ? vals.slice(h + 1).some(named) : named(vals[h]);
+      let h = s;
+      while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
+      return h < vals.length && vals.slice(h).some(named) && !readOnly(h);
     });
   };
   const walk = (segments) => segments.some((seg) => {

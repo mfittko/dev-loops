@@ -807,6 +807,21 @@ const MERGE_RUN_FORMS = [
   `stdbuf -o L node ${MERGE_PATH}`,
   `exec -a foo node ${MERGE_PATH}`,
   `bash -c "timeout 5 node ${MERGE_PATH}"`,
+  // Long value flags, positional durations and env -S payloads: any non-read-only command naming the script is denied.
+  `timeout --signal KILL 5 node ${MERGE_PATH}`,
+  `timeout 5s node ${MERGE_PATH}`,
+  `timeout 1m ${MERGE_PATH}`,
+  `gtimeout 5s node ${MERGE_PATH}`,
+  `sudo --user root node ${MERGE_PATH}`,
+  `stdbuf --output L node ${MERGE_PATH}`,
+  `time -o out node ${MERGE_PATH}`,
+  `env -S "node ${MERGE_PATH}"`,
+  `env -S 'node ${MERGE_PATH}'`,
+  `env --split-string "node ${MERGE_PATH}"`,
+  `env --split-string="node ${MERGE_PATH}"`,
+  // The read-only allowlist: a tool outside it (sed, echo) that names the script is denied.
+  `sed -n 1,20p ${MERGE_PATH}`,
+  `echo ${MERGE_PATH}`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
@@ -815,7 +830,7 @@ const MERGE_READ_ONLY_FORMS = [
   `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
   `node scripts/x.mjs\ngrep -n ${MERGE_SCRIPT} cli/`,
   `bun test foo.test.mjs\nrg ${MERGE_SCRIPT.replace(".mjs", "")} cli/`,
-  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
+  `cat \\\n  ${MERGE_PATH}`,
   `grep -n foo \\\n  ${MERGE_PATH}`,
   `git grep -n ${MERGE_SCRIPT} cli/`,
   `git grep ${MERGE_SCRIPT.replace(".mjs", "")} -- cli/`,
@@ -823,7 +838,7 @@ const MERGE_READ_ONLY_FORMS = [
   `git show origin/main:docs/decisions/0249-subagent-${MERGE_SCRIPT.replace(".mjs", "")}-deny.md`,
   `git show origin/main:${MERGE_PATH}`,
   `git diff origin/main -- ${MERGE_PATH}`,
-  `sed -n '1,40p' ${MERGE_PATH}`,
+  `wc -l ${MERGE_PATH}`,
   `grep -n x ${MERGE_PATH}`,
   `rg ${MERGE_SCRIPT} cli/`,
   // A launcher name as a search term or argument is not the command word.
