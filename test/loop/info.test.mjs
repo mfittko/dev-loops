@@ -5,6 +5,7 @@ import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
+import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
 import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
 const infoScriptPath = path.resolve("scripts/loop/info.mjs");
@@ -843,8 +844,7 @@ test("info.mjs --issue from a linked lane worktree leaves the run-context file b
     ].join("\n"));
     chmodSync(ghPath, 0o755);
     const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
-    delete env.DEVLOOPS_RUN_ID;
-    delete env.PI_SUBAGENT_RUN_ID;
+    for (const marker of RUN_ID_MARKERS) delete env[marker];
     const result = await runNode(["--issue", "9", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: issueWorktree });
     assert.equal(JSON.parse(result.stdout).stale, true, result.stderr);
     assert.equal(readFileSync(file, "utf8"), before);
