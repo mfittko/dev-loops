@@ -438,8 +438,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return 0;
   }
   // Lenient read first: a refusal must still remove the stale keyed emit plan, so the strict parse runs after that removal.
-  const lenient = parseArgs({ args: argv, options: FLAG_OPTIONS, allowPositionals: true, strict: false }).values;
-  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" ? lenient[name] : "");
+  const lenientParsed = parseArgs({ args: argv, options: FLAG_OPTIONS, allowPositionals: true, strict: false, tokens: true });
+  const lenient = lenientParsed.values;
+  const optionTokens = lenientParsed.tokens.filter((token) => token.kind === "option");
+  // A flag-like next token is not a value: it maps to "" so the empty-value refusals fire before any filesystem step.
+  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" && !lenient[name].startsWith("--") ? lenient[name] : "");
   const repo = flagValue("repo");
   if (repo === null || repo === "") {
     process.stderr.write(`${formatCliError(parseError("--repo is required and must be non-empty (owner/name)."))}\n`);
@@ -478,8 +481,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // tmp) so an in-process caller keeps the ledger scan hermetic instead of it
   // reading the real process cwd's checkout.
   const ledgerTmpRoot = tmpRootArg ?? ledgerTmpRootDefault;
-  const pendingOnly = argv.includes("--pending");
-  const retryCrashed = new Set(argv.flatMap((arg, i) => (arg === "--retry-crashed" ? [argv[i + 1] ?? ""] : [])));
+  const pendingOnly = optionTokens.some((token) => token.name === "pending");
+  const retryCrashed = new Set(optionTokens.filter((token) => token.name === "retry-crashed").map((token) => (typeof token.value === "string" ? token.value : "")));
   if (retryCrashed.has("") || [...retryCrashed].some((name) => name.startsWith("-"))) {
     process.stderr.write(`${formatCliError(parseError("--retry-crashed requires a unit name."))}\n`);
     return 2;
@@ -575,7 +578,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     process.stderr.write(`${formatCliError(parseError("--ci-file must not be an empty value; pass the CI result JSON path or omit the flag"))}\n`);
     return 2;
   }
-  if (argv.includes("--carry-forward-plan") && argv.includes("--carry-forward-plan-file")) {
+  if (optionTokens.some((token) => token.name === "carry-forward-plan") && optionTokens.some((token) => token.name === "carry-forward-plan-file")) {
     return finish({ ok: false, error: "--carry-forward-plan and --carry-forward-plan-file are mutually exclusive", recovery: "Pass only --carry-forward-plan-file <keyed carry-forward-plan.json path>." }, false);
   }
 

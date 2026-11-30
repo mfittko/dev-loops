@@ -1077,6 +1077,30 @@ test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan fi
   });
 });
 
+test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps its refusals (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: TWO_PENDING });
+    const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("--same-head-retry"), true);
+    const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(withoutPending.status, 2);
+    assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
+    const both = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x", "--carry-forward-plan-file=y"], { cwd: tmpDir });
+    assert.notEqual(both.status, 0);
+    assert.match(both.stdout + both.stderr, /mutually exclusive/);
+  });
+});
+
+test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "--pending"], { cwd: tmpDir });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--tmp-root/);
+    assert.equal(existsSync(path.join(tmpDir, "--pending")), false);
+  });
+});
+
 async function retryFlags(result) {
   const out = {};
   for (const unit of JSON.parse(result.stdout).units) out[unit.scope] = (await readFile(unit.promptPath, "utf8")).includes("--same-head-retry");

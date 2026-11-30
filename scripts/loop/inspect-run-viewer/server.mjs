@@ -104,12 +104,16 @@ function requireSnapshotForJson(snapshot) {
 }
 
 
+const checkoutSlugs = new Map();
+
 export async function runResolverForTarget(target, { repoRoot = process.cwd(), timeoutMs = 30000, detectRepoSlugImpl = detectRepoSlug, execFileImpl = execFile } = {}) {
   if (typeof target.repo !== "string" || target.repo.trim().length === 0) {
     throw new Error("Cannot resolve handoff envelope: target repo is required");
   }
   // The resolver runs against the checkout at repoRoot, so a target in another repo has no envelope here.
-  const checkoutSlug = detectRepoSlugImpl(repoRoot);
+  // The detection is a synchronous git child, so it runs once per checkout instead of on every request.
+  if (!checkoutSlugs.has(repoRoot)) checkoutSlugs.set(repoRoot, detectRepoSlugImpl(repoRoot));
+  const checkoutSlug = checkoutSlugs.get(repoRoot);
   if (!checkoutSlug || !repoSlugEquals(target.repo, checkoutSlug)) {
     return null;
   }

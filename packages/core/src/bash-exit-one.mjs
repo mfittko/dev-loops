@@ -79,13 +79,20 @@ export async function appendBashExitOneRecord(logPath, record) {
   return normalized;
 }
 
+const USAGE = "Usage: log-bash-exit-1 --log <path> [--record <json>] (reads the JSON record from stdin when --record is absent)";
+
 export function parseCliArgs(argv) {
-  const { values } = parseCliTokens(argv, { log: { type: "string" }, record: { type: "string" } });
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, { log: { type: "string" }, record: { type: "string" } }));
+  } catch (error) {
+    throw new Error(`${error.message}\n${USAGE}`, { cause: error });
+  }
   const logPath = values.get("log");
   const recordJson = values.get("record");
 
   if (!logPath) {
-    throw new Error("Missing required --log <path> argument");
+    throw new Error(`Missing required --log <path> argument\n${USAGE}`);
   }
 
   return { logPath, recordJson };

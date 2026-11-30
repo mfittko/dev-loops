@@ -32,6 +32,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { compareSemver } from "../../cli/index.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
@@ -148,15 +149,15 @@ function parseResolveVerdictLedgerSourceCliArgs(argv) {
       return options;
     }
     if (token.name === "source-root") {
-      options.sourceRoot = token.value;
+      options.sourceRoot = requireTokenValue(token, parseError);
     } else if (token.name === "installed-root") {
-      options.installedRoot = token.value;
+      options.installedRoot = requireTokenValue(token, parseError);
     } else if (token.name === "jq") {
-      options.jq = token.value;
+      options.jq = requireTokenValue(token, parseError);
     } else if (token.name === "silent") {
       options.silent = true;
     } else if (token.name === "fields") {
-      options.fields = token.value;
+      options.fields = requireTokenValue(token, parseError);
     } else {
       throw parseError(`Unknown argument: ${token.rawName}`);
     }

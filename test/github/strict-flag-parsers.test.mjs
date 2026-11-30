@@ -79,3 +79,31 @@ for (const { script, base, valueless, equals } of CASES) {
     }
   });
 }
+
+// AC4 rows for the rewritten scripts that take no --help flag: a usage line or the --help hint names the recovery.
+const OTHER_CASES = [
+  { script: "scripts/pages/build-site.mjs", base: [], valueless: "--out", recovery: /Usage:/ },
+  { script: "packages/core/bin/log-bash-exit-1.mjs", base: ["--log", "x.log"], valueless: "--record", recovery: /Usage:/ },
+  { script: "scripts/loop/cleanup-worktree.mjs", base: [], valueless: "--path", recovery: /--help/ },
+  { script: "scripts/loop/resolve-verdict-ledger-source.mjs", base: [], valueless: "--jq", recovery: /--help/ },
+];
+
+for (const { script, base, valueless, recovery } of OTHER_CASES) {
+  test(`${script} rejects an unknown flag and a valueless string flag and names the recovery`, async () => {
+    const tmp = await mkdtemp(path.join(os.tmpdir(), "dev-loops-strict-parser-"));
+    try {
+      const run = (args) => runNode(path.resolve(script), args, { cwd: tmp });
+
+      const bogus = await run([...base, "--bogus"]);
+      assert.notEqual(bogus.code, 0, bogus.stdout);
+      assert.match(bogus.stderr, /Unknown argument: --bogus/);
+      assert.match(bogus.stderr, recovery);
+
+      const bare = await run([...base, valueless]);
+      assert.notEqual(bare.code, 0, bare.stdout);
+      assert.match(bare.stderr, new RegExp(`Missing value for ${valueless}`));
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+}
