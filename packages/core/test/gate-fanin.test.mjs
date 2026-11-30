@@ -1519,6 +1519,41 @@ describe("applyJudgeDispositions (#1525)", () => {
     assert.equal(applyJudgeDispositions(findings, verdict).findings[1].judgeDisposition, "defer");
   });
 
+  // GATE-EXEC-OPERATOR-FOCUS: an act that repeats an operator-decided fingerprint through `resurfaces` takes the operator's disposition.
+  describe("operator decision coercion (GATE-EXEC-OPERATOR-FOCUS)", () => {
+    const act = { disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "r", resurfaces: "fp-old" };
+    const cluster = (...severities) => severities.map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: 0 }));
+    const run = (severities, options, over = {}) => applyJudgeDispositions(cluster(...severities), judgeVerdict([{ index: 0, ...act, ...over }]), options).findings;
+
+    test("a reworded rejected medium becomes reject with the operator reason and no draft", () => {
+      const [f] = run(["medium"], { operatorRejected: ["fp-old"] });
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): fp-old", undefined]);
+    });
+
+    test("a reworded deferred medium becomes defer with a draft built from the judge title and detail", () => {
+      const [f] = run(["medium"], { operatorDeferred: ["fp-old"] });
+      assert.deepEqual([f.judgeDisposition, f.judgeReason, f.followUpDraft], ["defer", "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old", { title: "t", body: "d" }]);
+    });
+
+    test("an unmatched cluster stays act, and a call without the options coerces nothing", () => {
+      assert.equal(run(["medium"], { operatorRejected: ["other"], operatorDeferred: ["other"] })[0].judgeDisposition, "act");
+      assert.equal(run(["medium"], undefined)[0].judgeDisposition, "act");
+      assert.equal(run(["medium"], { operatorRejected: ["fp-old"] }, { resurfaces: undefined })[0].judgeDisposition, "act");
+    });
+
+    test("a high, a question and an all-nit cluster keep act on a prior defer, and a prior reject still rejects", () => {
+      for (const severities of [["high"], ["question"], ["nit"], ["medium", "high"]]) {
+        assert.equal(run(severities, { operatorDeferred: ["fp-old"], round: 1 })[0].judgeDisposition, "act", severities.join());
+      }
+      assert.equal(run(["high"], { operatorRejected: ["fp-old"] })[0].judgeDisposition, "reject");
+    });
+
+    test("a low cluster coerced to defer floors at reject from draft round 2", () => {
+      assert.equal(run(["low"], { operatorDeferred: ["fp-old"], round: 1 })[0].judgeDisposition, "defer");
+      assert.equal(run(["low"], { operatorDeferred: ["fp-old"], round: 2 })[0].judgeDisposition, "reject");
+    });
+  });
+
   // ADR 0188 and ADR 0339: a low or nit is fixed in draft round 1 and rejected from round 2 on, unless the judge names a lowException; pre_approval_gate defers a low.
   describe("low and nit act coercion (ADR 0188)", () => {
     const act = { disposition: "act", title: "t", detail: "d", fix: "f", rationale: "r" };

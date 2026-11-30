@@ -228,7 +228,7 @@ flowchart LR
   JV --> AL["act list"]
   AL --> FS
   FS --> FX["fixer"]
-  FX --> FC["fix commit and<br/>constructed report"]
+  FX --> FC["fix commit and<br/>handoff"]
   CO --> RR["round result"]
 ```
 
@@ -264,9 +264,7 @@ threads,fixer,1
 act-list,fixer,1
 review-body,fixer,1
 ci-failure,fixer,1
-delta-result,fixer,1
-completion-input,fixer,1
-fixer,fix commit,6
+fixer,fix commit,4
 ```
 
 <a id="d96"></a>

@@ -1466,41 +1466,11 @@ async function sealBaselineUnit(unit, root, render = renderWorkOrder) {
   await writeExecutionIndex(path.join(root, "tmp"), unit);
 }
 
-// A report as the verifier's own --construct leaves it: the bytes plus the sha256 mark beside them.
 const ciEntries = (head) => [{ assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/check-runs?per_page=100`], stdout: "{\"check_runs\":[{\"name\":\"build\",\"status\":\"completed\",\"conclusion\":\"success\"}]}" }, { assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/commits/${head}/status?per_page=100`], stdout: "{\"statuses\":[]}" }];
-const writeMarked = async (file, text) => { await writeFile(file, text); await writeFile(`${file}.constructed`, sha256Hex(text)); };
 // Issue 2787 C1/C2/C4: the six numbered steps in order, the red-CI hand-back and the Edit/Write-only rule.
 // The refusal text owns the recovery commands; the order only says to follow it once.
 function assertCiPendingRecoveryStep(text) {
   assert.match(text, /On a `ci_pending` refusal from step 5 or 6, follow its recovery once; a second `ci_pending` refusal hands back `ci_pending` with the refusal text\./);
-}
-
-function assertFullPhaseSteps(text, { push }) {
-  const markers = [push, /2\. Confirm the remote head equals the candidate/, /3\. Run `[^`]*wait-pr-checks\.mjs[^`]* --timeout \d+`/,
-    /4\. Run `[^`]*verify-fixer-disposition\.mjs[^`]* --construct`/, /5\. Run `[^`]*verify-fixer-disposition\.mjs[^`]*`\./, /6\. Run `[^`]* --check --report-path '[^']*fixer-disposition\.json\.report'`/];
-  let from = 0;
-  for (const marker of markers) {
-    const match = marker.exec(text.slice(from));
-    assert.ok(match, `step ${marker} missing or out of order`);
-    from += match.index + match[0].length;
-  }
-  assert.match(text, /If CI is red \(`failure`\), resolve no thread, run no verifier step, and hand back `ci_failed` with the failing check names/);
-  assertCiPendingRecoveryStep(text);
-  // Issue 3099: the wait is capped per call, so the order re-issues on `pending` and never reads raw `gh pr checks`.
-  const timeout = Number(/wait-pr-checks\.mjs[^`]* --timeout (\d+)`/.exec(text)[1]);
-  assert.ok(timeout > 0 && timeout <= 600, `delivery wait --timeout ${timeout} must stay at or under 600`);
-  assert.doesNotMatch(text, /--timeout 900/);
-  assert.match(text, /If it prints `outcome: "pending"` \(exit 2\), run its `reissue` command unchanged in the foreground and repeat until the outcome is no longer pending\. If it exits 2 with any outcome other than pending, run the original step 3 wait command exactly once more in the foreground\./);
-  const sanctioned = "run the last printed `reissue` command (or the original wait command when none was printed) in the foreground and never read raw `gh pr checks` or run `gh run watch`, because only the wait excludes `gate-evidence`";
-  assert.ok(text.includes(sanctioned));
-  assert.match(text, /moves a wait to the background, run the last printed `reissue` command/);
-  assert.doesNotMatch(text.replace(sanctioned, ""), /gh pr checks|gh run watch/);
-  assert.match(text, /reports `stuck` or `changed`, or exits 1 with an error, resolve no thread, run no verifier step, and hand back `ci_pending` \(`ci_unknown` when the checks cannot be read\)/);
-  assert.doesNotMatch(text, /repeat while it reports/);
-  assert.match(text, /If step 5 refuses the report as hand-written, rm only this execution's refused outputRef and its corresponding stale `<outputRef>\.constructed` marker, then re-run step 4\./);
-  assert.match(text, /Preserve accepted construction evidence and unrelated files/);
-  assert.match(text, /Only after the verifier refuses this execution's report as hand-written, rm that report and its corresponding stale `\.constructed` marker; no other delete is allowed\./);
-  assert.match(text, /Edit rule: write file content only with the Edit and Write tools\. Never write file content through Bash \(heredoc, redirect, `sed -i`, or cp\/mv onto a tracked file\)\. Scripts the order names, such as the asset generator and `--construct`, may write files\. Never write `fixer-disposition\*\.json`/);
 }
 
 test("complete order without its completesExecution root is refused at pull", async () => {
@@ -1847,7 +1817,7 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
       await writeFile(unit.planPath, JSON.stringify(plan));
       const output = unit.workOrder.outputRefs[0];
       await mkdir(path.dirname(output), { recursive: true });
-      await writeMarked(output, JSON.stringify({ headSha: head, dispositions: form === "unchanged" ? [{ threadId: "PRRT_SOURCE", fixingCommitSha: head, disposition: "tackled" }] : [] }));
+      await writeFile(output, JSON.stringify({ headSha: head, dispositions: form === "unchanged" ? [{ threadId: "PRRT_SOURCE", fixingCommitSha: head, disposition: "tackled" }] : [] }));
       const nodes = [
         { id: "PRRT_SOURCE", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: `Fixed in commit ${head}.`, authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } },
         { id: "UNRELATED", isResolved: false, comments: { nodes: [{ id: "c2", databaseId: 2, body: "unrelated", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } },
@@ -2205,7 +2175,7 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(text, new RegExp(`Act item ${ACT_REF}: operator decision: Use remedy B: guard the deref in the caller\\n`));
     assert.match(text, new RegExp(`Act-list text for ${ACT_REF} \\(reviewer-authored, not an operator decision\\): "null deref"`));
     assert.match(text, /Round: Round 8: keep the churn rule/);
-    assert.match(text, /never changes its disposition/);
+    assert.match(text, /only a defer or reject: decision closes the item/);
     // Each emit draws a new execution identity, so a digest inequality is vacuous; assert the pinned content.
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: keep the churn rule", items: [{ fingerprint: ACT_REF, decision: "Use remedy B: guard the deref in the caller", summary: "null deref" }] });
     const absent = await readFile(plain.promptPath, "utf8");
@@ -2214,6 +2184,15 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(absent, /\n\n## Required reads\n/);
     assert.ok(!absent.includes("\n\n\n## Required reads"));
     assert.equal(renderOperatorFocusSection(null), "");
+  });
+});
+
+test("3577: a round 2 emission with the round 1 focus file drops a closed item the act list lacks and writes a work order", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0000000000000001", decision: "defer" }, { fingerprint: "0000000000000002", decision: "reject: keep Closes" }, { fingerprint: ACT_REF, decision: "Use remedy B" }] }));
+    const plan = await emit({ operatorFocusFile: focusFile });
+    assert.deepEqual(plan.workOrder.operatorFocus.items.map((item) => item.fingerprint), [ACT_REF]);
   });
 });
 
@@ -2857,6 +2836,18 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
     const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
     assert.equal(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).length, 1, "an all-escalated list carries the bound item");
   });
+  // A closed decision (defer or reject:) closes the item: the withheld escalated finding stays out of the act list.
+  for (const decision of ["defer", "reject: out of scope"]) {
+    await withFixture(async (fx) => {
+      const focusFile = await setup(fx, [sibling], [{ fingerprint: escalatedFp, decision }]);
+      const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
+      assert.deepEqual(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).map((i) => i.fingerprint), [sibling.fingerprint]);
+    });
+    await withFixture(async (fx) => {
+      const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision }]);
+      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    });
+  }
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [sibling], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
     await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);
