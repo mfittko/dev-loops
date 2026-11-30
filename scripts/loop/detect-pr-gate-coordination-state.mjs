@@ -36,7 +36,7 @@ import { isBlockedActItem, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
 import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
-import { deferredFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "./_operator-focus.mjs";
 import { isPastRoundCap, listOpenActItems, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-containment.mjs";
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
@@ -1693,7 +1693,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   // A malformed operator focus file refuses here (GATE-EXEC-OPERATOR-FOCUS), before any gh read.
   // Resolved against cwd once, as emit-fixer-work-order.mjs does, so both readers name the same file.
   const operatorFocusFile = options.operatorFocusFile ? path.resolve(process.cwd(), options.operatorFocusFile) : undefined;
-  const deferred = deferredFingerprints(await readOperatorFocusFile(operatorFocusFile));
+  const deferred = closedFingerprints(await readOperatorFocusFile(operatorFocusFile));
   // ADR 0117 (issue 3139): an open self-hosting PR is answered by its own head's toolchain; another checkout refuses inside the loader, before any shared gate state is written.
   const fetchedAtMs = Date.now();
   const context = await loadPrGateCoordinationContext(options, { ...runtime, guardToolchain: true, deferred });

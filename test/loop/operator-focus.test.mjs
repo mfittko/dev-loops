@@ -5,7 +5,7 @@ import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
-import { OperatorFocusRefusal, bindOperatorFocusItems, deferredFingerprints, normalizeOperatorFocus, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
+import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, deferredFingerprints, normalizeOperatorFocus, operatorFocusDigestEntry, readOperatorFocusFile, rejectedFingerprints, renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
 
 test("3652: deferredFingerprints closes only an exact defer decision on fingerprint items", () => {
   const items = [
@@ -21,6 +21,28 @@ test("3652: deferredFingerprints closes only an exact defer decision on fingerpr
     { fingerprint: "i", decision: "defer-ish" },
   ];
   assert.deepEqual([...deferredFingerprints({ items })].sort(), ["b", "c", "g"]);
+});
+
+test("3577: rejectedFingerprints reads a reject: prefix and closedFingerprints is the union with defer", () => {
+  const items = [
+    { fingerprint: "a", decision: "reject: keep Closes" },
+    { fingerprint: "b", decision: " Reject: out of scope" },
+    { fingerprint: "c", decision: "reject" },
+    { fingerprint: "d", decision: "we should reject: this later" },
+    { fingerprint: "e", decision: "defer" },
+    { threadId: "T1", replyDisposition: "rejected", replyNote: "no" },
+    { fingerprint: "f", decision: "rejected: x" },
+  ];
+  assert.deepEqual([...rejectedFingerprints({ items })].sort(), ["a", "b"]);
+  assert.deepEqual([...closedFingerprints({ items })].sort(), ["a", "b", "e"]);
+});
+
+test("3577: binding drops a closed fingerprint item that the act list lacks and still refuses every other unknown item", () => {
+  const focus = normalizeOperatorFocus({ items: [{ fingerprint: "old1", decision: "defer" }, { fingerprint: "old2", decision: "reject: keep" }, { fingerprint: "f1", decision: "pick B" }] });
+  const bound = bindOperatorFocusItems(focus, [{ fingerprint: "f1", summary: "s" }]);
+  assert.deepEqual(bound.items.map((item) => item.fingerprint), ["f1"]);
+  assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ fingerprint: "x", decision: "pick B" }] }), [{ fingerprint: "f1", summary: "s" }]), OperatorFocusRefusal);
+  assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ threadId: "PRRT_9", replyDisposition: "tackled" }] }), [], ["PRRT_2"]), OperatorFocusRefusal);
 });
 
 test("absent focus yields null and renders nothing", () => {

@@ -39,6 +39,7 @@ async function judgePassCli(options, { pinned = {}, ...deps } = {}) {
     repo: options.repo, pr: Number(options.pr), gate: options.gate, headSha: options.headSha,
     findingsFile: options.findingsFile, specFile: pinned.specFile ?? options.specFile, contentDigest: pinned.contentDigest ?? options.contentDigest,
   });
+  if (pinned.operatorFocusFile) sources.operatorFocusFile = path.resolve(root, pinned.operatorFocusFile);
   if (pinned.prBodyFile) await bindEvidenceToPrBody(root, sources, await readFile(path.resolve(root, pinned.prBodyFile), "utf8"));
   const { plan, receiptTmpRoot } = await deliverJudge(root, sources);
   const delivered = { judgePlan: plan.planPath, ...options };
@@ -796,7 +797,7 @@ function stubDeferralDeps({ closing = [], listed = [] } = {}) {
   return { deps: { run, commentIssue }, runCalls, commentCalls };
 }
 
-async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable }) {
+async function runDeferRound({ findings, dispositions, deps, config, pr = "1658", gate = "draft_gate", durable, focus }) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-defer-"));
   // A durable findings log written before the pass (write-gate-findings-log --judge-verdict never records a defer target).
   const durablePath = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${pr}`, `${gate}-${HEAD}.json`);
@@ -809,7 +810,7 @@ async function runDeferRound({ findings, dispositions, deps, config, pr = "1658"
   await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions })));
   const payload = await judgePassCli(
     { repo: "mfittko/dev-loops", pr, gate, headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", ...(gate === "review" ? {} : { out: "./act.json" }), ledgerOut: "./enriched.json", ...(durable ? { tmpRoot: "./tmp" } : {}) },
-    { repoRoot: tmpDir, ...deps },
+    { repoRoot: tmpDir, ...(focus ? { pinned: { operatorFocusFile: await writeFocusFile(tmpDir, focus) } } : {}), ...deps },
   );
   const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8"));
   return { payload, enriched, tmpDir, durableLog: Array.isArray(durable) ? JSON.parse(await readFile(durablePath, "utf8")) : undefined };
@@ -900,6 +901,50 @@ test("judgePassCli: tracker.provider other than github — no deferral comment, 
   assert.equal(commentCalls.length, 0);
   assert.equal(enriched.findings[0].followUpIssueNumber, 1658);
   assertNoIssueCreate(runCalls);
+});
+
+const writeFocusFile = async (dir, items) => {
+  const file = path.join(dir, "operator-focus.json");
+  await writeFile(file, JSON.stringify({ items }));
+  return file;
+};
+const RESURFACE = (fingerprint, disposition = "act") => ({ index: 0, disposition, title: "t", detail: "d", fix: "f", reason: "r", rationale: "the same defect in other words", resurfaces: fingerprint, ...(disposition === "defer" ? { followUpDraft: { title: "t", body: "b" } } : {}) });
+
+// GATE-EXEC-OPERATOR-FOCUS, PR 3693: the operator rejected the body-only pr-description finding in round 1; reviewers reworded it in round 2.
+test("judgePassCli: a reworded finding that the operator rejected stays reject and leaves no act item (PR 3693)", async () => {
+  const round1 = finding({ severity: "medium", angle: "pr-description", summary: "Linked issue section closes issue 2937 from slice D3" });
+  const reworded = finding({ severity: "medium", angle: "pr-description", summary: "The PR body closes the parent issue although this is only slice D3" });
+  const fp = fingerprintFinding(round1);
+  assert.notEqual(fingerprintFinding(reworded), fp);
+  const { payload, enriched } = await runDeferRound({
+    findings: [reworded], dispositions: [RESURFACE(fp)], deps: stubDeferralDeps().deps,
+    focus: [{ fingerprint: fp, decision: "reject: keep Closes" }],
+  });
+  assert.equal(payload.actCount, 0);
+  assert.deepEqual([enriched.findings[0].judgeDisposition, enriched.findings[0].judgeReason], ["reject", `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+});
+
+test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and lists the round 1 fingerprint once", async () => {
+  const round1 = finding({ severity: "medium", summary: "guard holder pid is never recorded" });
+  const fp = fingerprintFinding(round1);
+  const focus = [{ fingerprint: fp, decision: "defer" }];
+  const roundTwo = stubDeferralDeps({ closing: [2425] });
+  const second = await runDeferRound({ findings: [finding({ severity: "medium", summary: "the pid of the guard holder is missing" })], dispositions: [RESURFACE(fp)], deps: roundTwo.deps, focus });
+  assert.equal(second.payload.actCount, 0);
+  assert.deepEqual([second.enriched.findings[0].judgeDisposition, second.enriched.findings[0].judgeReason], ["defer", `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${fp}`]);
+  assert.equal(roundTwo.commentCalls.length, 1);
+  assert.match(roundTwo.commentCalls[0].body, new RegExp(fp), "the deferral entry carries the round 1 fingerprint");
+  // Round 3: the target already lists the round 1 fingerprint, so a further rewording adds no comment.
+  const listed = [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
+  const roundThree = stubDeferralDeps({ closing: [2425], listed });
+  const third = await runDeferRound({ findings: [finding({ severity: "medium", summary: "no pid is stored for whoever holds the guard" })], dispositions: [RESURFACE(fp)], deps: roundThree.deps, focus });
+  assert.equal(third.payload.actCount, 0);
+  assert.equal(roundThree.commentCalls.length, 0);
+});
+
+test("judgePassCli: a work order without operator lists coerces nothing", async () => {
+  const { payload } = await runDeferRound({ findings: [finding({ severity: "medium", summary: "x" })], dispositions: [RESURFACE("0123456789abcdef")], deps: stubDeferralDeps().deps });
+  assert.equal(payload.actCount, 1);
 });
 
 test("judgePassCli: a re-run does not re-append a fingerprint the target already lists", async () => {

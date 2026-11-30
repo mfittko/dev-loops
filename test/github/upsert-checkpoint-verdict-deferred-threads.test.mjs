@@ -54,9 +54,21 @@ test("3652: the clean post replies to and resolves only the gate thread of a def
     const replies = calls.filter((c) => c.a.includes("/replies"));
     assert.equal(replies.length, 1);
     assert.match(replies[0].a, /comments\/501\/replies/);
-    assert.match(replies[0].stdin, /Operator deferral/);
+    assert.match(replies[0].stdin, /Operator decision .*defer or reject/);
     assert.match(replies[0].stdin, new RegExp(HEAD));
   }, { prefix: "dev-loops-deferred-threads-" });
+});
+
+test("3577: the clean post replies to and resolves the gate thread of a rejected fingerprint", async () => {
+  await withTempDir(async (tempDir) => {
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: DEFERRED_FP, decision: "reject: keep Closes" }] }), "utf8");
+    const calls = [];
+    const options = { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", operatorFocusFile: focus };
+    const out = await resolveDeferredGateThreads(posted, options, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeRunChild([node("T-rej", 505, DEFERRED_FP), node("T-other", 506, OTHER_FP)], calls) });
+    assert.equal(out.deferredThreadsResolved, 1);
+    assert.match(calls.find((c) => c.a.includes("resolveReviewThread")).a, /threadId=T-rej/);
+  }, { prefix: "dev-loops-rejected-threads-" });
 });
 
 test("3652: a merged gate thread with a deferred and an undeferred fingerprint stays open", async () => {

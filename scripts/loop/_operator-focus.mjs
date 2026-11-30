@@ -80,6 +80,12 @@ export async function readOperatorFocusFile(file) {
 /** Fingerprints of act items the operator deferred: a fingerprint item whose trimmed decision is exactly `defer` (case-insensitive). */
 export const deferredFingerprints = (focus) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase() === "defer").map((item) => item.fingerprint));
 
+/** Fingerprints of act items the operator rejected: a fingerprint item whose trimmed decision starts with `reject:` (case-insensitive). */
+export const rejectedFingerprints = (focus) => new Set((focus?.items ?? []).filter((item) => item.fingerprint !== undefined && item.decision?.trim().toLowerCase().startsWith("reject:")).map((item) => item.fingerprint));
+
+/** Fingerprints the operator closed for routing: the deferred and the rejected ones. */
+export const closedFingerprints = (focus) => new Set([...deferredFingerprints(focus), ...rejectedFingerprints(focus)]);
+
 /**
  * Bind each item to its source. A fingerprint item binds to an act item and records its summary; a threadId item
  * binds to a thread of the threads source. An item of the other kind, or one the source lacks, refuses.
@@ -88,9 +94,11 @@ export function bindOperatorFocusItems(focus, actList, threadIds) {
   if (!focus?.items) return focus;
   const byFingerprint = new Map((actList ?? []).map((act) => [act.fingerprint, act]));
   const threads = new Set(threadIds ?? []);
+  const closed = closedFingerprints(focus);
   return {
     ...focus,
-    items: focus.items.map((item) => {
+    // A closed item that the act list lacks is a reworded or settled item: the one focus file stays valid across rounds.
+    items: focus.items.filter((item) => item.threadId !== undefined || byFingerprint.has(item.fingerprint) || !closed.has(item.fingerprint)).map((item) => {
       if (item.threadId !== undefined) {
         if (!threads.has(item.threadId)) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus item ${item.threadId} is not a thread of the --threads-file source`);
         return item;

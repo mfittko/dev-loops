@@ -1259,10 +1259,10 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
  *
  * @param {Array<object>} findings — the flat consolidated findings array
  * @param {object} judgeVerdict — the validated judge verdict artifact
- * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate)
+ * @param {{ pastCap?: boolean, round?: number, operatorDeferred?: string[], operatorRejected?: string[] }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate); `operatorDeferred`/`operatorRejected`: the operator-decided fingerprints (GATE-EXEC-OPERATOR-FOCUS) that an `act` repeat through `resurfaces` takes as `defer`/`reject`
  * @returns {{ findings: Array<object>, scopeDrift: object }}
  */
-export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0 } = {}) {
+export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0, operatorDeferred = [], operatorRejected = [] } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const list = Array.isArray(findings) ? findings : [];
   const enriched = list.map((f) => ({ ...f }));
@@ -1298,6 +1298,19 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     let disposition = d.disposition;
     let reason = d.reason;
     let followUpDraft = d.followUpDraft;
+    // GATE-EXEC-OPERATOR-FOCUS: a repeat of an act item the operator rejected or deferred takes that decision, whatever the wording. Before the low floor.
+    const repeatOf = typeof d.resurfaces === "string" ? d.resurfaces.trim() : "";
+    if (disposition === "act" && repeatOf) {
+      if (operatorRejected.includes(repeatOf)) {
+        disposition = "reject";
+        reason = `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        followUpDraft = undefined;
+      } else if (operatorDeferred.includes(repeatOf) && !neverDeferredSeverity(memberIndices.map((i) => enriched[i]))) {
+        disposition = "defer";
+        reason = `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
+      }
+    }
     let promote = false;
     // The projection copies one member's disposition onto the rest, so any act failOpen inside the projected cluster counts.
     // Unstamped only: on a stamped ledger `index` is a clusterId, not a finding position.

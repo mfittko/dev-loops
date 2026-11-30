@@ -17,7 +17,7 @@ import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mjs";
 import { deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
-import { deferredFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { applyTick } from "./tick-verified-checkboxes.mjs";
 import { editPr } from "./edit-pr.mjs";
@@ -374,7 +374,7 @@ Required:
                                             without --findings-ledger still requires the flag, ignores its
                                             value and derives "mark ready for review".)
 Optional:
-  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES). An item with decision defer is closed for routing at any draft_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each deferred item.
+  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES). An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
@@ -2462,7 +2462,9 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     issueComments: filterTrustedRoundInputs(issueComments, login),
     repoRoot,
   });
-  const candidates = ledger.findings.filter((f) => !suppressed.has(fingerprintFinding(f)));
+  // A non-act repeat that the judge bound to a posted fingerprint through `resurfaces` opens no new thread.
+  const isSuppressed = (f) => suppressed.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && suppressed.has(f.resurfaces));
+  const candidates = ledger.findings.filter((f) => !isSuppressed(f));
   // The judge's verdict decides BODY visibility only (GATE-COMMENT-INLINE-SEVERITY-FLOOR):
   // a non-locatable finding that fails isVisibleFinding folds into the verdict body's
   // Details block (see renderVerdictDetailsBlock). Inline threads keep today's rules: on a
@@ -2480,7 +2482,7 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     round,
     suppressedCount: ledger.findings.length - candidates.length,
     // Suppressed (earlier-round) findings that are still actionable by the same classification.
-    suppressedActionable: ledger.findings.some((f) => suppressed.has(fingerprintFinding(f)) && visible(f)),
+    suppressedActionable: ledger.findings.some((f) => isSuppressed(f) && visible(f)),
     locatable: [],
     nonLocatable: nonFolded,
     folded,
@@ -2888,12 +2890,12 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
 export async function resolveDeferredGateThreads(result, options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   if (!result?.ok || options.gate !== "draft_gate" || options.operatorFocusFile === undefined) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
-  const deferred = deferredFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+  const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   if (deferred.size === 0) return result;
   const gh = { env, ghCommand, runChild };
   const login = await resolveAuthenticatedLogin(gh);
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
-  const body = `Operator deferral (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer this finding, so the clean draft_gate verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean draft_gate verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
     const marker = thread.isResolved || thread.author !== login ? null : parseFindingMarker(thread.body);
@@ -3061,7 +3063,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // --findings-json can carry the same finding.
   let convergedMarker = null;
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred is closed for routing, so it does not guard a clean verdict. The focus file is read once.
-  const deferred = deferredFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+  const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   const guardedActItems = async (findings) => {
     const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.

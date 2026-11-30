@@ -3799,6 +3799,29 @@ test("writeGateFindingsLog replaces a repeated write of one judged round and nev
   }
 });
 
+test("writeGateFindingsLog records the operator disposition of a resurfaces repeat from the plan's operatorRejected list (3577)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-operator-reject-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    await mkdir(path.join(tmpDir, "j1730000000000-deadbeef"), { recursive: true });
+    const judgeVerdict = path.join(tmpDir, "j1730000000000-deadbeef", "judge-verdict.json");
+    await writeFile(judgeVerdict, JSON.stringify({ headSha, scopeDrift: { verdict: "within_scope", rationale: "ok", driftedAreas: [] }, dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1", resurfaces: "a10708f3bf334100" }] }));
+    const write = async (workOrder, pr) => {
+      await writeFile(path.join(tmpDir, "judge-emit-plan.json"), JSON.stringify(judgePlanFor({ pr, headSha, ...workOrder })));
+      const result = await writeGateFindingsLog({
+        repo: "owner/repo", pr, gate: "pre_approval_gate", headSha, verdict: "findings_present",
+        findings: JSON.stringify([{ severity: "medium", angle: "pr-description", summary: "The PR body closes the parent issue", clusterId: 0 }]), judgeVerdict, tmpRoot: tmpDir,
+      });
+      return JSON.parse(await readFile(result.path, "utf8")).findings[0];
+    };
+    const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
+    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog appends the pinned Copilot body cluster and records its judgeDisposition (issue 3080 AC11)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-copilot-body-"));
   try {

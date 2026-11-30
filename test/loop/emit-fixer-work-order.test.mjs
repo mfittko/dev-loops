@@ -2217,6 +2217,15 @@ test("operator focus: round and a per-item decision render next to the act item 
   });
 });
 
+test("3577: a round 2 emission with the round 1 focus file drops a closed item the act list lacks and writes a work order", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0000000000000001", decision: "defer" }, { fingerprint: "0000000000000002", decision: "reject: keep Closes" }, { fingerprint: ACT_REF, decision: "Use remedy B" }] }));
+    const plan = await emit({ operatorFocusFile: focusFile });
+    assert.deepEqual(plan.workOrder.operatorFocus.items.map((item) => item.fingerprint), [ACT_REF]);
+  });
+});
+
 test("operator focus: an unknown fingerprint, a fingerprint item on a threads source and bad strings refuse and emit nothing", async () => {
   await withFixture(async ({ root, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
