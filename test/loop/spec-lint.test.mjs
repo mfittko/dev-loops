@@ -657,6 +657,12 @@ test("merge_condition_row: a row holding a merge-time phrase is flagged by row n
   assert.ok(linted.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
 });
 
+test("merge_condition_row: an identifier-only row before the flagged row does not shift the id", () => {
+  const flagged = lintMergeConditionRows(recoverySpec(["AC1", "D1"], ["Size recorded", "the operator's size approval is recorded"]));
+  assert.deepEqual(flagged.map((f) => f.id), ["2"]);
+  assert.match(flagged[0].detail.reason, /matrix row 2 /);
+});
+
 test("merge_condition_row: the phrase matcher accepts the typographic apostrophe and rejects near-misses", () => {
   const accepted = ["the operator's size approval", "the operator’s size approval", "Operator's Size Approval", "gate evidence at the final head"];
   const rejected = ["", "operators size approval", "operator size approval"];

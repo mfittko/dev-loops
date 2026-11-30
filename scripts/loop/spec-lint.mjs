@@ -319,8 +319,8 @@ const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the f
 export function lintMergeConditionRows(body) {
   const matrix = detectAcDodMatrix(body);
   if (!matrix.found || !matrix.valid) return [];
-  return matrix.rows.flatMap((row, i) => MERGE_CONDITION_RE.test(`${row.criterion}\n${row.evidence}`)
-    ? [{ kind: "merge_condition_row", id: String(i + 1), detail: { reason: `matrix row ${i + 1} holds a condition only the operator's merge-time approval or the gate verdict satisfies; move it to the \`Merge conditions, outside the checklist: <conditions>.\` line after the matrix` } }]
+  return matrix.rows.flatMap((row) => MERGE_CONDITION_RE.test(`${row.criterion}\n${row.evidence}`)
+    ? [{ kind: "merge_condition_row", id: String(row.rowNumber), detail: { reason: `matrix row ${row.rowNumber} holds a condition only the operator's merge-time approval or the gate verdict satisfies; move it to the \`Merge conditions, outside the checklist: <conditions>.\` line after the matrix` } }]
     : []);
 }
 
