@@ -9,7 +9,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mjs";
 import { pullReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
 import { SUBCOMMAND_ROUTES } from "../cli/index.mjs";
-import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
+import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
 import { withTempDir } from "./_helpers.mjs";
 import { claimRunnerOwnership } from "../scripts/loop/_pr-runner-coordination.mjs";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
@@ -168,6 +168,7 @@ test("a unit completing mid-wait gives all_done", async () => {
     const result = await run(root, planPath, { now: clock.now, delay });
     assert.equal(result.outcome, "all_done");
     assert.equal(result.elapsedMs, 4000);
+    assert.equal(result.remedy, undefined);
     const early = await run(root, planPath, { timeoutMs: 1 });
     assert.equal(early.outcome, "all_done");
   });
@@ -181,6 +182,10 @@ test("timeout reports the pending unit with a sentinel as running", async () => 
     assert.equal(result.outcome, "timeout");
     assert.equal(result.elapsedMs, 5000);
     assert.equal(result.missing[0].state, "running");
+    assert.equal(result.remedy, DEAD_UNIT_REMEDY);
+    assert.match(result.remedy, /re-dispatch/);
+    assert.match(result.remedy, /--retry-crashed/);
+    assert.match(result.remedy, /only when no other missing unit is still running/);
   });
 });
 
@@ -192,7 +197,9 @@ test("round_retired: removed plan and a newer retirement record for the gate", a
     await writeJson(record, { gate: "draft_gate", retiredAt: new Date(200000).toISOString() });
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
     await writeJson(record, { gate: GATE, retiredAt: new Date(200000).toISOString() });
-    assert.equal((await run(root, planPath)).outcome, "round_retired");
+    const retiredResult = await run(root, planPath);
+    assert.equal(retiredResult.outcome, "round_retired");
+    assert.equal(retiredResult.remedy, undefined);
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     const beforeRetired = await snapshot(root);
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
@@ -363,7 +370,7 @@ test("a --timeout above the cap is capped, returns pending (exit 2) and the re-i
     assert.equal(clock.now(), 170000);
     assert.equal(first.code, 2);
     assert.equal(first.result.outcome, "pending");
-    assert.equal(first.result.remedy, undefined);
+    assert.equal(first.result.remedy, DEAD_UNIT_REMEDY);
     assert.equal(first.result.reissue, `dev-loops-run --repo-root ${resolveRepoRoot(process.cwd())} scripts/loop/wait-for-gate-units.mjs --emit-plan ${planPath} --tmp-root ${path.join(root, "tmp")} --timeout 330`);
     // Resume: the re-issued args carry the remaining budget; it is capped again, then the last call times out for real.
     const second = await runMain(first.result.reissue.split(" ").slice(4), real);
