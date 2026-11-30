@@ -799,6 +799,13 @@ const MERGE_RUN_FORMS = [
   `xargs node ${MERGE_PATH}`,
   `time node ${MERGE_PATH}`,
   `nice node ${MERGE_PATH}`,
+  // A wrapper value flag: its value is not the command word.
+  `env -u X node ${MERGE_PATH}`,
+  `sudo -u root node ${MERGE_PATH}`,
+  `timeout -s KILL 5 node ${MERGE_PATH}`,
+  `timeout -k 5s 10 node ${MERGE_PATH}`,
+  `stdbuf -o L node ${MERGE_PATH}`,
+  `exec -a foo node ${MERGE_PATH}`,
   `bash -c "timeout 5 node ${MERGE_PATH}"`,
 ];
 const MERGE_READ_ONLY_FORMS = [

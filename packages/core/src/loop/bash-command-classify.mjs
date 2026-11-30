@@ -1025,6 +1025,8 @@ const LAUNCHER_VALUE_FLAG_RE = {
   gtimeout: /^-[sk]$/,
   xargs: /^(?:-[InPLsdEa]|--(?:max-args|max-procs|delimiter|arg-file))$/,
   nice: /^-n$/,
+  stdbuf: /^-[oei]$/,
+  exec: /^-a$/,
 };
 const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
 const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
@@ -1286,7 +1288,16 @@ export function commandRunsMergeScript(command) {
     // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
     const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
     return starts.some((s) => {
-      const h = vals.findIndex((v, i) => i >= s && !SHELL_KEYWORD_RE.test(v) && !LAUNCHER_NAMES.has(v.split("/").pop()) && !/^-|^\d+$/.test(v));
+      let h = -1;
+      let wrapper = "";
+      for (let i = s; i < vals.length && h < 0; i++) {
+        const v = vals[i];
+        const name = v.split("/").pop();
+        if (SHELL_KEYWORD_RE.test(v)) continue;
+        if (LAUNCHER_NAMES.has(name)) wrapper = name;
+        else if (/^-|^\d+$/.test(v)) i += LAUNCHER_VALUE_FLAG_RE[wrapper]?.test(v) ? 1 : 0; // skip the value of a wrapper value flag
+        else h = i;
+      }
       if (h < 0) return false;
       // The launcher must be the command word: a launcher name as a search term or argument of another command never runs the script.
       return /^(?:node|bun|dev-loops-run)$/.test(vals[h].split("/").pop()) ? vals.slice(h + 1).some(named) : named(vals[h]);
