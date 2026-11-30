@@ -47,34 +47,45 @@ async function runWithCompare(compareEntry, overrides = {}) {
   }
 }
 
-// --- fail-closed guards that short-circuit BEFORE any gh call (no stub) ---
+// --- fail-closed guards that short-circuit BEFORE any gh call ---
+
+// The injected runChild answers with a significant compare payload, so a removed
+// guard turns the result into true and records a gh call.
+async function runGuarded(overrides) {
+  const calls = [];
+  const runChild = async (...args) => {
+    calls.push(args);
+    return { code: 0, stdout: JSON.stringify({ files: [{ filename: "a.mjs", changes: 670 }] }) };
+  };
+  const result = await detectPostConvergenceSignificantChange(baseInput(overrides), { runChild });
+  assert.equal(calls.length, 0, "no gh call");
+  return result;
+}
 
 test("returns false when roundCapReached is false", async () => {
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({ roundCapReached: false })), false);
+  assert.equal(await runGuarded({ roundCapReached: false }), false);
 });
 
 test("returns false when regularCopilotRounds is false", async () => {
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({ regularCopilotRounds: false })), false);
+  assert.equal(await runGuarded({ regularCopilotRounds: false }), false);
 });
 
 test("returns false when changedFiles is empty", async () => {
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({ changedFiles: [] })), false);
+  assert.equal(await runGuarded({ changedFiles: [] }), false);
 });
 
 test("returns false (fail closed, no gh call) when currentHeadSha is missing", async () => {
-  // No gh stub on PATH: if this reached the compare call it would throw ENOENT,
-  // so a clean `false` proves the guard short-circuits before spawning gh.
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({ currentHeadSha: null })), false);
+  assert.equal(await runGuarded({ currentHeadSha: null }), false);
 });
 
 test("returns false when the last reviewed head equals the current head (same-head guard, no gh call)", async () => {
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({
+  assert.equal(await runGuarded({
     reviews: [{ author: { login: COPILOT }, state: "COMMENTED", submittedAt: "2026-06-02T10:00:00Z", commit: { oid: "newsha" } }],
-  })), false);
+  }), false);
 });
 
 test("returns false when there is no submitted Copilot review to compare against (no gh call)", async () => {
-  assert.equal(await detectPostConvergenceSignificantChange(baseInput({ reviews: [] })), false);
+  assert.equal(await runGuarded({ reviews: [] }), false);
 });
 
 // --- fail-closed guards around the gh compare call ---
@@ -116,14 +127,10 @@ test("threshold: 2 non-doc files each below 20 lines → true (files>=2 arm)", a
   ] }) }), true);
 });
 
-test("threshold: 1 non-doc file below 20 lines → false", async () => {
-  assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [{ filename: "a.mjs", changes: 5 }] }) }), false);
-});
-
 test("additions/deletions fallback aggregates when file.changes is non-finite", async () => {
   // changes absent → sum additions+deletions = 25 ≥ 20 → true
   assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [{ filename: "a.mjs", additions: 15, deletions: 10 }] }) }), true);
-  // changes present but small; single file, no files>=2 → false
+  // changes absent → sum additions+deletions = 4 < 20 → false
   assert.equal(await runWithCompare({ stdout: JSON.stringify({ files: [{ filename: "a.mjs", additions: 3, deletions: 1 }] }) }), false);
 });
 

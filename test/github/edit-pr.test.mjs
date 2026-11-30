@@ -41,11 +41,6 @@ test("parseEditPrCliArgs: --body and --body-file are mutually exclusive", () => 
   );
 });
 
-test("parseEditPrCliArgs: --milestone '' parses (empty clears; not rejected as missing)", () => {
-  const out = parseEditPrCliArgs(["--repo", "o/n", "--pr", "1", "--milestone", ""]);
-  assert.equal(out.milestone, "");
-});
-
 test("parseEditPrCliArgs: --milestone rejects whitespace-only but allows a real name and empty clear", () => {
   assert.throws(() => parseEditPrCliArgs(["--repo", "o/n", "--pr", "1", "--milestone", "   "]), /whitespace-only is not allowed/);
   assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "1", "--milestone", "v1.0"]).milestone, "v1.0");
@@ -549,7 +544,7 @@ test("editPr (#2898): a heading rename inside one scope is accepted; a heading-o
 });
 
 test("editPr (#2898): unticking a checked row that ends in U+2028 is refused", async () => {
-  await assert.rejects(() => attemptEdit("## AC\n- [x] Docs ", "## AC\n- [ ] Docs "), /untick or remove 1 checked row.*"Docs"/s);
+  await assert.rejects(() => attemptEdit("## AC\n- [x] Docs\u2028", "## AC\n- [ ] Docs\u2028"), /untick or remove 1 checked row.*"Docs"/s);
 });
 
 test("editPr (#2898): a four-backtick fence holding a three-backtick line hides its checked rows", async () => {

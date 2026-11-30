@@ -24,32 +24,32 @@ test("info.mjs --help shows usage", async () => {
 test("info.mjs requires --issue or --pr", async () => {
   const { code, stdout, stderr } = await runNode([]);
   assert.notEqual(code, 0);
-  assert.ok(stderr.includes("--issue") || stderr.includes("--pr") || stderr.includes("required"));
+  assert.match(stderr, /--issue <n> or --pr <n> is required/);
   assert.equal(stdout, "");
 });
 
 test("info.mjs rejects --issue and --pr together", async () => {
   const { code, stdout, stderr } = await runNode(["--issue", "1", "--pr", "2"]);
   assert.notEqual(code, 0);
-  assert.ok(stderr.includes("mutually exclusive") || stderr.includes("exactly one"));
+  assert.match(stderr, /--issue and --pr are mutually exclusive/);
 });
 
 test("info.mjs rejects negative --issue", async () => {
   const { code, stderr } = await runNode(["--issue", "-5"]);
   assert.notEqual(code, 0);
-  assert.ok(stderr.length > 0);
+  assert.match(stderr, /--issue must be a positive integer/);
 });
 
 test("info.mjs rejects non-numeric --issue", async () => {
   const { code, stderr } = await runNode(["--issue", "abc"]);
   assert.notEqual(code, 0);
-  assert.ok(stderr.length > 0);
+  assert.match(stderr, /--issue must be a positive integer/);
 });
 
 test("info.mjs rejects negative --pr", async () => {
   const { code, stderr } = await runNode(["--pr", "-5"]);
   assert.notEqual(code, 0);
-  assert.ok(stderr.length > 0);
+  assert.match(stderr, /--pr must be a positive integer/);
 });
 
 test("info.mjs rejects unknown args", async () => {

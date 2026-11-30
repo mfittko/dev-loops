@@ -181,18 +181,21 @@ test("RFC-2: genuine cross-session state bleed (prior reviewer sentinel for the 
 });
 
 test("verify-fresh-review-context --scope rejects path traversal", async () => {
-  const result = runScript(["--scope", "../../.git/config"]);
+  const result = runScript(["--scope", "../../.git/config", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "\.\.\/\.\.\/\.git\/config": must be non-empty/);
 });
 
 test("verify-fresh-review-context --scope rejects empty value", async () => {
-  const result = runScript(["--scope", ""]);
+  const result = runScript(["--scope", "", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "": must be non-empty/);
 });
 
 test("verify-fresh-review-context --scope rejects values with slashes", async () => {
-  const result = runScript(["--scope", "foo/bar"]);
+  const result = runScript(["--scope", "foo/bar", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "foo\/bar": must be non-empty/);
 });
 
 // Issue #1957: a gate-group scope hand-composed from the underscore gate id
@@ -235,8 +238,9 @@ test("verify-fresh-review-context --scope with missing value fails closed", asyn
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
-    const result = runScript(["--scope"], { cwd: tmpDir });
+    const result = runScript(["--scope", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(result.status, 2, result.stderr);
+    assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "": must be non-empty/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

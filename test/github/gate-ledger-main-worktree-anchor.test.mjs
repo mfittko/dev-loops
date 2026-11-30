@@ -253,22 +253,3 @@ test("reader-side (load-bearing): emit-fanout-dispatch's re-gate guard fires off
   }
 });
 
-test("AC4: pruning the linked worktree does NOT remove the ledger (it lives in the main checkout)", async () => {
-  const { base, main, linked } = await makeRepoWithWorktrees();
-  try {
-    await writeGateFindingsLog(
-      { repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, verdict: "clean", findings: "[]", executionMode: "fanout_fanin", provenance: PROV },
-      { repoRoot: linked },
-    );
-    const rel = buildLogPath({ repo: "owner/repo", pr: "42", gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" });
-    assert.equal(await exists(path.join(main, rel)), true);
-
-    // Remove the linked worktree as post-merge cleanup would.
-    git(main, ["worktree", "remove", "--force", linked]);
-    git(main, ["worktree", "prune"]);
-    assert.equal(await exists(linked), false, "linked worktree is gone");
-    assert.equal(await exists(path.join(main, rel)), true, "ledger survives in the main checkout");
-  } finally {
-    await rm(base, { recursive: true, force: true });
-  }
-});

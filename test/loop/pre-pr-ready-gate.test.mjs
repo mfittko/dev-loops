@@ -191,7 +191,8 @@ test("gate passes off a legacy issue-comment verdict when the reviews fetch fail
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
     { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
-    { stdout: "", code: 1, stderr: "HTTP 500" }, // reviews fetch fails
+    // reviews fetch fails; assertArgs pins this entry to the reviews endpoint so the failure cannot land on another read
+    { assertArgs: ["api", "repos/owner/repo/pulls/42/reviews?per_page=100"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
     ...gateThreadLoginStubs(),
   ], { repeatLastOnOverflow: false });
 
@@ -282,7 +283,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { env } = await writeGhStub(tmpDir, [
-    { stdout: "", code: 1, stderr: "GraphQL API error" },
+    { stdout: "", exitCode: 1, stderr: "GraphQL API error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -292,6 +293,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.match(stderrParsed.error, /^gh command failed: GraphQL API error/);
 });
 
 test("gate handles comment fetch errors gracefully", async () => {
@@ -300,7 +302,7 @@ test("gate handles comment fetch errors gracefully", async () => {
 
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true })) },
-    { stdout: "", code: 1, stderr: "comments fetch error" },
+    { stdout: "", exitCode: 1, stderr: "comments fetch error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -309,6 +311,7 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.match(stderrParsed.error, /^gh command failed: comments fetch error/);
 });
 
 // ---------------------------------------------------------------------------

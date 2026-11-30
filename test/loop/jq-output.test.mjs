@@ -265,14 +265,6 @@ test("emitResult: --fields prints named top-level scalars as one TSV line in req
   assert.equal(out2.get(), "3\tpr_ready_no_feedback\n");
 });
 
-test("emitResult: --fields output is shell `read A B C`-consumable (one line, tab-separated, requested count)", () => {
-  const out = sink();
-  emitResult(fieldsSample, { fields: "lifecycleState,gateBoundary,count", stdout: out });
-  const line = out.get().replace(/\n$/, "");
-  // What `IFS=$'\t' read -r A B C` binds: split on tab yields exactly the fields, in order.
-  assert.deepEqual(line.split("\t"), ["pr_ready_no_feedback", "post_draft", "3"]);
-});
-
 test("emitResult: --fields renders a null field as an empty cell (still a stable column)", () => {
   const out = sink();
   assert.equal(emitResult(fieldsSample, { fields: "note,count", stdout: out }), 0);

@@ -505,13 +505,6 @@ test("gate-config rename-out trips via origPath (round-2 low fix)", () => {
   assert.ok(r.triggers.some((t) => t.type === "gate-config"));
 });
 
-test("parseNameStatus: rename rows", () => {
-  const files = parseNameStatus(ns(["R087\told-contract.md\tskills/docs/new-contract.md"]));
-  assert.deepEqual(files, [
-    { status: "R087", path: "skills/docs/new-contract.md", origPath: "old-contract.md" },
-  ]);
-});
-
 test("parseNameStatus: C-quoted tab path is unquoted, not truncated", () => {
   const files = parseNameStatus('M\t"skills/docs/we\\tird-contract.md"\n');
   assert.deepEqual(files, [{ status: "M", path: "skills/docs/we\tird-contract.md", origPath: null }]);
@@ -553,8 +546,7 @@ test("one-side-unreadable rule-bearing doc fails closed (base readable, head abs
 });
 
 // ---------------------------------------------------------------------------
-// Existing ADR-shape validator surface untouched (issue AC 4) — smoke only;
-// the validator itself is not modified by this change (checked by diff).
+// Renamed contract docs
 // ---------------------------------------------------------------------------
 
 test("renamed contract doc triggers via its new path", () => {
@@ -652,8 +644,8 @@ test("evaluateAdrTripwire (#1984): a real .devloops.yaml cap change blocks witho
 });
 
 // ---------------------------------------------------------------------------
-// evaluateAdrTripwire: the env argument reaches git subprocesses (round-2
-// low fix) — GIT_DIR/GIT_WORK_TREE dir overrides are stripped, so a poisoned
+// evaluateAdrTripwire: the env argument reaches git subprocesses.
+// GIT_DIR/GIT_WORK_TREE dir overrides are stripped, so a poisoned
 // inherited env cannot redirect the scan.
 // ---------------------------------------------------------------------------
 
@@ -962,7 +954,9 @@ test("evaluateAdrTripwire: base contents are read at the merge base, not the bas
     await writeFile(path.join(tmp, DEVLOOPS_CONFIG_PATH), POLICY_HEAD);
     run("git add . && git commit -qm grant && git checkout -q feature");
     const r = await evaluateAdrTripwire({ base: "main", head: "feature", repoRoot: tmp });
-    assert.ok(!r.triggers.some((t) => t.type === "standing-authorizations-change"));
+    // Read at the base tip, the head would drop the granted record and trip the policy trigger.
+    assert.equal(r.outcome, "pass");
+    assert.deepEqual(r.triggers, []);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }

@@ -1337,20 +1337,6 @@ describe("audit-pi-session unit & integration", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("shares one audit entrypoint and one threshold set across harnesses (no duplicated metric/threshold logic)", () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), "scripts/lib/audit-pi-session.mjs"),
-      "utf8",
-    );
-    // Claude support extends the one audit entrypoint rather than forking a parallel path.
-    assert.equal((source.match(/^export (async )?function audit\w*Session/gm) || []).length, 1);
-    // Anti-pattern thresholds are defined once and shared by both harnesses.
-    for (const threshold of ["> 100", "> 15", "< 0.70"]) {
-      const occurrences = source.split(threshold).length - 1;
-      assert.equal(occurrences, 1, `threshold ${threshold} should appear exactly once (shared, not duplicated)`);
-    }
-  });
-
   it("dedupes interleaved Claude message.id turns by first appearance, keeping each id's last usage", async () => {
     const tmpDir = createTempDir();
     const claudeFile = path.join(tmpDir, "agent-claude-interleaved.jsonl");

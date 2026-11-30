@@ -77,18 +77,18 @@ function doc(body, { title = "T", heroLede = "L", outro } = {}) {
 const render = (body, fm) => renderArticleHtml(doc(body, fm), MIN_SHELL, "t.md");
 
 test("renderer fails closed on unsupported markdown constructs", () => {
-  for (const body of [
-    "| a | b |",
-    "  indented block start",
-    "```text\nunterminated fence",
-    "<!-- not-a-metrics-marker -->",
-    "<!-- metrics -->\n- **1** item",
-    "<!-- metrics:start -->\n- **1** unterminated block",
-    "## ¿¿¿\n\nempty slug heading",
+  for (const [body, reason] of [
+    ["| a | b |", /unsupported markdown construct/],
+    ["  indented block start", /unsupported markdown construct/],
+    ["```text\nunterminated fence", /unterminated code fence/],
+    ["<!-- not-a-metrics-marker -->", /unsupported HTML comment/],
+    ["<!-- metrics -->\n- **1** item", /unsupported HTML comment/],
+    ["<!-- metrics:start -->\n- **1** unterminated block", /unterminated metrics block/],
+    ["## ¿¿¿\n\nempty slug heading", /empty slug id/],
   ]) {
-    assert.throws(() => render(body), `should throw for: ${JSON.stringify(body)}`);
+    assert.throws(() => render(body), reason, `should throw ${reason} for: ${JSON.stringify(body)}`);
   }
-  assert.throws(() => renderArticleHtml("# no frontmatter\n\ntext\n", MIN_SHELL, "t.md"));
+  assert.throws(() => renderArticleHtml("# no frontmatter\n\ntext\n", MIN_SHELL, "t.md"), /must start with YAML frontmatter/);
   assert.throws(() => renderArticleHtml('---\ntitle: "T"\n---\n\n# T\n\ntext\n', MIN_SHELL, "t.md"), /heroLede/);
   assert.throws(() => renderArticleHtml(doc("text"), MIN_SHELL, ""), /sourceBasename/);
   assert.throws(() => renderArticleHtml('---\ntitle: "T"\nheroLede: "L"\n---\n\n# Other\n\ntext\n', MIN_SHELL, "t.md"), /h1 matching/);

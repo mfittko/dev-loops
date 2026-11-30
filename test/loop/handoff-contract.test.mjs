@@ -55,3 +55,15 @@ test("parseRecordedHandoffContract fails closed when contract fields are incompl
   assert.equal(parsed.contract, null);
   assert.equal(parsed.reason, "incomplete_handoff_contract");
 });
+
+test("parseRecordedHandoffContract rejects a complete block with an unknown value as invalid_handoff_contract", () => {
+  const parsed = parseRecordedHandoffContract([
+    "Handoff ownership: nobody",
+    "Stop boundary: subagent_exit",
+    "Resume policy: resume_after_subagent_exit",
+  ].join("\n"));
+
+  assert.equal(parsed.contract, null);
+  assert.equal(parsed.reason, "invalid_handoff_contract");
+  assert.equal(parsed.details.ownership, "nobody");
+});

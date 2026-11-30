@@ -341,7 +341,7 @@ test("checkpoint-contract CLI rejects a --record-source that does not resolve to
         { cwd },
       );
       assert.equal(code, 1, `expected rejection for --record-source ${badSource}`);
-      assert.match(JSON.parse(stderr).error, /existing, non-empty file/i);
+      assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*existing, non-empty file/i);
     }
   });
 });
@@ -356,17 +356,6 @@ test("checkpoint-contract CLI refuses a present record that does not name the me
     );
     assert.equal(code, 1);
     assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*unrelated\.md.*does not contain.*abcdef/);
-  });
-});
-
-test("checkpoint-contract CLI refuses a nonexistent --record-source with retro_artifact_missing", async () => {
-  await withIsolatedCwd(async (cwd) => {
-    const { code, stderr } = await runNode(
-      ["--state", "complete", "--notes", "ok", "--retro-context", "fresh", "--record-source", "tmp/retro/nope.md", "--repo", "mfittko/dev-loops", "--pr", "5", "--merge-commit", VALID_SHA],
-      { cwd },
-    );
-    assert.equal(code, 1);
-    assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*nope\.md/);
   });
 });
 

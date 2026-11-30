@@ -854,42 +854,42 @@ test("parseInspectRunCliArgs: --help returns help flag", () => {
 test("parseInspectRunCliArgs: missing --repo throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--pr", "55"]),
-    (err) => err.message.includes("--repo") || err.message.includes("both"),
+    /inspect-run requires both --repo <owner\/name> and --pr <number>/,
   );
 });
 
 test("parseInspectRunCliArgs: missing --pr throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo"]),
-    (err) => err.message.includes("--pr") || err.message.includes("both"),
+    /inspect-run requires both --repo <owner\/name> and --pr <number>/,
   );
 });
 
 test("parseInspectRunCliArgs: invalid --pr (non-numeric) throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "abc"]),
-    (err) => err.message.includes("--pr"),
+    /--pr must be a positive integer/,
   );
 });
 
 test("parseInspectRunCliArgs: invalid --pr (zero) throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "0"]),
-    (err) => err.message.includes("--pr"),
+    /--pr must be a positive integer/,
   );
 });
 
 test("parseInspectRunCliArgs: unknown flag throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "owner/repo", "--pr", "55", "--unknown-flag"]),
-    (err) => err.message.includes("Unknown argument"),
+    /Unknown argument: --unknown-flag/,
   );
 });
 
 test("parseInspectRunCliArgs: invalid repo slug throws", () => {
   assert.throws(
     () => parseInspectRunCliArgs(["--repo", "notavalidslug", "--pr", "55"]),
-    (err) => err instanceof Error,
+    /--repo must match <owner\/name>/,
   );
 });
 

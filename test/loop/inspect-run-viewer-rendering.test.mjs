@@ -169,8 +169,8 @@ test("renderInspectRunViewerHtml keeps overview first and tab buttons aligned wi
   assert.match(html, /<div class="tab-content" id="tab-graph" role="tabpanel" aria-labelledby="tab-btn-graph">/);
 });
 
-test("renderInspectRunViewerHtml renders required top-level fields for authoritative snapshot and links to raw JSON", () => {
-  const html = renderInspectRunViewerHtml({
+function renderRequiredFieldsHtml() {
+  return renderInspectRunViewerHtml({
     repo: "owner/repo",
     target: { repo: "owner/repo", pr: 55 },
     snapshot: makeSnapshot(),
@@ -205,6 +205,10 @@ test("renderInspectRunViewerHtml renders required top-level fields for authorita
     inboxPage: 1,
     inboxTotalPages: 2,
   });
+}
+
+test("renderInspectRunViewerHtml renders the inbox sidebar, filters and pagination", () => {
+  const html = renderRequiredFieldsHtml();
 
   assert.match(html, /PR inspection dashboard/);
   assert.match(html, /Search PRs/);
@@ -228,6 +232,11 @@ test("renderInspectRunViewerHtml renders required top-level fields for authorita
   assert.match(html, /aria-label="Next page"/);
   assert.doesNotMatch(html, /assigned-pr-title-indicator/);
   assert.match(html, /pr=77/);
+});
+
+test("renderInspectRunViewerHtml renders the selected PR banner and state copy", () => {
+  const html = renderRequiredFieldsHtml();
+
   assert.match(html, /<a href="https:\/\/github\.com\/owner\/repo\/pull\/55">owner\/repo#55<\/a>/);
   assert.match(html, /<h1>Selected PR<\/h1>/);
   assert.match(html, /aria-label="PR #55"/);
@@ -244,6 +253,11 @@ test("renderInspectRunViewerHtml renders required top-level fields for authorita
   assert.match(html, /reviewer state/);
   assert.match(html, /reviewer verdict/);
   assert.match(html, /Next action and key metrics/);
+});
+
+test("renderInspectRunViewerHtml renders the tab buttons and drops the live view", () => {
+  const html = renderRequiredFieldsHtml();
+
   assert.match(html, /data-tab="graph"/);
   assert.match(html, /data-tab="overview"/);
   assert.match(html, /data-tab="layers"/);
@@ -252,6 +266,11 @@ test("renderInspectRunViewerHtml renders required top-level fields for authorita
   assert.match(html, /Overview<\/button>/);
   assert.match(html, /Layers<\/button>/);
   assert.doesNotMatch(html, /Live view/);
+});
+
+test("renderInspectRunViewerHtml links the snapshot fields and layers without inlining the raw JSON", () => {
+  const html = renderRequiredFieldsHtml();
+
   assert.match(html, /owner\/repo#55/);
   assert.match(html, /pr-55/);
   assert.match(html, /activeStateFamily/);

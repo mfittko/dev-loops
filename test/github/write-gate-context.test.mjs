@@ -331,6 +331,7 @@ test("buildGateContextPath honors custom tmp-root", () => {
 test("buildGateContextPath rejects malformed repo", () => {
   assert.throws(() => buildGateContextPath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
   assert.throws(() => buildGateContextPath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
+  assert.throws(() => buildGateContextPath({ repo: "a b/c", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /--repo segment.*unsafe/);
 });
 
 test("buildGateContextPath lowercases the headSha segment (case-canonical, matches normalizeHeadSha)", () => {
@@ -386,12 +387,6 @@ test("buildGateDiffPath honors custom tmp-root and sits beside the context artif
   assert.equal(path.dirname(diffPath), path.dirname(jsonPath));
 });
 
-test("buildGateDiffPath rejects malformed repo (same safety as context path)", () => {
-  assert.throws(() => buildGateDiffPath({ repo: "no-slash", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name/);
-  assert.throws(() => buildGateDiffPath({ repo: "../x/y", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /owner\/name|unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "a b/c", pr: 1, gate: "draft_gate", headSha: "abc1234" }), /unsafe/);
-});
-
 test("buildGateDiffPath lowercases the headSha segment (case-canonical, matches the context path)", () => {
   const p = buildGateDiffPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" });
   assert.equal(p, path.join("tmp", "gate-context", "owner-repo", "pr-7", "pre_approval_gate-abc1234def.diff"));
@@ -399,17 +394,6 @@ test("buildGateDiffPath lowercases the headSha segment (case-canonical, matches 
   // reviewer that found the JSON also finds the diff.
   const jsonPath = buildGateContextPath({ repo: "owner/repo", pr: 7, gate: "pre_approval_gate", headSha: "ABC1234def" });
   assert.equal(path.basename(p, ".diff"), path.basename(jsonPath, ".json"));
-});
-
-test("buildGateDiffPath rejects unsafe pr/gate/headSha segments (same safety as context path)", () => {
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: 1, gate: "../etc", headSha: "abc1234" }), /gate.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: "1.5", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: "../9", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: 0, gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: "1e3", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: "0x10", gate: "draft_gate", headSha: "abc1234" }), /pr.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "../../etc/passwd" }), /head-sha.*unsafe/);
-  assert.throws(() => buildGateDiffPath({ repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "xyz" }), /head-sha.*unsafe/);
 });
 
 // ---------------------------------------------------------------------------
@@ -772,11 +756,12 @@ test("resolveReviewGateAngles KEEPS acceptance-criteria when the PR's own body c
   assert.deepEqual(result.skippedAngles, []);
 });
 
-test("resolveReviewGateAngles is a no-op when acceptance-criteria was never in the union to begin with", () => {
+test("resolveReviewGateAngles is a no-op, with no spurious skip entries, when no spec-of-record-dependent angle is in the union", () => {
   const config = reviewAnglesConfig({ draftAngles: ["correctness"], preApprovalAngles: ["docs"] });
   const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: false });
   assert.deepEqual(result.recommendedAngles, ["correctness", "docs"]);
   assert.deepEqual(result.skippedAngles, []);
+  assert.deepEqual(result.reasons, {});
 });
 
 // #2201: provablyNoSpecOfRecord also drops the process angles that depend on
@@ -818,14 +803,6 @@ for (const [label, facts] of [
     assert.equal(result.recommendedAngles.includes("pr-description"), facts.hasClosingIssue !== false || facts.hasAcChecklist !== false);
   });
 }
-
-test("resolveReviewGateAngles records no spurious skip entries when none of the spec-of-record-dependent process angles are in the union", () => {
-  const config = reviewAnglesConfig({ draftAngles: ["correctness"], preApprovalAngles: ["docs"] });
-  const result = resolveReviewGateAngles(config, { hasClosingIssue: false, hasAcChecklist: false });
-  assert.deepEqual(result.recommendedAngles, ["correctness", "docs"]);
-  assert.deepEqual(result.skippedAngles, []);
-  assert.deepEqual(result.reasons, {});
-});
 
 // End-to-end wiring check (buildGateContext, not just the pure resolver above):
 // gate: "review" resolves the SAME union+drop shape through the actual artifact

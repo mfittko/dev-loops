@@ -515,6 +515,7 @@ test("outer-loop: rejects when no Pi-managed async context markers are present",
     assert.equal(result.ok, false);
     assert.equal(result.asyncStartContract, "rejected");
     assert.ok(result.error.includes("No async context detected"));
+    assert.ok(result.error.includes("DEVLOOPS_RUN_ID"));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -540,27 +541,6 @@ test("outer-loop CLI: async-start rejection exits non-zero and writes JSON error
     assert.equal(payload.ok, false);
     assert.equal(payload.asyncStartContract, "rejected");
     assert.ok(payload.error.includes("No async context detected"));
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("outer-loop: rejects when no run-id marker is set (non-snapshot mode)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "outer-loop-async-start-"));
-  try {
-    const copilotInputPath = path.join(tempDir, "copilot.json");
-    await writeJson(copilotInputPath, MINIMAL_COPILOT_SNAPSHOT);
-    const env = {};
-
-    // copilot-input only — not snapshot mode; no run-id marker is not sufficient evidence
-    const result = await inCwd(tempDir, () => runOuterLoop(
-      { repo: "owner/repo", pr: 47, copilotInputPath, checkpointDir: tempDir },
-      { env, ghCommand: "false", gitCommand: "false" },
-    ));
-
-    assert.equal(result.ok, false);
-    assert.equal(result.asyncStartContract, "rejected");
-    assert.ok(result.error.includes("DEVLOOPS_RUN_ID"));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
