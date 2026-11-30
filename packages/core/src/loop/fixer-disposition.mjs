@@ -437,21 +437,6 @@ export function evaluateFixerDisposition({ handoff, liveThreads = [], containmen
   };
 }
 
-/**
- * Maps a `capture-review-threads --unresolved --bodies` payload onto the `list-review-threads --unresolved-only`
- * shape the thread route validates; any other payload passes through unchanged.
- * A capture holds trusted unresolved threads only, so those markers are implied.
- * A capture not bound to the target (an input or stdin source, another repo or PR) maps to a refused payload.
- * @param {unknown} payload
- * @param {{ repo: string, pr: number|string }} target
- */
-export function normalizeThreadsPayload(payload, { repo, pr } = {}) {
-  const p = /** @type {any} */ (payload);
-  if (!p || typeof p.source !== "object" || p.source === null || p.repo !== undefined || !Array.isArray(p.threads) || !p.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string"))) return payload;
-  const bound = p.ok === true && p.source.type === "github" && p.source.repo === repo && Number(p.source.pr) === Number(pr);
-  return { ...p, ok: bound, repo, pr, threads: p.threads.map((thread) => ({ ...thread, isResolved: false, trusted: true, body: thread.bodies.join("\n\n") })) };
-}
-
 const OPERATOR_FOCUS_REF = "operator-focus";
 
 /** The act items an operator focus contributes when the thread source holds no thread: its `round` text. */

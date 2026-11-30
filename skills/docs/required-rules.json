@@ -575,8 +575,8 @@
     },
     {
       "id": "GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE",
-      "enforcement": "runtime",
-      "enforcementNote": "The thread-route refusal in emit-fixer-work-order.mjs names unresolve-review-thread.mjs when the threads file holds resolved threads; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcement": "agent",
+      "enforcementNote": "The coordinator owns the decision, and no script enforces it; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-RETIREMENT",
