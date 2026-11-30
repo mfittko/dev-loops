@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-10-21 ([PR 2906](https://github.com/mfittko/dev-loops/pull/2906))
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-10-21 ([PR 2906](https://github.com/mfittko/dev-loops/pull/2906)). Slice D5 of issue 2937 deleted the delta input that carried the patch artifact.
 
 Extends [0141](./0141-delta-review-changed-line-lens-and-stale-surface-check.md) and [0094](./0094-pre-push-reviewer-delta-mode.md) by reference. It amends neither.
 
