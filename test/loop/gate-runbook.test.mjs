@@ -366,6 +366,10 @@ test("AC6: the USAGE, CLI description and changelog call the output a pinned pro
   }
 });
 
+test("issue 3723: the round-result block returns questions from judge-pass", () => {
+  assert.match(runbook, /\nescalations, escalationsSkipped, overridden, questions: from judge-pass, if present\n/);
+});
+
 test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
   for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);

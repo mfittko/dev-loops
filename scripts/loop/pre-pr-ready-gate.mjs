@@ -132,6 +132,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
   const prState = await fetchPrState({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild });
   const headSha = prState.headRefOid;
   if (!headSha) throw new Error(`Could not resolve PR head SHA`);
+  const fail = (error, extra) => ({ ok: false, error, repo: options.repo, pr: options.pr, currentHeadSha: headSha, ...extra });
 
   const gate = await fetchDraftGateEvidence({ repo: options.repo, pr: options.pr, headSha }, { env, ghCommand, runChild, repoRoot });
 
@@ -155,7 +156,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
   if (gateSatisfied && prState.isDraft && gate.draftGateMarker?.carriedFrom) {
     const ci = await fetchCiStatus({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild });
     if (ci.status !== "success") {
-      return { ok: false, error: `PR #${options.pr} draft_gate verdict is carried from an earlier head and current-head CI is not green (${ci.status}). Wait for green CI before marking ready for review.`, repo: options.repo, pr: options.pr, currentHeadSha: headSha, draftGateSatisfied: false, unresolvedGateThreadCount: gate.unresolvedGateThreadCount, draftGate: gate.draftGate, draftGateMarker: gate.draftGateMarker };
+      return fail(`PR #${options.pr} draft_gate verdict is carried from an earlier head and current-head CI is not green (${ci.status}). Wait for green CI before marking ready for review.`, { draftGateSatisfied: false, unresolvedGateThreadCount: gate.unresolvedGateThreadCount, draftGate: gate.draftGate, draftGateMarker: gate.draftGateMarker });
     }
   }
 
@@ -176,18 +177,20 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
         : `${gate.unresolvedGateThreadCount} unresolved gate-authored review thread(s) remain: ${describeUnresolvedGateThreadReasons(gate.unresolvedGateThreadBreakdown, gate.unresolvedGateThreadCount)}`;
       reason = `PR #${options.pr} draft_gate verdict is clean for head ${shortSha} but ${threadReason}.`;
     }
-    return {
-      ok: false,
-      error: reason,
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
+    return fail(reason, {
       draftGateSatisfied: false,
       unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
       draftGate: gate.draftGate,
       draftGateMarker: gate.draftGateMarker,
-    };
+    });
   }
+
+  const passedGate = {
+    draftGateSatisfied: true,
+    unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
+    draftGate: gate.draftGate,
+    draftGateMarker: gate.draftGateMarker,
+  };
 
   // Fail-closed PR size budget (gates.size): the same computation
   // readyForReview() runs, via the shared evaluatePrSizeBudget code path in
@@ -201,18 +204,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (sizeBudget.outcome === "block") {
-    return {
-      ok: false,
-      error: `PR #${options.pr} blocked by size budget: ${sizeBudget.reasons.join("; ")}`,
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
-      draftGateSatisfied: true,
-      unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-      draftGate: gate.draftGate,
-      draftGateMarker: gate.draftGateMarker,
-      sizeBudget,
-    };
+    return fail(`PR #${options.pr} blocked by size budget: ${sizeBudget.reasons.join("; ")}`, { ...passedGate, sizeBudget });
   }
 
   // Fail-closed ADR tripwire: the same body-derived check
@@ -228,19 +220,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (adrTripwire.outcome === "block") {
-    return {
-      ok: false,
-      error: `PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`,
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
-      draftGateSatisfied: true,
-      unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-      draftGate: gate.draftGate,
-      draftGateMarker: gate.draftGateMarker,
-      sizeBudget,
-      adrTripwire,
-    };
+    return fail(`PR #${options.pr} blocked by the ADR tripwire: ${adrTripwire.reasons.join("; ")}`, { ...passedGate, sizeBudget, adrTripwire });
   }
 
   // A PR that changes the .devloops standingAuthorizations block also needs a
@@ -250,20 +230,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     { env, ghCommand, runChild },
   );
   if (!policyApproval.satisfied) {
-    return {
-      ok: false,
-      error: policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }),
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
-      draftGateSatisfied: true,
-      unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-      draftGate: gate.draftGate,
-      draftGateMarker: gate.draftGateMarker,
-      sizeBudget,
-      adrTripwire,
-      policyApproval,
-    };
+    return fail(policyChangeApprovalRefusal({ pr: options.pr, headSha, approval: policyApproval }), { ...passedGate, sizeBudget, adrTripwire, policyApproval });
   }
 
   // Fail-closed comment-discipline guard (LOCAL-COMMENT-DISCIPLINE):
@@ -276,20 +243,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     repoRoot,
   });
   if (commentDiscipline.outcome === "block") {
-    return {
-      ok: false,
-      error: `PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`,
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
-      draftGateSatisfied: true,
-      unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-      draftGate: gate.draftGate,
-      draftGateMarker: gate.draftGateMarker,
-      sizeBudget,
-      adrTripwire,
-      commentDiscipline,
-    };
+    return fail(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`, { ...passedGate, sizeBudget, adrTripwire, commentDiscipline });
   }
 
   // Fail-closed PR-description contract for a TRACKER-BACKED PR: the
@@ -307,20 +261,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    return {
-      ok: false,
-      error: `PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`,
-      repo: options.repo,
-      pr: options.pr,
-      currentHeadSha: headSha,
-      draftGateSatisfied: true,
-      unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-      draftGate: gate.draftGate,
-      draftGateMarker: gate.draftGateMarker,
-      sizeBudget,
-      adrTripwire,
-      prBodySpec,
-    };
+    return fail(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`, { ...passedGate, sizeBudget, adrTripwire, prBodySpec });
   }
 
   return {
@@ -328,10 +269,7 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
     repo: options.repo,
     pr: options.pr,
     currentHeadSha: headSha,
-    draftGateSatisfied: true,
-    unresolvedGateThreadCount: gate.unresolvedGateThreadCount,
-    draftGate: gate.draftGate,
-    draftGateMarker: gate.draftGateMarker,
+    ...passedGate,
     sizeBudget,
     adrTripwire,
     prBodySpec,

@@ -72,7 +72,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.requireWorktree || options.blockMainCheckout) {
     let mainWorktreePath = null;
     if (options.blockMainCheckout) {
-      try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch {}
+      try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch (error) {
+        return emit({
+          ok: false,
+          error: "worktree_list_failed",
+          detail: error.message,
+          recovery: "Run the guard again from the PR worktree once `git worktree list` succeeds.",
+        }, stderr);
+      }
     }
     if (options.requireWorktree) {
       worktreeOk = isUnderWorktreePath(cwd);

@@ -11,7 +11,7 @@ import {
   summarizeCopilotReviews,
 } from "../_core-helpers.mjs";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRefinementConfig, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
@@ -20,7 +20,7 @@ import { evaluateEarlySurface } from "./early-surface-checks.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
 import { forecastWlocs } from "./spec-lint.mjs";
 import { checkBaseFreshness } from "./pre-write-remote-freshness-guard.mjs";
-import { CONFLICT_FORBIDDEN_ACTIONS, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
+import { CONFLICT_FORBIDDEN_ACTIONS, buildAdrTripwireField, buildSizeBudgetField, evaluatePrGateCoordination, isRoundCapReachedCleanGrant, PR_CHECKPOINT, PR_CHECKPOINT_ACTION, PRE_APPROVAL_BOUNDARIES, REFINEMENT_ARTIFACT_SPEC_SOURCE } from "@dev-loops/core/loop/pr-gate-coordination";
 import { shouldGuardCopilotReviewRequest } from "@dev-loops/core/loop/pr-gate-coordination";
 import { PLAN_FILE_PROMOTION_DOC_PATH_PATTERN } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { UI_E2E_CHECK_NAMES } from "@dev-loops/core/loop/ui-e2e-scoping";
@@ -367,22 +367,6 @@ export function deriveUiE2ePassed(prData, checkNames = UI_E2E_CHECK_NAMES) {
     // SKIPPED = "not applicable to this run" (e.g. viewer-smoke when no viewer files changed) — not a failure.
     return conclusion === "SUCCESS" || conclusion === "SKIPPED" || state === "SUCCESS" || state === "SKIPPED";
   });
-}
-
-// Designer/vision recorded evidence for the touched rendered artifacts (ADR
-// 0041 UI half). Reuses the loop's existing outcome + artifact-bundle record.
-// Absent any recorded record this returns null, which the evaluator treats as
-// missing and fails closed for a rendered-artifact change. Light/spike
-// carve-outs (designerReviewExempt) relax this. The designer/vision loop
-// currently records its outcome in its review artifact, not a
-// gate-detectable marker; when the loop gains a deterministic recorder,
-// surface it here.
-export function deriveUiDesignerReviewEvidence(recordedEvidence, changedFiles) {
-  // The gate consumes the loop's recorded outcome via the
-  // --designer-review-evidence read seam. Absent it, returns null (fails
-  // closed). changedFiles is retained for forward-compat with a
-  // deterministic per-artifact recorder.
-  return recordedEvidence ?? null;
 }
 
 // Load the loop's recorded designer/vision evidence from a JSON file passed via
@@ -1645,7 +1629,7 @@ export function buildGateCoordinationEvaluatorInput({
     // path-triggered + fail-closed, modeled on the UI e2e precondition above.
     // The recorded evidence flows through the --designer-review-evidence read
     // seam (AC1's reachable pass branch); absent it, fails closed (null).
-    designerReviewEvidence: deriveUiDesignerReviewEvidence(designerReviewEvidence ?? null, extractChangedFiles(context.prData)),
+    designerReviewEvidence: designerReviewEvidence ?? null,
     designerReviewExempt,
     lifecycleState: context.interpretation.state,
     loopDisposition: context.disposition.loopDisposition,
@@ -1714,12 +1698,8 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   const { toolchain } = context;
   const draftGateConfig = resolveGateConfig(config, "draft");
   const preApprovalGateConfig = resolveGateConfig(config, "preApproval");
-  // Shared with interpreterRefinementConfig.maxCopilotRounds in
-  // loadPrGateCoordinationContext (the two must never disagree at the
-  // cap boundary) — the same lightweight composition is applied here.
-  const maxCopilotRounds = options.lightweight
-    ? resolveEffectiveCopilotRoundCap(config, { lightweight: true })
-    : resolveRefinementConfig(config, "maxCopilotRounds");
+  // The context already resolved the cap (lightweight composition included).
+  const maxCopilotRounds = context.refinementConfig.maxCopilotRounds;
   // Shared with interpretLoopState (consumed by copilot-pr-handoff.mjs) and
   // evaluatePrGateCoordination — the single source of truth for "is the
   // Copilot round cap reached" so this detector cannot disagree with the
@@ -1818,11 +1798,6 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   // query timeline when cheap preconditions pass — avoids unnecessary API
   // call when guard cannot possibly trigger.
   const copilotReviewRequestStatus = context.snapshot?.copilotReviewRequestStatus ?? "none";
-  const guardBoundaries = new Set([
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-    PR_CHECKPOINT.FINAL_APPROVAL_READY,
-  ]);
   const sameHeadCleanConverged = context.interpretation?.sameHeadCleanConverged ?? false;
   // Round-cap clean fallback: the interpreter resolved a clean post-cap head
   // (zero unresolved threads + green CI) that Copilot will not re-review. The formal
@@ -1839,7 +1814,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
     evaluatorResult: result,
   });
   const copilotReviewEverFormallyRequested = copilotReviewRequestStatus === "none"
-    && guardBoundaries.has(result.gateBoundary)
+    && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)
     // cap-0 disables the Copilot gate, so shouldGuardCopilotReviewRequest always
     // returns false here — skip the timeline fetch it would never need.
     // (Restores the suppression the roundCapReached predicate swap dropped.)
@@ -1880,12 +1855,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   }
 
   const preApprovalNeverEntered = !(result.preApprovalGate?.contractComplete === true);
-  const gateBoundariesExpectingPreApproval = new Set([
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-    PR_CHECKPOINT.FINAL_APPROVAL_READY,
-  ]);
-  if (preApprovalNeverEntered && gateBoundariesExpectingPreApproval.has(result.gateBoundary)) {
+  if (preApprovalNeverEntered && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
     result.gateBoundary = PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED;
     result.nextAction = PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE;
     result.reason = "No contract-complete pre_approval_gate marker exists for the current head SHA; run pre_approval_gate before proceeding.";

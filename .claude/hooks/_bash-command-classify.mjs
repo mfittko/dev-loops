@@ -486,34 +486,6 @@ function extractPrNumberFromSegment(segment, verb) {
   return null;
 }
 
-/** Extract repo flag from a single already-isolated segment. */
-function extractRepoFlagFromSegment(segment, verb) {
-  const re = ghPrVerbRegex(verb);
-  if (!segment || !re.test(segment)) return null;
-  const remainder = segment.replace(re, "").trim();
-  if (!remainder) {
-    return null;
-  }
-  const tokens = remainder.split(/\s+/);
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const lower = token.toLowerCase();
-    if (lower === "-r" || lower === "--repo") {
-      if (i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
-        return stripSurroundingQuotes(tokens[i + 1]);
-      }
-    }
-    const repoEqMatch = token.match(/^(?:--repo|-R)=(.+)$/i);
-    if (repoEqMatch) {
-      return stripSurroundingQuotes(repoEqMatch[1]);
-    }
-  }
-  // No explicit --repo/-R flag: fall back to an inline GH_REPO= env assignment (flag wins,
-  // mirroring gh's own precedence). Applied here too so gh pr ready/merge/create scope checks get
-  // consistent GH_REPO handling — the root-cause fix, not just the external-write path.
-  return extractGhRepoEnvAssignment(segment);
-}
-
 /** First-segment extractor for `gh pr <verb>` PR number — Pi extension public API. */
 function extractPrNumberFromGhPrVerb(command, verb) {
   return extractPrNumberFromSegment(firstShellSegment(command), verb);
@@ -521,7 +493,7 @@ function extractPrNumberFromGhPrVerb(command, verb) {
 
 /** First-segment extractor for `gh pr <verb>` --repo flag — Pi extension public API. */
 function extractRepoFlagFromGhPrVerb(command, verb) {
-  return extractRepoFlagFromSegment(firstShellSegment(command), verb);
+  return extractRepoFlagFromSubcmdSegment(firstShellSegment(command), "pr", verb);
 }
 
 /** @param {string} command @returns {boolean} */
@@ -575,7 +547,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrReadyAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "ready"), "ready");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "ready"), "pr", "ready");
 }
 
 /** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
@@ -585,7 +557,7 @@ export function extractPrNumberFromGhPrMergeAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrMergeAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "merge"), "merge");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "merge"), "pr", "merge");
 }
 
 /**
@@ -603,7 +575,7 @@ export function commandContainsGhPrCreate(command) {
 
 /** Extract repo flag from `gh pr create` in any shell segment — PreToolUse gate use only. */
 export function extractRepoFlagFromGhPrCreateAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "create"), "create");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "create"), "pr", "create");
 }
 
 /**
@@ -1558,6 +1530,9 @@ export function tokenizeShellCommand(command) {
   return { segments, spans, ticks, comments, incomplete: incompleteAt >= 0, incompleteAt };
 }
 
+/** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
+const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
+
 /**
  * Whether COMMAND is (or contains) a sleep-poll loop over `gh`/`loop-state` — a `while`/`until`/
  * `for` loop whose body contains both a `sleep` and a `gh` or `loop-state` call. Checked on the
@@ -1571,7 +1546,7 @@ export function tokenizeShellCommand(command) {
 export function commandIsSleepPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /\bgh(?=\s|$)|(?:^|[;&|(])\s*loop-state(?=\s|$)/.test(whole)
   );
@@ -1594,7 +1569,7 @@ export function commandIsSleepPollLoop(command) {
 export function commandIsFileMarkerPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /(?:\[\[?|\btest\b)\s+(?:!\s+)?-[a-hkprsuwxGLNOS]\b/.test(whole)
   );
@@ -1616,7 +1591,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  */
 export function commandIsSleepLoop(command) {
   const { segments, incomplete } = tokenizeShellCommand(command);
-  if (incomplete) return /\b(?:while|until|for)\b/.test(command) && /\bsleep\b/.test(command);
+  if (incomplete) return LOOP_KEYWORD_RE.test(command) && /\bsleep\b/.test(command);
   const heads = [];
   const SKIP = /^(?:do|then|\{|command|builtin|!|else|elif|if|\()$/;
   // Index past SKIP words, assignments and leading redirections (`2>/dev/null`, `> f`) at or after k.
@@ -2119,7 +2094,7 @@ export function commandContainsCodeVerificationEntrypoint(command) {
 }
 
 /**
- * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed. A segment names the recorder when,
+ * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed on literal spellings only (ADR 0344). A segment names the recorder when,
  * after quotes and backslashes are stripped and backslash-newline continuations are joined, it holds a word ending
  * in `record-operator-decision.mjs`, or the words `decision record` next to a launcher word (`dev-loops`,
  * `dev-loops-run`, or a `cli/index.mjs` entrypoint under any runner). `canonical` is true only for a raw segment
@@ -2146,115 +2121,10 @@ export function classifyDecisionRecorderCommand(command) {
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
     const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
     const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));
-    if (!script && !cli && !stripped.some((s) => hasUnreadableLauncherWord(dropTrailingRedirects(s.split(/\s+/), command)))) continue;
+    if (!script && !cli) continue;
     const canonical = !script && !continued && segments.length === 1 && segment.startsWith("dev-loops-run cli/index.mjs decision record ");
     found = { canonical: found?.canonical !== false && canonical };
   }
   return found;
 }
 
-const REDIRECT_TARGET = String.raw`(?:[A-Za-z0-9_./$-]+|"[A-Za-z0-9_./$-]+")`;
-const REDIRECT_BARE = /^[0-9&]?>>?$/;
-const REDIRECT_ATTACHED = new RegExp(`^(?:[0-9&]?>>?${REDIRECT_TARGET}|[0-9]?>&[0-9])$`);
-const REDIRECT_TARGET_WORD = new RegExp(`^${REDIRECT_TARGET}$`);
-
-/**
- * Drops the simple output redirections at the end of a segment's words, so the launcher-word check does not read `2>&1` or a target as a program word.
- * Only trailing redirections qualify: one in front of a program word could hide it, and a redirection target never holds a program word after it.
- * A command with a carriage return qualifies for nothing, because `shellSegments` splits there and the shell does not.
- */
-function dropTrailingRedirects(words, command) {
-  if (command.includes("\r")) return words;
-  let end = words.length;
-  for (;;) {
-    const last = words[end - 1];
-    if (last !== undefined && REDIRECT_ATTACHED.test(last)) end -= 1;
-    else if (end > 1 && REDIRECT_TARGET_WORD.test(last) && REDIRECT_BARE.test(words[end - 2])) end -= 2;
-    else return words.slice(0, end);
-  }
-}
-
-/**
- * Whether a `*`/`?` glob matches `target` or a `/`-suffix of it, in linear time (no backtracking RegExp, so no ReDoS).
- */
-function globMatchesSuffix(glob, target) {
-  const starts = [0, ...[...target].flatMap((c, i) => (c === "/" ? [i + 1] : []))];
-  return starts.some((start) => {
-    const gl = glob;
-    const t = target.slice(start);
-    let g = 0, i = 0, star = -1, mark = 0;
-    while (i < t.length) {
-      if (g < gl.length && (gl[g] === "?" || gl[g] === t[i])) { g++; i++; }
-      else if (g < gl.length && gl[g] === "*") { star = g++; mark = i; }
-      else if (star >= 0) { g = star + 1; i = ++mark; }
-      else return false;
-    }
-    while (gl[g] === "*") g++;
-    return g === gl.length;
-  });
-}
-
-/**
- * Whether a `dev-loops-run`, `node`, `bun` or bare `dev-loops` segment has a script word, or namespace and action words after `cli/index.mjs`, that the
- * shell could expand to the recorder: a word outside `^[A-Za-z0-9_./-]+$` (`decision$IFS record`, `$'decision' record`,
- * `{decision,} record`) or a glob that matches the recorder script or the words `decision` and `record`
- * (`record-operator-*.mjs`). A glob that cannot match them (`scripts/*\/validate-decision-records.mjs`) stays allowed.
- */
-function hasUnreadableLauncherWord(rawWords) {
-  const raw = rawWords.map((w) => w.toLowerCase());
-  // Only a segment head counts (callers strip env assignments and launch wrappers with stripLeadingWrappers), so quoted prose that mentions a launcher stays allowed.
-  const at = 0;
-  const head = raw[at];
-  const isRunner = /(?:^|\/)(?:node|bun)$/.test(head);
-  const isRun = /(?:^|\/)dev-loops-run$/.test(head);
-  const isBare = /(?:^|\/)dev-loops$/.test(head);
-  if (!isRunner && !isRun && !isBare) return false;
-  let i = at + 1;
-  if (isRun && raw[i] === "--repo-root") {
-    // The value is one shell word: a quoted value spans to its closing quote, so a checkout path with a space stays one word.
-    let end = i + 1;
-    const quote = /^["']/.test(raw[end] ?? "") ? raw[end][0] : null;
-    if (quote && !raw[end].includes(quote, 1)) {
-      // The closing quote may sit inside a word (`"/a b"/r`); no closing word before the end is unreadable, so deny.
-      while (end < raw.length - 1 && !raw[++end].includes(quote));
-      if (!raw[end].includes(quote, end === i + 1 ? 1 : 0)) return true;
-    }
-    i = end + 1;
-  }
-  const hides = (w, target) => {
-    if (w === undefined || /^[A-Za-z0-9_./-]+$/.test(w)) return false;
-    if (!/^[A-Za-z0-9_./*?[\]-]+$/.test(w)) return true;
-    // A word with many wildcards is not a plausible program argument, so it fails closed.
-    if (w.replace(/[^*?]/g, "").length > 8) return true;
-    // A bare `*.ext` glob has no literal stem, so it is data for the program, not the recorder.
-    if (/^[*?]+\.[A-Za-z?*]+$/.test(w)) return false;
-    // A bracket class could match the recorder word, so it fails closed.
-    return w.includes("[") || globMatchesSuffix(w, target);
-  };
-  // Whether a word outside `^[A-Za-z0-9_./-]+$` could expand to `target`: a run of unreadable characters (`~`, `$E`) counts as `*`, and a `~`, `$HOME` or absolute prefix before a literal `cli/` or `scripts/` segment is dropped.
-  const couldBe = (w, target) => {
-    const s = w.replace(/^.*\/(?=(?:cli|scripts)\/)/, "").replace(/\$\{?[A-Za-z0-9_]+\}?/g, "*").replace(/[^A-Za-z0-9_./*?[\]-]+/g, "*");
-    return s.includes("[") || globMatchesSuffix(s, target);
-  };
-  // A word that could expand to `cli/index.mjs` is the entrypoint (fail closed). Only a following `decision record` denies it.
-  const isCli = (w) => !w.startsWith("-") && (w.endsWith("cli/index.mjs") || (!/^[A-Za-z0-9_./-]+$/.test(w) && couldBe(w, "cli/index.mjs")));
-  // A word with a literal part that could expand to the recorder script. A bare `*.ext` glob or an all-unreadable word has no literal stem, so it is data.
-  const hitsScript = (w) => !/^[A-Za-z0-9_./-]+$/.test(w) && /[A-Za-z0-9]/.test(w.replace(/\$\{?[A-Za-z0-9_]+\}?/g, "*")) && !/^[*?]+\.[A-Za-z?*]+$/.test(w) && couldBe(w, "scripts/github/record-operator-decision.mjs");
-  if (isRunner) {
-    // Scan to the first word that is a cli/index.mjs entrypoint or a glob or unreadable word, so runner flag values need no grammar. An inline-code flag, a `bun x` package binary or another script word ends the scan: what follows is data for that program.
-    // Every candidate is checked, so an empty-expanding `$X` before a glob entrypoint hides nothing.
-    for (let j = at + 1; j < raw.length; j++) {
-      const w = raw[j];
-      if (/^(?:-[ep]|--eval|--print)$/.test(w) || (w === "x" && raw[j - 1] === head)) break;
-      if (hitsScript(w)) return true;
-      if (isCli(w) && (hides(raw[j + 1], "decision") || hides(raw[j + 2], "record") || (raw[j + 1] === "decision" && raw[j + 2] === "record"))) return true;
-      // A script word right after a flag is that flag's value (`--loader ./l.mjs`), so the scan goes on.
-      if (/\.[cm]?[jt]s$/.test(w) && !/^-/.test(raw[j - 1])) break;
-    }
-    return false;
-  }
-  if (raw[i] === undefined) return false;
-  if (isBare) return hides(raw[i], "decision") || (raw[i] === "decision" && hides(raw[i + 1], "record"));
-  if (hides(raw[i], "scripts/github/record-operator-decision.mjs") || hitsScript(raw[i])) return true;
-  return isCli(raw[i]) && (hides(raw[i + 1], "decision") || hides(raw[i + 2], "record") || (raw[i + 1] === "decision" && raw[i + 2] === "record"));
-}

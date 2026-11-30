@@ -41,7 +41,6 @@ import {
   ISSUE_BODY_ABSENT_SENTINEL,
   main as mainImpl,
   mapGateToConfigKey,
-  parseChangedFiles,
   parseWriteGateContextCliArgs,
   PR_BODY_ABSENT_SENTINEL,
   rationaleFromResolver,
@@ -69,6 +68,7 @@ import {
   resolveReviewGateAngles,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
+import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -497,22 +497,24 @@ test("parseWriteGateContextCliArgs: --angles dedupes a repeated angle name (firs
   assert.deepEqual(result.angles, ["scope", "docs"]);
 });
 
-test("parseWriteGateContextCliArgs parses optional scope + rationale", () => {
+test("parseWriteGateContextCliArgs parses optional scope fields", () => {
   const result = parseWriteGateContextCliArgs([
     "--repo", "a/b", "--pr", "3", "--gate", "pre_approval_gate",
     "--head-sha", "deadbeef1234567890",
     "--angles", '["scope"]',
-    "--rationale", '[{"angle":"coverage","action":"dropped","reason":"docs-only"}]',
-    "--branch", "issue-877",
-    "--touched-files", '["docs/x.md"]',
     "--acceptance-criteria", "#877",
     "--validation-posture", "npm run verify",
   ]);
-  assert.deepEqual(result.rationale, [{ angle: "coverage", action: "dropped", reason: "docs-only" }]);
-  assert.equal(result.branch, "issue-877");
-  assert.deepEqual(result.touchedFiles, ["docs/x.md"]);
   assert.equal(result.acceptanceCriteria, "#877");
   assert.equal(result.validationPosture, "npm run verify");
+});
+
+test("parseWriteGateContextCliArgs rejects the deleted --rationale, --branch and --touched-files flags and an unknown --harness (issue 3471)", () => {
+  const base = ["--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", '["scope"]'];
+  for (const flag of ["--rationale", "--branch", "--touched-files"]) {
+    assert.throws(() => parseWriteGateContextCliArgs([...base, flag, "x"]), /Unknown argument/, flag);
+  }
+  assert.throws(() => parseWriteGateContextCliArgs([...base, "--harness", "bogus"]), /pi\|claude\|codex/);
 });
 
 test("parseWriteGateContextCliArgs rejects invalid gate", () => {
@@ -540,14 +542,6 @@ test("parseWriteGateContextCliArgs rejects non-array angles", () => {
   assert.throws(() => parseWriteGateContextCliArgs([
     "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--angles", "{}",
   ]), /array/);
-});
-
-test("parseWriteGateContextCliArgs rejects bad rationale action", () => {
-  assert.throws(() => parseWriteGateContextCliArgs([
-    "--repo", "a/b", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234",
-    "--angles", '["scope"]',
-    "--rationale", '[{"angle":"scope","action":"bogus","reason":"x"}]',
-  ]), /action/);
 });
 
 test("parseWriteGateContextCliArgs reports missing required args", () => {
@@ -595,15 +589,12 @@ test("buildGateContextArtifact records angles + rationale + scope", () => {
     repo: "a/b", pr: 5, gate: "draft_gate", headSha: "abc1234",
     angles: ["scope"],
     rationale: [{ angle: "scope", action: "kept", reason: "relevant" }],
-    branch: "feat", touchedFiles: ["x.mjs"],
     acceptanceCriteria: "#5", validationPosture: "npm test",
   });
   assert.deepEqual(artifact.resolvedAngles, ["scope"]);
   assert.equal(artifact.rationale.length, 1);
   assert.deepEqual(artifact.scope, {
-    branch: "feat",
     headSha: "abc1234",
-    touchedFiles: ["x.mjs"],
     changedFiles: [],
     diffPath: null,
     acceptanceCriteria: "#5",
@@ -623,9 +614,6 @@ test("writeGateContext + readGateContext round-trip", async () => {
       "--repo", "owner/repo", "--pr", "7", "--gate", "draft_gate",
       "--head-sha", "abc1234567890",
       "--angles", '["scope","docs"]',
-      "--rationale", '[{"angle":"scope","action":"kept","reason":"relevant"}]',
-      "--branch", "issue-877",
-      "--touched-files", '["docs/a.md"]',
       "--acceptance-criteria", "#877",
       "--validation-posture", "npm run verify",
     ]);
@@ -639,14 +627,14 @@ test("writeGateContext + readGateContext round-trip", async () => {
 
     const onDisk = JSON.parse(await readFile(path.resolve(repoRoot, writeResult.path), "utf8"));
     assert.deepEqual(onDisk.resolvedAngles, ["scope", "docs"]);
-    assert.equal(onDisk.scope.branch, "issue-877");
+    assert.equal(onDisk.scope.acceptanceCriteria, "#877");
     assert.equal(typeof onDisk.loggedAt, "string");
 
     const reread = await readGateContext({
       repo: "owner/repo", pr: 7, gate: "draft_gate", headSha: "abc1234567890",
     }, { repoRoot });
     assert.deepEqual(reread.resolvedAngles, ["scope", "docs"]);
-    assert.deepEqual(reread.scope.touchedFiles, ["docs/a.md"]);
+    assert.equal(reread.scope.acceptanceCriteria, "#877");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -969,8 +957,6 @@ test("buildGateContext persists resolveGateAnglesDynamic output (docs-only)", as
         repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
-        branch: "issue-877",
-        touchedFiles: ["docs/foo.md", "README.md"],
         acceptanceCriteria: "#877",
         validationPosture: "npm run verify",
       },
@@ -996,9 +982,7 @@ test("buildGateContext persists resolveGateAnglesDynamic output (docs-only)", as
     // Scope persisted. DOCS_ONLY_DIFF has empty diffOutput, so diffPath is null
     // and changedFiles is parsed from nameStatusOutput.
     assert.deepEqual(result.artifact.scope, {
-      branch: "issue-877",
       headSha: "abc1234567890",
-      touchedFiles: ["docs/foo.md", "README.md"],
       changedFiles: ["docs/foo.md", "README.md"],
       diffPath: null,
       acceptanceCriteria: "#877",
@@ -1022,7 +1006,7 @@ test("buildGateContext threads sizeOutcome and changedFiles into the persisted f
   try {
     const base = draftConfig();
     const config = { ...base, gates: { ...base.gates, fanout: { sizeTiers: [{ maxWholeLogicLoc: 40, maxAnglesPerUnit: 10 }] } } };
-    const input = { config, hasFullLabel: false, gate: "draft_gate", diff: DOCS_ONLY_DIFF, repo: "owner/repo", pr: 12, headSha: "abc1234567890", branch: "issue-877", touchedFiles: ["docs/foo.md", "README.md"], acceptanceCriteria: "#877", validationPosture: "npm run verify", sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } } };
+    const input = { config, hasFullLabel: false, gate: "draft_gate", diff: DOCS_ONLY_DIFF, repo: "owner/repo", pr: 12, headSha: "abc1234567890", acceptanceCriteria: "#877", validationPosture: "npm run verify", sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } } };
     const applied = await buildGateContext(input, { repoRoot });
     assert.equal(applied.artifact.fanout.sizeTier.tier.maxAnglesPerUnit, 10);
     assert.deepEqual(applied.artifact.fanout.sizeTier.reasons, ["size_tier_applied"]);
@@ -1087,8 +1071,6 @@ test("buildGateContext applies a matching diff-class tier (tier angles + tier ra
         repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
-        branch: "issue-1550",
-        touchedFiles: ["docs/foo.md", "README.md"],
         hasFullLabel: false,
       },
       { repoRoot },
@@ -1120,8 +1102,6 @@ test("buildGateContext fails closed to the untriered set when hasFullLabel is om
         repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
-        branch: "issue-1550",
-        touchedFiles: ["docs/foo.md", "README.md"],
       },
       { repoRoot },
     );
@@ -1154,8 +1134,6 @@ test("buildGateContext skips tier reduction when hasFullLabel is set", async () 
         repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
-        branch: "issue-1550",
-        touchedFiles: ["docs/foo.md", "README.md"],
         hasFullLabel: true,
       },
       { repoRoot },
@@ -1802,36 +1780,6 @@ test("CLI without --angles matches buildGateContext resolvedAngles (CLI/API pari
     );
 
     assert.deepEqual(cliArtifact.resolvedAngles, apiResult.artifact.resolvedAngles);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("CLI --rationale supplied WITHOUT --angles is ignored; resolver-derived rationale is persisted", async () => {
-  const { repoRoot, baseSha, headSha } = await makeDocsOnlyDiffRepo();
-  try {
-    await writeDraftDevLoops(repoRoot); // dynamicAngles: true
-    const staleRationale = [{ angle: "coverage", action: "kept", reason: "caller-supplied, cannot apply to dynamically-resolved angles" }];
-    await main([
-      "--repo", "owner/repo", "--pr", "55", "--gate", "draft_gate",
-      "--head-sha", headSha, "--base", baseSha,
-      "--rationale", JSON.stringify(staleRationale),
-    ], { repoRoot, run: stubGhRun });
-
-    const artifact = await readGateContext({
-      repo: "owner/repo", pr: 55, gate: "draft_gate", headSha,
-    }, { repoRoot });
-
-    // The resolver-derived rationale (from the SAME resolution the API path
-    // uses) is what's persisted, not the caller's stale --rationale.
-    const { config } = await loadDevLoopConfig({ repoRoot });
-    const diff = captureDiffFromBase(baseSha, { repoRoot });
-    const apiResult = await buildGateContext(
-      { config, repo: "owner/repo", pr: "55", gate: "draft_gate", headSha, branch: null, diff, tmpRoot: "tmp" },
-      { repoRoot },
-    );
-    assert.deepEqual(artifact.rationale, apiResult.artifact.rationale);
-    assert.notDeepEqual(artifact.rationale, staleRationale, "caller's stale --rationale must not be persisted");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

@@ -43,7 +43,6 @@ import {
   commandIsSleepPollLoop,
   commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
-  classifyDecisionRecorderCommand,
   commandContainsCodeVerificationEntrypoint,
   shellWriteTargets,
   tokenizeShellCommand,
@@ -1925,10 +1924,6 @@ test("commandContainsInlineInterpreter shifts a wrapper flag value that is named
   for (const c of ["sudo -u node node -e 'x'", "sudo -u node python3 -c 'x'", "sudo -u bun node -e 'x'", "sudo -u dev-loops node -e 'x'", "sudo -u dev-loops-run python3 -c x"]) assert.equal(commandContainsInlineInterpreter(c), true, c);
 });
 
-test("classifyDecisionRecorderCommand keeps a launcher word after a bare wrapper flag", () => {
-  assert.notEqual(classifyDecisionRecorderCommand("sudo -n node scripts/github/record-operator-*.mjs --repo o/n"), null);
-});
-
 // OPS-EDITOR-TOOL-WRITES (issue 2683): shellWriteTargets, one case per command form of the rows 1 to 18 table.
 const w = (path, op = "write", unresolvable = false, sources) => ({ path, op, unresolvable, ...(sources && { sources }) });
 const SHELL_WRITE_CASES = [
@@ -2101,4 +2096,9 @@ test("commandContainsCodeVerificationEntrypoint matches the run-bun-test wrapper
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run scripts/run-bun-test.mjs packages/core/test/a.test.mjs"), true);
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run --repo-root /x/wt scripts/run-bun-test.mjs a.test.mjs"), true);
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run scripts/loop/other.mjs"), false);
+});
+
+test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
+  assert.equal(commandIsSleepPollLoop("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
+  assert.equal(commandIsSleepPollLoop("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
 });

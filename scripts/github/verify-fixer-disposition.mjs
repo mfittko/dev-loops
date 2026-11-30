@@ -41,6 +41,9 @@ import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { normalizeHeadScopedCiContract } from "@dev-loops/core/loop/copilot-ci-status";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
+// A work-order read binds its bytes by a bare or `sha256:`-prefixed hex digest; compare the bare hex.
+const bytesMatchReadSha256 = (bytes, sha256) => createHash("sha256").update(bytes).digest("hex") === String(sha256 ?? "").replace(/^sha256:/, "");
+
 const USAGE = `Usage: verify-fixer-disposition.mjs --repo <owner/name> --pr <number> --head-sha <sha> --fixer-plan <path> [--tmp-root <path>]
 Enforce GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: verify every review thread a fixer
 claims to have tackled since its last push is fully disposed (commit contained
@@ -339,7 +342,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   let source;
   if (threadsRead) {
     const bytes = await readFile(threadsRead.path);
-    if (createHash("sha256").update(bytes).digest("hex") !== String(threadsRead.sha256 ?? "").replace(/^sha256:/, "")) {
+    if (!bytesMatchReadSha256(bytes, threadsRead.sha256)) {
       throw new Error(`the work order's threads ${threadsRead.path} differ from the sha256 the work order binds`);
     }
     source = JSON.parse(bytes.toString("utf8"));
@@ -369,7 +372,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (reviewRead) {
     const bytes = await readFile(reviewRead.path);
     const snapshot = JSON.parse(bytes.toString("utf8"));
-    if (createHash("sha256").update(bytes).digest("hex") !== reviewRead.sha256 || sha256Hex(snapshot).slice(7) !== order.authority?.sourceDigest) {
+    if (!bytesMatchReadSha256(bytes, reviewRead.sha256) || sha256Hex(snapshot).slice(7) !== order.authority?.sourceDigest) {
       throw new Error(`the work order's review snapshot ${reviewRead.path} differs from the sha256 or authority.sourceDigest the work order binds`);
     }
     reviewId = snapshot.reviewId;
@@ -395,7 +398,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (actRead) {
     try {
       const actBytes = await readFile(actRead.path);
-      if (createHash("sha256").update(actBytes).digest("hex") !== String(actRead.sha256 ?? "").replace(/^sha256:/, "")) {
+      if (!bytesMatchReadSha256(actBytes, actRead.sha256)) {
         throw new Error(`the work order's act list ${actRead.path} differs from the sha256 the work order binds; it was rewritten after emission`);
       }
       actList = JSON.parse(actBytes.toString("utf8"));

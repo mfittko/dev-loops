@@ -356,6 +356,22 @@ test("guard rejects with --block-main-checkout when cwd is main worktree", async
   }
 });
 
+test("guard fails closed with a recovery when git worktree list fails under --block-main-checkout (issue 3471)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wtl-"));
+  try {
+    // The plain stub answers only `branch --show-current`, so `worktree list` exits 1.
+    const env = await writeGitStub(tempDir, { branch: "main" });
+    const result = await runNode(["--expected-branch", "main", "--block-main-checkout"], { env, cwd: await realpath(tempDir) });
+    assert.notEqual(result.code, 0);
+    const parsed = JSON.parse(result.stderr.trim());
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.error, "worktree_list_failed");
+    assert.ok(parsed.recovery.length > 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("guard rejects with --block-main-checkout when cwd is subdirectory of main", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wt-"));
   const logFile = path.join(tempDir, "git.log");
@@ -440,28 +456,6 @@ test("guard passes with both --require-worktree and --block-main-checkout from w
   }
 });
 
-// ── CLI: worktree check default-passes when git worktree list fails ───────
-
-test("guard passes with --block-main-checkout when git worktree list fails", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wt-"));
-  // Use basic git stub that only handles branch --show-current
-  const env = await writeGitStub(tempDir, { branch: "main" });
-
-  try {
-    const result = await runNode(
-      ["--expected-branch", "main", "--block-main-checkout"],
-      { env, cwd: tempDir },
-    );
-
-    // Should pass because git worktree list fails → can't determine main checkout
-    assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.mainCheckoutBlocked, true);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 // ── CLI: branch mismatch still reported before worktree checks ────────────
 

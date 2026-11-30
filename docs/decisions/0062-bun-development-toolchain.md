@@ -1,6 +1,12 @@
 # 0062. Use Bun for development while preserving Node consumers and npm publication
 
-Status: Accepted
+## Status
+
+Accepted
+
+## Context
+
+Source-checkout installs, scripts and unit tests needed faster tooling without changing the Node runtime that consumers get or the npm publication path.
 
 ## Decision
 

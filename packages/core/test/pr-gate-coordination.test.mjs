@@ -1096,6 +1096,7 @@ test("round_cap_clean_fallback with clean pre_approval but no draft_gate evidenc
   });
 
   assert.equal(result.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
+  assert.equal(result.loopDisposition, DISPOSITION.ACTION_REQUIRED);
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
   assert.equal(result.draftGate.cleanEvidenceExists, false);
   assert.equal(result.draftGateAlreadySatisfied, false);
@@ -1756,6 +1757,7 @@ test("internal-only PR with explicit reviewMode skips to pre-approval gate after
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1779,6 +1781,7 @@ test("internal-only PR with both gates clean goes straight to final approval", (
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1821,6 +1824,7 @@ test("maxCopilotRounds: 0 disables Copilot — ready PR skips to pre-approval ga
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1841,6 +1845,7 @@ test("maxCopilotRounds: 0 with both gates clean goes straight to final approval 
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1922,6 +1927,7 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on CI failure", () => {
   assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /failing CI/i);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
 });
 
 test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
@@ -1948,6 +1954,7 @@ test("internal-only PR with clean current-head draft and pre-approval gates reac
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -3267,6 +3274,7 @@ test("WIP title blocks an otherwise final-approval-ready PR (title_marker_blocke
   const result = evaluatePrGateCoordination({
     pr: 842,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -3294,6 +3302,7 @@ test("clean title still reaches final_approval_ready (title-marker control)", ()
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
+    ciStatus: "success",
     prTitle: "Add user authentication flow",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -3313,6 +3322,7 @@ test("title marker blocks final approval (independent of the removed retrospecti
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
+    ciStatus: "success",
     prTitle: "DO NOT MERGE: pending infra",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -3912,10 +3922,9 @@ test("round_cap_reached with clean current-head pre_approval but no draft_gate e
   assert.match(result.reason, /no gate exemptions, #579/i);
 });
 
-// Same shape with a blocking title marker: DRAFT_GATE_NEEDED is NOT in
-// TITLE_MARKER_GUARDED_BOUNDARIES, so the outer post-pass cannot re-block this
-// sub-path — the grant block's inline check (mirroring ROUND_CAP_CLEAN_FALLBACK)
-// must. Fails without it: the WIP head routes to reconcile_draft_gate.
+// Same shape with a blocking title marker: the grant returns final_approval_ready,
+// and the title post-pass blocks that result before the draft-gate evidence guard
+// runs. Fails without it: the WIP head routes to reconcile_draft_gate.
 test("round_cap_reached grant shape with a WIP title blocks on the title marker, not reconcile_draft_gate (#842, #1472)", () => {
   const result = evaluatePrGateCoordination({
     pr: 1460,
@@ -4526,6 +4535,7 @@ test("title-marker block carries an agentRemedy that edits the title without the
     repo: "o/r",
     pr: 842,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -5148,4 +5158,63 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
 test("ready PR with a Copilot, human or same-head thread among the open threads still routes to the fixer", () => {
   const result = evaluatePrGateCoordination(staleRoundInput({ staleGateRoundThreadsOnly: false }));
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
+test("issue 3473: the re-request window result carries the refinement artifact", () => {
+  const refinementArtifact = { status: "present", linkedIssue: 3473 };
+  const result = evaluatePrGateCoordination({
+    pr: 266,
+    currentHeadSha: "fedcba987654",
+    prDraft: false,
+    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+    sameHeadCleanConverged: true,
+    ciStatus: "success",
+    refinementArtifact,
+    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: false }),
+  });
+  assert.equal(result.gateBoundary, PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW);
+  assert.deepEqual(result.refinementArtifact, refinementArtifact);
+});
+
+test("issue 3473: an incomplete-matrix reason without a linked issue number never reads #null", () => {
+  const result = evaluatePrGateCoordination({
+    pr: 902,
+    currentHeadSha: "abc1234567",
+    prDraft: true,
+    lifecycleState: STATE.PR_DRAFT,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    draftGate: gate({ visible: false }),
+    draftGateMarker: gate({ visible: false }),
+    refinementArtifact: {
+      status: "missing",
+      linkedIssue: null,
+      specSource: "linked_issue",
+      finding: "missing_explicit_non_goals",
+    },
+  });
+  assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
+  assert.match(result.reason, /incomplete refinement matrix/);
+  assert.doesNotMatch(result.reason, /#null/);
+});
+
+test("issue 3473: internal_only waits for pending or missing required CI before final approval", () => {
+  for (const ciStatus of ["pending", "none"]) {
+    const result = evaluatePrGateCoordination({
+      pr: 298,
+      currentHeadSha: "abc123456789",
+      prDraft: false,
+      lifecycleState: STATE.PR_READY_NO_FEEDBACK,
+      reviewMode: "internal_only",
+      ciStatus,
+      draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+      draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+      preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+      preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+    });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus);
+    assert.notEqual(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, ciStatus);
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW), ciStatus);
+  }
 });

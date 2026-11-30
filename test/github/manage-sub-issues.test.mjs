@@ -318,13 +318,37 @@ test("computeVerifyResult with --ordered: verified:true when sets match and orde
 
 // ─── CLI integration tests ────────────────────────────────────────────────────
 
+test("manage-sub-issues list reads every page of sub-issues", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-pages-"));
+
+  try {
+    const sub = (index) => ({ id: 2000 + index, number: 100 + index, title: `Slice ${index}`, state: "open" });
+    const pageOne = Array.from({ length: 100 }, (_, index) => sub(index));
+    const env = await writeGhStub(tempDir, [
+      {
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
+        stdout: subIssuePayload([pageOne, [sub(100)]]),
+      },
+    ]);
+
+    const result = await runNode(["list", "--repo", "owner/repo", "--issue", "42"], { env });
+
+    assert.equal(result.code, 0);
+    const parsed = JSON.parse(result.stdout);
+    assert.equal(parsed.subIssues.length, 101);
+    assert.equal(parsed.subIssues[100].number, 200);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("manage-sub-issues list returns sub-issues from API", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-manage-sub-issues-list-"));
 
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "Slice A", state: "open" },
           { id: 1002, number: 11, title: "Slice B", state: "closed" },
@@ -356,7 +380,7 @@ test("manage-sub-issues list drops entries with unsupported states", async () =>
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "Slice A", state: "open" },
           { id: 1002, number: 11, title: "Slice B", state: "draft" },
@@ -383,7 +407,7 @@ test("manage-sub-issues list returns empty array when no sub-issues", async () =
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([]),
       },
     ]);
@@ -444,7 +468,7 @@ test("manage-sub-issues reorder sets execution order via sequential PATCH calls"
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "A", state: "open" },
           { id: 1002, number: 11, title: "B", state: "open" },
@@ -517,7 +541,7 @@ test("manage-sub-issues reorder moves a non-head first item using before_id, nev
       tempDir,
       [
         {
-          assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+          assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
           stdout: subIssuePayload([
             { id: 1001, number: 10, title: "A", state: "open" },
             { id: 1002, number: 11, title: "B", state: "open" },
@@ -598,7 +622,7 @@ test("manage-sub-issues reorder skips the head call when the first requested ite
       tempDir,
       [
         {
-          assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+          assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
           stdout: subIssuePayload([
             { id: 1001, number: 10, title: "A", state: "open" },
             { id: 1002, number: 11, title: "B", state: "open" },
@@ -664,7 +688,7 @@ test("manage-sub-issues reorder moves a middle item to head via before_id", asyn
       tempDir,
       [
         {
-          assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+          assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
           stdout: subIssuePayload([
             { id: 1001, number: 10, title: "A", state: "open" },
             { id: 1002, number: 11, title: "B", state: "open" },
@@ -742,7 +766,7 @@ test("manage-sub-issues reorder surfaces HTTP status and endpoint when PATCH ret
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "A", state: "open" },
           { id: 1002, number: 11, title: "B", state: "open" },
@@ -782,7 +806,7 @@ test("manage-sub-issues reorder fails when a specified issue is not a sub-issue"
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "A", state: "open" },
           { id: 1002, number: 11, title: "B", state: "open" },
@@ -812,7 +836,7 @@ test("manage-sub-issues verify returns verified:true when sub-issues match", asy
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "A", state: "open" },
           { id: 1002, number: 11, title: "B", state: "open" },
@@ -845,7 +869,7 @@ test("manage-sub-issues verify returns verified:false with missing and unexpecte
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1001, number: 10, title: "A", state: "open" },
           { id: 1099, number: 99, title: "X", state: "open" },
@@ -877,7 +901,7 @@ test("manage-sub-issues verify --ordered detects order mismatch", async () => {
   try {
     const env = await writeGhStub(tempDir, [
       {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/sub_issues"],
         stdout: subIssuePayload([
           { id: 1002, number: 11, title: "B", state: "open" },
           { id: 1001, number: 10, title: "A", state: "open" },

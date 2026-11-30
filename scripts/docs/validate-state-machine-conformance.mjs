@@ -324,18 +324,7 @@ const PR_LIFECYCLE_DOC_TRANSITIONS = parseRequiredTransitions(
 );
 
 // Bind the parsed doc table 1:1 to the exported constant (order-insensitive).
-{
-  const docSet = new Set(PR_LIFECYCLE_DOC_TRANSITIONS.map(([a, b]) => `${a}->${b}`));
-  const codeSet = new Set(realEdges(PR_LIFECYCLE_TRANSITIONS).map(([a, b]) => `${a}->${b}`));
-  const onlyDoc = [...docSet].filter((k) => !codeSet.has(k));
-  const onlyCode = [...codeSet].filter((k) => !docSet.has(k));
-  if (onlyDoc.length > 0 || onlyCode.length > 0) {
-    throw new Error(
-      "pr-lifecycle-contract.md Required transitions and @dev-loops/core/loop/pr-lifecycle's PR_LIFECYCLE_TRANSITIONS have drifted apart. "
-      + `Only in doc: [${onlyDoc.join(", ")}]. Only in code: [${onlyCode.join(", ")}].`,
-    );
-  }
-}
+bindDocToCodeTable("pr-lifecycle", PR_LIFECYCLE_DOC_TRANSITIONS, realEdges(PR_LIFECYCLE_TRANSITIONS));
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return { visible, headSha, verdict, contractComplete };

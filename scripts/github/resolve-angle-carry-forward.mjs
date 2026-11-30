@@ -55,6 +55,7 @@ import { buildLogPath } from "./write-gate-findings-log.mjs";
 import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
 import {
+  assertWorktreeAtHead,
   buildCarryForwardPlanPath,
   captureDiffFromBase,
   mapGateToConfigKey,
@@ -442,26 +443,6 @@ export function planOverWriterUnits({ priorAngles, fixedAngles, deriveUnits, bui
   return { ...plan, carried: plan.carried.filter((c) => !outside.includes(c)), mustRerun: [...plan.mustRerun, ...outside.map((c) => ({ angle: c.angle, reason: "base_unit_rerun" }))] };
 }
 
-async function assertWorktreeAtHeadAsync(headSha, { repoRoot, runGit = runGitCommand }) {
-  const declared = String(headSha).trim().toLowerCase();
-  if (!/^[0-9a-f]{7,64}$/.test(declared)) {
-    throw new Error(`assertWorktreeAtHead: headSha ${JSON.stringify(headSha)} is not a 7-64 character hex SHA — refusing to prefix-match against the worktree HEAD (an empty/short value would false-accept).`);
-  }
-  let result;
-  try {
-    result = await runGit(["rev-parse", "HEAD"], { repoRoot });
-  } catch (error) {
-    throw new Error(`--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${error?.message ?? error}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`);
-  }
-  if (result.code !== 0) {
-    throw new Error(`--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${result.stderr.trim() || `exit ${result.code}`}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`);
-  }
-  const actualHead = result.stdout.trim().toLowerCase();
-  if (!actualHead.startsWith(declared)) {
-    throw new Error(`worktree HEAD ${actualHead} does not match --head-sha ${declared}: the current working directory is the WRONG worktree for this PR, so \`git diff <base>...HEAD\` would resolve the WRONG diff. cd into the worktree checked out at ${declared} and re-run.`);
-  }
-}
-
 /**
  * Persist the resolver's plan (or a fail-closed full-fallback marker) as the
  * keyed carry-forward plan artifact at the CURRENT head (head B). Its mere
@@ -573,7 +554,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // plan is LABELED with --head-sha. A worktree checked out at a different
     // head would compute every decision against the wrong head; abort before
     // capturing the delta so no mislabeled plan is emitted.
-    await assertWorktreeAtHeadAsync(options.headSha, { repoRoot, runGit });
+    assertWorktreeAtHead(options.headSha, { repoRoot });
     // MAIN-RELATIVE incremental delta: files changed since the prior reviewed
     // head (prev-head..HEAD) MINUS files already on the PR's base branch at HEAD.
     // A base-move re-gate that only integrates already-merged base commits then
