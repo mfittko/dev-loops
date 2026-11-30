@@ -7,6 +7,7 @@ import { runNode } from "../_helpers.mjs";
 // base: valid arguments. valueless: a string flag that gets no value (AC4, Part C scripts).
 const CASES = [
   { script: "judge-pass.mjs", base: ["--repo", "o/n"], valueless: "--findings-file" },
+  { script: "judge-pass.mjs", base: ["--repo", "o/n"], valueless: "--jq" },
   { script: "detect-agent-stall.mjs", base: ["--repo", "o/n"], valueless: "--status" },
   { script: "detect-change-scope.mjs", base: [], valueless: "--base" },
   { script: "detect-tracker-first-loop-state.mjs", base: ["--issue", "1"], valueless: "--repo" },

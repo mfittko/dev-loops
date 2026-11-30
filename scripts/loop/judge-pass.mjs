@@ -284,7 +284,7 @@ export function parseJudgePassCliArgs(argv) {
       options.help = true;
       continue;
     }
-    if (matchJqOutputToken(token, options)) continue;
+    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     const key = STRING_FLAG_KEYS[token.name];
     if (key === undefined) throw parseError(`Unknown argument: ${token.rawName}`);
     options[key] = requireTokenValue(token, parseError);
