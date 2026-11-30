@@ -43,7 +43,6 @@ import {
   commandIsSleepPollLoop,
   commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
-  classifyDecisionRecorderCommand,
   commandContainsCodeVerificationEntrypoint,
   shellWriteTargets,
   tokenizeShellCommand,

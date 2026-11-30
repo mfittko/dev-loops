@@ -25,4 +25,5 @@ A future gate reader of a decision record MUST authenticate the record before it
 - A read-only command that quotes launcher words, such as `grep -n "dev-loops-run\|cli/index.mjs" <file>`, passes the hook for every actor.
 - An agent can forge a decision record through a shell-built word. The forgery is harmless today, because no gate reads the record-only kinds.
 - The first gate that reads a decision record must add authentication, such as the HMAC of ADR 0315, in the same change.
+- The hook also stops judging a segment whose recorder words are split by a redirect token or by a `\r` or quoted `;` segment split (`decision 2>&1 record`, `record>x`, `>x\r decision record`), because the whitespace word split and `shellSegments` do not see them. This joins the same ceiling, and issue 3355 owns any later hardening.
 - The hook and its mirror shrink by about 100 lines, and the unreadable-word tests go with them.

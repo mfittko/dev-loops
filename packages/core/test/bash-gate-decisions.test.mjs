@@ -700,6 +700,19 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
+test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+  for (const command of [
+    "dev-loops-run cli/index.mjs 2>&1 decision record",
+    "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+  ]) {
+    for (const role of [null, "developer"]) {
+      const decision = decideBashGateDeny({ ...BASE, role, command });
+      assert.ok(decision, `${command} (role ${role})`);
+      assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
+    }
+  }
+});
+
 // Issue 2500: a subagent Bash command that runs the merge script is denied, `--check` included (the match is the run position, ADR 0331).
 const MERGE_DENY_FORMS = [
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
