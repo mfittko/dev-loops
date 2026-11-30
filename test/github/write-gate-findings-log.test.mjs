@@ -566,7 +566,7 @@ test("writeGateFindingsLog rejects a defer judgeDisposition with no followUpDraf
   }, /\[0\]\.followUpDraft is required when judgeDisposition is "defer"/);
 });
 
-for (const severity of ["high", "question", "nit"]) {
+for (const severity of ["high", "nit"]) {
   test(`writeGateFindingsLog rejects a defer judgeDisposition on a ${severity} finding without --judge-verdict`, async () => {
     await assert.rejects(async () => {
       await writeGateFindingsLog({

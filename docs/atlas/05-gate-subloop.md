@@ -162,18 +162,19 @@ flowchart TD
 
 Type: `flowchart`
 
-What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high`, a `question` or only `nit` members fails the judge pass closed. An `act` on a low/nit-only cluster is coerced by gate and round (`GATE-EXEC-LOW-ROUND-FLOOR`), a `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
+What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0344). An `act` on a low/nit-only cluster is coerced by gate and round (`GATE-EXEC-LOW-ROUND-FLOOR`), a `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
 
 ```mermaid
 flowchart TD
   D["Judge disposition<br/>for one cluster"] --> K{"Kind?"}
-  K -->|defer| NV{"Cluster has high or question,<br/>or is all nit?"}
+  K -->|defer| NV{"Cluster has high,<br/>or is all nit?"}
   NV -->|yes| FAIL["Throw: fail closed"]
   NV -->|no| DEF["defer + followUpDraft"]
   K -->|reject| REJ["reject"]
   K -->|act| LN{"Only low or nit members?"}
   LN -->|no| ACT["act"]
   LN -->|yes| FO{"failOpen and has a low?"}
+  ACT -.->|"all-question cluster"| QD["defer (question never blocks)"]
   FO -->|yes| PRO["act, severity promoted to medium"]
   FO -->|no| AN{"All nit?"}
   AN -->|yes| R1{"draft_gate round 1?"}
@@ -260,14 +261,14 @@ flowchart TD
 
 Type: `flowchart`
 
-How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item with a non-blank `judgeFix` goes to the fixer at the cap round and blocks only after it. Medium, low and nit act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mjs`.
+How `pastCapBlockers` classifies one ledger finding at or after the draft-gate cap round. Only a named human decision blocks, and each blocker carries the kind `round_cap_reached` with the reason `new_act`, `resurfaced` or `severity_disagreement`. A `high` act item with a non-blank `judgeFix` goes to the fixer at the cap round and blocks only after it. Medium, low, nit and question act items never block. Derived from `pastCapBlockers`, `isOpenActItem` and `JUDGE_DISPOSITIONS` in `packages/core/src/loop/gate-fanin.mjs`.
 
 ```mermaid
 flowchart TD
   F["Ledger finding"] --> OA{"Open act item?"}
   OA -->|yes| SV{"Severity text present?"}
   SV -->|no| SD1["Blocker: severity_disagreement"]
-  SV -->|yes| Q{"question, or high without<br/>(cap round and judgeFix)?"}
+  SV -->|yes| Q{"high without<br/>(cap round and judgeFix)?"}
   Q -->|yes| RS{"resurfaces set?"}
   RS -->|yes| B1["Blocker: resurfaced"]
   RS -->|no| B2["Blocker: new_act"]

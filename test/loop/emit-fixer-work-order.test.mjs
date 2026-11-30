@@ -915,9 +915,11 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     // A failOpen finding the judge rejected in the same round blocks it.
     await current([medium, { severity: "low", angle: "x", summary: "fail open", judgeDisposition: "reject", judgeReason: "n/a", failOpen: true }]);
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached" && /no fixer order follows/.test(e.message));
-    // A question-severity act item blocks.
+    // A question-severity act item never blocks (issue 3723); a high act item without a judgeFix does.
     await current([]);
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "ask" })]));
+    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
+    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "high" })]));
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
     // An unreadable current-head log fails closed.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), "{not json");
@@ -925,6 +927,26 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     // A malformed finding in the current-head log is refused by the shared ledger reader.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [{ summary: "no severity" }] }));
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached" && /malformed/.test(e.message));
+  });
+});
+
+// Issue 3723 (PR 3720): a question never blocks, so the cap round with a question act item and two medium fix items still writes the order.
+test("issue 3723: a draft_gate cap round with a question act item and two medium items writes the fixer order, with and without a defer decision", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
+    const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(dir, `draft_gate-${"d".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
+    const question = withFp({ ...ACT[0], severity: "question", summary: "why this shape", judgeFix: "ask" });
+    const mediums = [withFp({ ...ACT[0], severity: "medium", summary: "first fix", judgeFix: "guard the deref" }), withFp({ ...ACT[0], severity: "medium", summary: "second fix", judgeFix: "guard the deref" })];
+    const acts = [question, ...mediums];
+    await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: acts.map((f) => ({ ...f, judgeDisposition: "act" })) }));
+    await writeFile(files.actList, JSON.stringify(acts));
+    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
+    const focusFile = path.join(root, "tmp", "focus-3723.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: question.fingerprint, decision: "defer" }] }));
+    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
+    assert.equal(plan.workOrder.source, "act-list");
   });
 });
 
@@ -2165,8 +2187,8 @@ test("issue 2752 slice 5: a ledger written after the cached carry lookup settled
 
 test("issue 2752 slice 4: at the cap round the origin head's ledger decides the blocker check under an accepted seam", async () => {
   await withFixture(async (fx) => {
-    const question = withFp({ ...ACT[0], severity: "question", summary: "which API shape", judgeFix: "" });
-    const { over } = await verdictCarryScenario(fx, { cap: 1, originFindings: [question] });
+    const high = withFp({ ...ACT[0], severity: "high", summary: "which API shape", judgeFix: "" });
+    const { over } = await verdictCarryScenario(fx, { cap: 1, originFindings: [high] });
     await assert.rejects(fx.emit(over()), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-SOFT-CAP/.test(e.message));
   });
   await withFixture(async (fx) => {
@@ -2908,15 +2930,15 @@ test("a pre_approval_gate act list of round cap+1 is refused unless an operator 
   });
 });
 
-// GATE-EXEC-SOFT-CAP: at the pre_approval_gate cap round (round 2 of 2) a question act item is a cap-round blocker and never reaches the fixer.
-test("a pre_approval_gate act list holding a question at the cap round is refused with round_cap_reached", async () => {
+// Issue 3723: at the pre_approval_gate cap round (round 2 of 2) a question act item never blocks.
+test("a pre_approval_gate act list holding a question at the cap round writes the fixer order", async () => {
   await withFixture(async ({ root, files, emit }) => {
     const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${"d".repeat(40)}.json`);
     await mkdir(path.dirname(file), { recursive: true });
     await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
     const gated = { gate: "pre_approval_gate", phase: "full" };
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "guard the deref" })]));
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /cap round/.test(e.message));
+    assert.equal((await emit(gated)).workOrder.source, "act-list");
     await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
     assert.equal((await emit(gated)).workOrder.source, "act-list", "a medium act item at the cap round still reaches the fixer");
   });

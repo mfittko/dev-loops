@@ -22,8 +22,8 @@
  * Severity is the reviewer's advisory weight. Deferral is a DISPOSITION
  * (fan-in leaves every finding unjudged; only a judge `defer` defers a
  * finding), never a severity; pre-rename spellings are accepted on read and normalized (see
- * LEGACY_SEVERITY_ALIASES / normalizeSeverity). A question is answered (never
- * deferred) and an unanswered one blocks gate-close; a nit is never deferred
+ * LEGACY_SEVERITY_ALIASES / normalizeSeverity). A question never blocks: a judge act
+ * on a question cluster stands as defer (issue 3723); a nit is never deferred
  * (the judge disposes it act or reject).
  */
 
@@ -216,9 +216,8 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
 // Exported as the single ordered copy of the severity vocabulary so consumers
 // (consolidate-fanin.mjs, upsert-checkpoint-verdict.mjs) rank against it rather
 // than each re-listing — ORDER is part of the contract, not just membership.
-// Ranked by gate-close urgency: "question" sits right after "high" because BOTH
-// force gate-close to stay blocked; "medium"/"low" defer only on a judge defer. "nit"
-// trails last: it is never deferred (the judge disposes it act or reject).
+// Ranked by gate-close urgency: "question" sits right after "high"; it never blocks a round (issue 3723:
+// an act on a question cluster stands as defer). "nit" trails last: it is never deferred (the judge disposes it act or reject).
 export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
 
 /** The operator step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
@@ -1216,18 +1215,18 @@ export function validateJudgeVerdict(verdict) {
 
 /**
  * The severity that forbids a judge `defer` on a cluster's members (GATE-EXEC-THREAD-DISPOSITION):
- * a high or a question, or an all-nit cluster. Null when the cluster may be deferred.
+ * a high, or an all-nit cluster. Null when the cluster may be deferred.
  * @param {Array<{severity?: string}>} members
- * @returns {"high"|"question"|"nit"|null}
+ * @returns {"high"|"nit"|null}
  */
 export function neverDeferredSeverity(members) {
   const severities = members.map((f) => normalizeSeverity(f.severity));
-  return severities.find((s) => s === "high" || s === "question") ?? (severities.every((s) => s === "nit") ? "nit" : null);
+  return severities.find((s) => s === "high") ?? (severities.every((s) => s === "nit") ? "nit" : null);
 }
 
 /**
  * The never-deferred rule after cluster projection: a defer copied onto a cluster
- * must not reach a high, a question or an all-nit cluster. Throws (fail closed).
+ * must not reach a high or an all-nit cluster. Throws (fail closed).
  * @param {Array<object>} enriched findings after projectClusterDisposition
  * @param {Array<{memberIndices: number[]}>} clusters
  */
@@ -1236,7 +1235,7 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
     const members = cluster.memberIndices.map((i) => enriched[i]);
     const blocked = members.some((f) => f.judgeDisposition === "defer") ? neverDeferredSeverity(members) : null;
     if (blocked) {
-      throw new Error(`projected judge defer reaches a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
+      throw new Error(`projected judge defer reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
     }
   }
 }
@@ -1284,10 +1283,10 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       ? enriched.flatMap((_f, i) => (clusterOf(i) === d.index ? [i] : []))
       : [...new Set([...(projectedClusters.find((c) => c.memberIndices.includes(d.index))?.memberIndices ?? []), ...enriched.flatMap((_f, i) => (clusterOf(i) === d.index ? [i] : []))])];
     if (d.disposition === "defer") {
-      // GATE-EXEC-THREAD-DISPOSITION: a high, a question and an all-nit cluster are never deferred.
+      // GATE-EXEC-THREAD-DISPOSITION: a high and an all-nit cluster are never deferred.
       const blocked = neverDeferredSeverity(memberIndices.map((i) => enriched[i]));
       if (blocked) {
-        throw new Error(`judge disposition for cluster ${d.index} defers a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
+        throw new Error(`judge disposition for cluster ${d.index} defers a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
       }
     }
     // ADR 0188: an `act` on a cluster is coerced from the cluster each finding is projected into and the ORIGINAL severities
@@ -1310,6 +1309,12 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
         reason = `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
         followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
       }
+    }
+    // Issue 3723: a question never blocks. An act on an all-question cluster stands as defer (a reject by the operator took reject above); the coordinator hand-back asks the operator.
+    if (disposition === "act" && memberIndices.every((i) => originalSeverities[i] === "question")) {
+      disposition = "defer";
+      reason = "question_defer (issue 3723)";
+      followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
     }
     let promote = false;
     // The projection copies one member's disposition onto the rest, so any act failOpen inside the projected cluster counts.
@@ -1408,7 +1413,7 @@ export function capClosedFor(finding, { round, cap }) {
 /**
  * Blockers a past-cap draft_gate round composes into `blocked` (GATE-EXEC-SOFT-CAP, ADR 0251). A blocker exists only for a named human decision:
  * a `high` act item without a non-blank `judgeFix` (at the cap round a high with a `judgeFix` goes to the fixer; after it a high always blocks),
- * a `question`-severity act item, a `failOpen: true` or `high` finding the judge defers or rejects, and a finding with no valid disposition or severity
+ * a `failOpen: true` or `high` finding the judge defers or rejects, and a finding with no valid disposition or severity
  * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Medium, low, nit and unknown-severity act items and a medium defer or reject without `failOpen` never block: they reach the fixer.
  * `scoped: true` (the scoped final round of a gate past its cap, GATE-EXEC-CAP-BRAKES) makes every open act item a blocker: each finding of that round goes to the operator.
  * @returns {Array<{ kind: "round_cap_reached", reason: "new_act"|"resurfaced"|"severity_disagreement", item: string }>}
@@ -1425,7 +1430,7 @@ export function pastCapBlockers(findings, { round, cap, scoped = false } = {}) {
       if (!hasSeverityText(f)) {
         // The fixer act-list matcher refuses a missing or blank severity, so the item is an evidence-integrity blocker.
         blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
-      } else if (scoped || severity === "question" || (severity === "high" && !(atCap && hasFix))) {
+      } else if (scoped || (severity === "high" && !(atCap && hasFix))) {
         const reason = f.resurfaces ? "resurfaced" : "new_act";
         blockers.push({ kind: "round_cap_reached", reason, item: label(f, reason) });
       }

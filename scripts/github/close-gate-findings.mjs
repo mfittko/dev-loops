@@ -53,9 +53,9 @@ with no stamp and no filing. Otherwise only a thread whose every marker the judg
 disposed \`defer\` is replied-to + resolved ("deferred at gate close"), whatever its
 severity or round. Severity and round never defer a thread: the medium fix window
 (default 3, set per gate via gates.<gate>.mediumFixWindow) is an
-input to the judge, and an unjudged or ambiguous thread stays open. A question is
-answered, never deferred, so an unanswered question blocks gate-close exactly like an open defect — with
-ONE reject-close exception (ADR 0088): a question thread is closed here when BOTH
+input to the judge, and an unjudged or ambiguous thread stays open. A question act
+stands as defer (issue 3723) and closes through the deferral close; a question thread is also
+closed here by the reject-close (ADR 0088) when BOTH
 hold: (a) it carries a resolving ANSWER REPLY — a non-empty, non-automation, non-bot
 comment on the thread other than its own finding/marker comment (identity is never
 "author != this gate's login": a single-account setup can post the finding AND every
@@ -164,10 +164,10 @@ async function detectContractViolatingDeferredStamps(threads, login, findings, l
     const marker = parseFindingMarker(thread.body);
     if (!marker) continue;
     if (marker.disposition !== "deferred") continue;
-    // Severity floor: a nit, high or question is never deferred, whatever the ledger says.
+    // Severity floor: a nit or high is never deferred, whatever the ledger says.
     // No ledger evidence (tmp wiped, other host) is not a violation: only a ledger that
     // contradicts the stamp is.
-    const belowFloor = marker.severity === "nit" || marker.severity === "high" || marker.severity === "question";
+    const belowFloor = marker.severity === "nit" || marker.severity === "high";
     const notJudgeDeferred = belowFloor || await ledgerContradictsDeferral(marker.fp, thread.body, findings, lookup);
     const missingIssue = !Number.isInteger(marker.issue) || marker.issue <= 0;
     if (notJudgeDeferred || missingIssue) {
@@ -283,8 +283,8 @@ async function selectDispositionTargets(threads, login, findings = [], lookup = 
     if (thread.author !== login) continue;
     const marker = parseFindingMarker(thread.body);
     if (!marker) continue; // author matches, but carries no parseable finding marker
-    // A high and a question are never deferred (GATE-EXEC-THREAD-DISPOSITION), even if a ledger says defer.
-    if (marker.severity === "high" || marker.severity === "question") continue;
+    // A high is never deferred (GATE-EXEC-THREAD-DISPOSITION), even if a ledger says defer.
+    if (marker.severity === "high") continue;
     // Only a thread whose every marker the judge disposed `defer` is deferred, whatever
     // its severity or round. An act, rejected, unjudged or ambiguous thread is never selected.
     const judgement = await resolveThreadDisposition("defer", { fp: marker.fp, threadBody: thread.body, findings, ...lookup });
@@ -712,8 +712,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // later round that judged the fix closes the thread of a judge-act code finding it does not raise again. Only a settled round
 // (verdict clean or findings_present) that freshly reviewed the thread's angle counts, and only prior-ledger act evidence whose
 // head is a strict ancestor of the current head (a fix commit landed after the act round). A marker the current ledger still
-// carries stays with the fixer, and the two remedy kinds above keep their own passes. A question marker is never closed here:
-// a question needs an answer, so it stays on its answer and judge-rerun paths.
+// carries stays with the fixer, and the two remedy kinds above keep their own passes.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs = [] }, gh) {
   if (verdict !== "clean" && verdict !== "findings_present") return { fixedActClosed: 0, dispositionFailures: [] };
   const freshAngles = new Set((Array.isArray(provenance?.perAngle) ? provenance.perAngle : []).filter((e) => e && typeof e.angle === "string" && !e.carriedFromHead).map((e) => e.angle));
@@ -721,7 +720,7 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
-      if (marker.severity === "question" || !freshAngles.has(marker.angle)) return false;
+      if (!freshAngles.has(marker.angle)) return false;
       const fps = new Set([marker.fp]);
       collectFingerprints(thread.body, fps);
       for (const memberFp of fps) {
