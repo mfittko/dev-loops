@@ -234,46 +234,6 @@ test("#2381 shared fixture: an answered, judge-rejected question — close-gate-
   }
 });
 
-test("#2381 shared fixture: an UNANSWERED, judge-rejected question — close-gate-findings and ready-for-review agree it stays unresolved (count 1, refused)", async () => {
-  const threadState = {
-    threadId: QUESTION_THREAD_ID,
-    isResolved: false,
-    comments: [
-      { databaseId: QUESTION_COMMENT_ID, body: QUESTION_MARKER_BODY, author: LOGIN },
-      // No reply — hasAnswerReply must be false on the close-gate-findings side.
-    ],
-  };
-  const mock = buildSharedMock(threadState);
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "agreement-repo-root-unanswered-"));
-  try {
-    const closeResult = await withLedgerFile((ledgerPath) =>
-      closeGateFindings({ ledgerPath }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: mock.runChild, repoRoot }),
-    );
-    assert.equal(closeResult.rejectClosed, 0);
-    assert.equal(closeResult.unresolvedGateThreadCount, 1);
-    assert.equal(threadState.isResolved, false);
-
-    await assert.rejects(
-      () => readyForReview(
-        { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
-        {
-          env: runIdFreeEnv(),
-          ghCommand: "gh",
-          repoRoot,
-          runChild: mock.runChild,
-          syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }),
-          evaluatePrSizeBudget: async () => passingSizeBudget(),
-          evaluateAdrTripwire: async () => passingAdrTripwire(),
-          evaluateCommentDiscipline: async () => passingCommentDiscipline(),
-        },
-      ),
-      /1 unresolved gate-authored review thread/,
-    );
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 // #2381 item 9: a defect (high) thread never auto-resolves — close-gate-findings
 // and ready-for-review must agree it stays unresolved, and the refusal names
 // the defect remedy (the fixed-act close, or a close-gate-findings rerun on a judge defer or evidence-only act), never

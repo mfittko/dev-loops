@@ -70,8 +70,7 @@ Required:
                         partially_fixed entry needs a replyNote; a reviewId entry
                         needs the full 40-character SHA for every disposition.
                         partially_fixed and replyNote apply to threadId entries
-                        only (a reviewId entry refuses both); a replyNote must
-                        match an operator focus pin for that thread.
+                        only (a reviewId entry refuses both).
                         A resolved thread with a replyNote and
                         no composed reply fails resolved_note_reply_missing:
                         unresolve the thread, then re-run the verifier.
@@ -440,30 +439,6 @@ function buildLiveThreads(parsed) {
   }));
 }
 
-// A reply note authorizes a reply and a resolve, so only a note the operator focus pinned for that thread counts.
-// A fingerprint pin counts only when that fingerprint is a live ACT member of the entry's thread (membersOf).  The entry scalar fingerprint never narrows it.
-// The check runs both ways: an entry may not drop a bound pin either. A deferred or rejected pin needs the same
-// disposition and note. A tackled or partially_fixed pin needs the same entry, or a deferred entry without a note.
-export function assertNotesPinned(handoff, operatorFocus, membersOf) {
-  const pins = (operatorFocus?.items ?? []).filter((item) => item.replyDisposition);
-  for (const entry of handoff.dispositions) {
-    if (!entry.threadId) continue;
-    const members = membersOf(entry.threadId);
-    const bound = pins.filter((item) => item.threadId === entry.threadId
-      || (item.fingerprint && members.includes(item.fingerprint)));
-    if (entry.replyNote && !bound.some((item) => item.replyDisposition === entry.disposition && item.replyNote === entry.replyNote)) {
-      throw new Error(`handoff entry for ${entry.threadId} carries a replyNote with no matching operator focus pin; only the operator focus carrier sets a reply note`);
-    }
-    for (const pin of bound) {
-      const same = entry.disposition === pin.replyDisposition && (entry.replyNote ?? null) === (pin.replyNote ?? null);
-      const soft = pin.replyDisposition === FIXER_DISPOSITION_KIND.TACKLED || pin.replyDisposition === FIXER_DISPOSITION_KIND.PARTIALLY_FIXED;
-      if (!same && !(soft && entry.disposition === FIXER_DISPOSITION_KIND.DEFERRED && !entry.replyNote)) {
-        throw new Error(`handoff entry for ${entry.threadId} (${entry.disposition}) disagrees with its operator focus pin (${pin.replyDisposition}); the handoff may not drop a pinned reply`);
-      }
-    }
-  }
-}
-
 // A judge-act item whose fingerprint marks an open inline gate thread is resolved by the fix
 // cycle: the handoff needs a disposition entry for that thread, never a threadless claim.
 // Gate-authored is the authenticated login on the thread ROOT comment, never marker text alone;
@@ -622,12 +597,10 @@ async function verifyFixerDispositionCore(
   const initialSnapshot = await captureParsedReviewThreads({ repo: options.repo, pr: options.pr }, runtime);
   let gateLogin = null;
   if (Array.isArray(actList)) gateLogin = await resolveAuthenticatedLogin({ env, ghCommand, runChild });
-  const actFingerprints = new Set((actList ?? []).map((item) => item?.fingerprint ?? fingerprintFinding(item)));
   // workOrderDigest drops absolute-path strings, so a pinned note such as "/src/a: ..." is not covered by it; check the focus against its own digest.
   if ((operatorFocusDigest ?? null) !== (operatorFocusDigestEntry(operatorFocus).operatorFocusDigest ?? null)) {
     throw new Error(`--fixer-plan "${options.fixerPlan}" operatorFocus does not match its operatorFocusDigest; the plan was edited after emission, re-emit it`);
   }
-  assertNotesPinned(handoff, operatorFocus, (threadId) => (Array.isArray(actList) ? selectActThreadBinding(initialSnapshot, threadId, gateLogin, actFingerprints).members : []));
   if (Array.isArray(actList)) {
     assertActItemThreadsDisposed(actList, handoff, initialSnapshot, gateLogin);
   }

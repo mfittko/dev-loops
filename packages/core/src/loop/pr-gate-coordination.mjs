@@ -1669,7 +1669,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a strict ancestor of this head, so the fix pass already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
+  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a head other than this one, so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && input.staleGateRoundThreadsOnly === true) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [

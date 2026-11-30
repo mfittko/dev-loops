@@ -5317,15 +5317,6 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
   });
 }
 
-test("detect-pr-gate-coordination-state reports not_verified for a noted deferred thread handoff", async () => {
-  const handoffRaw = JSON.stringify({ headSha: "abc9988776", dispositions: [{ threadId: "PRRT_x", fixingCommitSha: "fed9876543fed9876543fed9876543fed9876543", disposition: "deferred", replyNote: "tracked as a follow-up" }] });
-  await runNotVerifiedFixture({ handoffRaw }, (result) => {
-    assert.equal(result.ok, true);
-    assert.match(result.fixerDispositionWarning.warning, /PRRT_x/);
-    assert.match(result.fixerDispositionWarning.warning, /not_verified/);
-  });
-});
-
 test("buildGateCoordinationEvaluatorInput passes copilotRequestNotObservable through from the snapshot", () => {
   const build = (copilotRequestNotObservable) => buildGateCoordinationEvaluatorInput({
     context: {
@@ -6220,7 +6211,7 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
       const a = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
       runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
       const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      const heads = { A: a, B: b };
+      const heads = { A: a, B: b, X: "c".repeat(40) };
       const tmpRoot = path.join(repoRoot, "tmp");
       for (const { gate, head, findings = [{ ...FINDING, judgeDisposition: "act", judgeRationale: "fix it" }], verdict = "findings_present", loggedAt } of ledgers) {
         const file = buildLogPath({ repo: REPO, pr: PR, gate, headSha: heads[head], tmpRoot });
@@ -6238,6 +6229,10 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
 
   it("is true for a judge-act thread whose pre_approval_gate round ran at an ancestor head", async () => {
     assert.equal(await staleCase([ACT_AT_A]), true);
+  });
+
+  it("is true for a judge-act thread whose round ran at a head that is no ancestor of the current head", async () => {
+    assert.equal(await staleCase([{ ...ACT_AT_A, head: "X" }]), true);
   });
 
   it("is false for a question thread", async () => {

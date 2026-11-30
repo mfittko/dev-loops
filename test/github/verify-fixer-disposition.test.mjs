@@ -15,7 +15,6 @@ import {
   parseVerifyFixerDispositionCliArgs,
   verifyFixerDisposition,
   assertDescendantThreadSites,
-  assertNotesPinned,
   publishReport,
 } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
@@ -1174,10 +1173,10 @@ for (const check of [false, true]) test(`F6 (${check ? "check" : "default"}): a 
   });
 });
 
-test("F6: a pinned note edited to another absolute-path string (outside workOrderDigest) refuses against operatorFocusDigest", async () => {
+test("F6: a focus round edited to another absolute-path string (outside workOrderDigest) refuses against operatorFocusDigest", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const focus = (replyNote) => ({ items: [{ threadId: "PRRT_T1", replyDisposition: "deferred", replyNote }] });
-    const fixerPlan = await deliver(repoRoot, [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "deferred", replyNote: "/src/a: follow up" }], { operatorFocus: focus("/src/a: follow up") });
+    const focus = (round) => ({ round });
+    const fixerPlan = await deliver(repoRoot, TACKLED, { operatorFocus: focus("/src/a: follow up") });
     const plan = JSON.parse(await readFile(fixerPlan, "utf8"));
     plan.workOrder.operatorFocus = focus("/src/b: skip the change");
     assert.equal(workOrderDigest(plan.workOrder), plan.workOrderDigest);
@@ -1882,10 +1881,10 @@ test("concurrent publishReport calls on one report path never truncate the publi
   });
 });
 
-// Pinned operator reply dispositions: the verifier composes each reply from the disposition, never a fixed claim.
-const replyCase = async ({ pin, expectedEntry, body, containment = false }) => {
+// Reply dispositions with a note: the verifier composes each reply from the disposition, never a fixed claim.
+const replyCase = async ({ expectedEntry, body, containment = false }) => {
   await withRepoRoot(async (root) => {
-    const f = await threadFixture(root, { operatorFocus: { items: [{ threadId: "PRRT_T1", ...pin }] }, entry: expectedEntry });
+    const f = await threadFixture(root, { entry: expectedEntry });
     const open = [{ id: "PRRT_T1", isResolved: false, comments: { nodes: [{ id: "c1", databaseId: 1, body: "please fix", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
     const done = [{ id: "PRRT_T1", isResolved: true, comments: { nodes: [{ id: "c1", databaseId: 1, body: "please fix", authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }, { id: "c2", databaseId: 2, body: body(f.head), authorAssociation: "OWNER", author: { login: "bot", __typename: "User" } }] } }];
     const mock = f.runtimeFor([
@@ -1904,28 +1903,27 @@ const replyCase = async ({ pin, expectedEntry, body, containment = false }) => {
 };
 
 test("a pinned deferred reply with a note posts the note without a commit claim and resolves", () => replyCase({
-  pin: { replyDisposition: "deferred", replyNote: "tracked as a follow-up" }, expectedEntry: { disposition: "deferred", replyNote: "tracked as a follow-up" },
+  expectedEntry: { disposition: "deferred", replyNote: "tracked as a follow-up" },
   body: () => "Deferred, no code change in this PR: tracked as a follow-up",
 }));
 
 test("a pinned rejected reply with a note posts Not changed and resolves", () => replyCase({
-  pin: { replyDisposition: "rejected", replyNote: "the guard is intended" }, expectedEntry: { disposition: "rejected", replyNote: "the guard is intended" },
+  expectedEntry: { disposition: "rejected", replyNote: "the guard is intended" },
   body: () => "Not changed: the guard is intended",
 }));
 
 test("a pinned partially_fixed reply names the commit and what is not done, with containment checked", () => replyCase({
-  pin: { replyDisposition: "partially_fixed", replyNote: "the retry is not done" }, expectedEntry: { disposition: "partially_fixed", replyNote: "the retry is not done" },
+  expectedEntry: { disposition: "partially_fixed", replyNote: "the retry is not done" },
   body: (head) => `Partially fixed in commit ${head}. Not done: the retry is not done`, containment: true,
 }));
 
 test("a pinned tackled reply with a note appends it to the fixed reply", () => replyCase({
-  pin: { replyDisposition: "tackled", replyNote: "see the helper" }, expectedEntry: { disposition: "tackled", replyNote: "see the helper" },
+  expectedEntry: { disposition: "tackled", replyNote: "see the helper" },
   body: (head) => `Fixed in commit ${head}. see the helper`, containment: true,
 }));
 
 // A noted deferred thread: the verifier composes the note reply, whatever the thread's prior state.
 const NOTED_DEFERRED = [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition: "deferred", replyNote: "tracked as a follow-up" }];
-const NOTED_PIN = { items: [{ threadId: "PRRT_T1", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }] };
 const NOTED_BODY = "Deferred, no code change in this PR: tracked as a follow-up";
 const t1Thread = (isResolved, replyBody) => threadsCallEntry([
   { id: "PRRT_T1", isResolved, comments: { nodes: [
@@ -1937,7 +1935,7 @@ const git = () => ({ code: 0, stdout: `${FIX_SHA}\n` });
 
 test("a noted deferred thread gets the note reply and resolves", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED, { operatorFocus: NOTED_PIN });
+    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
     const { deps, calls } = runtimeWithGit([
       unresolvedT1(),
       { assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/101/replies`], stdout: `${JSON.stringify({ id: 555, html_url: "https://example.com/555" })}\n` },
@@ -1952,7 +1950,7 @@ test("a noted deferred thread gets the note reply and resolves", async () => {
 
 test("re-running a noted deferred thread that is already replied and resolved posts nothing", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED, { operatorFocus: NOTED_PIN });
+    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
     const { deps, calls } = runtimeWithGit([t1Thread(true, NOTED_BODY)], repoRoot, git);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
     assert.equal(result.complete, true);
@@ -1962,7 +1960,7 @@ test("re-running a noted deferred thread that is already replied and resolved po
 
 test("a noted deferred thread resolved without the composed reply fails resolved_note_reply_missing and posts nothing", async () => {
   await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED, { operatorFocus: NOTED_PIN });
+    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
     const { deps, calls } = runtimeWithGit([t1Thread(true, "")], repoRoot, git);
     const result = await verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps);
     assert.deepEqual(result.incomplete.map((entry) => entry.failedStep), ["resolved_note_reply_missing"]);
@@ -1970,66 +1968,3 @@ test("a noted deferred thread resolved without the composed reply fails resolved
   });
 });
 
-test("a note pinned by fingerprint and copied onto an unrelated thread refuses before any reply or resolve", async () => {
-  await withRepoRoot(async (repoRoot) => {
-    const pin = { items: [{ fingerprint: "ffffffffffffffff", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }] };
-    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED, { operatorFocus: pin });
-    const { deps, calls } = runtimeWithGit([unresolvedT1()], repoRoot, git);
-    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps), /no matching operator focus pin/);
-    assert.equal(hasPost(calls), false);
-  });
-});
-
-test("a fixer-written replyNote with no operator focus pin refuses before any reply or resolve", async () => {
-  await withRepoRoot(async (repoRoot) => {
-    const fixerPlan = await deliver(repoRoot, NOTED_DEFERRED);
-    const { deps, calls } = runtimeWithGit([unresolvedT1()], repoRoot, git);
-    await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps), /no matching operator focus pin/);
-    assert.equal(hasPost(calls), false);
-  });
-});
-
-// assertNotesPinned checks both ways: a handoff entry may not drop or alter a bound operator focus pin.
-const pinForm = (replyDisposition, replyNote) => ({ items: [{ threadId: "PRRT_T1", replyDisposition, ...(replyNote ? { replyNote } : {}) }] });
-const entryForm = (disposition, replyNote) => [{ threadId: "PRRT_T1", fixingCommitSha: FIX_SHA, disposition, ...(replyNote ? { replyNote } : {}) }];
-
-for (const [label, pin, entry, expected] of [
-  ["pin deferred+note x, entry tackled", pinForm("deferred", "x"), entryForm("tackled"), /disagrees with its operator focus pin/],
-  ["pin rejected+note x, entry deferred without note", pinForm("rejected", "x"), entryForm("deferred"), /disagrees with its operator focus pin/],
-  ["pin deferred+note x, entry deferred+note y", pinForm("deferred", "x"), entryForm("deferred", "y"), /no matching operator focus pin/],
-  ["pin partially_fixed+note x, entry tackled", pinForm("partially_fixed", "x"), entryForm("tackled"), /disagrees with its operator focus pin/],
-]) {
-  test(`a handoff that drops its pin refuses before any reply or resolve: ${label}`, async () => {
-    await withRepoRoot(async (repoRoot) => {
-      const fixerPlan = await deliver(repoRoot, entry, { operatorFocus: pin });
-      const { deps, calls } = runtimeWithGit([unresolvedT1()], repoRoot, git);
-      await assert.rejects(verifyFixerDisposition({ repo: REPO, pr: PR, headSha: HEAD_SHA, fixerPlan, tmpRoot: "tmp" }, deps), expected);
-      assert.equal(hasPost(calls), false);
-    });
-  });
-}
-
-for (const [label, pin, entry] of [
-  ["pin deferred+note x, entry deferred+note x", pinForm("deferred", "x"), entryForm("deferred", "x")],
-  ["pin rejected+note x, entry rejected+note x", pinForm("rejected", "x"), entryForm("rejected", "x")],
-  ["pin tackled, entry tackled", pinForm("tackled"), entryForm("tackled")],
-  ["pin partially_fixed+note x, entry deferred without note", pinForm("partially_fixed", "x"), entryForm("deferred")],
-  ["no pin, entry tackled", null, entryForm("tackled")],
-]) {
-  test(`a handoff that honors its pin passes the pin check: ${label}`, () => {
-    assert.doesNotThrow(() => assertNotesPinned({ dispositions: entry }, pin, () => []));
-  });
-}
-
-// A scalar entry fingerprint never narrows the pins that bind a thread: every pinned live ACT member counts.
-for (const [label, fingerprint, expected] of [
-  ["no fingerprint", undefined, /disagrees with its operator focus pin/],
-  ["the pinned member fpB", "fpB", /disagrees with its operator focus pin/],
-  ["a different member fpA", "fpA", /disagrees with its operator focus pin/],
-]) {
-  test(`assertNotesPinned binds the fpB pin for a tackled entry with ${label}`, () => {
-    const focus = { items: [{ fingerprint: "fpB", replyDisposition: "deferred", replyNote: "n" }] };
-    const handoff = { dispositions: [{ threadId: "T", fixingCommitSha: FIX_SHA, disposition: "tackled", ...(fingerprint ? { fingerprint } : {}) }] };
-    assert.throws(() => assertNotesPinned(handoff, focus, () => ["fpA", "fpB"]), expected);
-  });
-}

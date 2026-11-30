@@ -871,7 +871,7 @@ test("an answered, judge-rejected question thread is reject-closed, citing the j
       ...roundEntries({ threads: [thread] }),
       {
         assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6270/replies`, "--input", "-"],
-        assertStdinIncludes: ["this question was answered, and the judge rejected the finding", "already decided in the linked issue"],
+        assertStdinIncludes: ["the judge rejected this question", "already decided in the linked issue"],
         stdout: `${JSON.stringify({ id: 7270, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7270` })}\n`,
       },
       resolveThreadEntry("THREAD_Q_REJECTED"),
@@ -944,60 +944,24 @@ test("a judge rationale citing a bare #123 is neutralized, not guard-rejected: t
   ));
 });
 
-test("an UNANSWERED, judge-rejected question thread stays open (no reply/resolve call is made)", async () => {
+test("an unanswered, judge-rejected question thread is reply-closed with the rejection rationale", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
   const fp = fingerprintFinding(finding);
   const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
-  // No `replies` — hasAnswerReply must be false, so the pass never reaches
-  // resolveJudgeRejection at all; a reply/resolve stub would overflow.
   const thread = threadNode({ id: "THREAD_Q_UNANSWERED", commentId: 6271, body: questionBody });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
-    roundEntries({ threads: [thread] }),
+    [
+      ...roundEntries({ threads: [thread] }),
+      { ...postReplyEntry(6271, { id: 7271 }), assertStdinIncludes: ["Already decided elsewhere"] },
+      resolveThreadEntry("THREAD_Q_UNANSWERED"),
+    ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.rejectClosed, 0);
-      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.rejectClosed, 1);
+      assert.equal(result.unresolvedGateThreadCount, 0);
     },
   ));
 });
-
-// hasAnswerReply's exclusion branches (ADR 0088): each of these replies is
-// NOT a genuine answer, so the reject-close pass must never reach
-// resolveJudgeRejection for any of them (a reply/resolve stub in the gh
-// queue would overflow if it did) — the thread stays open exactly like the
-// fully-unanswered case above. A regression in any one of these exclusions
-// would let an UNANSWERED (on the merits) judge-rejected question get
-// reject-closed, which ng:0 forbids.
-for (const [label, reply] of [
-  ["a [bot]-login reply", { body: "Looks fine to me.", author: "some-ci[bot]" }],
-  ["a whitespace-only reply body", { body: "   \n\t  ", author: "operator" }],
-  ["a reply carrying a finding marker", { body: `${buildFindingMarker({ fp: "f".repeat(16), severity: "low", angle: "naming", round: 1 })}\n**low** (\`naming\`): unrelated finding`, author: "operator" }],
-  ["a prior gate automation reply ('Closed at gate close (')", { body: "Closed at gate close (round 1, fingerprint aaaaaaaaaaaaaaaa, severity question, angle scope): already handled.", author: "operator" }],
-  ["a reply mixed with a bare @copilot summon", { body: "Answering now: see the design doc. @copilot please re-review.", author: "operator" }],
-]) {
-  test(`hasAnswerReply exclusion: ${label} does not count as an answer — the thread stays open`, async () => {
-    const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
-    const fp = fingerprintFinding(finding);
-    const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
-    const thread = threadNode({
-      id: "THREAD_Q_EXCLUDED_REPLY",
-      commentId: 6273,
-      body: questionBody,
-      replies: [reply],
-    });
-    await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
-      // No reply/resolve stub: if hasAnswerReply wrongly treats this as an
-      // answer, the pass would call a gh entry past the end of this queue
-      // and the mock would throw "Unexpected gh call".
-      roundEntries({ threads: [thread] }),
-      async ({ env, ghCommand, runChild, repoRoot }) => {
-        const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-        assert.equal(result.rejectClosed, 0);
-        assert.equal(result.unresolvedGateThreadCount, 1);
-      },
-    ));
-  });
-}
 
 // The reject-close pass's per-candidate failure path (runRejectClosePass,
 // mirrors runDispositionPass's own #1973/#1882 fail-closed handling): when
@@ -2428,7 +2392,7 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate: "draft_gate", headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
       await mkdir(findingsDir, { recursive: true });
-      const headOf = { A: a, B: b, none: undefined }[priorHead];
+      const headOf = { A: a, B: b, X: "c".repeat(40), none: undefined }[priorHead];
       await writeFile(
         path.join(findingsDir, `draft_gate-${a}.json`),
         JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: headOf, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it", ...priorFinding }], ...priorExtra }),
@@ -2447,6 +2411,10 @@ const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { as
 
 test("a prior-ledger code act at an ancestor head that the current ledger does not raise again is replied to and resolved", async () => {
   await fixedActCase({}, closesWith(1));
+});
+
+test("a prior-ledger code act at a head that is no ancestor of the current head (after a rebase) is replied to and resolved", async () => {
+  await fixedActCase({ priorHead: "X" }, closesWith(1));
 });
 
 const FIXED_ACT_LEAVE_OPEN = [
