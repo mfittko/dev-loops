@@ -40,6 +40,19 @@ test("create-pr refuses a Refs slice body that lacks the spec sections", async (
   }
 });
 
+test("create-pr main() skips the sibling-PR probe for a conformant Closes slice body", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-closes-slice-pass-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
+    const result = await runNode([...baseArgs, "--body", CONFORMANT.replace("Refs #123", "Closes #123")], { env });
+    assert.equal(result.code, 0, result.stderr);
+    const log = await readFile(ghLogPath, "utf8");
+    assert.ok(!log.includes("timelineItems"), log);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("create-pr accepts a conformant Refs slice body without the sibling-PR probe", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "create-pr-refs-slice-pass-"));
   try {

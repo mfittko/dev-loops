@@ -1008,7 +1008,7 @@ export function stripFencesAndCodeSpans(body) {
   return unfenced.join("\n").replace(/(`+)[\s\S]*?\1/gu, " ");
 }
 
-const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\n]+?)[ \t]*\]/gimu;
+const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\s][^\]\n]*?)[ \t]*\]/gimu;
 
 // The single `Refs|Closes #<n> [slice: <id>]` line of a slice PR body, or null
 // when the body has none or more than one. The slice id is not verified here.
@@ -1017,6 +1017,7 @@ export function extractSliceRef(body) {
   const matches = [...stripFencesAndCodeSpans(body).matchAll(SLICE_REF_LINE)];
   if (matches.length !== 1) return null;
   const [, keyword, issue, sliceId] = matches[0];
+  if (!(Number(issue) > 0)) return null;
   return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
 }
 
@@ -1261,7 +1262,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   } else if (closesIssues.length === 0) {
     errors.push({
       code: "missing_closing_issue_reference",
-      message: "Missing a GitHub closing-keyword issue reference (e.g. `Closes #123`).",
+      message: "Missing a GitHub closing-keyword issue reference (e.g. `Closes #123`) or a `Refs #123 [slice: <id>]` slice line.",
     });
   } else if (Number.isInteger(expectedIssue) && !closesIssues.includes(expectedIssue)) {
     errors.push({

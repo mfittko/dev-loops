@@ -34,7 +34,7 @@ function run(body) {
 }
 
 test("ready-for-review checks the body of a Refs slice PR with no GitHub closing reference", async () => {
-  await assert.rejects(() => run("Refs #55 [slice: m1]\n\nShips it."), /closes #55 but.*PR-description contract.*missing_acceptance_criteria/);
+  await assert.rejects(() => run("Refs #55 [slice: m1]\n\nShips it."), /links #55 but.*PR-description contract.*missing_acceptance_criteria.*or a Refs #N \[slice: <id>\] line/);
 });
 
 test("ready-for-review does not refuse a conformant Refs slice body on the PR-description contract", async () => {

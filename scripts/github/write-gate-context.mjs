@@ -4719,7 +4719,7 @@ export function reviewedWorktreeRoot(headSha, { repoRoot }) {
  *
  * Every closing issue is resolved (via the same detector the enqueue gate
  * uses, `resolveLinkedIssuesFromPr`: deduped, ordered, n>0 guarded, falls back
- * to `Closes/Fixes/Resolves #N` body keywords), not just the first — an
+ * to `Closes/Fixes/Resolves #N` body keywords, then a `Refs #N [slice: <id>]` line), not just the first — an
  * umbrella PR closing several issues previously briefed reviewers with only
  * one issue's ACs and no signal that others were dropped. Each resolved
  * issue's body is fetched from ITS OWN repository (cross-repo closing

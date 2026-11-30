@@ -14,7 +14,6 @@ import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as def
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRefinementConfig, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
-import { stripFencesAndCodeSpans } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, DISPOSITION, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mjs";
@@ -448,7 +447,8 @@ export function deriveUiDesignerReviewExempt({
 
 // Ordered, de-duplicated list of ALL closing-referenced issue numbers for a PR.
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
-// resolves against every one of them, not just a unique single ref.
+// resolves against every one of them, not just a unique single ref. Falls back to
+// the Closes/Fixes/Resolves body keywords, then to a `Refs #N [slice: <id>]` line.
 export function resolveLinkedIssuesFromPr(prData) {
   if (!prData || typeof prData !== "object") return [];
   const dedupe = (nums) => {
@@ -469,7 +469,7 @@ export function resolveLinkedIssuesFromPr(prData) {
   }
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
-  const matches = stripFencesAndCodeSpans(body).match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
+  const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
   const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
   const slice = extractSliceRef(body);

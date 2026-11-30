@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
-import { loadRefinementArtifact } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { loadRefinementArtifact, resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 
 const ISSUE_BODY = "## Acceptance criteria\n\n- [ ] First AC\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n";
 
@@ -39,10 +39,13 @@ test("an uppercase REFS slice line is accepted", () => {
   assert.deepEqual(extractSliceRef("REFS #7 [slice: a]"), { issue: 7, keyword: "Refs", sliceId: "a" });
 });
 
-test("a fenced Closes example does not override a real Refs slice line", async () => {
-  const result = await load("```\nCloses #3\n```\n\nRefs #900 [slice: one]\n");
-  assert.equal(result.linkedIssue, 900);
-  assert.equal(result.specSource, "linked_issue");
+test("a code-span Closes body with no closing references still resolves its issue", () => {
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "`Closes #12`", closingIssuesReferences: [] }), [12]);
+});
+
+test("extractSliceRef rejects issue 0 and a blank slice id", () => {
+  for (const body of ["Refs #0 [slice: x]", "Closes #0 [slice: x]", "Refs #7 [slice: ]", "Refs #7 [slice:]"]) assert.equal(extractSliceRef(body), null, body);
+  assert.deepEqual(extractSliceRef("Refs #7 [slice:d3]"), { issue: 7, keyword: "Refs", sliceId: "d3" });
 });
 
 test("extractSliceRef parses one line per keyword", () => {

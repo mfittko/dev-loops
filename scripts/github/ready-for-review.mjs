@@ -301,12 +301,12 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   // issue-less PR — that path stays validate-pr-body-spec's existing
   // --no-issue job, unchanged.
   const sliceRef = extractSliceRef(prState.body);
-  const specIssues = prState.closingIssues.length > 0 ? prState.closingIssues : (sliceRef ? [sliceRef.issue] : []);
+  const specIssues = prState.closingIssues.length > 0 ? prState.closingIssues : (sliceRef?.keyword === "Refs" ? [sliceRef.issue] : []);
   const prBodySpec = specIssues.length > 0
     ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    throw new Error(`PR #${options.pr} closes ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference.`);
+    throw new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`);
   }
   // restore-ready's seam (skipCiPrecondition) skipped CI, so the marker
   // verdict read above is the ONLY evidence the head is still clean; re-read
