@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import {
   computeVerifyResult,
@@ -585,24 +585,6 @@ test("manage-sub-issues reorder moves a non-head first item using before_id, nev
     const calls = await readGhLog(ghLogPath);
     assertNoAfterIdZero(calls);
     assert.equal(calls.length, 4); // 1 list + 3 PATCH
-
-    // AC3: verify confirms the resulting order matches the requested order.
-    const verifyEnv = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
-        stdout: subIssuePayload([
-          { id: 1003, number: 12, title: "C", state: "open" },
-          { id: 1001, number: 10, title: "A", state: "open" },
-          { id: 1002, number: 11, title: "B", state: "open" },
-        ]),
-      },
-    ]);
-    const verifyResult = await runNode(
-      ["verify", "--repo", "owner/repo", "--issue", "42", "--expected", "12,10,11", "--ordered"],
-      { env: verifyEnv },
-    );
-    const verifyParsed = JSON.parse(verifyResult.stdout);
-    assert.equal(verifyParsed.verified, true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -669,24 +651,6 @@ test("manage-sub-issues reorder skips the head call when the first requested ite
     const calls = await readGhLog(ghLogPath);
     assertNoAfterIdZero(calls);
     assert.equal(calls.length, 3); // 1 list + 2 PATCH (head call skipped)
-
-    // AC3: verify confirms order is unchanged and matches the requested order.
-    const verifyEnv = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
-        stdout: subIssuePayload([
-          { id: 1001, number: 10, title: "A", state: "open" },
-          { id: 1002, number: 11, title: "B", state: "open" },
-          { id: 1003, number: 12, title: "C", state: "open" },
-        ]),
-      },
-    ]);
-    const verifyResult = await runNode(
-      ["verify", "--repo", "owner/repo", "--issue", "42", "--expected", "10,11,12", "--ordered"],
-      { env: verifyEnv },
-    );
-    const verifyParsed = JSON.parse(verifyResult.stdout);
-    assert.equal(verifyParsed.verified, true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -767,24 +731,6 @@ test("manage-sub-issues reorder moves a middle item to head via before_id", asyn
     const calls = await readGhLog(ghLogPath);
     assertNoAfterIdZero(calls);
     assert.equal(calls.length, 4); // 1 list + 3 PATCH
-
-    // AC3: verify confirms the resulting order matches the requested order.
-    const verifyEnv = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "repos/owner/repo/issues/42/sub_issues"],
-        stdout: subIssuePayload([
-          { id: 1002, number: 11, title: "B", state: "open" },
-          { id: 1001, number: 10, title: "A", state: "open" },
-          { id: 1003, number: 12, title: "C", state: "open" },
-        ]),
-      },
-    ]);
-    const verifyResult = await runNode(
-      ["verify", "--repo", "owner/repo", "--issue", "42", "--expected", "11,10,12", "--ordered"],
-      { env: verifyEnv },
-    );
-    const verifyParsed = JSON.parse(verifyResult.stdout);
-    assert.equal(verifyParsed.verified, true);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

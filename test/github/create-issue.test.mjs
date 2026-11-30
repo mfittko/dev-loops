@@ -211,8 +211,10 @@ test("runCli: --jq extracts issueNumber; --silent maps to exit code", async () =
   assert.equal(stdout.get().trim(), "42");
 
   const { run: run2 } = stubGh();
-  const code2 = await runCli(["--repo", "o/n", "--title", "T", "--body", "b", "--silent"], { run: run2, stdout: captureStream(), detectOriginSlug: () => null });
+  const silentStdout = captureStream();
+  const code2 = await runCli(["--repo", "o/n", "--title", "T", "--body", "b", "--silent"], { run: run2, stdout: silentStdout, detectOriginSlug: () => null });
   assert.equal(code2, 0);
+  assert.equal(silentStdout.get(), "");
 });
 
 test("runCli: fails closed (exit 1) with {ok:false,error} JSON on gh failure", async () => {

@@ -107,6 +107,12 @@ test("restFetchPrView maps head/base sha and labels (string or object shape)", a
   assert.deepEqual(result, { headRefOid: "abc1234", baseRefOid: "def5678", baseRefName: "main", labels: ["gate:full"] });
 });
 
+test("restFetchPrView passes a string label through unchanged", async () => {
+  const fetchImpl = async () => jsonResponse({ labels: ["plain-label", { name: "gate:full" }] });
+  const result = await restFetchPrView("o/r", 17, { GH_TOKEN: "tok" }, { fetchImpl });
+  assert.deepEqual(result.labels, ["plain-label", "gate:full"]);
+});
+
 test("restFetchPrView tolerates a missing head/base/labels shape", async () => {
   const fetchImpl = async () => jsonResponse({});
   const result = await restFetchPrView("o/r", 17, { GH_TOKEN: "tok" }, { fetchImpl });

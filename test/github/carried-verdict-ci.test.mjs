@@ -102,6 +102,6 @@ test("ordinary ready-for-review still checks CI first (unchanged)", async () => 
 test("summarizeExistingComment never treats a carried marker as same-head evidence", () => {
   const head = "a".repeat(40);
   const marker = { visible: true, headSha: head, verdict: "clean", commentId: 1, carriedFrom: "b".repeat(40) };
-  assert.equal(summarizeExistingComment({ strict: null, marker, headSha: head }) == null || summarizeExistingComment({ strict: null, marker, headSha: head }).kind !== "marker", true);
+  assert.equal(summarizeExistingComment({ strict: null, marker, headSha: head }), null);
   assert.equal(summarizeExistingComment({ strict: null, marker: { ...marker, carriedFrom: undefined }, headSha: head }).kind, "marker");
 });

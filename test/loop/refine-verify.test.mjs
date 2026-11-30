@@ -456,11 +456,13 @@ test("each refusal names the rule it upholds (AC5)", () => {
 });
 
 test("checker USAGE strings mention the new validation categories (AC1)", async () => {
-  const completenessSrc = await readFile("scripts/refine/refinement-completeness-checker.mjs", "utf8");
-  assert.match(completenessSrc, /scope-boundary ownership prose \(missing_scope_boundary\)/);
+  const completeness = await runNode(path.resolve("scripts/refine/refinement-completeness-checker.mjs"), ["--help"]);
+  assert.equal(completeness.code, 0, completeness.stderr);
+  assert.match(completeness.stdout, /scope-boundary ownership prose \(missing_scope_boundary\)/);
 
-  const linkageSrc = await readFile("scripts/refine/prose-linkage-detector.mjs", "utf8");
-  assert.match(linkageSrc, /duplicate a child checklist \(duplicate_child_checklist\)/);
+  const linkage = await runNode(path.resolve("scripts/refine/prose-linkage-detector.mjs"), ["--help"]);
+  assert.equal(linkage.code, 0, linkage.stderr);
+  assert.match(linkage.stdout, /duplicate a child checklist \(duplicate_child_checklist\)/);
 });
 
 test("hasScopeBoundary: partial boundary without issue ref fires missing_scope_boundary (AC2 negative)", () => {

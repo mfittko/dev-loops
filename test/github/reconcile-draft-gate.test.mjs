@@ -15,7 +15,7 @@ import os from "node:os";
 import path from "node:path";
 import { execFileSync } from "node:child_process";
 import { test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, makeGhMock as makeGhMockRaw, runIdFreeEnv, runNode as runNodeHelper, trustGhEntries, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, makeGhMock as makeGhMockRaw, runIdFreeEnv, runNode as runNodeHelper, trustGhEntries } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -1063,10 +1063,13 @@ test("reconcile-draft-gate succeeds for a light-mode under-threshold PR under ac
     });
     // Call count is non-deterministic: the post-update comment-verification
     // re-fetch may add 0 (CI) or 2 (local under load) extra gh calls on top of
-    // the 16 deterministic calls (3 initial evidence + 1 CI + 2 draft-convert +
-    // 7 coordination context + 1 light-facts fetch + 1 POST + 1 ready). Assert a
-    // floor so the optional verification path does not flake the test.
-    assert.ok(await readGhCallCount(tempDir) >= 16, `expected >= 16 gh calls`);
+    // the 19 deterministic calls (3 initial evidence + 1 CI + 2 draft-convert +
+    // 7 coordination context + 1 light-facts fetch + 3 untrusted-skip-note
+    // reads + 1 POST + 1 ready). Assert the closed set {19, 21} so the optional
+    // verification path does not flake the test and an extra or missing call
+    // still fails it.
+    const callCount = await readGhCallCount(tempDir);
+    assert.ok(callCount === 19 || callCount === 21, `expected 19 or 21 gh calls, got ${callCount}`);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

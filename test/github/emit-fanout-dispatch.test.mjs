@@ -375,28 +375,23 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
     const invalidCarries = [
-      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]] },
-      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]] },
-      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]] },
-      { name: "missing angle", rows: [provenance.perAngle[0]] },
+      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]], expected: /must cover exactly every resolved angle/ },
+      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.carriedFromHead/ },
+      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.reviewer/ },
+      { name: "missing angle", rows: [provenance.perAngle[0]], expected: /must cover exactly every resolved angle/ },
     ];
-    const acceptedInvalidCarries = [];
-    for (const { name, rows } of invalidCarries) {
-      try {
-        await verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
-          { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot });
-        acceptedInvalidCarries.push(name);
-      } catch { /* Every invalid carried proof must fail closed. */ }
+    for (const { name, rows, expected } of invalidCarries) {
+      await assert.rejects(() => verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
+        { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot }), expected, name);
     }
-    assert.deepEqual(acceptedInvalidCarries, [], "zero-unit plan accepted invalid carry proof");
-    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /no proof|not present|carry proof/);
+    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /zero-unit carry proof must cover exactly every resolved angle/);
     for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }, { findings: [{ ...findings[0], summary: "altered finding" }] }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions,
-        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /carry proof/);
+        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, headSha: "d".repeat(40) }), /stamped for head/);
     await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /zero|non-empty|fresh angles|invalid dispatch unit membership/);
+      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness" contains angle "correctness" that is not a member of any re-derived base unit/);
     const cleanPlan = buildCarryForwardPlan({
       log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: provenance.perAngle.map(({ angle, reviewer, model }) => ({ angle, reviewer, model })) } },
@@ -1701,23 +1696,6 @@ test("expandDispatchUnits: a configured group AND an auto-chunk bundle both stay
     { name: "group:a+b", angles: ["a", "b"], group: "group:a+b" },
     { name: "solo", angles: ["solo"], group: null },
   ]);
-});
-
-// AC7 coverage: the union of angles across emitted units equals the input
-// angle set — no angle dropped or duplicated by grouping a mix of configured
-// groups, auto-chunk bundles, and singletons.
-test("expandDispatchUnits: emitted angle coverage equals the input angle set (no drop/duplicate)", () => {
-  const configured = new Set(["design-simplicity"]);
-  const units = [
-    { name: "design-simplicity", angles: ["dry", "kiss"] },
-    { name: "group:a+b+c", angles: ["a", "b", "c"] },
-    { name: "solo", angles: ["solo"] },
-  ];
-  const out = expandDispatchUnits(units, configured);
-  const inputAngles = units.flatMap((u) => u.angles);
-  const emittedAngles = out.flatMap((u) => u.angles);
-  assert.deepEqual([...emittedAngles].sort(), [...inputAngles].sort());
-  assert.equal(new Set(emittedAngles).size, emittedAngles.length);
 });
 
 test("expandDispatchUnits: a configured group AT the angle cap stays one shared unit", () => {

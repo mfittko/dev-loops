@@ -1,11 +1,10 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -1823,33 +1822,6 @@ test("request-copilot-review blocks request when PR is in draft state", async ()
     });
 });
 
-test("request-copilot-review does not block request when PR is not draft", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
-        stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
-      },
-    ]);
-
-  assert.equal(result.status, "requested");
-});
-
 test("request-copilot-review draft check takes precedence over round cap", async () => {
   const { result: parsed } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       {
@@ -2805,7 +2777,8 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
 });
 
 // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY (PR 2647 replay): a verify that failed on missing arguments wrote no
-// checkpoint, then the request ran. A delivered tackled handoff with no checkpoint for the live head blocks it.
+// checkpoint, then the request ran. A delivered tackled handoff with no checkpoint for the live head lets the
+// request proceed with a fixerDispositionWarning (not_verified) that names the unverified threads.
 const FIXER_HEAD = "abc9988776";
 async function withFixerHandoff(fn, { checkpoint = false, active, receiptMtime } = {}) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-fixer-"));

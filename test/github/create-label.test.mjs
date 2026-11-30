@@ -1,11 +1,17 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildLabelArgs, createLabel } from "../../scripts/github/create-label.mjs";
+import { buildLabelArgs, createLabel, parseCreateLabelCliArgs } from "../../scripts/github/create-label.mjs";
 
-test("buildLabelArgs includes name, repo and default color", () => {
+test("buildLabelArgs includes name, repo and color", () => {
   const args = buildLabelArgs({ repo: "o/n", name: "gate:full", color: "d73a4a" });
   assert.deepEqual(args, ["label", "create", "gate:full", "--repo", "o/n", "--color", "d73a4a"]);
+});
+
+test("parseCreateLabelCliArgs defaults the color to d73a4a when --color is absent or blank", () => {
+  assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x"]).color, "d73a4a");
+  assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x", "--color", "  "]).color, "d73a4a");
+  assert.equal(parseCreateLabelCliArgs(["--repo", "o/n", "--name", "x", "--color", "00ff00"]).color, "00ff00");
 });
 
 test("buildLabelArgs respects a color override", () => {

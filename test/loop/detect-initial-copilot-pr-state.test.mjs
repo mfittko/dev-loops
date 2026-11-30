@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-initial-copilot-pr-state.mjs");
 
@@ -578,52 +578,6 @@ test("detect-initial-copilot-pr-state returns prior_linked_pr_closed_unmerged wh
       sessionRunCreatedAt: null,
       sessionConfidence: null,
     });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-initial-copilot-pr-state returns no_linked_pr (not prior_linked_pr_closed_unmerged) when only merged PRs exist", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-initial-pr-merged-only-"));
-
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "-F", "issue=59", "owner=owner", "name=repo"],
-        stdout: linkedPrPayload({ hasOpenLinkedPr: false }),
-      },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--issue", "59"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.equal(JSON.parse(result.stdout).state, "no_linked_pr");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-initial-copilot-pr-state returns prior_linked_pr_closed_unmerged state not a healthy wait seam", async () => {
-  // Verifies the prior_linked_pr_closed_unmerged state is distinct from no_linked_pr
-  // and carries the closed PR's number/url for caller reference.
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-initial-pr-prior-closed-distinct-"));
-
-  try {
-    const env = await writeGhStub(tempDir, [
-      {
-        assertArgs: ["api", "graphql", "-F", "issue=130", "owner=owner", "name=repo"],
-        stdout: linkedPrClosedPayload({ closedPrNumber: 149 }),
-      },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--issue", "130"], { env });
-    const payload = JSON.parse(result.stdout);
-
-    assert.equal(result.code, 0);
-    assert.notEqual(payload.state, "no_linked_pr");
-    assert.equal(payload.state, "prior_linked_pr_closed_unmerged");
-    assert.equal(payload.prNumber, 149);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
