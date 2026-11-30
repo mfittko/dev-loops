@@ -468,7 +468,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
 
   try {
     const result = await main(args, { env, runChild, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
     process.exitCode = classifyExitCode(err);

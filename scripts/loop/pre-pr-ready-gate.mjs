@@ -347,10 +347,10 @@ export async function runCli(argv = process.argv.slice(2), runtime = {}) {
   const result = await prePrReadyGate(options, runtime);
   if (!result.ok) {
     // Failure prints to stderr (existing contract); jq/silent apply there too.
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stderr, stderr: process.stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stderr, stderr: process.stderr });
     return result;
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr });
   return result;
 }
 

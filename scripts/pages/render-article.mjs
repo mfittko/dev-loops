@@ -70,14 +70,16 @@ const slugify = (s) =>
 /** Inline markdown → HTML: escape first, then `code`, **bold**, *em*, [links]. */
 function renderInline(text) {
   let out = escapeHtml(text);
-  out = out.replace(/`([^`]+)`/g, (_, code) => `<code>${code}</code>`);
+  // Code spans are lifted out first so bold, emphasis and links never touch their content.
+  const codeSpans = [];
+  out = out.replace(/`([^`]+)`/g, (_, code) => `\u0000${codeSpans.push(`<code>${code}</code>`) - 1}\u0000`);
   out = out.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
   out = out.replace(/(^|[^*])\*([^*\s][^*]*)\*/g, "$1<em>$2</em>");
   out = out.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (_, label, href) => {
     const target = href.replace(/^(\.{1,2}\/[^)#]*)\.md(#[^)]*)?$/, "$1.html$2");
     return `<a href="${target}">${label}</a>`;
   });
-  return out;
+  return out.replace(/\u0000(\d+)\u0000/g, (_, i) => codeSpans[Number(i)]);
 }
 
 /** Wrap `#`-to-end-of-line comments of an escaped code block in .cm spans. */

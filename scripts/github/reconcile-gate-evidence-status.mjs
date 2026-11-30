@@ -121,6 +121,7 @@ export function parseReconcileCliArgs(argv) {
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
+  if (values.fields) out.fields = values.fields;
   return out;
 }
 
@@ -256,7 +257,7 @@ async function main() {
   }
   try {
     const result = await reconcileGateEvidenceStatus(options);
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: result.ok !== false });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

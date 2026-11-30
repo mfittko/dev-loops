@@ -2184,7 +2184,7 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(text, new RegExp(`Act item ${ACT_REF}: operator decision: Use remedy B: guard the deref in the caller\\n`));
     assert.match(text, new RegExp(`Act-list text for ${ACT_REF} \\(reviewer-authored, not an operator decision\\): "null deref"`));
     assert.match(text, /Round: Round 8: keep the churn rule/);
-    assert.match(text, /never changes its disposition/);
+    assert.match(text, /only a defer or reject: decision closes the item/);
     // Each emit draws a new execution identity, so a digest inequality is vacuous; assert the pinned content.
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: keep the churn rule", items: [{ fingerprint: ACT_REF, decision: "Use remedy B: guard the deref in the caller", summary: "null deref" }] });
     const absent = await readFile(plain.promptPath, "utf8");
@@ -2193,6 +2193,15 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(absent, /\n\n## Required reads\n/);
     assert.ok(!absent.includes("\n\n\n## Required reads"));
     assert.equal(renderOperatorFocusSection(null), "");
+  });
+});
+
+test("3577: a round 2 emission with the round 1 focus file drops a closed item the act list lacks and writes a work order", async () => {
+  await withFixture(async ({ root, emit }) => {
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0000000000000001", decision: "defer" }, { fingerprint: "0000000000000002", decision: "reject: keep Closes" }, { fingerprint: ACT_REF, decision: "Use remedy B" }] }));
+    const plan = await emit({ operatorFocusFile: focusFile });
+    assert.deepEqual(plan.workOrder.operatorFocus.items.map((item) => item.fingerprint), [ACT_REF]);
   });
 });
 
@@ -2836,6 +2845,18 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
     const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
     assert.equal(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).length, 1, "an all-escalated list carries the bound item");
   });
+  // A closed decision (defer or reject:) closes the item: the withheld escalated finding stays out of the act list.
+  for (const decision of ["defer", "reject: out of scope"]) {
+    await withFixture(async (fx) => {
+      const focusFile = await setup(fx, [sibling], [{ fingerprint: escalatedFp, decision }]);
+      const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
+      assert.deepEqual(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).map((i) => i.fingerprint), [sibling.fingerprint]);
+    });
+    await withFixture(async (fx) => {
+      const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision }]);
+      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    });
+  }
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [sibling], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
     await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);

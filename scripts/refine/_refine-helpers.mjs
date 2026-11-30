@@ -269,9 +269,9 @@ export function normalizeScopeToken(value) {
 // in the payload, not the exit code — a parsed --json run exits 0 even when
 // result.ok is false, unless --jq/--silent explicitly turns the verdict into
 // the exit code (predicate/--silent semantics from the shared jq-output contract).
-export function writeCheckerOutput(result, { stdout = process.stdout, stderr = process.stderr, json = false, jq, silent }) {
+export function writeCheckerOutput(result, { stdout = process.stdout, stderr = process.stderr, json = false, jq, silent, fields }) {
   if (json) {
-    return emitResult(result, { jq, silent, stdout, stderr, ok: true });
+    return emitResult(result, { jq, silent, fields, stdout, stderr, ok: true });
   }
 
   const status = result.ok ? "PASS" : "FAIL";

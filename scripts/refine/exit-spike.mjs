@@ -115,7 +115,7 @@ export function parseExitSpikeCliArgs(argv) {
 // contract's exit code (0/1/2) when --json + --jq/--silent are in play.
 function emit(stdout, options, summary, humanLines) {
   if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, stdout });
+    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
   } else {
     stdout.write(`${humanLines.join("\n")}\n`);
     process.exitCode = summary.ok ? 0 : 1;

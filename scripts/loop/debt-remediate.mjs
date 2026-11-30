@@ -207,7 +207,7 @@ export async function runCli(argv) {
   // the existing exit 1 by default, and an invalid --jq filter still fails
   // closed with exit 2 instead of being swallowed by this fixed exit code.
   const failEarly = (payload) => ({
-    exitCode: emitResult(payload, { jq: options.jq, silent: options.silent, stdout: process.stderr, stderr: process.stderr }),
+    exitCode: emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stderr, stderr: process.stderr }),
   });
 
   if (!options.input) {
@@ -313,7 +313,7 @@ export async function runCli(argv) {
 
   const outputTarget = report.ok ? process.stdout : process.stderr;
   return {
-    exitCode: emitResult(report, { jq: options.jq, silent: options.silent, stdout: outputTarget, stderr: process.stderr }),
+    exitCode: emitResult(report, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: outputTarget, stderr: process.stderr }),
   };
 }
 

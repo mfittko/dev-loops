@@ -4655,6 +4655,17 @@ test("3652: the detector with a real focus file that defers the only act item na
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+test("3577: the detector with a focus file that rejects the only act item names the clean-verdict poster, not the fixer", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const focusFile = path.join(fixture.tempDir, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "reject: keep Closes" }] }), "utf8");
+    const result = await fixture.detect({ operatorFocusFile: focusFile });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+    assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 test("3652: a deferred locatable act item with its own open gate thread still names the clean-verdict poster", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
   try {

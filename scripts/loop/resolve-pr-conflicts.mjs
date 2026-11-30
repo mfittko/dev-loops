@@ -473,7 +473,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
   try {
     const result = await resolvePrConflicts(options, { env });
     if (options.json) {
-      return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+      return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     }
     stdout.write(`${result.action} (base ${result.base}${result.resolvedFiles.length ? `, resolved ${result.resolvedFiles.join(", ")}` : ""}${result.pushed ? ", pushed" : ""})\n`);
     return 0;
@@ -482,7 +482,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     if (Array.isArray(error?.conflictFiles)) {
       payload.conflictFiles = error.conflictFiles;
     }
-    return emitResult(payload, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+    return emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
   }
 }
 

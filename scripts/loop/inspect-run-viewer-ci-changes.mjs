@@ -81,7 +81,7 @@ export async function runCli(
   if (env.GITHUB_OUTPUT) {
     await appendFile(env.GITHUB_OUTPUT, `inspect_run_viewer=${result.shouldRun}\n`, "utf8");
   }
-  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   return result;
 }
 if (isDirectCliRun(import.meta.url)) {

@@ -5,6 +5,50 @@ import { test } from "bun:test";
 
 import { createInspectRunViewerServer } from "../../scripts/loop/inspect-run-viewer.mjs";
 import { makeSnapshot, requestOnce } from "./inspect-run-viewer-test-helpers.mjs";
+import { runResolverForTarget } from "../../scripts/loop/inspect-run-viewer/server.mjs";
+
+test("runResolverForTarget returns null without spawning for a foreign repo", async () => {
+  let spawns = 0;
+  const result = await runResolverForTarget(
+    { repo: "other/repo", pr: 5 },
+    { repoRoot: "/some/checkout", detectRepoSlugImpl: () => "owner/repo", execFileImpl: async () => { spawns += 1; return { stdout: "{}", stderr: "" }; } },
+  );
+  assert.equal(result, null);
+  assert.equal(spawns, 0);
+});
+
+test("runResolverForTarget runs the absolute script path built from import.meta.url", async () => {
+  const calls = [];
+  const result = await runResolverForTarget(
+    { repo: "owner/repo", pr: 5 },
+    {
+      repoRoot: "/some/checkout",
+      detectRepoSlugImpl: () => "owner/repo",
+      execFileImpl: async (file, args, opts) => { calls.push({ file, args, opts }); return { stdout: "{\"bundleKind\":\"resolved\"}", stderr: "" }; },
+    },
+  );
+  assert.deepEqual(result, { bundleKind: "resolved" });
+  assert.equal(calls[0].opts.cwd, "/some/checkout");
+  assert.match(calls[0].args[0], /^\/.*scripts\/loop\/resolve-dev-loop-startup\.mjs$/);
+});
+
+test("createInspectRunViewerServer returns 400 from /handoff-envelope.json when the envelope resolves to null", async () => {
+  const adapter = {
+    async loadSnapshot() { return makeSnapshot({}); },
+    async listAssignedPullRequests() { return []; },
+    loadHandoffEnvelope: async () => null,
+  };
+  const server = createInspectRunViewerServer({ host: "127.0.0.1", port: 0 }, { adapter });
+  server.listen(0, "127.0.0.1");
+  await once(server, "listening");
+  try {
+    const response = await requestOnce(`http://127.0.0.1:${server.address().port}/handoff-envelope.json?repo=owner%2Frepo&pr=77`);
+    assert.equal(response.statusCode, 400, response.body);
+  } finally {
+    server.close();
+    await once(server, "close");
+  }
+});
 test("createInspectRunViewerServer answers /healthz without touching the adapter", async () => {
   let adapterCalls = 0;
   const adapter = {

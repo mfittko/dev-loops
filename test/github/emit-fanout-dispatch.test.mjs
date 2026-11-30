@@ -319,7 +319,6 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     for (const [label, badPath, expected] of [
       ["unreadable", path.join(repoRoot, "does-not-exist.json"), /zero-unit carry proof refused/],
       ["relative", "carry-plan-input.json", /must be an absolute path/],
-      ["empty", "", /must be an absolute path/],
       ["another head", staleFile, /does not match this round/],
     ]) {
       const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", badPath], { cwd: repoRoot });
@@ -1075,6 +1074,30 @@ test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan fi
     const result = runEmitCli([...RETRY_ARGS, "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
     assert.equal(result.status, 2);
     assert.equal(await readFile(planPath, "utf8"), '{"keep":true}');
+  });
+});
+
+test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps its refusals (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: TWO_PENDING });
+    const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("--same-head-retry"), true);
+    const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(withoutPending.status, 2);
+    assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
+    const both = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x", "--carry-forward-plan-file=y"], { cwd: tmpDir });
+    assert.notEqual(both.status, 0);
+    assert.match(both.stdout + both.stderr, /mutually exclusive/);
+  });
+});
+
+test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "--pending"], { cwd: tmpDir });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--tmp-root/);
+    assert.equal(existsSync(path.join(tmpDir, "--pending")), false);
   });
 });
 
@@ -3066,7 +3089,7 @@ test("emit-fanout-dispatch.mjs --ci-file with an empty value, a missing file or 
   await withTmpDir(async (tmp) => {
     const bad = path.join(tmp, "bad.json");
     await writeFile(bad, "not json");
-    for (const [label, value, pattern] of [["empty", "", /must not be an empty value/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
+    for (const [label, value, pattern] of [["empty", "", /Missing value for --ci-file/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
       const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", value], { cwd: tmp });
       assert.equal(result.status, 2, label);
       assert.match(result.stderr, pattern, label);

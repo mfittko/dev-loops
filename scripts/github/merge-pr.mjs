@@ -1311,7 +1311,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   try {
     const result = await mergePr(options, runtime);
     // --check exits 0 whenever the preconditions could be evaluated; ok:false in the JSON carries the failures.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: options.check ? true : result.ok !== false });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: options.check ? true : result.ok !== false });
   } catch (error) {
     if (error && typeof error === "object" && error.mergePrFailure) {
       stderr.write(`${JSON.stringify({ ...error.mergePrFailure, error: error.message })}\n`);

@@ -207,7 +207,7 @@ export async function runCli(
     { repo: options.repo, issue: options.issue },
     { env, ghCommand, tracker },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {

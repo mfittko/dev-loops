@@ -2,9 +2,9 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   parsePromoteCliArgs,
@@ -1410,6 +1410,27 @@ test("steer-loop.mjs status --help prints usage", async () => {
   assert.match(result.stdout, /--run-id/);
   assert.match(result.stdout, /Choose exactly one target mode/);
   assert.doesNotMatch(result.stdout, /Required:\n  --run-id <id>[\s\S]*--repo <owner\/name>[\s\S]*--pr <number>/);
+});
+
+test("steer-loop.mjs <subcommand> --help prints help without a trust read, while a real run still refuses an invalid trust config", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "steer-loop-trust-"));
+  try {
+    initGitFixture(dir, { branch: "main", commit: null });
+    await writeFile(path.join(dir, ".devloops"), "version: 1\ntrust:\n  reviewers:\n    - 'bad login'\n");
+    runGitFixture(dir, ["add", ".devloops"]);
+    runGitFixture(dir, ["commit", "-q", "-m", "init"]);
+    runGitFixture(dir, ["update-ref", "refs/remotes/origin/main", "HEAD"]);
+    runGitFixture(dir, ["symbolic-ref", "refs/remotes/origin/HEAD", "refs/remotes/origin/main"]);
+    const run = (...args) => spawnSync(process.execPath, [scriptPath, ...args], { cwd: dir, encoding: "utf8" });
+    for (const sub of ["submit", "status", "promote"]) {
+      const help = run(sub, "--help");
+      assert.equal(help.status, 0, `${sub}: ${help.stderr}`);
+      assert.match(help.stdout, new RegExp(`steer-loop\\.mjs ${sub}`));
+    }
+    assert.equal(run("status", "--run-id", "r").status, 3);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("steer-loop.mjs promote --help prints usage", async () => {

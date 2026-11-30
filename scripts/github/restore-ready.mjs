@@ -64,7 +64,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseRestoreReadyCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
   const result = await restoreReady(options, runtime);
-  return emitResult(result, { jq: options.jq, silent: options.silent });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

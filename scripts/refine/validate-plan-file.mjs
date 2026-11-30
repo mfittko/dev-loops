@@ -52,7 +52,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   const markdownText = await readFile(options.input, "utf8");
   const result = validatePlanFile(markdownText);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent });
+  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
   return result;
 }
 

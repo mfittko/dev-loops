@@ -422,7 +422,7 @@ export async function runCli(
     if (result?.ok === false) {
       stderr.write(`${JSON.stringify({ ok: false, code: result.code, error: result.error, resetAt: result.resetAt ?? null })}\n`);
     }
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;

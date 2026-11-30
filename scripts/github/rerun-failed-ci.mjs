@@ -134,7 +134,7 @@ export async function rerunFailedCi(options, runtime = {}) {
 export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseRerunFailedCiCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
-  return emitResult(await rerunFailedCi(options, runtime), { jq: options.jq, silent: options.silent });
+  return emitResult(await rerunFailedCi(options, runtime), { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

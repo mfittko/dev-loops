@@ -9,6 +9,7 @@ import {
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
@@ -160,6 +161,8 @@ export async function runCli(
   // that already succeeded -> a caller retry double-posts).
   const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
     result = await commentIssue(options, { env, ghCommand, run });
@@ -167,7 +170,7 @@ export async function runCli(
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

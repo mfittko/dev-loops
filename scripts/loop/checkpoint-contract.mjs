@@ -241,6 +241,7 @@ function parseCliArgs(argv) {
     identity,
     provenance,
     jq: values.jq,
+    fields: values.fields,
     silent: values.silent === true,
   };
 }
@@ -257,7 +258,7 @@ async function run(argv) {
   const checkpointPath = path.join(resolveCheckpointRepoRoot(process.cwd()), CHECKPOINT_FILE);
   await mkdir(path.dirname(checkpointPath), { recursive: true });
   await writeFile(checkpointPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  return emitResult({ ok: true, path: CHECKPOINT_FILE, checkpoint: payload }, { jq: parsed.jq, silent: parsed.silent });
+  return emitResult({ ok: true, path: CHECKPOINT_FILE, checkpoint: payload }, { jq: parsed.jq, silent: parsed.silent, fields: parsed.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

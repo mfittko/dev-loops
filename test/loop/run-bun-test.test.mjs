@@ -1000,3 +1000,21 @@ test("isEntryScript uses import.meta.main when defined and compares paths on Nod
   assert.equal(isEntryScript(undefined, "/other.mjs", url), false);
   assert.equal(isEntryScript(undefined, undefined, url), false);
 });
+
+test("runBunTest discovers test files in repoRoot and spawns with cwd repoRoot", async () => {
+  const root = await mkdtemp(path.join(tmpdir(), "run-bun-test-root-"));
+  try {
+    await mkdir(path.join(root, "test"), { recursive: true });
+    await writeFile(path.join(root, "test", "fixture.test.mjs"), "// fixture-needle\n");
+    let spawned;
+    const code = await runBunTest(["--referencing", "fixture-needle"], {
+      repoRoot: root,
+      captureFactory: async () => memoryCapture("1 pass\n 0 fail\nRan 1 test across 1 file. [4.00ms]\n", []),
+      spawnImpl: (command, args, options) => { spawned = { args, options }; return fakeChild(() => {})(command, args, options); },
+      stdout: { write() {} }, stderr: { write() {} },
+    });
+    assert.equal(code, 0);
+    assert.ok(spawned.args.includes("test/fixture.test.mjs"));
+    assert.equal(spawned.options.cwd, root);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});

@@ -7,7 +7,6 @@ import { test } from "bun:test";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 import {
   splitVersion,
-  compareVersions,
   resolveVerdictLedgerSource,
 } from "../../scripts/loop/resolve-verdict-ledger-source.mjs";
 
@@ -22,16 +21,16 @@ test("splitVersion parses core and rc.N prerelease", () => {
   assert.equal(splitVersion(null), null);
 });
 
-test("compareVersions orders rc and release versions", () => {
-  // rc.1 < rc.5 < final release
-  assert.equal(compareVersions("1.0.0-rc.1", "1.0.0-rc.5"), -1);
-  assert.equal(compareVersions("1.0.0-rc.5", "1.0.0-rc.1"), 1);
-  assert.equal(compareVersions("1.0.0-rc.5", "1.0.0"), -1);
-  assert.equal(compareVersions("1.0.0", "1.0.0-rc.5"), 1);
-  assert.equal(compareVersions("1.0.0-rc.1", "1.0.0-rc.1"), 0);
+test("resolveVerdictLedgerSource never reports an unparseable version as stale", () => {
+  assert.equal(resolveVerdictLedgerSource({ installedVersion: "nope", sourceVersion: "1.0.0-rc.5" }).stale, false);
+  assert.equal(resolveVerdictLedgerSource({ installedVersion: "1.0.0-rc.5", sourceVersion: "nope" }).stale, false);
   // core bump dominates prerelease
-  assert.equal(compareVersions("1.1.0-rc.1", "1.0.0-rc.9"), 1);
-  assert.equal(Number.isNaN(compareVersions("nope", "1.0.0-rc.5")), true);
+  assert.equal(resolveVerdictLedgerSource({ installedVersion: "1.0.0-rc.9", sourceVersion: "1.1.0-rc.1" }).stale, true);
+});
+
+test("CLI rejects an unknown flag", async () => {
+  const { code } = await runNode(["--bogus"]);
+  assert.notEqual(code, 0);
 });
 
 test("resolveVerdictLedgerSource prefers worktree when installed is stale", () => {

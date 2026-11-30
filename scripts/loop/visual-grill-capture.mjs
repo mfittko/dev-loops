@@ -355,7 +355,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     // Truncate consistently with the other fail-closed envelopes so a pathological
     // parse error can't bloat stdout/stderr or make jq parsing brittle.
     const result = { ok: false, screenshotPath: null, statePath: null, stopReason: toStopReason(err) };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;
   }
   const result = await captureDescriptorScreen({
@@ -364,7 +364,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     outputDir: options.outputDir,
     descriptor,
   });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

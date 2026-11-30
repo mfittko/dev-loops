@@ -189,7 +189,7 @@ test("verify-fresh-review-context --scope rejects path traversal", async () => {
 test("verify-fresh-review-context --scope rejects empty value", async () => {
   const result = runScript(["--scope", "", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
-  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "": must be non-empty/);
+  assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
 });
 
 test("verify-fresh-review-context --scope rejects values with slashes", async () => {
@@ -240,7 +240,7 @@ test("verify-fresh-review-context --scope with missing value fails closed", asyn
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     const result = runScript(["--scope", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(result.status, 2, result.stderr);
-    assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "": must be non-empty/);
+    assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -802,10 +802,8 @@ test("--same-head-retry without a prefix hash is a usage error, and the removed 
       ["--scope", "alias-angle", "--prefix-hash", hash, "--pr-body-fix-retry"],
       { cwd: tmpDir },
     );
-    assert.equal(viaAlias.status, 1, viaAlias.stderr);
-    const output = JSON.parse(viaAlias.stdout.trim());
-    assert.equal(output.fresh, false);
-    assert.match(output.reason, /inherited session context detected/);
+    assert.equal(viaAlias.status, 2, viaAlias.stderr);
+    assert.match(viaAlias.stderr, /Unknown argument: --pr-body-fix-retry/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

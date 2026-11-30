@@ -154,7 +154,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   // ok reflects a clean review (no findings), consistent with the drive stage.
   const result = { ok: counts.total === 0, pr, findings, counts, states };
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: result.ok, out: options.out });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 
 if (isDirectCliRun(import.meta.url)) {

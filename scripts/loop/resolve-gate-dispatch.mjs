@@ -107,6 +107,7 @@ function parseCliArgs(argv) {
     headSha: values["head-sha"] ?? null,
     inlineFindingSeverities: parseSeverities(values["inline-severities"]),
     jq: values.jq,
+    fields: values.fields,
     silent: values.silent === true,
   };
 }
@@ -190,7 +191,7 @@ export async function run(argv) {
         threshold: null,
         track: "full",
         trackReason: "scope_detection_failed",
-      }, { jq: opts.jq, silent: opts.silent });
+      }, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
       return;
     }
     const threshold = !opts.hasFullLabel ? resolveLightMode(config) : null;
@@ -263,7 +264,7 @@ export async function run(argv) {
     });
     process.exitCode = emitResult(
       { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, track: decision.track, trackReason: decision.trackReason },
-      { jq: opts.jq, silent: opts.silent },
+      { jq: opts.jq, silent: opts.silent, fields: opts.fields },
     );
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);

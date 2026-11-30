@@ -2,8 +2,8 @@
 import { lstat, mkdir, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
-import { parsePrNumber } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { parseCliTokens, parsePrNumber } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
@@ -94,60 +94,56 @@ Exit codes:
 const VALID_GATES = new Set(GATE_NAMES);
 const parseError = buildParseError(USAGE);
 
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) {
-    return "";
-  }
-  return val;
-}
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  gate: { type: "string" },
+  "head-sha": { type: "string" },
+  reason: { type: "string" },
+  "findings-dir": { type: "string" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  "no-findings-artifacts": { type: "boolean" },
+  "tmp-root": { type: "string" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
 
 export function parseRetireGateRoundArgs(argv) {
   if (argv.includes("--help") || argv.includes("-h")) {
     return { help: true };
   }
-  const gate = resolveFlagValue(argv, "--gate");
-  if (gate === null || gate === "" || !VALID_GATES.has(gate)) {
+  const { values } = parseCliTokens(argv, FLAG_OPTIONS, parseError);
+  const flagValue = (name) => values.get(name) ?? null;
+  const gate = flagValue("gate");
+  if (gate === null || !VALID_GATES.has(gate)) {
     throw parseError("Missing or invalid --gate — must be draft_gate or pre_approval_gate (retirement is per gate-round; the other gate's live sentinels at the same head must never be swept)");
   }
-  const headShaRaw = resolveFlagValue(argv, "--head-sha");
-  if (headShaRaw === null || headShaRaw === "") {
+  const headShaRaw = flagValue("head-sha");
+  if (headShaRaw === null) {
     throw parseError("Missing required argument: --head-sha <sha>");
   }
   const headSha = headShaRaw.trim().toLowerCase();
   if (!FULL_HEAD_SHA_RE.test(headSha)) {
     throw parseError("--head-sha must be the FULL 40- or 64-char hex head SHA the sentinels are keyed by (a short prefix would match nothing and read as a vacuous success)");
   }
-  const reason = resolveFlagValue(argv, "--reason");
+  const reason = flagValue("reason");
   if (reason === null || reason.trim().length === 0) {
     throw parseError("Missing required argument: --reason <text> — retirement is explicit and audited (GATE-EXEC-ROUND-RETIREMENT)");
   }
-  const findingsDir = resolveFlagValue(argv, "--findings-dir");
-  if (findingsDir === "") {
-    throw parseError("--findings-dir requires a non-empty path");
-  }
-  const repo = resolveFlagValue(argv, "--repo");
-  if (repo === "") {
-    throw parseError("--repo requires a non-empty owner/name slug");
-  }
-  const prRaw = resolveFlagValue(argv, "--pr");
-  if (prRaw === "") {
-    throw parseError("--pr requires a positive integer");
-  }
+  const findingsDir = flagValue("findings-dir");
+  const repo = flagValue("repo");
+  const prRaw = flagValue("pr");
   let pr = null;
   if (prRaw !== null) {
     // #1645: route through the shared parsePrNumber primitive so the
     // positive-integer rule lives in one place (@dev-loops/core/cli/primitives).
     pr = parsePrNumber(prRaw, parseError);
   }
-  const noFindingsArtifacts = argv.includes("--no-findings-artifacts");
-  const tmpRoot = resolveFlagValue(argv, "--tmp-root");
-  if (tmpRoot === "") {
-    throw parseError("--tmp-root requires a non-empty path");
-  }
+  const noFindingsArtifacts = values.get("no-findings-artifacts") === true;
+  const tmpRoot = flagValue("tmp-root");
   return {
+    jq: flagValue("jq") ?? undefined,
+    silent: values.get("silent") === true,
+    fields: flagValue("fields") ?? undefined,
     help: false,
     gate,
     headSha,
@@ -355,25 +351,17 @@ async function main() {
     options = parseRetireGateRoundArgs(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
+    // A valueless --jq keeps its documented exit 2.
+    process.exitCode = error.message === "Missing value for --jq" ? 2 : 1;
     return;
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
-  // Same missing/flag-like handling as every other flag in this file.
-  const jqValue = resolveFlagValue(process.argv, "--jq");
-  if (jqValue === "") {
-    process.stderr.write(`${JSON.stringify({ ok: false, error: "--jq requires a filter argument" })}\n`);
-    process.exitCode = 2;
-    return;
-  }
-  const jq = jqValue ?? undefined;
-  const silent = process.argv.includes("--silent") || process.argv.includes("-s");
   try {
     const result = await retireGateRound(options);
-    process.exitCode = emitResult(result, { jq, silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${JSON.stringify({
       ok: false,
