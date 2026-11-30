@@ -18,9 +18,12 @@ const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <d
 
 Deterministic, conservative auto-resolve for a PR branch that is behind/CONFLICTING
 with its base. Merges \`origin/<base>\` into the current branch and resolves ONLY the
-safe additive case: a CHANGELOG.md conflict where both sides only ADD list/section
-entries (keep BOTH sides, in order). ANY other conflicted path — or a non-additive
-CHANGELOG edit — FAILS CLOSED, naming the conflicted paths. Never guesses.
+safe cases: a CHANGELOG.md conflict where both sides only ADD list/section
+entries (keep BOTH sides, in order), and a root lockfile conflict (package-lock.json,
+pnpm-lock.yaml, bun.lock, yarn.lock): the base lockfile is checked out and regenerated
+with one fixed install command per lockfile name; a failed regenerate aborts the merge.
+ANY other conflicted path (package.json and nested lockfiles included) — or a
+non-additive CHANGELOG edit — FAILS CLOSED, naming the conflicted paths. Never guesses.
 
 After an auto-resolved additive CHANGELOG it runs the commands that the default-branch
 \`validation.paths\` in \`.devloops\` select for the resolved files (unless --no-verify)
@@ -41,7 +44,7 @@ Output (stdout, JSON with --json):
     "base": "main", "resolvedFiles": ["CHANGELOG.md"], "pushed": false,
     "verified": true, "deps"?: { "ok": bool, "ran": bool, "reason"?, "exitCode"?, "stampWritten"? } }
   ("clean_merge" covers an already-up-to-date branch; "resolved" is the
-   auto-resolved additive-CHANGELOG case. "verified" is true when every base
+   auto-resolved additive-CHANGELOG or root-lockfile case. "verified" is true when every base
    \`validation.paths\` command for the resolved files passed, and false when none applies
    (a clean merge, or a resolved file with no mapped command); it is absent with --no-verify. "deps" is present only when the
    dependency install ran, that is when the fingerprint of bun.lock and the workspace
@@ -61,6 +64,19 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 const SAFE_RESOLVABLE_PATH = "CHANGELOG.md";
+
+// The lockfile name alone decides the package manager; each command reconciles the base lockfile with the merged package.json.
+const LOCKFILE_COMMANDS = {
+  "package-lock.json": ["npm", "install", "--package-lock-only", "--ignore-scripts"],
+  "pnpm-lock.yaml": ["pnpm", "install", "--lockfile-only", "--ignore-scripts"],
+  "bun.lock": ["bun", "install", "--ignore-scripts"],
+  "yarn.lock": ["yarn", "install"],
+};
+const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
+
+async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
+  return run(argv[0], argv.slice(1), { cwd, env });
+}
 
 // Fallback identity for merge/resolve commits, applied only when the effective
 // `user.email` is empty (clean CI / consumer runner). An ambient identity is
@@ -309,7 +325,7 @@ async function abortMerge({ cwd, env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation } = {}) {
+export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
   const cwd = options.repoRoot;
   const headResult = await run("git", ["rev-parse", "HEAD"], { cwd, env });
   const preMergeHead = headResult.stdout.trim();
@@ -360,37 +376,57 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw new Error(`git merge origin/${base} failed without resolvable conflicts: ${merge.stderr.trim() || `exit ${merge.code}`}`);
   }
 
-  // Fail closed on ANY conflicted path other than the single safe CHANGELOG case.
-  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH);
+  // Fail closed on ANY conflicted path other than a root lockfile or CHANGELOG.md.
+  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH && !isLockfile(file));
   if (nonSafe.length > 0) {
     await abortMerge({ cwd, env });
     const err = new Error(
-      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} conflicts are auto-resolved. `
+      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} and root lockfile (${Object.keys(LOCKFILE_COMMANDS).join(", ")}) conflicts are auto-resolved. `
       + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
     );
     err.conflictFiles = conflictFiles;
     throw err;
   }
 
-  // Sole conflict is CHANGELOG.md — attempt the safe additive resolution.
-  const changelogPath = path.join(cwd, SAFE_RESOLVABLE_PATH);
-  const content = await readFile(changelogPath, "utf8");
-  const resolution = resolveAdditiveChangelog(content);
-  if (!resolution.safe) {
+  const failMerge = async (message) => {
     await abortMerge({ cwd, env });
-    const err = new Error(
-      `Unresolvable ${SAFE_RESOLVABLE_PATH} conflict (${resolution.reason}); not purely additive, so it fails closed. `
-      + `Conflicting paths: ${SAFE_RESOLVABLE_PATH}. Resolve manually.`,
-    );
-    err.conflictFiles = [SAFE_RESOLVABLE_PATH];
-    throw err;
+    throw new Error(message);
+  };
+
+  // Check the additive CHANGELOG first: it is cheap, and a refusal then skips the slow regenerate.
+  const changelogPath = path.join(cwd, SAFE_RESOLVABLE_PATH);
+  let changelogContent = null;
+  if (conflictFiles.includes(SAFE_RESOLVABLE_PATH)) {
+    const resolution = resolveAdditiveChangelog(await readFile(changelogPath, "utf8"));
+    if (!resolution.safe) {
+      await abortMerge({ cwd, env });
+      const err = new Error(
+        `Unresolvable ${SAFE_RESOLVABLE_PATH} conflict (${resolution.reason}); not purely additive, so it fails closed. `
+        + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
+      );
+      err.conflictFiles = conflictFiles;
+      throw err;
+    }
+    changelogContent = resolution.content;
   }
 
-  await writeFile(changelogPath, resolution.content, "utf8");
-  const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
-  if (add.code !== 0) {
-    await abortMerge({ cwd, env });
-    throw new Error(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
+  // The resolver merges origin/<base> into the branch, so "theirs" is the base lockfile.
+  const lockfiles = conflictFiles.filter(isLockfile);
+  for (const file of lockfiles) {
+    const checkout = await run("git", ["checkout", "--theirs", file], { cwd, env });
+    if (checkout.code !== 0) await failMerge(`git checkout --theirs ${file} failed: ${checkout.stderr.trim() || `exit ${checkout.code}`}`);
+    const regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
+    if (regen.code !== 0) {
+      await failMerge(`Lockfile regeneration (${LOCKFILE_COMMANDS[file].join(" ")}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
+    }
+    const addLock = await run("git", ["add", file], { cwd, env });
+    if (addLock.code !== 0) await failMerge(`git add ${file} failed: ${addLock.stderr.trim() || `exit ${addLock.code}`}`);
+  }
+
+  if (changelogContent !== null) {
+    await writeFile(changelogPath, changelogContent, "utf8");
+    const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
+    if (add.code !== 0) await failMerge(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
   }
   const commit = await run("git", [...identity, "commit", "--no-edit"], { cwd, env });
   if (commit.code !== 0) {
@@ -398,7 +434,7 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw new Error(`git commit (merge) failed: ${commit.stderr.trim() || `exit ${commit.code}`}`);
   }
 
-  const result = { ok: true, action: "resolved", base, resolvedFiles: [SAFE_RESOLVABLE_PATH], pushed: false };
+  const result = { ok: true, action: "resolved", base, resolvedFiles: conflictFiles, pushed: false };
   await afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead });
   return result;
 }
