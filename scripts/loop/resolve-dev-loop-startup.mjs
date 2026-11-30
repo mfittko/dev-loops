@@ -38,6 +38,7 @@ import {
 import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
+import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
 import { evaluateWorkingTreeSizeBudget } from "./check-size-budget.mjs";
 import { createPiAdapter } from "@dev-loops/core/harness";
@@ -948,6 +949,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
           comments: facts.comments,
           bodyLastEditedAt: facts.lastEditedAt,
           commentsTruncated: facts.commentsTruncated,
+          // Same repo-anchored resolver as runPickupRefinementGate, so both agree on a linked-doc-only issue.
+          resolveLinkedDoc: repoLinkedDocResolver(repoRoot),
         }));
         if (grill.state !== GRILL_STATE.GRILL_CLEAN) {
           issueReadiness = "needs_clarification";

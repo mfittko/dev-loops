@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -335,6 +335,22 @@ test("the view-issue.mjs --jq extraction bridges the real wrapper envelope into 
     const parsed = JSON.parse(stdout);
     assert.equal(parsed.state, "grill_clean");
     assert.equal(parsed.reason, "provenance_recorded");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("--body-file with a linked-doc-only body counts the linked doc when it exists under the repo root, as startup does", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "grill-detect-linked-"));
+  try {
+    await mkdir(path.join(tempDir, ".git"));
+    await mkdir(path.join(tempDir, "tmp", "refinement"), { recursive: true });
+    await writeFile(path.join(tempDir, "tmp", "refinement", "735-plan.md"), "# plan\n", "utf8");
+    const bodyPath = path.join(tempDir, "body.md");
+    await writeFile(bodyPath, "Context: prose only.\n\nSee `tmp/refinement/735-plan.md` for the matrix.\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n", "utf8");
+    const stdout = makeCapture();
+    await runCli(["--body-file", bodyPath], { stdout, stderr: makeCapture(), cwd: tempDir });
+    assert.equal(JSON.parse(stdout.text()).snapshot.openGapCount, 0);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -250,13 +250,13 @@ export async function waiveAdrTripwire(options, {
   // A closing reference into another repo is not a link to this repo's tracker issue.
   const refRepo = (n) => n?.repository?.nameWithOwner ?? (n?.repository?.owner?.login && n?.repository?.name ? `${n.repository.owner.login}/${n.repository.name}` : null);
   const sameRepo = (r) => r === null || r.toLowerCase() === repo.toLowerCase();
-  const crossRepoBody = [...body.matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+([\w.-]+\/[\w.-]+)#\d+/giu)].some((m) => !sameRepo(m[1]));
+  const crossRepoBody = [...stripFencesAndCodeSpans(body).matchAll(/\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s*:?\s+([\w.-]+\/[\w.-]+)#\d+/giu)].some((m) => !sameRepo(m[1]));
   const closingNodes = prState.closingIssuesReferences?.nodes ?? prState.closingIssuesReferences ?? [];
   if (crossRepoBody || closingNodes.some((n) => !sameRepo(refRepo(n)))) {
     return refuse("not_exactly_one_tracker_issue", `PR #${pr} closes an issue in another repository; exactly one tracker issue in ${repo} is required`);
   }
   const bodyIssues = extractClosingIssueNumbers(body);
-  const linkedIssues = (prState.closingIssuesReferences?.nodes ?? prState.closingIssuesReferences ?? []).map((n) => n?.number).filter(Number.isInteger);
+  const linkedIssues = closingNodes.map((n) => n?.number).filter(Number.isInteger);
   // With no closing keyword, a same-repo Refs target is the link; the matrix step picks the issue.
   const refsIssues = bodyIssues.length > 0 ? [] : extractSameRepoRefsIssueNumbers(body, repo);
   if (bodyIssues.length === 0 && refsIssues.length === 0) {

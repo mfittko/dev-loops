@@ -163,7 +163,3 @@ Success output:
 Failure output:
 
 - `{ "ok": false, "error": "..." }` on stderr with non-zero exit
-
-## Key Deterministic Guarantees
-
-Round-cap exhaustion in a concluded Copilot cycle is not a blanket stop. `COPILOT-FOLLOWUP-ROUND-CAP` in [Copilot PR Follow-up](../copilot-pr-followup/SKILL.md) owns the strict-mode (`refinement.requireCopilotConvergenceAtLatestHead: true`) post-convergence new-cycle re-request carve-out.

@@ -1,5 +1,8 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -116,6 +119,11 @@ async function loadInputPayload(inputPath) {
   }
   return payload;
 }
+// A linked doc counts only when it exists under the repo root (same resolver as the grill-state CLI).
+export function repoLinkedDocResolver(cwd = process.cwd()) {
+  const repoRoot = resolveRepoRoot(cwd);
+  return (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(repoRoot, p));
+}
 function toOutput(repo, issue, artifact) {
   return {
     ok: true,
@@ -138,13 +146,13 @@ export async function detectIssueRefinementArtifactFromOptions(options, { env = 
     const body = typeof payload.body === "string" ? payload.body : "";
     const issue = Number.isInteger(payload.issue) ? payload.issue : options.issue ?? null;
     const repo = typeof payload.repo === "string" ? payload.repo : options.repo ?? null;
-    const artifact = detectIssueRefinementArtifact({ body });
+    const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver() });
     return toOutput(repo, issue, artifact);
   }
   if (typeof options.repo === "string" && options.repo.length > 0 && Number.isInteger(options.issue)) {
     parseRepoSlug(options.repo);
     const body = await fetchIssueBody({ repo: options.repo, issue: options.issue }, { env, ghCommand });
-    const artifact = detectIssueRefinementArtifact({ body });
+    const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver() });
     return toOutput(options.repo, options.issue, artifact);
   }
   throw new Error("detect-issue-refinement-artifact requires either --input <path> or --repo/--issue");

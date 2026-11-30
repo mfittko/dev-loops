@@ -19,7 +19,7 @@ import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
-import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
+import { fetchIssueBody, repoLinkedDocResolver } from "../loop/detect-issue-refinement-artifact.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { nonSuccessBoardColumn } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
@@ -160,7 +160,7 @@ async function main(args, { env = process.env, runChild = _runChild, cwd = proce
       { repo: args.repo, issue: item.issueNumber },
       { env, runChild },
     );
-    const artifact = detectIssueRefinementArtifact({ body });
+    const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver(cwd) });
     // finding !== null is the explicit "fails the refinement floor" signal:
     // no refinement artifact, or an incomplete matrix arm — an
     // AC-only or DoD-only body carries a partial artifact but still fails.

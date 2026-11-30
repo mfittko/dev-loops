@@ -40,7 +40,7 @@
   "scripts/loop/check-shell-slug-injection.mjs": 1,
   "scripts/loop/claude-launch.mjs": 1,
   "scripts/loop/cleanup-worktree.mjs": 1,
-  "scripts/loop/conductor-monitor.mjs": 10,
+  "scripts/loop/conductor-monitor.mjs": 8,
   "scripts/loop/consolidate-fanin.mjs": 2,
   "scripts/loop/debt-remediate.mjs": 7,
   "scripts/loop/detect-agent-stall.mjs": 1,

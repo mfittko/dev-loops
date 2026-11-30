@@ -23,6 +23,7 @@
  * produces).
  */
 
+import { CLOSING_ISSUE_REFERENCE_PATTERN } from "./issue-refinement-artifact.mjs";
 import {
   evaluatePlanFileIntakeState,
   PLAN_FILE_INTAKE_STATE,
@@ -82,11 +83,11 @@ export const PLAN_FILE_PROMOTION_DOC_PATH_PATTERN =
 export function parsePlanFrontMatter(markdownText) {
   const text = typeof markdownText === "string" ? markdownText : "";
   // The opening fence must be the very first line.
-  const fenceMatch = /^---[ \t]*\r?\n([\s\S]*?)\r?\n---[ \t]*(?:\r?\n|$)/u.exec(text);
+  const fenceMatch = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/u.exec(text);
   if (!fenceMatch || fenceMatch.index !== 0) {
     return { frontMatter: {}, body: text };
   }
-  const block = fenceMatch[1];
+  const block = fenceMatch[1] ?? "";
   const body = text.slice(fenceMatch[0].length);
   const frontMatter = {};
   for (const rawLine of block.split(/\r?\n/u)) {
@@ -198,14 +199,11 @@ export function evaluatePromoteEligibility({
  * flow into the PR body and auto-close an unrelated issue on merge — breaking
  * the PR-FIRST guarantee that promotion never closes a tracker artifact.
  *
- * ponytail: handles the realistic `#<n>` form; cross-repo (`owner/repo#n`) and
- * full-URL closing refs are not neutralized — out of scope for local plans.
+ * The match is the canonical closing-reference pattern (`extractClosingIssueNumbers`),
+ * so `owner/repo#N` and `closes: #N` are neutralized too.
  */
 function neutralizeIssueCloseKeywords(text) {
-  return String(text).replace(
-    /\b(close[sd]?|fix(?:e[sd])?|resolve[sd]?)(\s+)(#\d+)\b/giu,
-    "`$1$2$3`",
-  );
+  return String(text).replace(CLOSING_ISSUE_REFERENCE_PATTERN, "`$&`");
 }
 
 /**
