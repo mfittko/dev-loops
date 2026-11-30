@@ -10430,7 +10430,7 @@ test("pre_approval_gate refusal on a ready PR without clean draft_gate evidence 
   }
 });
 
-test("capRoundActList carries remedyKind, so a file-naming pr_body item stays a body item (#3309)", () => {
+test("capRoundActList carries remedyKind (#3309)", () => {
   const A = "a".repeat(40);
   const base = { severity: "medium", angle: "correctness", judgeDisposition: "act", clusterId: 0 };
   const findings = [{ ...base, summary: "code claim", files: ["src/a.mjs"] }, { ...base, clusterId: 1, summary: "body claim", files: ["src/b.mjs"], remedyKind: "pr_body" }];

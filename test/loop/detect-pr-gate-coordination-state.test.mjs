@@ -4477,7 +4477,7 @@ test("the detector writes the body finding to the derived judge file and removes
   }
 });
 
-// ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed and its sealed delta cleared the current head, and a blocked round 5 sits at that head.
+// ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed, no delta or cover record exists, and a blocked round 5 sits at the head.
 // It returns the head and cap-round head the fixture uses.
 async function seedCapFixedRepo(repoRoot, { headSha }) {
   initGitFixture(repoRoot, { branch: "main" });
