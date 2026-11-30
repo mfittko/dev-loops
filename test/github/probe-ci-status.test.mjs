@@ -263,7 +263,6 @@ test("watch-ci treats expected-but-unreported checks (rollup) as pending, not no
       // waits out the budget (timeout) instead of fabricating a success.
       assert.equal(result.status, "timeout");
       assert.equal(result.settled, false);
-      assert.notEqual(result.status, "success");
     },
   );
 });
