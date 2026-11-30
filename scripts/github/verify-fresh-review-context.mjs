@@ -103,6 +103,7 @@ Output (stdout, JSON):
   { "ok": true, "fresh": true, "sentinelCreated": true, "round": "...", "repoRoot": "...", "gateContextPath": "...", "gateContextPresent": true }
   { "ok": true, "fresh": true, "sentinelCreated": true, "round": "...", "repoRoot": "...", "sameHeadRetry": true, "prefixHash": "..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "reason": "..." }
+  { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "reason": "...", "recovery": "..." }  (sentinel already exists)
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": false, "reason": "..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "required read <kind> ..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "gate-context artifact is unreadable ..." }
@@ -134,6 +135,7 @@ Exit codes:
 const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const parseError = buildParseError(USAGE);
+const SENTINEL_EXISTS_RECOVERY = "The reviewer stops and hands back. The coordinator re-emits each unit whose agent ended without a findings artifact with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending --retry-crashed <unit>`, where <unit> is the emitted unit name (for example `group:holistic+...`), not the scope slug. After a context rebuild (changed prefix hash) it first runs `retire-gate-round.mjs` (GATE-EXEC-ROUND-RETIREMENT).";
 const FLAG_OPTIONS = {
   help: { type: "boolean", short: "h" },
   scope: { type: "string" },
@@ -496,6 +498,7 @@ async function main(argv = process.argv.slice(2)) {
       sentinelCreated: false,
       round: round ?? null,
       reason: `Checkpoint context sentinel already exists — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).`,
+      recovery: SENTINEL_EXISTS_RECOVERY,
     }, false);
   }
   const sentinel = {
@@ -518,6 +521,7 @@ async function main(argv = process.argv.slice(2)) {
         sentinelCreated: false,
         round: round ?? null,
         reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).",
+        recovery: SENTINEL_EXISTS_RECOVERY,
       }, false);
     }
     process.stderr.write(`${formatCliError(err)}\n`);
