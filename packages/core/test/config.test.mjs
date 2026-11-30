@@ -358,6 +358,14 @@ describe("schema validation", () => {
     );
     assert.equal(overridden.enabled, false);
     assert.equal(overridden.thresholdMinutes, 9);
+
+    // laneThresholdMinutes (#1963): default 120, int >= 1, configurable
+    assert.equal(resolved.laneThresholdMinutes, 120);
+    const lane = { version: 1, workflow: { requireRetrospective: false, requireDraftFirst: false, devModeDefault: false } };
+    const withLane = DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 30 } } });
+    assert.ok(withLane.success);
+    assert.equal(resolveWorkflowConfig(withLane.data, "stallDetection").laneThresholdMinutes, 30);
+    assert.ok(!DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 0 } } }).success);
   });
 
   test("S11: strategy.default bad enum", () => {
@@ -951,7 +959,7 @@ describe("BUILT_IN_DEFAULTS", () => {
       requireRetrospective: false,
       requireDraftFirst: false,
       devModeDefault: false,
-      stallDetection: { enabled: true, thresholdMinutes: 5 },
+      stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
     });
   });
 });
@@ -1318,7 +1326,7 @@ describe("loader — graceful degradation", () => {
         requireRetrospective: true,
         requireDraftFirst: true,
         devModeDefault: false,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -1917,7 +1925,7 @@ describe("loader — precedence", () => {
         requireRetrospective: true,
         requireDraftFirst: false,
         devModeDefault: true,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });

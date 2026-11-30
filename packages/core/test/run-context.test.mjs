@@ -32,6 +32,7 @@ import {
   resolveCodexRolloutJournal,
   resolveNativeCodexContext,
   resolveNativeCodexHome,
+  refreshRunContextHeartbeat,
 } from "../src/loop/run-context.mjs";
 
 const codexId = "01a15519-285b-74b3-8f36-01e51619bba3";
@@ -619,4 +620,35 @@ test("a symlinked .pi dir or run-context file is rejected, never written through
   assert.throws(() => ensureLaneRunContext({ env: {}, cwd: dirLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.equal(fs.readFileSync(victim, "utf8"), "keep");
   assert.deepEqual(fs.readdirSync(outside), ["victim.txt"]);
+});
+
+test("refreshRunContextHeartbeat stamps lastHeartbeatAt, keeps runId and mintedAt, and leaves no temp file (issue 1963)", () => {
+  const { root, nested } = laneWorktree();
+  const now = new Date("2026-11-30T10:00:00.000Z");
+  assert.equal(refreshRunContextHeartbeat({ env: {}, cwd: nested, now }), "2026-11-30T10:00:00.000Z");
+  assert.deepEqual(readRunContext({ root }), { runId: "devloops-lane", mintedAt: "2026-11-16T00:00:00Z", lastHeartbeatAt: "2026-11-30T10:00:00.000Z" });
+  assert.deepEqual(fs.readdirSync(path.join(root, ".pi")), ["dev-loop-run-context.json"]);
+});
+
+test("refreshRunContextHeartbeat writes nothing for a foreign run id, the main checkout or a missing or corrupt file (issue 1963)", () => {
+  const { root } = laneWorktree();
+  const before = fs.readFileSync(runContextPath(root), "utf8");
+  assert.equal(refreshRunContextHeartbeat({ env: { DEVLOOPS_RUN_ID: "other" }, cwd: root }), null);
+  assert.equal(fs.readFileSync(runContextPath(root), "utf8"), before);
+  const main = makeTempRoot();
+  fs.mkdirSync(path.join(main, ".git"));
+  writeRunContext({ runId: "x", root: main });
+  assert.equal(refreshRunContextHeartbeat({ env: { DEVLOOPS_RUN_ID: "x" }, cwd: main }), null);
+  assert.equal(refreshRunContextHeartbeat({ env: {}, cwd: laneWorktree(null).root }), null);
+  const corrupt = laneWorktree(null);
+  fs.mkdirSync(path.join(corrupt.root, ".pi"));
+  fs.writeFileSync(runContextPath(corrupt.root), "{nope");
+  assert.equal(refreshRunContextHeartbeat({ env: {}, cwd: corrupt.root }), null);
+  assert.equal(readRunContext({ root: corrupt.root }), null);
+});
+
+test("readRunContext returns lastHeartbeatAt only when it is a string (issue 1963)", () => {
+  const { root } = laneWorktree();
+  fs.writeFileSync(runContextPath(root), JSON.stringify({ runId: "r", mintedAt: "m", lastHeartbeatAt: 5 }));
+  assert.equal("lastHeartbeatAt" in readRunContext({ root }), false);
 });

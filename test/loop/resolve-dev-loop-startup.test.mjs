@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -4823,11 +4823,13 @@ test("resolveIssuelessLightweightEligibility: missing size evidence fails closed
 });
 
 // Issue 3224 AC1: `loop startup --claim` gives the lane a run id only in a linked worktree.
-async function runClaimStartup(cwd) {
-  execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd, stdio: "ignore" });
-  await writeFile(path.join(cwd, ".devloops"), "version: 1\nstrategy: local-first\ninputSource: phase-docs\n", "utf8");
+async function runClaimStartup(cwd, runId, { setup = true } = {}) {
+  if (setup) {
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd, stdio: "ignore" });
+    await writeFile(path.join(cwd, ".devloops"), "version: 1\nstrategy: local-first\ninputSource: phase-docs\n", "utf8");
+  }
   const ghStub = await writeGhStubHelper(cwd, []);
-  return runNode(["--issue", "1025", "--claim"], { cwd, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: undefined }) } });
+  return runNode(["--issue", "1025", "--claim"], { cwd, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: runId }) } });
 }
 
 test("runCli --claim from a linked worktree writes the run-context file and reports runContext", async () => {
@@ -4902,4 +4904,56 @@ test("--claim refuses with a remedy when the run-context file is a symlink (PR 3
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("loop startup refreshes lastHeartbeatAt only when the resolved run id matches the file (issue 1963)", async () => {
+  await withTempDir(async (tempDir) => {
+    writeFileSync(path.join(tempDir, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
+    mkdirSync(path.join(tempDir, ".pi"));
+    const file = path.join(tempDir, ".pi", "dev-loop-run-context.json");
+    const stamped = { runId: "devloops-lane", mintedAt: "2026-11-30T00:00:00.000Z", lastHeartbeatAt: "2026-11-30T01:00:00.000Z" };
+    writeFileSync(file, JSON.stringify(stamped));
+    const inputPath = await writeTempJson(tempDir, "startup.json", {
+      currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+      artifactState: "open",
+      issueLinkageResolution: "not_applicable",
+    });
+    // A foreign run id (the loop info preview) writes nothing.
+    await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stamped);
+    // Two matching startups keep runId and mintedAt, move only lastHeartbeatAt, and leave no temp file.
+    for (let i = 0; i < 2; i++) {
+      await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "devloops-lane" } });
+      const after = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(after.runId, stamped.runId);
+      assert.equal(after.mintedAt, stamped.mintedAt);
+      assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(stamped.lastHeartbeatAt));
+    }
+    assert.deepEqual(readdirSync(path.join(tempDir, ".pi")).filter((n) => n.endsWith(".tmp")), []);
+  }, { prefix: "startup-heartbeat-" });
+});
+
+test("loop startup --claim mints a run-context file that a later startup keeps and refreshes (issue 1963)", async () => {
+  await withTempDir(async (tempDir) => {
+    const main = path.join(tempDir, "main");
+    await mkdir(main);
+    await initFeatureBranchRepo(main);
+    const lane = path.join(tempDir, "lane");
+    execFileSync("git", ["worktree", "add", "-b", "issue-1025", lane], { cwd: main, stdio: "ignore" });
+    const first = await runClaimStartup(lane);
+    assert.equal(first.code, 0, first.stderr);
+    const { runId } = JSON.parse(first.stdout).runContext;
+    const file = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const minted = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(minted.runId, runId);
+    // Backdate the heartbeat so the second startup's refresh is observable.
+    const old = "2026-11-30T00:00:00.000Z";
+    writeFileSync(file, JSON.stringify({ ...minted, lastHeartbeatAt: old }));
+    const second = await runClaimStartup(lane, runId, { setup: false });
+    assert.equal(second.code, 0, second.stderr);
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(after.runId, runId);
+    assert.equal(after.mintedAt, minted.mintedAt);
+    assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(old));
+  }, { prefix: "resolve-dev-loop-claim-heartbeat-" });
 });
