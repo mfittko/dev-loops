@@ -45,7 +45,7 @@ const NEXT_ACTIONS = Object.freeze({
   [S.NO_COMMIT]: "Run a full gate round on the unchanged head",
   [S.PUSHED]: "Wait for CI to settle on the pushed candidate",
   [S.CI_RED]: "Route the failing checks into a fixer order as a CI-failure source",
-  [S.CI_GREEN]: "Run the verifier with --construct, then verify the tool-built report",
+  [S.CI_GREEN]: "Write the disposition handoff, then run the verifier",
   [S.DELIVERY_INCOMPLETE]: "Re-enter delivery with --completion-only at the live head, or run a full gate round",
   [S.DISPOSITION_COMPLETE]: "Run a full gate round on the live head",
   [S.HEAD_MOVED]: "Run a full gate round on the live head",

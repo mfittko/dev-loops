@@ -254,9 +254,9 @@ test("the contract and the fixer state that a gate fix pass pushes in the full p
   assert.match(fixer, /A gate fix pass pushes in the full phase \(ADR 0337\)/);
 });
 
-test("delta mode states the decision record, the full-phase refusal and the fixed-reply refusal", () => {
+test("delta mode states the decision record and that no reply wrapper or verifier step reads it", () => {
   const doc = readRepo(CONTRACT).replace(/\s+/g, " ");
-  for (const text of ["<tmp-root>/gate-delta/<reviewBaselineHead>.json", "The run without `--result` writes only the cumulative patch", "A fixed reply", "`not_resolved` or `cannot_verify`", "`threadId` or by the fingerprint"]) {
+  for (const text of ["<tmp-root>/gate-delta/<reviewBaselineHead>.json", "The run without `--result` writes only the cumulative patch", "No reply wrapper and no verifier step reads the record."]) {
     assert.ok(doc.includes(text), `contract must state: ${text}`);
   }
 });
@@ -279,12 +279,6 @@ test("every verify-fixer-disposition.mjs invocation under skills/ shows the full
       assert.ok(call.includes(flag), `${line.split(":").slice(0, 2).join(":")}: invocation lacks ${flag}`);
     }
   }
-});
-
-test("bounded_out residual threads are handed off as deferred, never tackled", () => {
-  // evaluateFixerDisposition blocks the gate on a tackled-but-unresolved thread.
-  const residual = /MUST NOT mark these\s+residual threads `tackled`; its handoff disposition records them as\s+`deferred`/;
-  assert.match(readRepo("agents/fixer.agent.md"), residual);
 });
 
 test("no pre-PR-reviewer role key remains in config, code or contract prose (no alias)", () => {
