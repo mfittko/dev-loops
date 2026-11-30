@@ -152,7 +152,7 @@ of the PR head, it MUST integrate the current base into the PR branch, so the ro
 current gate tooling. It integrates through the sanctioned `scripts/loop/resolve-pr-conflicts.mjs`,
 the same tool that ADR 0066 uses at PR pickup (`FACADE-PICKUP-INTEGRATE-BASE-FIRST`). That tool
 runs `git merge --no-edit origin/<base>`, so the merge commit carries git's default merge
-subject. It auto-resolves only additive CHANGELOG conflicts and otherwise fails closed. On a
+subject. It auto-resolves only additive CHANGELOG conflicts and root lockfile conflicts (it regenerates the lockfile from the base side), and otherwise fails closed. On a
 fail-closed result the coordinator stops and reports, and it dispatches no round. The base
 refresh runs after the full-phase push. The
 coordinator MUST push the merge before it dispatches the round, so the round reviews the pushed

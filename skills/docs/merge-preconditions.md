@@ -33,7 +33,7 @@ before requesting CI/Copilot, and again before merge.
   `pendingRequiredChecks`, `failedRequiredChecks`, and `operatorApprovals`; it
   is `null` for a PR that is not `OPEN`.
 
-### Deterministic auto-resolve (additive CHANGELOG only)
+### Deterministic auto-resolve (additive CHANGELOG and root lockfiles)
 
 When a PR is behind/`CONFLICTING`, run the conservative resolver before resuming
 the gate path:
@@ -42,13 +42,15 @@ the gate path:
 node scripts/loop/resolve-pr-conflicts.mjs [--base <branch>] [--push]
 ```
 
-It merges `origin/<base>` into the PR branch and resolves **only the safe additive
-case**: a `CHANGELOG.md` conflict where both sides only ADD list/section entries
-(keep BOTH sides, in order). It then runs the commands that the default-branch `.devloops` `validation.paths`
+It merges `origin/<base>` into the PR branch and resolves **only two safe cases**: a `CHANGELOG.md` conflict where both sides only ADD list/section entries
+(keep BOTH sides, in order), and a conflict in a root lockfile (`package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, `yarn.lock`).
+For a lockfile it checks out the base side and regenerates it with one fixed install command per lockfile name
+(`npm install --package-lock-only --ignore-scripts`, `pnpm install --lockfile-only --ignore-scripts`, `bun install --ignore-scripts`, `yarn install`),
+so the lockfile matches the merged `package.json`. A failed regenerate aborts the merge and leaves the branch at its pre-merge head. It then runs the commands that the default-branch `.devloops` `validation.paths`
 select for the resolved files (never the checkout's own block), deduplicated and sorted rather than in config order, and (with `--push`)
 pushes. `verified: false` means no base `validation.paths` command applies to the resolved
 files (a clean merge always reports it). A failing command or an unreadable base config resets the
-branch to its pre-merge head and fails closed. `--no-verify` skips the commands. **Any other conflicted path, or a non-additive CHANGELOG edit, FAILS
+branch to its pre-merge head and fails closed. `--no-verify` skips the commands. **Any other conflicted path (`package.json` and nested lockfiles included), or a non-additive CHANGELOG edit, FAILS
 CLOSED** naming the conflicted paths; resolve those by hand.
 
 ## Required before merge
