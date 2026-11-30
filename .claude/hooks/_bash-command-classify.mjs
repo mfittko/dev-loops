@@ -1256,6 +1256,34 @@ export function shellWriteTargets(command) {
   return out;
 }
 
+const MERGE_SCRIPT_WORD_RE = /^(?:.*\/)?merge-pr(?:\.mjs)?$/;
+/**
+ * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 0347): a segment's command word names the script, or a `node`/`bun`/`dev-loops-run` command word is followed by a word that names it.
+ * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
+ * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
+ * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
+ * @param {string} command @returns {boolean}
+ */
+export function commandRunsMergeScript(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
+  const runs = (words) => {
+    const base = receiverOf(words);
+    return MERGE_SCRIPT_WORD_RE.test(base) || (/^(?:node|bun|dev-loops-run)$/.test(base) && words.some((w) => !w.op && MERGE_SCRIPT_WORD_RE.test(w.value)));
+  };
+  const walk = (segments) => segments.some((seg) => {
+    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 0347, extend the tokenizer when a lane shows it.
+    if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
+    const heads = [seg.words, ...seg.words.flatMap((w, k) => {
+      if (w.op || !w.value.startsWith("(")) return [];
+      const value = w.value.replace(/^\(+/, "");
+      return [value ? [{ ...w, value, raw: value }, ...seg.words.slice(k + 1)] : seg.words.slice(k + 1)];
+    })];
+    return heads.some(runs) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+  });
+  return walk(tok.segments);
+}
+
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;
 const TEXT_FLAG_ATTACHED_RE = /^--(?:message|body|title|notes)=/;
 /** A `git commit` segment whose head is the bare name: the only host whose text flag value is inert. `gh` hosts are excluded. */
@@ -1465,7 +1493,8 @@ export function tokenizeShellCommand(command) {
         word.value += decodeAnsiC(command.slice(i + 2, j));
         spans.push({ start: i + 1, end: j + 1, kind: "ansi" });
         i = j + 1;
-      } else if (c === '"') word.value += readDouble(word);
+      } else if (c === "$" && next === '"') i++; // locale quoting `$"..."`: bash drops the `$`
+      else if (c === '"') word.value += readDouble(word);
       else if (c === "$" && next === "(") word.value += readSub(word);
       else if (c === "`") word.value += readTicks();
       else { word.value += c; i++; }

@@ -777,18 +777,19 @@ const MERGE_RUN_FORMS = [
   `echo $'a\\'b'; ${MERGE_PATH} --check; echo 'c'`,
   `'node' ${MERGE_PATH} --check`,
   `bun test ${MERGE_SCRIPT.replace(".mjs", "")}`,
-  // A quoted pattern with a separator and the name is a fail-closed over-deny (ADR 0331).
-  `rg "foo|${MERGE_SCRIPT}" cli/`,
-  `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
-  // Fail-closed over-denies and run forms across a newline, pinned as today's behavior (ADR 0331).
+  // Run forms across a newline (ADR 0331).
   `node\n${MERGE_PATH}`,
   `node \\\n  ${MERGE_PATH}`,
+];
+const MERGE_READ_ONLY_FORMS = [
+  // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 0347).
+  `rg "foo|${MERGE_SCRIPT}" cli/`,
+  `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
+  `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
   `node scripts/x.mjs\ngrep -n ${MERGE_SCRIPT} cli/`,
   `bun test foo.test.mjs\nrg ${MERGE_SCRIPT.replace(".mjs", "")} cli/`,
   `sed -n 1,20p \\\n  ${MERGE_PATH}`,
   `grep -n foo \\\n  ${MERGE_PATH}`,
-];
-const MERGE_READ_ONLY_FORMS = [
   `git grep -n ${MERGE_SCRIPT} cli/`,
   `git grep ${MERGE_SCRIPT.replace(".mjs", "")} -- cli/`,
   `git show origin/main:docs/decisions/0297-subagent-may-run-merge-test-files.md`,
