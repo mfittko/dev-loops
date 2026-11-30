@@ -370,26 +370,22 @@ async function buildCandidateIndex(repoRoot) {
         continue;
       }
 
+      const candidate = {
+        repoRelativePath,
+        absolutePath: absoluteEntryPath,
+        parentDir: normalizeRepoRelative(path.dirname(repoRelativePath)),
+        baseName: path.basename(repoRelativePath),
+        baseNameLower: path.basename(repoRelativePath).toLowerCase(),
+      };
+
       if (entry.isDirectory()) {
-        candidates.push({
-          repoRelativePath,
-          absolutePath: absoluteEntryPath,
-          parentDir: normalizeRepoRelative(path.dirname(repoRelativePath)),
-          baseName: path.basename(repoRelativePath),
-          baseNameLower: path.basename(repoRelativePath).toLowerCase(),
-        });
+        candidates.push(candidate);
         await walkDirectory(absoluteEntryPath, repoRelativePath);
         continue;
       }
 
       if (entry.isFile()) {
-        candidates.push({
-          repoRelativePath,
-          absolutePath: absoluteEntryPath,
-          parentDir: normalizeRepoRelative(path.dirname(repoRelativePath)),
-          baseName: path.basename(repoRelativePath),
-          baseNameLower: path.basename(repoRelativePath).toLowerCase(),
-        });
+        candidates.push(candidate);
         continue;
       }
 
@@ -397,18 +393,9 @@ async function buildCandidateIndex(repoRoot) {
         continue;
       }
 
-      const kind = await readPathKind(absoluteEntryPath);
-      if (kind === null) {
-        continue;
+      if ((await readPathKind(absoluteEntryPath)) !== null) {
+        candidates.push(candidate);
       }
-
-      candidates.push({
-        repoRelativePath,
-        absolutePath: absoluteEntryPath,
-        parentDir: normalizeRepoRelative(path.dirname(repoRelativePath)),
-        baseName: path.basename(repoRelativePath),
-        baseNameLower: path.basename(repoRelativePath).toLowerCase(),
-      });
     }
   }
 

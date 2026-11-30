@@ -1,9 +1,11 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, beforeAll, describe, it, test } from "bun:test";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
 import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
@@ -267,6 +269,30 @@ test("request-copilot-review reports already-requested without mutating PR state
     });
 });
 
+test("request-copilot-review loads the config once per request", async () => {
+  // Counts reads of the fixture .devloops file; one config load is the baseline.
+  const devloopsPath = path.join(capFixtureRepoRoot, ".devloops");
+  const real = fsp.readFile;
+  let reads = 0;
+  mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, readFile: (...args) => { if (String(args[0]) === devloopsPath) reads += 1; return real(...args); } }));
+  let perLoad;
+  try {
+    await loadDevLoopConfigStrict({ repoRoot: capFixtureRepoRoot });
+    perLoad = reads;
+    reads = 0;
+    // No review yet: the request takes the marker-suppression branch, then the round-cap branch, which both read the config.
+    // The run ends in a thrown read or delay once the config was read; only the read count matters here.
+    await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+      { stdout: '{"users":[],"teams":[]}\n' },
+      { stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[],"statusCheckRollup":[]}\n' },
+    ]).catch(() => {});
+  } finally {
+    mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, readFile: real }));
+  }
+  assert.ok(perLoad > 0);
+  assert.equal(reads, perLoad);
+});
+
 test("request-copilot-review suppresses same-head clean re-request by default", async () => {
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       {
@@ -316,6 +342,10 @@ test("request-copilot-review does NOT suppress when Copilot's current-head body 
       {
         assertArgs: ["api", "graphql"],
         stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
+      },
+      {
+        // The body-feedback read of the PR's issue comments.
+        stdout: "\n",
       },
       {
         stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
@@ -1416,7 +1446,7 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
     assert.equal(result.stdout, "");
     assert.deepEqual(JSON.parse(result.stderr), {
       ok: false,
-      error: "Invalid JSON from gh: not-json",
+      error: "Invalid JSON from gh requested reviewers",
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });

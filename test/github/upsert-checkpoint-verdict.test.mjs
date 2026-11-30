@@ -12675,10 +12675,10 @@ test("#2257: a new draft_gate verdict folds prior same-gate verdict reviews as O
       claim({
         assertArgContains: ["reviews(first:100)"],
         stdout: JSON.stringify({ data: { repository: { pullRequest: { reviews: { nodes: [
-          { id: "PRR_super", isMinimized: false, body: reviewBody("draft_gate", PRIOR) },
-          { id: "PRR_cur", isMinimized: false, body: reviewBody("draft_gate", CUR) },
-          { id: "PRR_pre", isMinimized: false, body: reviewBody("pre_approval_gate", PRIOR) },
-          { id: "PRR_min", isMinimized: true, body: reviewBody("draft_gate", "9".repeat(40)) },
+          { id: "PRR_super", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", PRIOR) },
+          { id: "PRR_cur", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", CUR) },
+          { id: "PRR_pre", isMinimized: false, viewerDidAuthor: true, body: reviewBody("pre_approval_gate", PRIOR) },
+          { id: "PRR_min", isMinimized: true, viewerDidAuthor: true, body: reviewBody("draft_gate", "9".repeat(40)) },
         ] } } } } }) + "\n",
       }),
       // The minimize mutation for the one superseded draft_gate review.

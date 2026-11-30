@@ -13,7 +13,7 @@ import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, deriveUiDesignerReviewEvidence, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { detectPostConvergenceSignificantChange } from "../../scripts/loop/_post-convergence-change.mjs";
@@ -3262,15 +3262,6 @@ test("deriveUiDesignerReviewExempt honors light/spike relaxed-gate carve-outs", 
   assert.equal(deriveUiDesignerReviewExempt({ lightweight: false, changedFiles: ["a", "b"], config }), true);
 });
 
-// #1443: the designer evidence read seam passes recorded evidence through and
-// fails closed (null) when no recorded evidence is supplied.
-test("deriveUiDesignerReviewEvidence surfaces recorded evidence and fails closed when absent (#1443)", () => {
-  const evidence = [{ artifact: "docs/articles/foo.html", outcome: DESIGNER_REVIEW_SATISFIED_OUTCOME }];
-  assert.equal(deriveUiDesignerReviewEvidence(evidence, ["docs/articles/foo.html"]), evidence);
-  assert.equal(deriveUiDesignerReviewEvidence(null, ["docs/articles/foo.html"]), null);
-  assert.equal(deriveUiDesignerReviewEvidence(undefined, []), null);
-});
-
 // #1443: the CLI read-seam flags parse into the detector options.
 test("parseDetectPrGateCoordinationCliArgs parses --designer-review-evidence and --spike (#1443)", () => {
   const opts = parseDetectPrGateCoordinationCliArgs([
@@ -3331,6 +3322,7 @@ test("AC1: rendered-HTML diff with satisfied recorded evidence passes the builde
     postConvergenceSignificantChange: false,
     designerReviewEvidence: null,
   });
+  assert.equal(blocked.designerReviewEvidence, null);
   const blockedScoping = evaluateUiDesignerReviewScoping(extractChangedFiles(context.prData), {
     designerReviewEvidence: blocked.designerReviewEvidence,
     designerReviewExempt: false,
@@ -5399,7 +5391,7 @@ test("loadPrGateCoordinationContext reads the unobservable-request record into t
       postConvergenceSignificantChange: false,
     }));
     assert.equal(result.gateBoundary, "draft_gate_needed");
-    assert.match(result.reason, /Copilot is unavailable \(request_not_observable\)/);
+    assert.equal(result.lifecycleState, "copilot_unavailable");
     assert.doesNotMatch(result.reason, /Round-cap/);
   } finally {
     await rm(checkpointDir, { recursive: true, force: true });
