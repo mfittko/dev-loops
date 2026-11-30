@@ -267,7 +267,7 @@ export function decideUnresolveOwnerDeny({ command, role }) {
 }
 
 /**
- * Merge ownership (issue 2500, ADRs 0331 and 0347): `merge-pr.mjs` is orchestrator-owned, so a subagent Bash command that RUNS it is denied, `--check` included.
+ * Merge ownership (issue 2500, ADRs 0331 and 3727): `merge-pr.mjs` is orchestrator-owned, so a subagent Bash command that RUNS it is denied, `--check` included.
  * The match is the run position on shell words (`commandRunsMergeScript`), with or without the `.mjs` extension; the tokenizer drops quotes and backslashes (`merge-""pr`, `merge\-pr`).
  * A read-only mention (`grep`, `git show`, `sed -n`, `rg "a|merge-pr.mjs"`) and a `.test.mjs` path do not run the script and are allowed.
  * The top-level session (role null) keeps the script. Keys on the role name alone, like the unresolve allowlist.

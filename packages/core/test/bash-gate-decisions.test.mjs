@@ -802,7 +802,7 @@ const MERGE_RUN_FORMS = [
   `bash -c "timeout 5 node ${MERGE_PATH}"`,
 ];
 const MERGE_READ_ONLY_FORMS = [
-  // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 0347).
+  // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
   `rg "foo|${MERGE_SCRIPT}" cli/`,
   `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
   `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
@@ -819,6 +819,12 @@ const MERGE_READ_ONLY_FORMS = [
   `sed -n '1,40p' ${MERGE_PATH}`,
   `grep -n x ${MERGE_PATH}`,
   `rg ${MERGE_SCRIPT} cli/`,
+  // A launcher name as a search term or argument is not the command word.
+  `grep -n node ${MERGE_PATH}`,
+  `grep -n "node" ${MERGE_PATH}`,
+  `rg -n bun ${MERGE_PATH}`,
+  `git log --author node -- ${MERGE_PATH}`,
+  `grep -n dev-loops-run ${MERGE_PATH}`,
   // A quoted or escaped backtick is text, and a quoted `(` opens no command head.
   `echo '\`${MERGE_SCRIPT}\`'`,
   `echo \\\`${MERGE_SCRIPT}\\\``,
