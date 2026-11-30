@@ -548,7 +548,7 @@ function parseMarkdownTables(body) {
  * malformed.
  *
  * @param {string} [body]
- * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string }[], reason: string }}
+ * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number }[], reason: string }}
  */
 export function detectAcDodMatrix(body = "") {
   const tables = parseMarkdownTables(body);
@@ -569,12 +569,12 @@ export function detectAcDodMatrix(body = "") {
     const { criterionCol, evidenceCol } = table;
     const minCells = Math.max(criterionCol, evidenceCol) + 1;
     const semanticRows = [];
-    for (const cells of table.rows) {
+    for (const [rowIndex, cells] of table.rows.entries()) {
       if (cells.length < minCells) continue;
       const criterion = cells[criterionCol] ?? "";
       const evidence = cells[evidenceCol] ?? "";
       if (rowIsSemantic(criterion, evidence)) {
-        semanticRows.push({ criterion, evidence });
+        semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1 });
       }
     }
     if (semanticRows.length > 0) {
