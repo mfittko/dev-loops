@@ -821,6 +821,8 @@ const MERGE_RUN_FORMS = [
   `env --split-string="node ${MERGE_PATH}"`,
   // The read-only allowlist: a tool outside it (sed, echo) that names the script is denied.
   `sed -n 1,20p ${MERGE_PATH}`,
+  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
+  `sed -n 1,20p "${MERGE_PATH}"`,
   `echo ${MERGE_PATH}`,
   // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
   `git -C /w add ${MERGE_PATH}`,
