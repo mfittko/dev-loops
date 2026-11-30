@@ -6,6 +6,8 @@ Accepted, 2026-11-09 ([issue 3139](https://github.com/mfittko/dev-loops/issues/3
 
 Amends decisions 6, 7 and 9 of [ADR 0255](./0255-code-range-delta-without-fixer-plan.md). Every other decision of that record stays in force.
 
+Superseded by ADR 0324 (issue 3461), slice 2, for the chain and reviewer-only clauses: the code of those clauses is deleted.
+
 ## Context
 
 PR 3138 stopped at the "Remaining" row of ADR 0255 that named `rm -f <record> <record>.seal` for a sealed non-clearing record with another ref set or an off-history candidate. The operator deleted a round 4 record. That destroyed valid clearing evidence and changed nothing.

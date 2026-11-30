@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2, for decisions 1 to 3 (the chain end, the named refusal conditions and the no-commit sequence close): the code of those decisions is deleted. Decision 4, the single-child join with `gate wait-for-units --artifact`, stays in force.
+
 Accepted — 2026-10-30 ([issue 2462](https://github.com/mfittko/dev-loops/issues/2462), operator scope decision for Slice A).
 
 Builds on ADR 0197, ADR 0208 and ADR 0213. Accepted records remain unchanged.

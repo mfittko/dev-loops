@@ -1,23 +1,19 @@
 /**
  * The pre-push delta decision record: local evidence at
- * `<tmp-root>/gate-delta/<reviewBaselineHead>.json`, written by
- * the retired delta checker's `--result` run (the last write for a baseline wins) and read by the
- * fixer work-order emitter and the fixed-reply guard. It never feeds a gate verdict, findings
- * ledger, comment or merge signal (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE). An absent record means
- * "no delta decision". One exception (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE): ADR 0208 (the cap round's cleared delta lets the PR go ready); the ADR 0208 reader
- * is `readSealedGateDeltaRecord`, which trusts only a record carrying its sha256 seal.
- * The cover record of the retired delta checker's `--reviewer-only --cover-uncovered --result` run (ADR 0255 amendment, issue 3443) is written to
- * `<tmp-root>/gate-cover/<capHead>-<ref hash>.json` and is a second exception under the same rule: it counts as the ADR 0208 evidence of its act ref
- * only through its sealed reader `readSealedCoverRecord`, and a result run writes it and never a baseline record.
+ * `<tmp-root>/gate-delta/<reviewBaselineHead>.json`. No code writes a record since the retired
+ * delta checker (issue 2937 slice D1); existing records stay on disk. A record never feeds a gate
+ * verdict, findings ledger, comment or merge signal (PRE-PUSH-DELTA-NOT-GATE-EVIDENCE). An absent
+ * record means "no delta decision". `readSealedGateDeltaRecord` trusts only a record carrying its
+ * sha256 seal.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { existsSync, linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { linkSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { DELTA_MAX_INVOCATIONS, deltaCoverageBinding, deltaFixerFindings } from "@dev-loops/core/loop/pre-push-delta-review";
+import { deltaCoverageBinding, deltaFixerFindings } from "@dev-loops/core/loop/pre-push-delta-review";
 
 /**
- * Runs `fn` holding a lock per baseline head, taken sorted and released in reverse. The cap-round chain tool serializes its record reads and writes on it.
+ * Runs `fn` holding a lock per baseline head, taken sorted and released in reverse.
  * ponytail: a mkdir lock with an owner token file; every removal is a compare-and-delete on that token (release, and the `.steal` lock's release with its own token). A stale lock is stolen under a separate `.steal` mkdir lock: re-check the age, read the owner token, rename the lock to a unique name, and delete the renamed directory only when its mtime is still older than `staleMs` and its token equals the one read (a missing owner file equals only a missing owner file and still needs the stale mtime); otherwise it is renamed back. A stale `.steal` directory is reclaimed by the same rename-and-verify step. Every retry sleeps 25 ms after the deadline check.
  * Ceilings: a holder that stalls past `staleMs` while a live contender exists can still overlap a stealer; a holder that dies blocks for at most `staleMs`; a fresh holder that acquires between the stealer's read and its rename loses the path until the rename-back, and if a contender took the path in that window the two overlap (the renamed directory is left on disk, never deleted); a stealer that dies holding the `.steal` lock blocks stealing for at most `staleMs`, after which the next contender reclaims that directory.
  */
@@ -100,7 +96,7 @@ export function readGateDeltaRecord(tmpRoot, reviewBaselineHead) {
 const sha256 = (text) => createHash("sha256").update(text).digest("hex");
 
 /**
- * The ADR 0208 reader: the record for a baseline head, or null unless its bytes match the seal the
+ * The sealed-record reader: the record for a baseline head, or null unless its bytes match the seal the
  * writer left beside it and it names that baseline. A hand edit, a missing seal or a foreign record
  * is not evidence. Throws on an unreadable record.
  */
@@ -116,49 +112,6 @@ function readSealedFile(recordPath) {
   try { text = readFileSync(recordPath, "utf8"); } catch (error) { if (error?.code === "ENOENT") return null; throw error; }
   try { seal = readFileSync(`${recordPath}.seal`, "utf8").trim().toLowerCase(); } catch { return null; }
   return seal === sha256(text) ? JSON.parse(text) : null;
-}
-
-export const gateCoverDir = (tmpRoot) => path.join(tmpRoot, "gate-cover");
-/** The cover record of one cap-round act ref (ADR 0255 amendment): keyed by the cap-round head and the ref, never by a baseline, so it takes no baseline record slot. */
-export const gateCoverRecordPath = (tmpRoot, capHead, ref) => path.join(gateCoverDir(tmpRoot), `${capHead}-${sha256(String(ref)).slice(0, 24)}.json`);
-
-/** The sealed cover record of `ref` at `capHead`, or null unless its bytes match its seal and it names that cap head and ref. A hand edit or a foreign record is not evidence. Throws on an unreadable record. */
-export function readSealedCoverRecord(tmpRoot, capHead, ref) {
-  const record = readSealedFile(gateCoverRecordPath(tmpRoot, capHead, ref));
-  return record?.capHead === capHead && record.ref === ref ? record : null;
-}
-
-/** A cover record that counts toward coverage: a locally_clear run that resolved the ref. */
-export const isClearingCoverRecord = (record) => record?.outcome === "locally_clear" && record.status === "resolved" && DELTA_CLEARING_NEXT_STEPS.includes(record.nextStep);
-
-/**
- * Why a cover run may not write the cover record of `ref`, or null when it may: `clearing` (a sealed locally_clear record, which coverage counts or ignored only because its candidate left the head's history),
- * `unsealed` (a file that is unsealed, hand-edited, foreign or unreadable: its invocation count cannot be trusted) or `bounded` (a sealed record that used the last invocation).
- */
-export function coverRecordBlocker(tmpRoot, capHead, ref) {
-  const recordPath = gateCoverRecordPath(tmpRoot, capHead, ref);
-  if (!existsSync(recordPath) && !existsSync(`${recordPath}.seal`)) return null;
-  let record;
-  try { record = readSealedCoverRecord(tmpRoot, capHead, ref); } catch { return "unsealed"; }
-  if (!record) return "unsealed";
-  if (isClearingCoverRecord(record)) return "clearing";
-  return record.invocation >= DELTA_MAX_INVOCATIONS ? "bounded" : null;
-}
-
-/** The raw record and seal bytes of the cover record of each ref: the compare-and-swap token of a cover run, read under the sequence lock before its checks and again under the lock before its write. */
-export function coverRecordsSnapshot(tmpRoot, capHead, refs) {
-  const read = (file) => { try { return readFileSync(file, "utf8"); } catch { return null; } };
-  return JSON.stringify(refs.map((ref) => { const recordPath = gateCoverRecordPath(tmpRoot, capHead, ref); return [read(recordPath), read(`${recordPath}.seal`)]; }));
-}
-
-/**
- * Write the cover record of one act ref. The call throws, and the file stays as it is, for any record `coverRecordBlocker` names: a later run cannot overwrite the evidence coverage counts,
- * restart a bound or replace an untrusted leftover. Only a sealed non-clearing record below the bound is replaced: the caller continues its invocation count.
- */
-export function writeCoverRecord(tmpRoot, record) {
-  const blocker = coverRecordBlocker(tmpRoot, record.capHead, record.ref);
-  if (blocker) throw new Error(`the cover record for act ref ${record.ref} at ${record.capHead} is ${blocker === "clearing" ? "sealed locally_clear" : blocker === "bounded" ? "sealed with the last invocation used" : "unsealed or unreadable"} and is never overwritten`);
-  return writeSealedFile(gateCoverRecordPath(tmpRoot, record.capHead, record.ref), record, {});
 }
 
 /** Every record under the tmp root. A malformed file is skipped: it carries no decision. */

@@ -20,7 +20,6 @@ import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, executionIndexPath, m
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
-import { extendCapRoundChain } from "../../scripts/loop/extend-cap-round-chain.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
@@ -52,11 +51,6 @@ const verdictReviews = (postedHead, gates) => gates.map((gate, id) => ({
 }));
 // A fetchVerdictMarkers seam fed by the real marker parser.
 const verdictPostedAt = (postedHead, gates = ["draft_gate", "pre_approval_gate"]) => async ({ headSha }) => summarizeGateReviewCommentMarkers(verdictReviews(postedHead, gates), { headSha });
-// A fetchReview seam: one trusted REST review carrying the draft_gate header at `head`.
-const capReviewsAt = (head, { round = 2, verdict = "findings_present" } = {}) => async () => [{
-  id: 1, state: "COMMENTED", user: { login: "operator", type: "User" }, author_association: "OWNER",
-  body: `<!-- dev-loops:gate-findings-review draft_gate ${head.slice(0, 7)} round=${round} -->\n**Verdict:** ${verdict}`,
-}];
 // A gh stub for the spawned CLI: PR view, an empty comment stream and a review stream carrying the posted verdicts.
 const ghStubScript = (head) => `#!/bin/sh\ncase "$*" in\n*/reviews*) printf '%s\\n' '${JSON.stringify([verdictReviews(head, ["draft_gate", "pre_approval_gate"])])}';;\n*/comments*) echo '[[]]';;\n*) printf '%s\\n' '${JSON.stringify({ headRefName: "issue-1", headRefOid: head })}';;\nesac\n`;
 
@@ -775,8 +769,8 @@ test("GATE-EXEC-CAP-BRAKES: a medium act list reaches the fixer below and at the
   });
 });
 
-// Issue 3437 (PR 3433 shape): the emitter, extend-cap-round-chain and gate-coordination read one cap resolver, so they agree on whether a head is in the cap round.
-test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitter skips the missing-ledger refusal for the unposted round and extend-cap-round-chain finds no chain; 4 closed rounds are the cap round for both", async () => {
+// Issue 3437 (PR 3433 shape): the emitter and gate-coordination read one cap resolver, so they agree on whether a head is in the cap round.
+test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitter skips the missing-ledger refusal for the unposted round; 4 closed rounds are the cap round", async () => {
   await withFixture(async ({ root, wt, head, files, emit }) => {
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 4 } } }));
     await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 4 } } }));
@@ -786,17 +780,12 @@ test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitte
       await mkdir(path.dirname(file), { recursive: true });
       await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
     };
-    const extend = () => extendCapRoundChain({ repo: REPO, pr: PR, worktree: wt }, { detectOriginSlug: () => REPO, fetchPr: async () => ({ headRefOid: head, baseRefName: "main" }), fetchBaseBranch: () => {} });
     for (const sha of ["d", "e", "f"]) await closed(sha);
     assert.equal(await resolveCapRound({ repo: REPO, pr: PR, headSha: head }, { repoRoot: root }), null);
     assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    const notCap = await extend();
-    assert.equal(notCap.reason, "no_cap_round_chain");
-    assert.match(notCap.detail, /no resolved draft_gate cap round/);
     await closed("a");
     assert.notEqual(await resolveCapRound({ repo: REPO, pr: PR, headSha: head }, { repoRoot: root }), null);
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached");
-    assert.doesNotMatch((await extend()).detail ?? "", /no resolved draft_gate cap round/);
   });
 });
 
@@ -2012,43 +2001,8 @@ async function writeCapRoundLedgers({ root, wt, head, files }) {
   }
 }
 
-// A sealed clearing delta record from -> to under the fixture's gate tmp root.
-async function sealClearingRecord(root, from, to) {
-  const text = JSON.stringify({ reviewBaselineHead: from, candidateHead: to, nextStep: "push_to_gate", outcome: "locally_clear", items: [] });
-  await mkdir(path.join(root, "tmp", "gate-delta"), { recursive: true });
-  await writeFile(path.join(root, "tmp", "gate-delta", `${from}.json`), text);
-  await writeFile(path.join(root, "tmp", "gate-delta", `${from}.json.seal`), `${createHash("sha256").update(text).digest("hex")}\n`);
-}
-
-async function capRoundThenBaseMerge({ root, wt, head, files }, { ownChangeAfterMerge = false, fixerCommitBeforeMerge = false, secondCandidate = false, baseMergeBeforeFixer = false } = {}) {
+async function capRoundThenBaseMerge({ root, wt, head, files }, { ownChangeAfterMerge = false } = {}) {
   await writeCapRoundLedgers({ root, wt, head, files });
-  let ledgerlessBase;
-  if (baseMergeBeforeFixer) {
-    // Chain starts at a ledgerless base-only merge M0 of the cap-round head: A -> M0 -> B (sealed M0 -> B) -> M.
-    await writeFile(path.join(root, "first-main.md"), "first main content\n");
-    git(root, "add", "first-main.md");
-    git(root, "commit", "-q", "-m", "main moves first");
-    git(root, "update-ref", "refs/remotes/origin/main", "main");
-    git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main first", "origin/main");
-    ledgerlessBase = git(wt, "rev-parse", "HEAD");
-  }
-  if (fixerCommitBeforeMerge || baseMergeBeforeFixer) {
-    // PR 2992 shape: the cap-round fixer commit B carries a sealed clearing record head -> B, and the base merge M follows B.
-    await writeFile(path.join(wt, "fixer.md"), "fixer change\n");
-    git(wt, "add", "fixer.md");
-    git(wt, "commit", "-q", "-m", "fixer commit");
-    const seal = (from, to) => sealClearingRecord(root, from, to);
-    const b1 = git(wt, "rev-parse", "HEAD");
-    await seal(ledgerlessBase ?? head, b1);
-    if (secondCandidate) {
-      // Chain A -> B1 -> B2: B2 sits on a side branch, so the merge M below is a base-only merge since B1 but not since the chain's last candidate B2.
-      git(wt, "checkout", "-q", "-b", "side-b2");
-      git(wt, "commit", "-q", "--allow-empty", "-m", "second fixer commit");
-      const b2 = git(wt, "rev-parse", "HEAD");
-      git(wt, "checkout", "-q", "issue-1");
-      await seal(b1, b2);
-    }
-  }
   await writeFile(path.join(root, "main-only.md"), "main content\n");
   git(root, "add", "main-only.md");
   git(root, "commit", "-q", "-m", "main moves");
@@ -2071,63 +2025,10 @@ test("ADR 0197: a base-only merge after the cap round does not consume the closu
   });
 });
 
-test("issue 3105: the later-pass act-ref bound does not apply on the ADR 0197 base-only merge path", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await capRoundThenBaseMerge(fx, {});
-    const capList = JSON.parse(await readFile(fx.files.actList));
-    const extra = withFp({ ...ACT[0], severity: "medium", summary: "act item outside the cap-round ledger", judgeFix: "fix it" });
-    await writeFile(fx.files.actList, JSON.stringify([...capList, extra]));
-    assert.equal((await fx.emit(over)).workOrder.source, "act-list");
-  });
-});
-
-test("ADR 0218: only the chain's last candidate counts; a base merge on an earlier candidate B1 of chain A->B1->B2 keeps the refusal", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await capRoundThenBaseMerge(fx, { fixerCommitBeforeMerge: true, secondCandidate: true });
-    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
-test("ADR 0218: a PR-own change after the chain's last candidate keeps the round_cap_reached refusal", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await capRoundThenBaseMerge(fx, { fixerCommitBeforeMerge: true, ownChangeAfterMerge: true });
-    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
 test("ADR 0197: a PR-own change after the cap round keeps the round_cap_reached refusal", async () => {
   await withFixture(async (fx) => {
     const { over } = await capRoundThenBaseMerge(fx, { ownChangeAfterMerge: true });
     await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
-// Issue 3105 (PR 3237 shape): the first cap-round fixer pass fixed part of the act list and pushed; the PR head is its candidate C, with no ledger of its own.
-async function capRoundFirstPassPushed(fx) {
-  await writeCapRoundLedgers(fx);
-  // The cap-round ledger holds two findings; the first pass fixes only the first, so the second stays open for the later pass.
-  const [fixedItem] = JSON.parse(await readFile(fx.files.actList));
-  const openItem = withFp({ ...ACT[0], severity: "medium", summary: "finding left for the second pass", judgeFix: "fix it" });
-  const ledger = path.join(fx.root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${fx.head}.json`);
-  await writeFile(ledger, JSON.stringify({ ...JSON.parse(await readFile(ledger)), findings: [fixedItem, openItem] }));
-  // The full phase needs a clean worktree, so the untracked cap config is ignored.
-  await writeFile(path.join(fx.root, ".git", "info", "exclude"), ".devloops.json\n");
-  const first = await fx.prepareFull();
-  assert.equal((await first.full()).workOrder.headSha, first.candidate);
-  await writeFile(fx.files.actList, JSON.stringify([openItem]));
-  const at = (prHead) => ({ headSha: prHead, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: prHead, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(fx.head), fetchReview: capReviewsAt(fx.head) });
-  return { candidate: first.candidate, at };
-}
-
-test("issue 3105: a chain candidate head that does not descend from the cap-round head refuses round_cap_reached", async () => {
-  await withFixture(async (fx) => {
-    const { candidate, at } = await capRoundFirstPassPushed(fx);
-    // A parentless commit with the candidate's tree: the sealed chain reaches it, but the cap-round head is not its ancestor.
-    const orphan = git(fx.wt, "commit-tree", `${candidate}^{tree}`, "-m", "orphan chain head");
-    await sealClearingRecord(fx.root, candidate, orphan);
-    git(fx.wt, "update-ref", "HEAD", orphan); // same tree, so the worktree stays clean
-    // The ancestor check throws before the chain-miss flag is set, so the refusal carries no chain-extension remedy.
-    await assert.rejects(fx.emit({ phase: "full", ...at(orphan) }), (e) => e.refusal === "round_cap_reached" && !/extend-cap-round-chain/.test(e.message));
   });
 });
 

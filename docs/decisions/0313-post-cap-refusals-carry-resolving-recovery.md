@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-21 ([issue 3437](https://github.com/mfittko/dev-loops/issues/3437))
 
+Superseded by ADR 0324 (issue 3461), slice 2, for the chain and reviewer-only clauses: the code of those clauses is deleted.
+
 ## Context
 
 A cap round whose fixer handed back `ci_failed` left the operator in a cycle. The `check-pre-push-delta --reviewer-only` prior-record refusal named `gate extend-cap-round-chain`, and the `extend-cap-round-chain` refusal named a reviewer-only run that the first refusal then rejected. Neither refusal carried a `recovery` field, so `RECOVERY-COMMAND-REQUIRED` was not met. The `formatCliError` helpers dropped any `recovery` an error carried.
