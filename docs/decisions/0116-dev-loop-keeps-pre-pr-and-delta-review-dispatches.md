@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-29 ([issue 2558](https://github.com/mfittko/dev-loops/issues/2558))
 
+Slice D5 of [issue 2937](https://github.com/mfittko/dev-loops/issues/2937) removed the delta review dispatch ([ADR 0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md)). The pre-PR review dispatch rule of `decideAgentDispatch` stands.
+
 Amends [ADR 0112](./0112-gate-coordinator-agent-joins-the-agent-taxonomy.md): that record denies every `review` dispatch from a `dev-loop` caller. This record narrows the deny to a `review` dispatch whose prompt carries a work-order pull. The rest of ADR 0112 stands.
 
 ## Context

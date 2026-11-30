@@ -1091,8 +1091,9 @@ for (const check of [false, true]) for (const [name, setup, expected] of [
   ["a handoff with a malformed dispositions list", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: "x" }) }, /dispositions must be an array/],
   ["a handoff written before the pull (stale or replayed)", { receiptMtime: new Date("2000-01-01T00:00:00Z") }, /result_predates_pull/],
   ["a handoff whose head is not the observed head", { handoffHead: FIX_SHA }, /not the observed head/],
-  ["a commit_only plan", { phase: "commit_only" }, /not a full-phase fixer work order/],
+  ["a plan of another phase", { phase: "unpushed" }, /not a full-phase fixer work order/],
   ["an act item with a siteQuery and no coverage record", { actList: [{ fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /act item fp1 has a site query and no site coverage record/],
+  ["an act item with a siteQuery and neither ref nor fingerprint", { actList: [{ severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /act item act-1 has a site query and no site coverage record/],
   ["an act list edited after emission", { editActListAfter: true, actList: [{ fingerprint: "fp1", severity: "high", summary: "s", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n x" }] }, /differs from the sha256 the work order binds/],
   ["a handoff leaving a returned site neither fixed nor skipped", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [{ threadId: "PRRT_kwDOabc", fixingCommitSha: FIX_SHA, disposition: "tackled", returnedSites: ["src/a.mjs:guard", "src/b.mjs:guard"], sites: [{ site: "src/a.mjs:guard", status: "fixed" }] }] }) }, /leaves returned site src\/b\.mjs:guard neither fixed nor skipped/],
   ["a handoff skipping a returned site without a reason", { handoffText: JSON.stringify({ headSha: HEAD_SHA, dispositions: [{ threadId: "PRRT_kwDOabc", fixingCommitSha: FIX_SHA, disposition: "tackled", returnedSites: ["src/a.mjs:guard"], sites: [{ site: "src/a.mjs:guard", status: "skipped" }] }] }) }, /records no skip reason/],
@@ -1625,11 +1626,11 @@ for (const hasCheckpoint of [false, true]) for (const [name, setup, expected] of
 
 for (const [name, change, compare, expected] of [
   ["foreign target", (order) => { order.target.pr++; }, null, null],
-  ["commit_only", (order) => { order.phase = "commit_only"; }, null, /unverified_active_fixer: active fixer plan is not a full-phase/],
+  ["another phase", (order) => { order.phase = "unpushed"; }, null, /unverified_active_fixer: active fixer plan is not a full-phase/],
   ["unrelated head", (order) => { order.headSha = FIX_SHA; }, "diverged", null],
   ["uncertain containment", (order) => { order.headSha = FIX_SHA; }, "unknown", /unexpected compare status/],
   ["contained order head", (order) => { order.headSha = FIX_SHA; }, "ahead", /result_missing/],
-  ["invalid digest", (order) => { order.phase = "commit_only"; }, null, /workOrderDigest/],
+  ["invalid digest", (order) => { order.phase = "unpushed"; }, null, /workOrderDigest/],
 ]) {
   test(`active plan applicability: ${name}`, async () => {
     await withRepoRoot(async (repoRoot) => {

@@ -9,7 +9,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
   const contract = read("skills/docs/gate-review-sub-loop-contract.md");
   assert.ok(contract.includes("<!-- rule: COORDINATOR-SINGLE-CHILD-JOIN -->"));
   assert.ok(contract.indexOf("COORDINATOR-SINGLE-CHILD-JOIN -->") > contract.indexOf("rule: GATE-EXEC-HARNESS-JOIN"));
-  assert.match(contract, /The hand-back path must not exist at dispatch: each fixer emission and each delta review invocation gets its own path, and the coordinator never reuses a hand-back path\./);
+  assert.match(contract, /The hand-back path must not exist at dispatch: each fixer emission gets its own path, and the coordinator never reuses a hand-back path\./);
   assert.match(contract, /, and the child writes no extra marker, when the file parses as JSON and carries the terminal field its schema requires/);
   assert.doesNotMatch(contract, /\.done|staging|never satisfies the join/);
   assert.match(contract, /a parseable write without it satisfies the join after 10 unchanged seconds\. A review-body full-phase fixer is final on write \(ADR 0223\)/);
@@ -34,7 +34,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
   assert.match(contract, /after one `timeout` outcome of the fixer join, the coordinator ends its turn once to receive the fixer's completion notification\. It treats the final completion notification as the join, re-runs the same `--artifact` join once with `--timeout 0`/);
   assert.match(contract, /Only when no report exists does it act on the hand-back text or typed code the notification carries \(for example `ci_failed`, `ci_pending`, `ci_unknown`\)\. It does not repeat the wait/);
   assert.match(contract, /re-runs the same `--artifact` join once with `--timeout 0` and acts on the published report when it returns `all_done`\. Only when no report exists does it act on the hand-back text or typed code/);
-  assert.match(contract, /for a delta reviewer, re-run the original command with its original `--timeout`, never the last `reissue`\. After three consecutive `timeout` outcomes every `--artifact` join except the full-phase fixer \(a ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`[^)]*\) stops and returns the typed observation `units_stalled`/);
+  assert.match(contract, /A ci-failure fixer joins its `outputRef` and, like every full-phase fixer, follows the fallback below after one `timeout`, because red or unsettled CI writes no handoff\./);
   assert.match(contract, /Pi: no fallback is needed\. The child call blocks/);
   assert.match(contract, /An interim or "has not reported yet" notification is not the join: the coordinator ends its turn again and runs the `--timeout 0` join only after the final completion notification/);
   assert.match(contract, /except that a full-phase fixer follows `COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK` after one `timeout`/);
@@ -79,7 +79,7 @@ test("each routed --artifact join command carries the --after reference", () => 
   }
 });
 
-test("the routed fixer and delta reviewer dispatch prose names the --artifact join command", () => {
+test("the routed fixer dispatch prose names the --artifact join command", () => {
   for (const file of ["skills/docs/gate-review-sub-loop-contract.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
     assert.ok(read(file).includes(JOIN), file);
   }

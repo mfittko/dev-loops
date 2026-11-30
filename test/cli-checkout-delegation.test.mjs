@@ -49,8 +49,8 @@ test("loop startup delegates to the checkout and names both versions", async () 
 
 test("a flag the installed CLI would not know reaches the checkout unchanged", async () => {
   const root = makeCheckout(ECHO_ENTRY);
-  const result = await run(["loop", "pre-push-delta", "--site-coverage", "x"], root);
-  assert.deepEqual(JSON.parse(result.stdout).argv, ["loop", "pre-push-delta", "--site-coverage", "x"]);
+  const result = await run(["loop", "startup", "--unknown-flag", "x"], root);
+  assert.deepEqual(JSON.parse(result.stdout).argv, ["loop", "startup", "--unknown-flag", "x"]);
 });
 
 test("gate and pr categories delegate", async () => {

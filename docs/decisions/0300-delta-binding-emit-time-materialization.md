@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-21 ([issue 3371](https://github.com/mfittko/dev-loops/issues/3371)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937)).
 
 Amends [0150](./0150-pulled-coverage-delta-binding.md). Record 0150 stays unedited.
 

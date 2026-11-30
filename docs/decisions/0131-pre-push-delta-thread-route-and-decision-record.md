@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-10-07 ([issue #2575](https://github.com/mfittko/dev-loops/issues/2575))
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-10-07 ([issue #2575](https://github.com/mfittko/dev-loops/issues/2575)). Slice D5 of issue 2937 deleted the thread route and the decision record module `_gate-delta-record.mjs`.
 
 Amends: 0094 ([record](./0094-pre-push-reviewer-delta-mode.md)). It keeps the delta statuses, outcomes, the three-invocation bound and the act-list trigger unchanged.
 

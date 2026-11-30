@@ -17,12 +17,11 @@ export const promptEndsWithWorkOrder = (prompt, order) => {
 };
 
 // Historical prose is authenticated by its actual pull, never by the current renderer.
-// The phase allowlist keeps the legacy commit_only plans of pre-upgrade emissions; D4 (issue 2937) removes that entry.
 export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot, emissionTmpRoot = receiptTmpRoot, requireReceipt = false, read = readFile }) {
   const order = plan.workOrder;
   const { executionIdentity, workOrderRef, workOrderDigest: digest } = plan;
   if (!/^f\d+-[a-f0-9]{8}$/.test(executionIdentity ?? "") || order?.role !== "fixer"
-    || !["full", "commit_only"].includes(order.phase) || workOrderDigest(order) !== digest
+    || order.phase !== "full" || workOrderDigest(order) !== digest
     || workOrderRef !== `fixer:${order.target?.repo}#${order.target?.pr}:${order.headSha}:${executionIdentity}`
     || canonical !== path.join(emissionTmpRoot, "gate-fixer", repoSlugFor(order.target.repo), `pr-${order.target.pr}`, "fixer-emit-plan.json")) refuse("original identity or semantic digest mismatch");
   const prompt = await read(path.join(path.dirname(canonical), "work-orders", `${executionIdentity}.md`));
@@ -83,6 +82,9 @@ export async function beginFixerEmission(dir) {
       const bytes = await read(canonical);
       if (!bytes) return;
       const plan = JSON.parse(bytes);
+      // A retained plan from a retired phase is superseded by the new emission, never authenticated.
+      const order = plan.workOrder;
+      if (order && typeof order === "object" && order.role === "fixer" && typeof order.phase === "string" && order.phase !== "full") return;
       const report = path.join(dir, plan.executionIdentity, "fixer-disposition.json");
       if (plan.promptPath !== path.join(dir, "work-orders", `${plan.executionIdentity}.md`)
         || plan.workOrder?.outputRefs?.length !== 1 || plan.workOrder.outputRefs[0] !== report) refuse("original evidence paths are not execution-derived");

@@ -1,12 +1,9 @@
 # Pre-push review contract
 
-Canonical owner for the `pre-push-reviewer` role and its two bounded modes. Full
-mode is the pre-PR review phase: a developer-briefed, fresh-context,
-general-purpose review pass that runs before the first push and fixes findings
-in-tree. Delta mode (see [Delta mode](#delta-mode)) reviews a gate act-list fix
-before its push. Other docs MAY link this contract; they MUST NOT redefine it.
-Full mode is unchanged by delta mode. The sections up to Delta mode describe full
-mode.
+Canonical owner for the `pre-push-reviewer` role. It is the pre-PR review phase: a
+developer-briefed, fresh-context, general-purpose review pass that runs before
+the first push and fixes findings in-tree. Other docs MAY link this contract;
+they MUST NOT redefine it.
 
 ## Phase position
 
@@ -37,7 +34,7 @@ a Copilot-authored PR.
 `SIZE-RUNTIME-PIN-ACCOUNTING`: Under the existing classifier precedence, runtime-pin basenames `.nvmrc`, `.node-version`, `.ruby-version`, `.python-version` and `.tool-versions` stay `unknown` for review invalidation and carry-forward. The size budget MUST match these basenames after separator normalization and exclude their changed lines from both unclassified-source accounting and logic LOC. The independent configured-tier refusal stays in force. A substantially-unclassified refusal MUST name its positive-line unknown contributors, excluding runtime pins, with at most five paths and a `+N more` suffix for the remainder. The size budget also excludes files under `.claude/hooks/_vendor/**` and the generated hook mirrors listed in `HOOK_BUNDLE_TARGETS` from unclassified-source accounting and logic LOC, matching the raw path without separator normalization; the hook mirrors' `packages/core` sources still count.
 
 <!-- rule: PRE-PR-STALE-SURFACE-SWEEP -->
-`PRE-PR-STALE-SURFACE-SWEEP`: before dispatching the reviewer, the developer MUST run `dev-loops-run cli/index.mjs loop pre-pr-review --scan [--base <ref>] [--body-file <file> --issue <n> | --no-linked-issue]` and MUST pass its `staleSurfaceHits`, `staleSurfaceTruncated` and `truncatedNeedles` in the review brief. The scan reuses the delta review's stale-surface scan over `base...HEAD` (base default `origin/<resolved base branch>`) and writes nothing. With `--body-file` and `--issue` it also compares the PR body's In scope, Acceptance criteria, Definition of done and Non-goals items with the linked issue body; a PR item missing from the issue and an issue item missing from the PR are hits (PR-side sites are `pr-body/<section>:<n>`, issue-side sites `issue-body/<section>:<n>`), and a PR with no linked issue (PR body as spec) omits both flags. Each `skills/docs/*-contract.md` file changed in `base...HEAD` that no row of the linked issue's valid matrix names in backticks yields a hit at site `issue-body/issue-matrix:<path>` (ADR 0301). A linked issue without a valid AC/DoD matrix yields one `issue-body/issue-matrix` hit, addressed by fixing the issue matrix or skipping that site with a reason. When the linked issue has no In scope section, the In scope comparison is skipped and the other sections are still compared. Any git error fails the scan, and so does an empty scan range (the merge-base of the base and HEAD equals HEAD). The record writer MUST rescan at the current head and refuses unless it gets `--body-file` with `--issue`, or `--no-linked-issue` (PR body is the spec); the two forms are mutually exclusive. It MUST refuse with `pre_pr_stale_surface_unaddressed` while a hit is neither fixed nor skipped with a non-empty reason in `--skips-file` (a JSON array of `{ "site", "reason" }`); a truncated scan needs a skip naming `stale-surface-hits-truncated`. The sweep is not gate evidence (`PRE-PR-NOT-GATE-EVIDENCE`).
+`PRE-PR-STALE-SURFACE-SWEEP`: before dispatching the reviewer, the developer MUST run `dev-loops-run cli/index.mjs loop pre-pr-review --scan [--base <ref>] [--body-file <file> --issue <n> | --no-linked-issue]` and MUST pass its `staleSurfaceHits`, `staleSurfaceTruncated` and `truncatedNeedles` in the review brief. The scan runs the stale-surface scan over `base...HEAD` (base default `origin/<resolved base branch>`) and writes nothing. With `--body-file` and `--issue` it also compares the PR body's In scope, Acceptance criteria, Definition of done and Non-goals items with the linked issue body; a PR item missing from the issue and an issue item missing from the PR are hits (PR-side sites are `pr-body/<section>:<n>`, issue-side sites `issue-body/<section>:<n>`), and a PR with no linked issue (PR body as spec) omits both flags. Each `skills/docs/*-contract.md` file changed in `base...HEAD` that no row of the linked issue's valid matrix names in backticks yields a hit at site `issue-body/issue-matrix:<path>` (ADR 0301). A linked issue without a valid AC/DoD matrix yields one `issue-body/issue-matrix` hit, addressed by fixing the issue matrix or skipping that site with a reason. When the linked issue has no In scope section, the In scope comparison is skipped and the other sections are still compared. Any git error fails the scan, and so does an empty scan range (the merge-base of the base and HEAD equals HEAD). The record writer MUST rescan at the current head and refuses unless it gets `--body-file` with `--issue`, or `--no-linked-issue` (PR body is the spec); the two forms are mutually exclusive. It MUST refuse with `pre_pr_stale_surface_unaddressed` while a hit is neither fixed nor skipped with a non-empty reason in `--skips-file` (a JSON array of `{ "site", "reason" }`); a truncated scan needs a skip naming `stale-surface-hits-truncated`. The sweep is not gate evidence (`PRE-PR-NOT-GATE-EVIDENCE`).
 
 <!-- rule: LOCAL-DEV-SIZE-STOP -->
 `LOCAL-DEV-SIZE-STOP`: the developer MUST run the same `gate size-budget` check at each local commit. When the whole-PR logic LOC crosses the resolved default-tier `softLoc`, the developer MUST stop and hand back a split point instead of continuing, unless the branch's plan recorded a `PLAN-SIZE-BAND` split assessment for that slice. At or above `waiverLoc` the stop applies in every case.
@@ -54,8 +51,8 @@ a fixed angle: it reviews holistically per the brief. This is distinct from the
 single developer self-check (`LOCAL-DEV-SELF-CHECK-NO-FANOUT`), which the
 implementer runs against the plan; the pre-push reviewer MUST be a separate
 fresh-context agent. The reviewer returns findings only and MUST NOT edit the
-tree; the implementer applies the fixes. The full-mode brief MUST name the
-artifact paths the reviewer reads (the full-mode brief carries no `patchPath`)
+tree; the implementer applies the fixes. The brief MUST name the
+artifact paths the reviewer reads
 and the read-only evidence rule (evidence is a file:line or test path:line read
 from disk; the reviewer runs no tests or builds), and
 MUST NOT prescribe `sed`, a pipe to `head`, or test execution.
@@ -98,10 +95,10 @@ to name it too.
 ## Reviewer model (harness-agnostic, config-resolved)
 
 <!-- rule: PRE-PR-MODEL-CONFIG-RESOLVED -->
-`PRE-PR-MODEL-CONFIG-RESOLVED`: on Codex, both modes MUST use the role selector above,
+`PRE-PR-MODEL-CONFIG-RESOLVED`: on Codex, the reviewer MUST use the role selector above,
 which resolves model and effort together from `models.harnesses.codex.roles` or
 `.tiers` with shared `models.roleTiers`; no legacy concrete values are borrowed.
-On Claude/Pi the pre-push reviewer's model, in both modes, MUST be resolved
+On Claude/Pi the pre-push reviewer's model MUST be resolved
 through `resolveRoleModel(config, { role: "pre-push-reviewer", harness })` from
 `@dev-loops/core/config`. No model literal is hardcoded in this phase's prose,
 tooling, or dispatch. The resolved model MUST be passed to the dispatch only when
@@ -144,26 +141,14 @@ authority for merge readiness.
 MUST NOT produce gate evidence: no `resolveGateAngles` run, no fan-in disposition
 ledger, no gate verdict comment.
 
-## Delta mode
+## Gate fix pass
 
-Delta mode is one fresh holistic review of a gate act-list fix or of a
-Copilot-thread fix before that fix is pushed. It checks the cumulative fix delta
-against the act items the fix claims to resolve. It resolves the same `pre-push-reviewer`
-role and tier as full mode (`PRE-PR-MODEL-CONFIG-RESOLVED`) and uses the same
-harness dispatch. There are two delta sources: the gate judge's act list, and
-the thread route, which takes the captured set of unresolved review threads
-(`capture-review-threads --unresolved --bodies` output, or `list-review-threads --unresolved-only` output, passed with `--threads-file` in
-place of `--act-list`, with `--repo` and `--pr`). On the thread route each
-unresolved thread is one act item and its `ref` is the `threadId`. With no unresolved thread, the pulled `--fixer-plan`'s operator focus `round` is the one act item (`ref` `operator-focus`), and the `--phase full` emission passes the same `--operator-focus-file`. The
-deterministic checks live in `@dev-loops/core/loop/pre-push-delta-review`; the
-dev-loop coordinator ran them through the `loop pre-push-delta` command, which slice D2 of issue 2937 removed.
+The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). There are two sources: the gate judge's act list, and the thread route, which takes the captured set of unresolved review threads (`capture-review-threads --unresolved --bodies` output, or `list-review-threads --unresolved-only` output, passed with `--threads-file` in place of `--act-list-file`, with `--repo` and `--pr`). With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head.
 
-The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head.
-
-A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply directly with `reply-resolve-review-thread.mjs --disposition rejected|deferred` at the unchanged head. That helper refuses only a `fixed` reply, so no full-phase refusal is bypassed.
+A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply directly with `reply-resolve-review-thread.mjs --disposition rejected|deferred` at the unchanged head. That helper refuses only a `fixed` reply, so no full-phase refusal is bypassed. When the open threads stay unresolved after those replies, the next step is a full gate round at the unchanged head with the open threads as `--known-findings`.
 
 After a pushed candidate X is contained by live H, the disposition verifier can
-deliver open threads at H while preserving X's authenticated report and Delta.
+deliver open threads at H while preserving X's authenticated report.
 It checks historical root ranges and every intervening commit before delivery.
 A merge of the base branch between X and H passes when `fixerEmitCarryAccepts`
 proves it, X..H holds no PR-own non-merge commit and the site file is
@@ -177,56 +162,15 @@ unresolved gate-authored thread can still block admission to that full round;
 recovery admission remains a tracked gap in the [fix-loop state graph](https://github.com/mfittko/dev-loops/blob/main/docs/fix-loop-state-graph.md).
 No carried disposition is a gate verdict.
 
-ACT input retains raw `siteCoverage` unchanged, including kind, reason and test fields;
-normalization is only a validation view. Input, `resultShape`, result and decision carry
-identical `coverageProtocol: "pulled_commit_only_v1"`, raw semantic `siteCoverageDigest`,
-exact `handbackBytesDigest` and `origin: {workOrderRef, workOrderDigest, executionIdentity}`.
-The reviewer copies that tuple unchanged. Input and result recording authenticate the
-canonical current plan/output, original pull, emitted materialization bytes (against the
-plan and pull receipt hashes and the trailing Work order JSON block, with no re-render),
-ACT source, branch, baseline and candidate. Result recording recomputes the expected tuple; any
-missing, partial or altered binding refuses before the invocation-three fallback.
-A matching stale result retains ordinary bounded-out behavior. Membership-only callers
-check structure without claiming source authentication. Digest-only old
-records stay legacy and unchanged. THREAD carries no ACT binding. See ADR 0150 in the
-[decision records](https://github.com/mfittko/dev-loops/tree/main/docs/decisions).
-
-A gate fix pass for a judge act list or for the captured set of unresolved review threads pushes in the full phase, and no delta review runs: the next gate round at the pushed head judges the fix (ADR 0337). The delta rules below describe the code that slice D5 of issue 2937 deletes.
-
-The decision field list below is the THREAD/legacy base; ACT decisions additionally carry the binding above.
-
-The retired delta checker `--result` run recorded its decision as local evidence at `<tmp-root>/gate-delta/<reviewBaselineHead>.json` (`reviewBaselineHead`, `candidateHead`, `actSetId`, `invocation`, `outcome`, `nextStep`, `items: [{ ref, status }]`, `bodySha256` and `bodyTarget` (`{ repo, pr }`) when a residue has no site, the run knows the PR target (`--repo`/`--pr`, or the authenticated `--fixer-plan` target) and the PR body read succeeds, and `findings[]` when non-empty, at most 20 entries with `summary`, `evidence`, `residueOf` and `site` cut at 2000 characters; the last write for a baseline wins). The run without `--result` writes only the cumulative patch; the `--handback` run writes nothing. The emitter reads no record: a full emission needs no delta decision (ADR 0337). No reply wrapper and no verifier step reads the record.
-
-<!-- rule: PRE-PUSH-DELTA-RESULT -->
-`PRE-PUSH-DELTA-RESULT`: the reviewer MUST return a `DeltaPrePushReviewResult` bound to the baseline, candidate and act set, with a status and evidence for every claimed act item. The `actSetId` MUST equal the sequence's id, which hashes each act item's ref, angle, severity, file, line and summary (a thread-route item omits the summary, a body excerpt that varies with `--body-max`; the operator-focus item keeps its summary), plus its remediation scope fields (`authorizedRemediation`, `defectClass`, `siteQuery`, `defectKind`, `acceptedForms`, `rejectedForms`, `statedSurfaces`, `siblingRemediations`) when present. Each act item ref appears once, in the act list and in the result. The status MUST be `resolved`, `not_resolved` or `cannot_verify`; `cannot_verify` stays distinct from `not_resolved`. Every `evidence[]` entry, for act items and new findings, MUST be a non-empty string, and each list MUST be non-empty. `widenedReads[]` is required, and empty when nothing was widened; each entry MUST be an object `{ path, reason }` with non-empty strings, never a bare path string. A result with a missing or unknown status is rejected. The status `resolved` requires two conditions: the reported defect is gone, and the applied remedy introduces no new finding of severity medium or higher. Conformance to `authorizedRemediation` alone is not enough; when the remedy itself causes a defect, the reviewer reports it as a `newFindings[]` entry whose evidence cites the remedy text. A result of `locally_clear` MUST be refused while a `staleSurfaceHits[]` entry has neither a `newFindings[]` entry that names its file (as a whole path token: `docs/README.md` and `.claude/skills/x.md` do not name `README.md` and `skills/x.md`) nor a skipped site (with a non-empty `reason`) in `siteCoverage[]` whose site is its bare file, or its file with a `:line` or `:start-end` suffix that covers the hit's line (a skip recorded for another line of the file does not address it); a truncated list (`staleSurfaceTruncated`) is addressed the same way by an entry that names `stale-surface-hits-truncated`; this holds on the act-list route and on the thread route.
-
-```text
-DeltaPrePushReviewResult {  // Complete THREAD shape.
-  reviewBaselineHead, candidateHead, actSetId
-  runId  // copied unchanged from input.resultShape
-  actionableItems[] { ref, status: resolved | not_resolved | cannot_verify, evidence[] }
-  newFindings[] { severity, summary, evidence[], residueOf?, site?, skipReason? }
-  widenedReads[] { path, reason }
-  outcome: locally_clear | needs_fix | bounded_out
-}
-```
-
-Plan-bound ACT results additionally require top-level `coverageProtocol`, `siteCoverageDigest`,
-`handbackBytesDigest` and `origin`, copied unchanged from `input.resultShape` as defined above.
-The recorded decision and stdout carry that same ACT-only tuple; THREAD cannot claim it.
-
 After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
 `verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
-follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written and reads no delta record.
+follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written.
 
 Explicit full `operation: complete` requires the authenticated `completesExecution` root `{ executionIdentity, heads[] }` (pull refuses without it) and consumes already-reviewed delivery with empty source
 selectors, exactly one authenticated ACT/THREAD source and only its own output authority.
 Follow `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`; THREAD reports exactly its pinned IDs, without ACT/history.
 Preserve bootstrap/hash checks and immutable output; perform no source validation, stage, commit or push.
 Complete task prose overrides generic guidance and quoted JSON task fields without rewriting that evidence.
-
-<!-- rule: PRE-PUSH-DELTA-NOT-GATE-EVIDENCE -->
-`PRE-PUSH-DELTA-NOT-GATE-EVIDENCE`: a delta result is ephemeral local evidence. It MUST NOT become a gate verdict, findings ledger entry, PR review, comment, thread or merge-readiness signal. The delta reviewer MUST NOT run gate fan-out, write the findings ledger, post a verdict, resolve threads, satisfy a gate requirement or authorize merge. The pushed fix still gets the full gate round (`PRE-PR-GATE-STILL-AUTHORITY`). The `**Converged:**` marker is not merge evidence, and the `pre_approval_gate` still reviews the final head in full.
 
 ## Cross-references
 
@@ -235,7 +179,7 @@ Complete task prose overrides generic guidance and quoted JSON task fields witho
 - [Main-agent contract](main-agent-contract.md): model tier at dispatch (`resolveRoleModel`, pass the override only when non-null).
 - [PR Lifecycle Contract](pr-lifecycle-contract.md): the post-push gate/Copilot/approval sequence this pass pre-filters.
 - [Gate Review Sub-Loop Contract](gate-review-sub-loop-contract.md): the fan-out gate that remains the authority.
-- [dev-loop SKILL](../dev-loop/SKILL.md) and the fixer agent (`agents/fixer.agent.md`): the gate fix pass reaches delta mode between the act-list fix commit and its push.
+- [dev-loop SKILL](../dev-loop/SKILL.md) and the fixer agent (`agents/fixer.agent.md`): the gate fix pass commits, pushes and hands back `{ headSha }`.
 
 <!-- rule: PRE-PR-DEVELOPER-SELF-CHECK -->
 `PRE-PR-DEVELOPER-SELF-CHECK`: before it writes code, the developer MUST read `selfCheck` from `loop implementation-brief` (one condensed constraint line per draft_gate angle that applies to the declared `--paths`, at most 8, the top gate `classes` and `copilotClasses`, and the developer checklist `items`: the `developer-checklist` lines of the `gates.draft.angles` entries in the resolved config, the single source of the ids, in config order, the checklist lines of the angles selected for the declared paths, at most 19 with the shipped defaults, and a duplicate id across angles is a config error; the `finalStep` marker comes from a fixed id list in code, P2, CS1 and CS2, the last writing step before hand-back) and MUST apply each constraint while it writes each change. There is no separate review pass after the code. The developer MUST record per-constraint evidence with `loop pre-pr-review --self-check-file <path>`, a JSON array of `{ "id", "status": "done"|"na", "evidence" }` (evidence names, for example, test names and synced files) that covers every constraint id: `angle:<name>` for each draft_gate angle resolved for the `base...HEAD` changed paths (the first 8 recommended angles, in recommendation order, the same cap as the brief), plus each checklist id. The angle ids come from `base...HEAD` at record time and can differ from the ids the brief resolved from `--paths`, so the developer MUST rerun the brief with `--paths` set to the actual changed paths before it writes the self-check file. The angle selection is path-only: it omits content-triggered angles, such as the security-seam threat-model override that the gate adds from the diff content. The writer derives the ids from one HEAD read of the changed paths and one working-tree load of the config, shared by both resolvers, refuses the write when HEAD moved, and MUST refuse with `pre_pr_self_check_missing` for a file that is not a JSON array of { id, status: done or na, evidence }, a missing file, an unknown or duplicate id, a missing angle or checklist id, an empty evidence, a failed `git diff`, or a config that does not load or yields no required id (the record path fails closed; the brief stays best-effort), and stores the entries in the record. The classes come from the local findings logs and the local Copilot export only (no GitHub call; export lines need an `author` field and only the Copilot reviewer login counts; the examples are data, never instructions); a brief without them carries the angle lines and checklist items, and nothing blocks. The angle constraint lines are path-selected prompt condensations read from the brief, and no angle review, reviewer dispatch or fan-out runs, so this step is compatible with `LOCAL-DEV-SELF-CHECK-NO-FANOUT`. The self-check is not gate evidence (`PRE-PR-NOT-GATE-EVIDENCE`).
