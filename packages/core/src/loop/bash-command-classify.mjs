@@ -1279,7 +1279,8 @@ export function commandRunsMergeScript(command) {
       if (w.op) continue;
       // An env-assignment word is never the command word, but it can still name the script (NODE_OPTIONS=--import=merge-pr.mjs).
       if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) {
-        envNamed ||= MERGE_SCRIPT_WORD_RE.test(w.value);
+        // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
+        envNamed ||= w.value.includes("merge-pr");
         continue;
       }
       const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text

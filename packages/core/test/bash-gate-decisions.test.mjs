@@ -832,6 +832,8 @@ const MERGE_RUN_FORMS = [
   `NODE_OPTIONS=--import=${MERGE_PATH} node x.mjs`,
   `node --import=${MERGE_SCRIPT} x.mjs`,
   `FOO=${MERGE_SCRIPT} node x.mjs`,
+  `NODE_OPTIONS="--import=${MERGE_PATH} --no-warnings" node x.mjs`,
+  `NODE_OPTIONS="--require ${MERGE_PATH} --enable-source-maps" node x.mjs`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
