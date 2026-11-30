@@ -66,6 +66,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { loadDevLoopConfigStrict, resolveClassifyRules } from "@dev-loops/core/config";
 import { classifyDeltaSinceLastReview, getLastCopilotReviewHeadSha } from "../loop/_copilot-convergence-carry.mjs";
 import { writeSuppressionMarker } from "../loop/_post-convergence-review-suppression.mjs";
+import { fetchCopilotRequested } from "../loop/_copilot-review-request-status.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 // The requested-reviewers read that verifies a `gh pr edit --remove-reviewer`
@@ -190,14 +191,20 @@ function parseCliArgs(argv) {
   return args;
 }
 
-async function fetchCopilotRequested(args, { env, runChild }) {
-  const requested = await ghJson(["api", `repos/${args.repo}/pulls/${args.pr}/requested_reviewers`], { env, runChild });
-  const users = Array.isArray(requested?.users) ? requested.users : [];
-  return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));
+// The shared helper's recovery names no caller; name this script here.
+async function fetchRequestedWithRecovery(args, opts) {
+  try {
+    return await fetchCopilotRequested(args, opts);
+  } catch (error) {
+    if (typeof error?.recovery === "string") {
+      error.recovery = error.recovery.replace(/^re-run this command/, "re-run withdraw-copilot-review-request.mjs");
+    }
+    throw error;
+  }
 }
 
 async function collectState(args, { env, runChild }) {
-  const copilotRequested = await fetchCopilotRequested(args, { env, runChild });
+  const copilotRequested = await fetchRequestedWithRecovery(args, { env, runChild });
 
   const pr = await ghJson([
     "pr", "view", String(args.pr), "--repo", args.repo, "--json", "headRefOid,reviews",
@@ -346,14 +353,14 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   let stillRequested = true;
   let lastReadError = null;
   try {
-    stillRequested = await fetchCopilotRequested(args, { env, runChild });
+    stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
   } catch (error) {
     lastReadError = error;
   }
   for (let attempt = 0; stillRequested && attempt < VERIFICATION_RETRY_DELAYS_MS.length; attempt += 1) {
     await delayImpl(VERIFICATION_RETRY_DELAYS_MS[attempt]);
     try {
-      stillRequested = await fetchCopilotRequested(args, { env, runChild });
+      stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
       lastReadError = null;
     } catch (error) {
       lastReadError = error;

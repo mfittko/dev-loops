@@ -19,7 +19,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
+import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
 import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mjs";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mjs";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mjs";
@@ -211,21 +211,6 @@ export function parseRequestCliArgs(argv) {
   }
   return options;
 }
-function parseRequestedReviewersPayload(text) {
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${text.trim() || "<empty>"}`);
-  }
-  const users = Array.isArray(payload?.users) ? payload.users : [];
-  const teams = Array.isArray(payload?.teams) ? payload.teams : [];
-  return {
-    users,
-    teams,
-    requested: users.some((user) => isSanctionedCopilotReviewerLogin(user?.login)),
-  };
-}
 function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
   let payload;
   try {
@@ -252,18 +237,6 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
     hasBodyFindingOnCurrentHead: reviewSummary.hasBodyFindingOnCurrentHead,
     reviewSummary,
   };
-}
-async function fetchRequestedReviewers({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  return parseRequestedReviewersPayload(result.stdout);
 }
 async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const result = await runChild(
@@ -394,10 +367,10 @@ export async function isCopilotReviewObservableViaGraphql(
 }
 
 async function fetchCopilotReviewState(options, runtime) {
-  const requestedReviewers = await fetchRequestedReviewers(options, runtime);
+  const requested = await fetchCopilotRequested(options, runtime);
   const reviews = await fetchCopilotReviewIds(options, runtime);
   return {
-    requested: requestedReviewers.requested,
+    requested,
     prData: reviews.prData,
     copilotReviewIds: reviews.copilotReviewIds,
     copilotReviewPresent: reviews.copilotReviewPresent,
@@ -428,7 +401,8 @@ async function resolveBodyFeedbackFacts(options, runtime, priorReviewState, revi
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
   };
 }
-async function detectSameHeadCleanConvergence(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+// The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
+async function interpretCurrentHead(options, runtime, priorReviewState, refinementConfig) {
   const {
     requested = false,
     prData = null,
@@ -437,6 +411,46 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
     hasSubmittedReviewOnCurrentHead = false,
     latestSubmittedReviewOnCurrentHeadAt = null,
   } = priorReviewState;
+  const threadsPayload = await fetchGithubReviewThreadsPayload(
+    { repo: options.repo, pr: options.pr },
+    runtime,
+  );
+  const parsedThreads = parseReviewThreads(threadsPayload);
+  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
+    {
+      repo: options.repo,
+      pr: options.pr,
+      reviewSummary: {
+        hasPendingReviewOnCurrentHead,
+        hasSubmittedReviewOnCurrentHead,
+        latestSubmittedReviewOnCurrentHeadAt,
+        // Includes an error review (ADR 0114), so a request it answered settles.
+        latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
+      },
+      copilotRequested: requested,
+    },
+    runtime,
+  );
+  const snapshot = buildSnapshotFromPrFacts({
+    prData,
+    prNumber: options.pr,
+    copilotReviewRequestStatus,
+    copilotReviewPresent,
+    copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
+    unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
+    actionableThreadCount: parsedThreads.summary.actionableThreads,
+    copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
+    copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
+    ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
+  });
+  return interpretLoopState(snapshot, refinementConfig);
+}
+async function detectSameHeadCleanConvergence(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+  const {
+    prData = null,
+    hasPendingReviewOnCurrentHead = false,
+    hasSubmittedReviewOnCurrentHead = false,
+  } = priorReviewState;
   if (typeof options.sameHeadCleanConverged === "boolean") {
     return options.sameHeadCleanConverged;
   }
@@ -444,40 +458,7 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
     return false;
   }
   try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload(
-      { repo: options.repo, pr: options.pr },
-      runtime,
-    );
-    const parsedThreads = parseReviewThreads(threadsPayload);
-    const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-      {
-        repo: options.repo,
-        pr: options.pr,
-        reviewSummary: {
-          hasPendingReviewOnCurrentHead,
-          hasSubmittedReviewOnCurrentHead,
-          latestSubmittedReviewOnCurrentHeadAt,
-          // Includes an error review (ADR 0114), so a request it answered settles.
-          latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-        },
-        copilotRequested: requested,
-      },
-      runtime,
-    );
-    const snapshot = buildSnapshotFromPrFacts({
-      prData,
-      prNumber: options.pr,
-      copilotReviewRequestStatus,
-      copilotReviewPresent,
-      copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-      unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-      actionableThreadCount: parsedThreads.summary.actionableThreads,
-      copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-      copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-      ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-    });
-    const interpretation = interpretLoopState(snapshot, refinementConfig);
-    return interpretation.sameHeadCleanConverged;
+    return (await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig)).sameHeadCleanConverged;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
       const detail = error instanceof Error ? error.message : String(error);
@@ -487,51 +468,11 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
   }
 }
 async function detectRoundCapAutoRerequestEligibility(options, runtime, priorReviewState = {}, refinementConfig = {}) {
-  const {
-    requested = false,
-    prData = null,
-    copilotReviewPresent = false,
-    hasPendingReviewOnCurrentHead = false,
-    hasSubmittedReviewOnCurrentHead = false,
-    latestSubmittedReviewOnCurrentHeadAt = null,
-  } = priorReviewState;
-  if (prData === null) {
+  if ((priorReviewState.prData ?? null) === null) {
     return { eligible: false, interpretation: null };
   }
   try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload(
-      { repo: options.repo, pr: options.pr },
-      runtime,
-    );
-    const parsedThreads = parseReviewThreads(threadsPayload);
-    const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-      {
-        repo: options.repo,
-        pr: options.pr,
-        reviewSummary: {
-          hasPendingReviewOnCurrentHead,
-          hasSubmittedReviewOnCurrentHead,
-          latestSubmittedReviewOnCurrentHeadAt,
-          // Includes an error review (ADR 0114), so a request it answered settles.
-          latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-        },
-        copilotRequested: requested,
-      },
-      runtime,
-    );
-    const snapshot = buildSnapshotFromPrFacts({
-      prData,
-      prNumber: options.pr,
-      copilotReviewRequestStatus,
-      copilotReviewPresent,
-      copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-      unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-      actionableThreadCount: parsedThreads.summary.actionableThreads,
-      copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-      copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-      ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-    });
-    const interpretation = interpretLoopState(snapshot, refinementConfig);
+    const interpretation = await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig);
     return {
       eligible: interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true,
       interpretation,
@@ -724,6 +665,9 @@ async function performRequest(
       };
     }
   }
+  // The one config load of this request; a config load error throws config_load_failed
+  // and the round cap never falls back to a default.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot });
   // Operator-marker suppression, checked BEFORE the round-cap logic so a
   // below-cap re-request cannot immediately re-strand the withdrawn head. The
   // shared resolver is the one the gate coordination detector calls; it
@@ -746,12 +690,12 @@ async function performRequest(
   if (fixerDisposition?.warning) advisory.fixerDispositionWarning = { warning: fixerDisposition.warning, incomplete: fixerDisposition.incomplete };
   if (currentHeadSha && !before.requested && !before.hasPendingReviewOnCurrentHead && !before.hasSubmittedReviewOnCurrentHead) {
     const markerCarry = await resolvePostConvergenceReviewSuppressed(
-      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules((await loadDevLoopConfigStrict({ repoRoot })).config) },
+      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules(config) },
       { ...runtime, checkpointDir: options.checkpointDir },
     );
     if (markerCarry.carried) {
       // The status names the mode, as carriedStatus below does.
-      const strict = resolveRequireCopilotConvergenceAtLatestHead((await loadDevLoopConfigStrict({ repoRoot })).config);
+      const strict = resolveRequireCopilotConvergenceAtLatestHead(config);
       return {
         ok: true,
         status: strict ? SUPPRESSED_POST_CONVERGENCE_DOCS_ONLY_STATUS : SUPPRESSED_POST_CONVERGENCE_STATUS,
@@ -790,9 +734,6 @@ async function performRequest(
     });
   let refinementConfig = { maxCopilotRounds: 5 };
   let maxRounds = 5; // Built-in default; overridden by config when it carries a valid cap
-  // A config load error throws config_load_failed: the round cap never
-  // falls back to a default.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
   refinementConfig = resolveRefinement(config);
   requireCopilotConvergenceAtLatestHead = resolveRequireCopilotConvergenceAtLatestHead(config);
   // Light-dispatched PRs enforce the COMPOSED cap —

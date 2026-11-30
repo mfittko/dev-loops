@@ -428,6 +428,8 @@ export async function watchCiStatus(
   const stallBailMs = options.stallBailMs ?? ZERO_ALLOCATION_STALL_BAIL_MS;
   // options.stallStartedAtMs resumes the stall clock of a capped call (the cap is under the bail budget).
   let stallStartedAtMs = options.stallStartedAtMs ?? null;
+  // Attempt 1 always polls, so the budget-exhausted return below always has a last poll.
+  let lastPoll = null;
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
     // Attempt 1 polls at t=0 (CI may already be terminal); sleep only between
     // subsequent polls so the watcher never burns a full interval before its
@@ -489,6 +491,7 @@ export async function watchCiStatus(
       { repo: options.repo, headSha: currentSha, prVisibleCheckNames: currentNames },
       { env, ghCommand, runChild },
     );
+    lastPoll = { ...state, headSha: currentSha };
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
     const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor);
     if (terminal !== null) {
@@ -510,31 +513,9 @@ export async function watchCiStatus(
     }
     onStall?.(stallStartedAtMs);
   }
-  // Budget exhausted while still pending. Re-resolve the head before the final
-  // fetch: the head may have advanced during the last delay (short-circuit to
-  // "changed" so the caller re-baselines), and the rollup may have populated
-  // expected checks for the same SHA (use the current names, not baseline).
-  // A zero-timeout single check reports the live "pending" state; a real watch
-  // budget reports "timeout".
-  const { headSha: finalSha, prVisibleCheckNames: finalNames } = await fetchPrHeadSha(
-    { repo: options.repo, pr: options.pr },
-    { env, ghCommand, runChild },
-  );
-  if (finalSha !== baselineSha) {
-    const changedState = await fetchHeadCiState(
-      { repo: options.repo, headSha: finalSha, prVisibleCheckNames: finalNames },
-      { env, ghCommand, runChild },
-    );
-    return settledResult({ ...changedState, headSha: finalSha, attempts: attemptBudget }, {
-      settled: false,
-      status: "changed",
-    });
-  }
-  const finalState = await fetchHeadCiState(
-    { repo: options.repo, headSha: finalSha, prVisibleCheckNames: finalNames },
-    { env, ghCommand, runChild },
-  );
-  return settledResult({ ...finalState, headSha: finalSha, attempts: attemptBudget }, {
+  // Budget exhausted while still pending: report the last poll. A zero-timeout
+  // single check reports the live "pending" state; a real watch budget reports "timeout".
+  return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
   });
