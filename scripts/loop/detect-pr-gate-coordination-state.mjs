@@ -30,9 +30,10 @@ import {
   evaluateFixerDisposition,
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_COMMIT_CLAIM_KINDS,
+  isBlockedActItem,
+  isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
 } from "@dev-loops/core/loop/fixer-disposition";
-import { isBlockedActItem, isBodyActItem } from "@dev-loops/core/loop/gate-act-items";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
 import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
@@ -1511,15 +1512,15 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
       const priorOpen = notDeferred(listOpenActItems(prior.findings));
       if (from === head || priorOpen.length === 0) continue;
       if (!(await baseOnlyMerge({ fromHead: from, head, mainRef: `origin/${baseRefName}`, repoRoot }))) continue;
-      if (priorOpen.every(isBodyActItem)) { log = prior; open = priorOpen; ledgerHead = from; }
+      if (priorOpen.every(isDeltaBodyItem)) { log = prior; open = priorOpen; ledgerHead = from; }
       break;
     }
   }
   if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
-  // The emitter refuses an all-PR-body act list (body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the cap the earlier routing holds.
-  if (open.every(isBodyActItem)) return !(cap > 0 && round > cap) ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
+  // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the cap the earlier routing holds.
+  if (open.every(isDeltaBodyItem)) return !(cap > 0 && round > cap) ? { headSha: ledgerHead, ...(ledgerHead !== head ? { carriedToHead: head } : {}), openActCount: open.length, blockers: [...pastCapBlockers(log.findings, { round, cap }), ...open.filter(isBlockedActItem).map((f) => ({ kind: "round_cap_reached", reason: f.resurfaces ? "resurfaced" : "new_act", item: `[${normalizeSeverity(f.severity)}] ${String(f.summary ?? "").trim()} (blocked_item)` }))], bodyOnly: true } : null;
   // A carried list (a base-only merge of the reviewed head) is body-only or nothing.
   if (ledgerHead !== head) return null;
   // Past the cap the act list belongs to the operator (GATE-EXEC-CAP-BRAKES): this route offers the fixer only once an operator decision cleared the stop.

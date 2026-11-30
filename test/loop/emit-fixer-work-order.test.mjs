@@ -158,10 +158,10 @@ test("a zero-thread emit whose only thread is trust-incomplete names that cause"
   });
 });
 
-test("an emit for a malformed file-less act list refuses with the act-list error, not body_only_act_set", async () => {
+test("an emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "x", judgeDisposition: "defer" })]));
-    await assert.rejects(emit({}), (error) => error.refusal !== "body_only_act_set" && /judgeDisposition/.test(error.message));
+    await assert.rejects(emit({}), (error) => error.refusal !== "delta_body_only_act_set" && /judgeDisposition/.test(error.message));
   });
 });
 
@@ -647,7 +647,7 @@ test("an act-list source and a threads source emit a full-phase order with no de
 test("an all-body act list refuses in the full phase", async () => {
   await withFixture(async ({ files, emit }) => {
     await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "PR body claims an unshipped route", judgeDisposition: "act" })]));
-    await assert.rejects(emit({ phase: "full" }), (error) => error.refusal === "body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
+    await assert.rejects(emit({ phase: "full" }), (error) => error.refusal === "delta_body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
   });
 });
 

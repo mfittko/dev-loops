@@ -145,7 +145,7 @@ ledger, no gate verdict comment.
 
 The dev-loop coordinator dispatches the Phase 4 fixer. A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337). There are two sources: the gate judge's act list, and the thread route, which takes the captured set of unresolved review threads (`capture-review-threads --unresolved --bodies` output, or `list-review-threads --unresolved-only` output, passed with `--threads-file` in place of `--act-list-file`, with `--repo` and `--pr`). With no unresolved thread, the operator focus `round` is the one act item, and the emission passes the same `--operator-focus-file`. The fixer commits, pushes, waits for CI and writes `{ headSha }`. The next gate round judges the fix at the pushed head.
 
-A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply directly with `reply-resolve-review-thread.mjs --disposition rejected|deferred` at the unchanged head. That helper refuses only a `fixed` reply, so no full-phase refusal is bypassed.
+A pass in which the fixer makes no commit hands back the unchanged head. The coordinator then posts each declined or deferred thread reply directly with `reply-resolve-review-thread.mjs --disposition rejected|deferred` at the unchanged head. That helper refuses only a `fixed` reply, so no full-phase refusal is bypassed. When the open threads stay unresolved after those replies, the next step is a full gate round at the unchanged head with the open threads as `--known-findings`.
 
 After a pushed candidate X is contained by live H, the disposition verifier can
 deliver open threads at H while preserving X's authenticated report.

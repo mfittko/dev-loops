@@ -9,7 +9,6 @@ import {
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_FORBIDDEN_ACTIONS,
   normalizeFixerDispositionHandoff,
-  recordedSkipReason,
   siteCoverageGaps,
 } from "../src/loop/fixer-disposition.mjs";
 import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
@@ -376,21 +375,6 @@ test("normalizeFixerDispositionHandoff refuses a count-valued returnedSites and 
   );
 });
 
-test("recordedSkipReason matches an input_form site verbatim and never borrows a trimmed sibling", () => {
-  const skipped = (site, kind) => ({ site, status: "skipped", reason: `reason ${JSON.stringify(site)}`, ...(kind ? { kind } : {}) });
-  const padded = [{ fingerprint: "fp", sites: [skipped(" 12 ", "input_form")] }];
-  assert.equal(recordedSkipReason(padded, "fp", " 12 "), 'reason " 12 "');
-  assert.equal(recordedSkipReason(padded, "fp", "12"), null);
-  const trimmedOnly = [{ fingerprint: "fp", sites: [skipped("12", "input_form")] }];
-  assert.equal(recordedSkipReason(trimmedOnly, "fp", " 12 "), null);
-  const location = [{ fingerprint: "fp", sites: [skipped("src/a.mjs")] }];
-  assert.equal(recordedSkipReason(location, "fp", " src/a.mjs "), 'reason "src/a.mjs"');
-  const both = [{ fingerprint: "fp", sites: [skipped("12"), skipped(" 12 ", "input_form")] }];
-  assert.equal(recordedSkipReason(both, "fp", " 12 "), 'reason " 12 "');
-  const fixedForm = [{ fingerprint: "fp", sites: [{ site: " src/a.mjs ", kind: "input_form", status: "fixed", test: "t" }, skipped("src/a.mjs")] }];
-  assert.equal(recordedSkipReason(fixedForm, "fp", " src/a.mjs "), null);
-});
-
 test("normalizeFixerDispositionHandoff keeps the empty-site relaxation confined to input_form", () => {
   const handoff = (entry) => () => normalizeFixerDispositionHandoff({ headSha: SHA, siteCoverage: [{ fingerprint: "fp", ...entry }] });
   assert.throws(handoff({ returnedSites: [""], sites: [{ site: "", status: "fixed" }] }), /needs a site/);
@@ -522,13 +506,6 @@ test("evaluate: a prior bare Fixed reply does not satisfy a noted partially_fixe
   const steps = (replyBodies) => evaluateFixerDisposition({ handoff, liveThreads: live(replyBodies), containment: { [SHA]: true } }).incomplete.map((e) => e.failedStep);
   assert.deepEqual(steps([`Fixed in commit ${SHA}.`]), [FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING]);
   assert.deepEqual(steps([composeFixerReplyBody(handoff.dispositions[0])]), [FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED]);
-});
-
-test("recordedSkipReason: a residue with no site is skipped only by the record's sitelessSkipReason (issue 3364)", () => {
-  const records = [{ fingerprint: "fp", sites: [{ site: "a.mjs", status: "skipped", reason: "code reason", kind: "location" }], noSitesReason: "query empty", sitelessSkipReason: "body item" }, { fingerprint: "other", noSitesReason: "query empty", sites: [] }];
-  assert.equal(recordedSkipReason(records, "fp", null), "body item");
-  assert.equal(recordedSkipReason(records, "other", null), null);
-  assert.equal(recordedSkipReason(records, "missing", undefined), null);
 });
 
 // Site coverage cases kept from the deleted remediation-site-coverage test (the non-delta ones).

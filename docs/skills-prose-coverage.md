@@ -475,7 +475,7 @@ Phase 3b:
 - Checklist MUST: dropped "so the strong model reviews systematically".
 - `PRE-PR-MODEL-CONFIG-RESOLVED`: dropped the harness-parity sentence; resolution per harness stays.
 - `PRE-PR-EPHEMERAL-NO-ARTIFACTS`, `PRE-PR-BOUNDED-TWO-ROUNDS`, `PRE-PR-NOT-GATE-EVIDENCE`: dropped one rationale sentence each. `LOCAL-DEV-SELF-CHECK-NO-FANOUT` stays cited in `PRE-PR-ONE-FRESH-REVIEWER`.
-- Delta mode intro: dropped the regression-cost rationale and the gate-coordinator-returned aside. Step 3 (issue 2447) is byte-identical.
+- Delta mode section and its Step 3 (issue 2447): removed with the delta (issue 2937).
 
 `skills/docs/sub-issue-tree-contract.md`:
 

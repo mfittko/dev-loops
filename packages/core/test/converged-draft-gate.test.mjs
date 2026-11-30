@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
-import { composeBodyOnlyConvergedDraftGate, isBodyActItem } from "../src/loop/gate-act-items.mjs";
+import { composeBodyOnlyConvergedDraftGate, isDeltaBodyItem } from "../src/loop/fixer-disposition.mjs";
 
 const A = "a".repeat(40);
 
@@ -85,18 +85,29 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
     assert.throws(() => bodyOnly(items, { ownCommits: 1 }), /own_commit_in_range/);
   });
 
+  test("no body-only refusal text names a delta review or reviewer-only", () => {
+    const items = [bodyItem("medium", 1)];
+    const refusals = [
+      () => bodyOnly([bodyItem("medium", 1, { angle: "review-thread" })]),
+      () => bodyOnly([bodyItem("medium", 1, { files: ["docs/x.md"] })]),
+      () => bodyOnly(items, { reviewedBodySha: null }),
+      () => bodyOnly(items, { round: 4, cap: 4, reviewedBodySha: null }),
+      () => bodyOnly(items, { ownCommits: 1 }),
+    ];
+    for (const run of refusals) assert.throws(run, (err) => !/delta review/i.test(err.message) && !/reviewer-only/.test(err.message));
+  });
 });
 
-describe("isBodyActItem", () => {
+describe("isDeltaBodyItem", () => {
   const code = { ref: "code-1", angle: "correctness", summary: "x", file: "src/f.mjs", line: 1, judgeDisposition: "act" };
   test("a fileless item and a pr_body item are body items; a file item is not", () => {
-    assert.equal(isBodyActItem({ ref: "b", angle: "spec", summary: "x", judgeDisposition: "act" }), true);
-    assert.equal(isBodyActItem({ ...code, remedyKind: "pr_body" }), true);
-    assert.equal(isBodyActItem(code), false);
+    assert.equal(isDeltaBodyItem({ ref: "b", angle: "spec", summary: "x", judgeDisposition: "act" }), true);
+    assert.equal(isDeltaBodyItem({ ...code, remedyKind: "pr_body" }), true);
+    assert.equal(isDeltaBodyItem(code), false);
   });
 
   test("a thread or operator-focus item is never a body item", () => {
-    assert.equal(isBodyActItem({ ref: "T1", angle: "review-thread", summary: "x", judgeDisposition: "act" }), false);
-    assert.equal(isBodyActItem({ ref: "operator-focus", angle: "operator-focus", summary: "x", judgeDisposition: "act" }), false);
+    assert.equal(isDeltaBodyItem({ ref: "T1", angle: "review-thread", summary: "x", judgeDisposition: "act" }), false);
+    assert.equal(isDeltaBodyItem({ ref: "operator-focus", angle: "operator-focus", summary: "x", judgeDisposition: "act" }), false);
   });
 });
