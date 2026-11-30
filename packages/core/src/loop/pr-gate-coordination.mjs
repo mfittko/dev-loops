@@ -1028,36 +1028,31 @@ function evaluateWithTitleGuard(input = {}) {
   const result = evaluatePrGateCoordinationCore(input);
   const prDraft = input.prDraft === true;
 
-  const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
-  if (unsettledReviewResult) {
-    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft });
-  }
-
   const prTitle = typeof input.prTitle === "string" ? input.prTitle : "";
   // Draft PRs may legitimately carry a WIP title; the marker only blocks once
   // the PR has left draft and is at a pre-approval/final-approval boundary.
-  if (prDraft || !result || typeof result !== "object") {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
-  }
-  if (!PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
-  }
-  const markers = findBlockingTitleMarkers(prTitle);
-  if (markers.length === 0) {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
+  // The title check runs before the unsettled-review entry guard so a WIP
+  // title is never masked by the guard's Copilot route.
+  const markers = !prDraft && result && typeof result === "object"
+    && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)
+    ? findBlockingTitleMarkers(prTitle)
+    : [];
+  if (markers.length > 0) {
+    return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
+      input,
+      currentHeadSha: result.currentHeadSha ?? null,
+      draftGateAlreadySatisfied: result.draftGateAlreadySatisfied === true,
+      draftGate: result.draftGate,
+      preApprovalGate: result.preApprovalGate,
+      mergeStateStatus: result.mergeStateStatus ?? null,
+      conflictFiles: result.conflictFiles ?? [],
+      markers,
+      refinementArtifact: result.refinementArtifact ?? null,
+    }), { prDraft });
   }
 
-  return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
-    input,
-    currentHeadSha: result.currentHeadSha ?? null,
-    draftGateAlreadySatisfied: result.draftGateAlreadySatisfied === true,
-    draftGate: result.draftGate,
-    preApprovalGate: result.preApprovalGate,
-    mergeStateStatus: result.mergeStateStatus ?? null,
-    conflictFiles: result.conflictFiles ?? [],
-    markers,
-    refinementArtifact: result.refinementArtifact ?? null,
-  }), { prDraft });
+  const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
+  return applyDraftGateEvidenceGuard(unsettledReviewResult ?? result, { prDraft });
 }
 
 /**
@@ -1574,13 +1569,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
   ];
 
   // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
-  function ciHold({ blockedReason, waitReason, remedy = {} }) {
+  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }) {
     if (!preApprovalRequireCi) {
       return null;
     }
     if (ciStatus === "failure" || ciStatus === "crediblyGreen") {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, postDraftForbidden);
+      pushUnique(forbiddenActions, forbidden);
       return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
@@ -1592,7 +1587,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     }
     if (ciStatus === "pending" || ciStatus === "none") {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-      pushUnique(forbiddenActions, postDraftForbidden);
+      pushUnique(forbiddenActions, forbidden);
       return result({
         lifecycleState: STATE.WAITING_FOR_CI,
         loopDisposition: DISPOSITION.PENDING,
@@ -1613,6 +1608,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
           : "The current head has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
         waitReason: "The current head does not yet have green or credibly green CI, so `pre_approval_gate` remains illegal until CI settles.",
         remedy: ciAgentRemedy(input, ciStatus),
+        forbidden: internalOnlyPostDraftForbidden,
       });
       if (internalOnlyCiHold) {
         return internalOnlyCiHold;
@@ -1857,7 +1853,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       reason: copilotUnavailable
         ? `Copilot review requests were accepted but never observable (${COPILOT_UNAVAILABLE_REASON}), so \`pre_approval_gate\` is the next legal boundary; it reviews the current head without Copilot.`
-        : `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads with ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,      gateEvidenceNote: copilotUnavailable
+        : `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads with ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
+      gateEvidenceNote: copilotUnavailable
         ? `Copilot was unavailable (${COPILOT_UNAVAILABLE_REASON}): review requests were accepted but never observable, so this verdict rests on the pre_approval_gate review alone.`
         : buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi }),
     });
@@ -1933,7 +1930,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
         gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
         nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-        reason: `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads and ${ciClause}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,        gateEvidenceNote: buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciDescriptor: ciClause }),
+        reason: `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads and ${ciClause}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
+        gateEvidenceNote: buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciDescriptor: ciClause }),
       });
     }
 

@@ -1927,6 +1927,7 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on CI failure", () => {
   assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /failing CI/i);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
 });
 
 test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
@@ -3388,7 +3389,7 @@ test("WIP title blocks the low-signal heuristic final-approval site (site 3)", (
   const result = evaluatePrGateCoordination({
     repo: "owner/repo", pr: 17, currentHeadSha: "abc1234",
     lifecycleState: STATE.LOW_SIGNAL_CONVERGED, loopDisposition: DISPOSITION.DONE,
-    prDraft: false, ciStatus: "success", sameHeadCleanConverged: true,
+    prDraft: false, ciStatus: "success",
     prTitle: "🚧 still wiring up the heuristic",
     preApprovalGate: { visible: true, verdict: "clean", headSha: "abc1234" },
     preApprovalGateMarker: { visible: true, verdict: "clean", headSha: "abc1234", contractComplete: true },
@@ -3921,10 +3922,9 @@ test("round_cap_reached with clean current-head pre_approval but no draft_gate e
   assert.match(result.reason, /no gate exemptions, #579/i);
 });
 
-// Same shape with a blocking title marker: DRAFT_GATE_NEEDED is NOT in
-// PRE_APPROVAL_BOUNDARIES, so the outer post-pass cannot re-block this
-// sub-path — the grant block's inline check (mirroring ROUND_CAP_CLEAN_FALLBACK)
-// must. Fails without it: the WIP head routes to reconcile_draft_gate.
+// Same shape with a blocking title marker: the grant returns final_approval_ready,
+// and the title post-pass blocks that result before the draft-gate evidence guard
+// runs. Fails without it: the WIP head routes to reconcile_draft_gate.
 test("round_cap_reached grant shape with a WIP title blocks on the title marker, not reconcile_draft_gate (#842, #1472)", () => {
   const result = evaluatePrGateCoordination({
     pr: 1460,
@@ -5215,5 +5215,6 @@ test("issue 3473: internal_only waits for pending or missing required CI before 
     });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus);
     assert.notEqual(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, ciStatus);
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW), ciStatus);
   }
 });
