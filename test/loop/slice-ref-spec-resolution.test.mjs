@@ -43,6 +43,13 @@ test("a code-span Closes body with no closing references still resolves its issu
   assert.deepEqual(resolveLinkedIssuesFromPr({ body: "`Closes #12`", closingIssuesReferences: [] }), [12]);
 });
 
+test("a Refs slice body with a code-span Closes resolves the slice issue", () => {
+  const body = "Refs #900 [slice: m1]\nQuote: `Closes #12`";
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body, closingIssuesReferences: [] }), [900]);
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "Refs #900 [slice: m1]", closingIssuesReferences: [] }), [900]);
+  assert.deepEqual(resolveLinkedIssuesFromPr({ body: "Refs #900 [slice: m1]\nCloses #12", closingIssuesReferences: [] }), [12]);
+});
+
 test("extractSliceRef rejects issue 0 and a blank slice id", () => {
   for (const body of ["Refs #0 [slice: x]", "Closes #0 [slice: x]", "Refs #7 [slice: ]", "Refs #7 [slice:]"]) assert.equal(extractSliceRef(body), null, body);
   assert.deepEqual(extractSliceRef("Refs #7 [slice:d3]"), { issue: 7, keyword: "Refs", sliceId: "d3" });
