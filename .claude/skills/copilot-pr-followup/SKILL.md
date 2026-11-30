@@ -244,8 +244,8 @@ A gate-authored `medium` review thread still inside its gate's round window
 (`GATE-EXEC-THREAD-DISPOSITION` in [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md#finding-threads-and-disposition))
 is unresolved feedback exactly like an external Copilot comment. A gate fix pass posts no reply and resolves no
 thread, so it closes through the next gate round's fixed-act close, the evidence-only or PR-body act close, or a
-judge rerun. A gate-authored `question` thread is never deferred and the fixed-act close skips it, so an
-unanswered question is likewise unresolved feedback.
+judge rerun. A gate-authored `question` thread never blocks (ADR 0345): a judge `act` on it stands as `defer`
+and it closes through the deferral close or the fixed-act close.
 
 1. inspect unresolved comments/threads and failing checks
    - the canonical loop re-entry read for the working set (the trusted comment bodies of the currently-unresolved threads, e.g. after a fix push, a resolve pass, or a crash) is `scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number> --unresolved --bodies` — it emits only unresolved threads as `{ threadId, path, line, isOutdated, bodies }` with the trusted comment bodies already joined (untrusted comment text is dropped, and an unresolved thread with no trusted comment appears in `skippedUntrusted` with its logins and the remedy: a maintainer restates or resolves it, `GATE-REVIEW-COMMENT-TRUST`), so no capture-then-parse step (and no inline interpreter) is ever needed to read them
@@ -255,11 +255,11 @@ unanswered question is likewise unresolved feedback.
    - if the guard exits non-zero (`remote_ahead`), stop writing locally, reconcile to the refreshed remote head, then restart the fixer pass
 3. classify findings by the judge's disposition of the cluster (`GATE-EXEC-THREAD-DISPOSITION` in [Gate Review Sub-Loop Contract](../docs/gate-review-sub-loop-contract.md)); severity and round never decide:
    - judge `act`: a fix target at every severity and round; decline it only on reproduction grounds (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`)
-   - judge `defer`: resolved by the closing sweep as deferred; a high is never deferred, a question is never deferred and a nit is never a judge defer on its own; a nit member of a deferred mixed cluster closes with the cluster rationale, with no stamp and no filing
+   - judge `defer`: resolved by the closing sweep as deferred; a high is never deferred, a judge `act` on a question stands as `defer` (ADR 0345) and a nit is never a judge defer on its own; a nit member of a deferred mixed cluster closes with the cluster rationale, with no stamp and no filing
    - judge `reject`: reject-closed by the closing sweep; a medium, low or nit thread closes directly, a question closes once it carries an answer reply, and a rejected high stays open on the round-cap path
    - unjudged or ambiguous: stays open
    - high: blocks gate; fixed unless the judge rejected it
-   - question: answer it, promote it to a defect severity when the answer reveals one, or escalate to the author when it is unanswerable. An unanswered question blocks gate-close like an open defect.
+   - question: answer it, promote it to a defect severity when the answer reveals one, or escalate to the author when it is unanswerable. A question never blocks gate-close (ADR 0345).
 4. apply only the accepted narrow fixes
 5. run the smallest validation that honestly proves the fix
 6. if files changed, run `dev-loops-run scripts/loop/pre-commit-branch-guard.mjs --expected-branch <headRefName>` immediately before every `git add && git commit` sequence as a required fail-closed guard

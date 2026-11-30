@@ -112,7 +112,7 @@ Inputs:
                                commit is not in the repository, and overridden ({ index, applied, reason })
                                when a judge act cluster left the act list, and questions
                                ([{ fingerprint, summary }] for each question finding the round
-                               disposes defer; omitted when none), so the durable disposition ledger
+                               disposes defer, except a repeat the operator already deferred; omitted when none), so the durable disposition ledger
                                carries what the judge consciously marked act/defer/reject.
                                Every disposed finding also carries a \`fingerprint\`; a
                                \`defer\` finding additionally carries \`followUpIssueNumber\`

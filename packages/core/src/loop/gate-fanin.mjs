@@ -1311,9 +1311,8 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       }
     }
     // Issue 3723: a question never blocks. An act on an all-question cluster stands as defer (a reject by the operator took reject above); the coordinator hand-back asks the operator.
-    let isQuestionDefer = false;
-    if (disposition === "act" && memberIndices.every((i) => originalSeverities[i] === "question")) {
-      isQuestionDefer = true;
+    const allQuestion = memberIndices.every((i) => originalSeverities[i] === "question");
+    if (disposition === "act" && allQuestion) {
       disposition = "defer";
       reason = "question_defer (issue 3723)";
       followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
@@ -1351,8 +1350,8 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       if (promote) target.severity = "medium";
       // The judge-marked failOpen reaches the ledger (pastCapBlockers reads it); an all-nit cluster ignores it (ADR 0188).
       delete target.failOpen;
-      // A question deferred by the coercion carries no failOpen: pastCapBlockers would count the closed item as a blocker.
-      if (failOpen && !allNit && !isQuestionDefer) target.failOpen = true;
+      // A question never carries failOpen: pastCapBlockers would count the closed item as a blocker (ADR 0345).
+      if (failOpen && !allNit && !allQuestion) target.failOpen = true;
       delete target.resurfaces;
       if (typeof d.resurfaces === "string" && d.resurfaces.trim().length > 0) target.resurfaces = d.resurfaces.trim();
       target.judgeDisposition = disposition;

@@ -949,8 +949,10 @@ test("issue 3723: a draft_gate cap round with a question act item and two medium
     assert.equal(plan.workOrder.source, "act-list");
     assert.deepEqual(plan.workOrder.operatorFocus.items, [{ fingerprint: question.fingerprint, decision: "defer", summary: "why this shape" }]);
     // The question closes by its defer decision: the open fix items are exactly the two mediums.
-    const open = acts.filter((f) => f.fingerprint !== question.fingerprint);
-    assert.deepEqual(open.map((f) => f.summary), ["first fix", "second fix"]);
+    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
+    const pinned = JSON.parse(await readFile(read.path, "utf8"));
+    const decided = new Set(plan.workOrder.operatorFocus.items.map((i) => i.fingerprint));
+    assert.deepEqual(pinned.filter((f) => !decided.has(f.fingerprint)).map((f) => f.summary), ["first fix", "second fix"]);
   });
 });
 
