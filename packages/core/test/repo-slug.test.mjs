@@ -195,6 +195,19 @@ test("detectRepoSlug returns owner/repo from git remote", () => {
   }
 });
 
+test("detectRepoSlug returns null for a remote whose owner or name is unsafe", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
+  try {
+    execFileSync("git", ["init"], { cwd: tmpDir, stdio: "ignore" });
+    execFileSync("git", ["-C", tmpDir, "remote", "add", "origin", "git@github.com:own er/repo.git"]);
+    assert.equal(detectRepoSlug(tmpDir), null);
+    execFileSync("git", ["-C", tmpDir, "remote", "set-url", "origin", "git@github.com:own/repo.git"]);
+    assert.equal(detectRepoSlug(tmpDir), "own/repo");
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("detectRepoSlug ignores an ambient GIT_DIR", () => {
   const a = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));
   const b = fs.mkdtempSync(path.join(os.tmpdir(), "repo-slug-test-"));

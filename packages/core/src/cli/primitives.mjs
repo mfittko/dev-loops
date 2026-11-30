@@ -223,8 +223,11 @@ export function assertPlausibleRef(ref, label, onError = (message) => new Error(
 }
 
 /** One assertion for every gh invocation that returns a runChild result. */
-export function assertGhSuccess(result) {
+export function assertGhSuccess(result, label = "gh command") {
   if (result.code !== 0) {
-    throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+    throw new Error(`${label} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
 }
+
+/** A boolean CLI flag value: absent or bare means true, `true`/`1` mean true, anything else (`false`, `0`) means false. */
+export const booleanFlagValue = (v) => v === undefined || v === true || /^(?:true|1)$/iu.test(String(v));

@@ -264,7 +264,7 @@ export async function runCli(argv) {
   for (const { outcome, artifact, findingId } of shaped) {
     if (outcome === "remediation_item" && artifact && !options.dryRun) {
       try {
-        const issueResult = createRemediationIssue(artifact, repo);
+        const issueResult = await createRemediationIssue(artifact, repo);
         if (!issueResult.ok) {
           anyIssueFailed = true;
         }

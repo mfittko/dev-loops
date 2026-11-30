@@ -1580,6 +1580,26 @@ test("create-pr --allow-cross-issue waives the branch-derived mismatch for a del
   }
 });
 
+test("create-pr --allow-cross-issue=false keeps the branch-derived mismatch guard on", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-xissue-false-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: graphqlNoLinkedPrPayload() }]);
+    const result = await runNode([
+      "--repo", "owner/repo",
+      "--base", "main",
+      "--head", "issue-2110",
+      "--title", "Add feature",
+      "--body", conformantBody("Closes #85"),
+      "--allow-cross-issue=false",
+    ], { env, cwd: tempDir, noRecord: true });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /CLOSING-REF-BRANCH-MISMATCH/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("create-pr refuses a space-form --allow-cross-issue value (boolean flag; fail closed rather than leak it to gh and wrongly enable the waiver)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-xissue-spaceform-"));
   try {

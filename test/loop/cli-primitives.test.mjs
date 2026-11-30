@@ -16,6 +16,7 @@ import {
   resolveBodyOrFile,
   runChild,
   assertGhSuccess,
+  booleanFlagValue,
   assertPlausibleRef,
   shellQuote,
 } from "../../scripts/_cli-primitives.mjs";
@@ -211,6 +212,12 @@ test("assertGhSuccess throws the stderr, or the exit code when stderr is empty",
   assert.doesNotThrow(() => assertGhSuccess({ code: 0, stdout: "", stderr: "" }));
   assert.throws(() => assertGhSuccess({ code: 1, stdout: "", stderr: "bad\n" }), /gh command failed: bad$/);
   assert.throws(() => assertGhSuccess({ code: 7, stdout: "", stderr: "" }), /exit code 7/);
+  assert.throws(() => assertGhSuccess({ code: 1, stdout: "", stderr: "bad" }, "gh issue view"), /^Error: gh issue view failed: bad$/);
+});
+
+test("booleanFlagValue: absent, bare, true and 1 enable; false and 0 disable", () => {
+  for (const v of [undefined, true, "true", "TRUE", "1"]) assert.equal(booleanFlagValue(v), true);
+  for (const v of ["false", "0", "", false]) assert.equal(booleanFlagValue(v), false);
 });
 
 test("resolveBodyOrFile refuses null and empty bodies unless allowEmptyBody", async () => {

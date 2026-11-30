@@ -11,7 +11,7 @@ import {
   extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
-import { parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
+import { booleanFlagValue, parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
 import { resolveSettings, applyDevloopsBoard } from "../projects/_resolve-project.mjs";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -190,8 +190,6 @@ const HEAD_UNRESOLVABLE = "head_unresolvable";
 const REPO_FLAG_PATTERN = /^--repo(?:$|=)/u;
 const PR_URL_NUMBER_PATTERN = /\/pull\/(\d+)(?:\D|$)/u;
 const DRAFT_FLAG_PATTERN = /^--draft(?:=(.*))?$/iu;
-// Shared inline-boolean truthiness for --draft= and --lightweight= values.
-const TRUE_FLAG_VALUE_PATTERN = /^(?:true|1)$/iu;
 // Detect both the long `--assignee`/`--assignee=<login>` forms and the `-a`
 // short flag that `gh pr create` documents, so an explicit assignee in either
 // form suppresses the `--assignee @me` default (otherwise a caller passing
@@ -386,7 +384,7 @@ export function buildCreatePrArgs(argv, { baseDefault = null } = {}) {
   }
   const draftTokens = args.filter((token) => DRAFT_FLAG_PATTERN.test(token));
   const lastDraftToken = draftTokens.length > 0 ? draftTokens.at(-1) : null;
-  const lastDraftSuppliesDraft = lastDraftToken === "--draft" || (typeof lastDraftToken === "string" && TRUE_FLAG_VALUE_PATTERN.test(lastDraftToken.slice("--draft=".length)));
+  const lastDraftSuppliesDraft = lastDraftToken !== null && booleanFlagValue(lastDraftToken === "--draft" ? undefined : lastDraftToken.slice("--draft=".length));
   const hasAssignee = args.some((token) => ASSIGNEE_FLAG_PATTERN.test(token));
   // Inject the resolved base default only when the caller gave no explicit
   // `--base`/`-B` — an explicit base always wins and is forwarded unchanged, so
@@ -468,9 +466,25 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     return 0;
   }
   // Last occurrence wins, same as the --draft handling in buildCreatePrArgs.
-  const lastLightweightToken = argv.filter((token) => LIGHTWEIGHT_FLAG_PATTERN.test(token)).at(-1) ?? null;
-  const lightweight = lastLightweightToken === "--lightweight" ||
-    (typeof lastLightweightToken === "string" && TRUE_FLAG_VALUE_PATTERN.test(lastLightweightToken.slice("--lightweight=".length)));
+  // Each boolean flag: bare enables, `=false`/`=0` disables, last occurrence wins. --allow-cross-issue and
+  // --allow-empty-body refuse a space-form value, which would BOTH leak the stray token to `gh` AND (bare
+  // token present) wrongly enable the flag, a fail-open on the guard's own escape hatch.
+  const booleanFlags = {};
+  for (const [name, pattern, refuseSpaceValue] of [
+    ["lightweight", LIGHTWEIGHT_FLAG_PATTERN, false],
+    ["allow-cross-issue", ALLOW_CROSS_ISSUE_FLAG_PATTERN, true],
+    ["allow-empty-body", ALLOW_EMPTY_BODY_FLAG_PATTERN, true],
+  ]) {
+    const flag = `--${name}`;
+    const bareIdx = refuseSpaceValue ? argv.findIndex((token) => token === flag) : -1;
+    const next = bareIdx === -1 ? undefined : argv[bareIdx + 1];
+    if (typeof next === "string" && !next.startsWith("-")) {
+      throw parseError(`${flag} is a boolean flag: pass it bare (${flag}) or as ${flag}=false, never a space-separated value`);
+    }
+    const last = argv.filter((token) => pattern.test(token)).at(-1) ?? null;
+    booleanFlags[name] = last !== null && booleanFlagValue(last === flag ? undefined : last.slice(flag.length + 1));
+  }
+  const { lightweight, "allow-cross-issue": allowCrossIssue, "allow-empty-body": allowEmptyBody } = booleanFlags;
   // --issue <n> declares the tracker link this PR closes. Consumed by
   // the wrapper (never forwarded to gh) and makes the closing reference
   // (`Closes #n` / `Fixes #n`) a MUST — missing or mismatched is refused.
@@ -503,26 +517,6 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     }
     allowReplacementPr = Number(trimmed);
   }
-  // --allow-cross-issue waives the branch-derived closing-reference mismatch
-  // guard for a deliberate cross-issue reference. A bare flag is the enable
-  // form; an explicit `=false`/`=0` disables it. A space-form value would BOTH
-  // leak the stray token to `gh` AND (bare token present) wrongly enable the
-  // waiver — a fail-open on the guard's own escape hatch — so refuse it.
-  const bareCrossIssueIdx = argv.findIndex((token) => token === "--allow-cross-issue");
-  if (bareCrossIssueIdx !== -1) {
-    const next = argv[bareCrossIssueIdx + 1];
-    if (typeof next === "string" && !next.startsWith("-")) {
-      throw parseError("--allow-cross-issue is a boolean flag: pass it bare (--allow-cross-issue) or as --allow-cross-issue=false, never a space-separated value");
-    }
-  }
-  // --allow-empty-body is boolean like --allow-cross-issue: refuse a space-form value for the same reason.
-  const bareEmptyBodyIdx = argv.findIndex((token) => token === "--allow-empty-body");
-  if (bareEmptyBodyIdx !== -1) {
-    const next = argv[bareEmptyBodyIdx + 1];
-    if (typeof next === "string" && !next.startsWith("-")) {
-      throw parseError("--allow-empty-body is a boolean flag: pass it bare (--allow-empty-body) or as --allow-empty-body=false, never a space-separated value");
-    }
-  }
   const spikeFile = getFlagValue(argv, SPIKE_FILE_FLAG_PATTERN);
   if (argv.some((token) => SPIKE_FILE_FLAG_PATTERN.test(token))) {
     let findings = "";
@@ -531,12 +525,6 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       throw parseError("--spike-file requires a readable spike findings file with non-empty Question, Approach and Findings sections");
     }
   }
-  const lastCrossIssueToken = argv.filter((token) => ALLOW_CROSS_ISSUE_FLAG_PATTERN.test(token)).at(-1) ?? null;
-  const allowCrossIssue = lastCrossIssueToken === "--allow-cross-issue" ||
-    (typeof lastCrossIssueToken === "string" && TRUE_FLAG_VALUE_PATTERN.test(lastCrossIssueToken.slice("--allow-cross-issue=".length)));
-  const lastEmptyBodyToken = argv.filter((token) => ALLOW_EMPTY_BODY_FLAG_PATTERN.test(token)).at(-1) ?? null;
-  const allowEmptyBody = lastEmptyBodyToken === "--allow-empty-body" ||
-    (typeof lastEmptyBodyToken === "string" && TRUE_FLAG_VALUE_PATTERN.test(lastEmptyBodyToken.slice("--allow-empty-body=".length)));
   // Strip --lightweight, --issue, --allow-replacement-pr, and
   // --allow-cross-issue (each with its value in the space form) so none is
   // forwarded to `gh pr create` (which rejects unknown flags).

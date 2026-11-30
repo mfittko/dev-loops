@@ -186,36 +186,16 @@ export function clusterSignalsEnriched(signals) {
   const findings = [];
   let remaining = [...signals];
 
-  // Pass 1: file
-  const fileGroups = groupByKey(remaining, fileKey);
-  remaining = [];
-  for (const [key, group] of fileGroups) {
-    if (key === undefined || group.length <= 1) {
-      remaining.push(...group);
-    } else {
-      findings.push(buildFinding(group, "file"));
-    }
-  }
-
-  // Pass 2: module (directory-based only; no signalKind fallback)
-  const moduleGroups = groupByKey(remaining, moduleKey);
-  remaining = [];
-  for (const [key, group] of moduleGroups) {
-    if (key === undefined || group.length <= 1) {
-      remaining.push(...group);
-    } else {
-      findings.push(buildFinding(group, "module"));
-    }
-  }
-
-  // Pass 3: theme
-  const themeGroups = groupByKey(remaining, themeKey);
-  remaining = [];
-  for (const [key, group] of themeGroups) {
-    if (key === undefined || group.length <= 1) {
-      remaining.push(...group);
-    } else {
-      findings.push(buildFinding(group, "theme"));
+  // Passes 1-3: file, module (directory-based only; no signalKind fallback), theme
+  for (const [reason, keyOf] of [["file", fileKey], ["module", moduleKey], ["theme", themeKey]]) {
+    const groups = groupByKey(remaining, keyOf);
+    remaining = [];
+    for (const [key, group] of groups) {
+      if (key === undefined || group.length <= 1) {
+        remaining.push(...group);
+      } else {
+        findings.push(buildFinding(group, reason));
+      }
     }
   }
 

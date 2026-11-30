@@ -42,6 +42,12 @@ test("editIssue (#2898): refuses to untick a checked row unless --allow-untick",
   assert.equal(parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1", "--body", "x", "--allow-untick=false"]).allowUntick, false);
 });
 
+test("parseEditIssueCliArgs: --enforce-grill reads =false as false", () => {
+  const args = ["--repo", "o/n", "--issue", "1", "--title", "x"];
+  assert.equal(parseEditIssueCliArgs([...args, "--enforce-grill"]).enforceGrill, true);
+  assert.equal(parseEditIssueCliArgs([...args, "--enforce-grill=false"]).enforceGrill, false);
+});
+
 test("parseEditIssueCliArgs: requires --repo, --issue and at least one edit", () => {
   assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n"]), /requires both --repo/);
   assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1"]), /at least one of/);
