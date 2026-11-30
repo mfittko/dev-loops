@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-09-24 ([issue #2423](https://github.com/mfittko/dev-loops/issues/2423))
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937)). The full mode of the pre-push reviewer is unchanged.
+
+Accepted — 2026-09-24 ([issue #2423](https://github.com/mfittko/dev-loops/issues/2423)). Slice D5 of issue 2937 deleted the delta review core `pre-push-delta-review.mjs`.
 
 Amends [0079](./0079-pre-pr-review-phase.md) and Amends [0085](./0085-pre-pr-review-route-neutral-trigger.md). It keeps full-mode behavior from those records and from [0082](./0082-pre-pr-reviewer-opus.md) unchanged.
 

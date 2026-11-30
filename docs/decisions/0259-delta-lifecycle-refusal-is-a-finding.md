@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-09 ([issue 2447](https://github.com/mfittko/dev-loops/issues/2447)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937)).
 
 Amends [ADR 0094](./0094-pre-push-reviewer-delta-mode.md) on the refusal path of the `--result` run. Every other decision of that record stays in force, and the record stays unedited.
 

@@ -892,7 +892,7 @@ test("agent-guard hook denies a dev-loop gate-pointer review dispatch, allows a 
   const judge = runHook("pre-tool-use-agent-guard.mjs", { tool_name: "Agent", tool_input: { subagent_type: "dev-loops:judge", description: "judge", prompt: "Judge PR 7." }, cwd: repoRoot, agent_type: "dev-loops:dev-loop" });
   assert.equal(judge.json?.hookSpecificOutput?.permissionDecision, "deny");
   assert.match(judge.json.hookSpecificOutput.permissionDecisionReason, /GATE_COORDINATOR_REQUIRED/);
-  const prose = run("Delta review of the act-list fix: git diff abc123..def456.", "dev-loops:dev-loop");
+  const prose = run("Pre-PR review of the fix: git diff abc123..def456.", "dev-loops:dev-loop");
   assert.equal(prose.code, 0);
   assert.equal(prose.json, null, "no deny output for a prose-briefed dev-loop review dispatch");
   const allowed = run("Review PR 7.");

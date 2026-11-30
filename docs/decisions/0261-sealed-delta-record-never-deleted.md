@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-11-09 ([issue 3139](https://github.com/mfittko/dev-loops/issues/3139)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937)).
 
 Amends decisions 6, 7 and 9 of [ADR 0255](./0255-code-range-delta-without-fixer-plan.md). Every other decision of that record stays in force.
 

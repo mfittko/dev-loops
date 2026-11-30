@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 /**
- * The one list of docs validators (`test:docs` in package.json calls it; the
- * pre-push delta `--result` run calls `runDocsValidators` in process).
+ * The one list of docs validators (`test:docs` in package.json calls it).
  * Each validator writes its report to `out` and returns an exit code.
  */
 import { fileURLToPath } from "node:url";

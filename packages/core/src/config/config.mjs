@@ -50,8 +50,7 @@ const BUILTIN_ROLE_TIERS = Object.freeze({
   refiner: "high",
   review: "high",
   // The pre-push reviewer (skills/docs/pre-pr-review-contract.md) runs one
-  // fresh-context general-purpose reviewer before the first push (full mode)
-  // and before a gate act-list fix push (delta mode). Default tier
+  // fresh-context general-purpose reviewer before the first push. Default tier
   // is high (strongest): with zero config that resolves to opus on Claude and
   // null (inherit) on Pi. Operators opt into a concrete strong model per
   // harness via models.tiers/roleTiers.
@@ -286,7 +285,7 @@ const ValidationCommand = z.string().trim().min(1).max(500)
   .regex(/^[^\p{Cc}]+$/u, "command must be one line with no control characters");
 
 const ChangelogConfig = z.strictObject({
-  required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation, in pre-push-delta results and in `test:docs`. Default `false`: the rule is skipped.").optional(),
+  required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped.").optional(),
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
 
 export const ValidationConfig = z
