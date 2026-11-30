@@ -5144,6 +5144,7 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
   { name: "ready with clean evidence", isDraft: false, verdict: "clean", satisfied: true },
   { name: "ready with clean evidence and open gate threads", isDraft: false, verdict: "clean", threads: 1, satisfied: true },
   { name: "ready with clean evidence and an unreadable thread count (-1)", isDraft: false, verdict: "clean", threads: -1, satisfied: true },
+  { name: "ready with a cap round reached and no clean evidence", isDraft: false, verdict: "blocked", satisfied: false },
   { name: "ready with no cap-round ledger (below the cap, no failure)", isDraft: false, verdict: "blocked", seed: false, satisfied: false },
 ]) {
   test(`issue 3139 AC1: detector, write-gate-context and upsert-checkpoint-verdict agree on draftGateSatisfied for ${name}`, async () => {
