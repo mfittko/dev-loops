@@ -4706,6 +4706,20 @@ test("a failed growth read with a forecast routes report_blocked until an operat
   assert.match(unreadForecast.reason, /growth_unread: the growth limit could not be read \(the body of linked issue #9 could not be fetched\)/);
 });
 
+// Issue 3691: a decided round past the cap followed by merges only carries its act list to the merged head; the poster wrote `blocked` at the round head, which the operator clear accepts.
+test("3691: a carried operator-cleared act list with a blocked marker at the round head routes the fixer with the focus file, and only then", () => {
+  const head = "ab".repeat(20), merged = "cd".repeat(20);
+  const marker = (verdict) => ({ visible: true, headSha: head, verdict, contractComplete: true });
+  const capBrakes = { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 3, 3], items: ["fp [medium] x"], operatorCleared: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: merged, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", draftGate: marker("blocked"), draftGateMarker: marker("blocked"), capBrakes };
+  const list = { headSha: head, carriedToHead: merged, openActCount: 3, blockers: [], operatorCleared: true };
+  const routed = evaluatePrGateCoordination({ ...base, draftOpenActList: list });
+  assert.equal(routed.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, routed.reason);
+  assert.match(routed.agentRemedy.command, /emit-fixer-work-order\.mjs .*--operator-focus-file/);
+  const uncleared = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...list, operatorCleared: undefined } });
+  assert.notEqual(uncleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
 test("3105 AC15: an eligible open act list wins over a BEHIND-only refresh, and a real conflict still resolves first", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
