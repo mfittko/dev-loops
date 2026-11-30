@@ -630,7 +630,7 @@ async function emitPlan({
         }
       } catch { /* an unreadable cap-round head or base fails closed: the cap refusal above stands */ }
     }
-    // At the cap round the current-head round can still compose blocked (a high act item without a judgeFix, a question act item, a closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
+    // At the cap round the current-head round can still compose blocked (a high act item without a judgeFix, a closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
     if (cap > 0 && round === cap) {
       // Slice 4: a head with no ledger of its own reads the origin head's ledger (the act list's round) when the carry seam accepts that head.
       let ledgerFile = ledgerPath(capRoundHead);

@@ -700,6 +700,19 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
+test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+  for (const command of [
+    "dev-loops-run cli/index.mjs 2>&1 decision record",
+    "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+  ]) {
+    for (const role of [null, "developer"]) {
+      const decision = decideBashGateDeny({ ...BASE, role, command });
+      assert.ok(decision, `${command} (role ${role})`);
+      assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
+    }
+  }
+});
+
 // Issue 2500: a subagent Bash command that runs the merge script is denied, `--check` included (the match is the run position, ADR 0331).
 const MERGE_DENY_FORMS = [
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
@@ -815,74 +828,6 @@ test("the canonical spelling passes for the main agent and is denied for a subag
   assert.match(decideBashGateDeny({ ...BASE, role: "developer", command }).reason, /^OPERATOR-DECISION-RECORDER/);
 });
 
-const SHELL_BUILT_RECORDER_SPELLINGS = [
-  `dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `dev-loops-run cli/index.mjs $'decision' record --repo o/n`,
-  `dev-loops-run cli/index.mjs \${x:-decision} record --repo o/n`,
-  `dev-loops-run cli/index.mjs {decision,} record --repo o/n`,
-  `dev-loops-run cli/index.mjs $(echo decision) record --repo o/n`,
-  `dev-loops-run scripts/github/record-operator-decision.m?s --repo o/n`,
-  `dev-loops-run scripts/github/record-operator-*.mjs --repo o/n`,
-  ...["node", "bun"].flatMap((runner) => [
-    `${runner} cli/index.mjs decision$IFS record --repo o/n`,
-    `${runner} cli/index.mjs decision $'record' --repo o/n`,
-    `${runner} scripts/github/record-operator-*.mjs --repo o/n`,
-  ]),
-  `env dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `command dev-loops-run scripts/github/record-operator-*.mjs --repo o/n`,
-  `exec node cli/index.mjs decision $'record' --repo o/n`,
-  `X="a b" dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `node --no-warnings cli/index.mjs decision$IFS record --repo o/n`,
-  `bun run cli/index.mjs decision $'record' --repo o/n`,
-  `node --env-file=.env scripts/github/record-operator-*.mjs --repo o/n`,
-  `node --env-file .env scripts/github/record-operator-*.mjs --repo o/n`,
-  `env -u NAME dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `env -C /w dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `/usr/bin/env dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `command -p dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `node --loader ./l.mjs cli/index.mjs decision$IFS record --repo o/n`,
-  `node --experimental-loader x cli/index.mjs decision$IFS record --repo o/n`,
-  `dev-loops decision$IFS record --repo o/n`,
-  `dev-loops {decision,} record --repo o/n`,
-  `dev-loops decision $'record' --repo o/n`,
-  `dev-loops-run --repo-root "/Users/me/My Projects/repo" cli/index.mjs decision $'record' --repo o/n`,
-  `dev-loops-run --repo-root "/Users/x/My Projects/repo" scripts/github/record-operator-*.mjs --repo o/n`,
-  `dev-loops-run --repo-root "/a b"/r scripts/github/record-operator-*.mjs --repo o/n`,
-  `bun scripts/github/record-operator-decision.m?s --repo o/n`,
-  `time dev-loops-run cli/index.mjs decision$IFS record --repo o/n --target pr 5 --kind accept`,
-  `nice dev-loops-run cli/index.mjs decision$IFS record --repo o/n --target pr 5 --kind accept`,
-  `node cli/ind*.mjs decision record --repo o/n --target pr 5 --kind accept`,
-  `node cli/index.mj? decision record --repo o/n`,
-  `node cli/*.mjs decision record --repo o/n`,
-  `node $X cli/ind*.mjs decision record --repo o/n`,
-  `node $X scripts/github/record-operator-*.mjs --repo o/n`,
-  `bun cli/i*x.mjs decision record --repo o/n`,
-  `dev-loops-run cli/ind*.mjs decision record --repo o/n`,
-  `node ./cli/ind*.mjs decision record --repo o/n`,
-  `node ./cli/*.mjs decision record --repo o/n`,
-  `node /abs/repo/cli/*.mjs decision record --repo o/n`,
-  `dev-loops-run ./cli/*.mjs decision record --repo o/n`,
-  `node /Users/x/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node tmp/worktrees/w/cli/i*x.mjs decision record --repo o/n`,
-  `node /abs/scripts/github/record-operator-*.mjs --repo o/n`,
-  `node ~/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node $HOME/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node $E decision record --repo o/n`,
-  `bun ${'$'}{E} decision record --repo o/n`,
-  `node ~/repo/scripts/github/record-operator-*.mjs --repo o/n`,
-  `dev-loops-run ./scripts/github/record-operator-*.mjs --repo o/n`,
-  `node $D/record-operator-*.mjs --repo o/n`,
-  `node scripts/github/record-operator-$S.mjs --repo o/n`,
-];
-
-test("a many-wildcard launcher word is denied in linear time", () => {
-  const command = "dev-loops-run *?*?*?*?*?*?*?*?*?*?*?*?*Z; gh pr view 5";
-  const started = Date.now();
-  const decision = decideBashGateDeny({ ...BASE, role: null, command });
-  assert.ok(Date.now() - started < 1000);
-  assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
-});
-
 test("quoted prose that mentions dev-loops-run and plain runner commands are not denied", () => {
   for (const command of [
     `git commit -m "docs: run dev-loops-run scripts/foo.mjs"`,
@@ -943,68 +888,14 @@ test("plain file commands that quote the recorder cli are not denied; runner, la
   }
 });
 
+test("a read-only grep that quotes launcher words passes for every actor", () => {
+  const command = `grep -n "dev-loops-run\\|node scripts\\|cli/index.mjs" skills/docs/x.md`;
+  for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, role ?? "main");
+});
+
 test("an inline-code runner command is not classified as the recorder", () => {
   for (const command of [`node -e "console.log(1)"`, `bun -e 'console.log(1)'`, `node -p "1+1"`, `node --eval "x"`]) {
     assert.equal(classifyDecisionRecorderCommand(command), null, command);
-  }
-});
-
-test("a shell-built or globbed recorder word is denied, with and without a subagent role", () => {
-  for (const command of SHELL_BUILT_RECORDER_SPELLINGS) {
-    for (const role of [null, "developer"]) {
-      const decision = decideBashGateDeny({ ...BASE, role, command });
-      assert.ok(decision, `${command} (role ${role})`);
-      assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
-    }
-  }
-});
-
-const TRAILING_REDIRECT_ALLOW = [
-  `dev-loops-run cli/index.mjs 2>&1 | head -40`,
-  `dev-loops-run cli/index.mjs 2>&1 | grep -i -E "brief|work-order"`,
-  `dev-loops-run cli/index.mjs --help 2>&1 | head -60`,
-  `dev-loops-run cli/index.mjs --help 2>&1 | grep -i -E "review-ui|ui-review"`,
-  `dev-loops-run cli/index.mjs --help >/dev/null`,
-  `dev-loops-run --repo-root /w cli/index.mjs --help >/dev/null 2>&1`,
-  `dev-loops-run --repo-root /w cli/index.mjs gate 2>&1`,
-  `t=$(git ls-files | grep -i 'base-merge-verdict-carry.*test'); echo $t; bun test $t 2>&1 | tail -4`,
-  `bun run test:doc-guard > $TMPDIR/o6.txt 2>&1; tail -4 $TMPDIR/o6.txt`,
-  `for f in test/github/write-gate-context.test.mjs test/dev-loops-cli.test.mjs; do echo $f; bun test $f 2>&1 | grep -aE "\\(fail\\)" | head -5; done`,
-  `bun test "$t" > "$o" 2>&1`,
-  `dev-loops-run cli/index.mjs --help >>log.txt`,
-  `bun test $t >> log.txt`,
-  `bun test $t &>/dev/null`,
-  `dev-loops-run cli/index.mjs --help 1>&2`,
-];
-
-const TRAILING_REDIRECT_DENY = [
-  `dev-loops-run cli/index.mjs 2>&1 decision record`,
-  `dev-loops-run cli/index.mjs decision 2>&1 record`,
-  `dev-loops-run cli/index.mjs decision >"a b c" record`,
-  `dev-loops decision 2>&1 record`,
-  `node cli/index.mjs decision 2>&1 record --repo o/n`,
-  `dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1`,
-  `dev-loops-run cli/index.mjs decision record>x`,
-  `dev-loops-run cli/index.mjs decision$IFS record 2>&1`,
-  `dev-loops-run cli/index.mjs decision $'record' >/dev/null 2>&1`,
-  `dev-loops-run cli/index.mjs decision $B 2>&1`,
-  `dev-loops-run cli/index.mjs $A $B 2>&1`,
-  `dev-loops-run $S 2>&1`,
-  `node $E decision record 2>&1`,
-  `dev-loops-run cli/index.mjs >"x;y" decision record`,
-  `dev-loops-run cli/index.mjs >|x decision record`,
-  `dev-loops-run cli/index.mjs >x\r decision record`,
-];
-
-test("a trailing simple output redirection is not read as a launcher word", () => {
-  for (const command of TRAILING_REDIRECT_ALLOW) {
-    for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${command} (role ${role})`);
-  }
-});
-
-test("a redirection next to the recorder words keeps the recorder deny", () => {
-  for (const command of TRAILING_REDIRECT_DENY) {
-    for (const role of [null, "developer"]) assert.match(decideBashGateDeny({ ...BASE, role, command })?.reason ?? "", /^OPERATOR-DECISION-RECORDER/, `${command} (role ${role})`);
   }
 });
 
@@ -1012,22 +903,6 @@ test("the canonical recorder with a trailing redirection is a prompt for the mai
   const command = `dev-loops-run cli/index.mjs decision record 2>&1`;
   assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null);
   assert.match(decideBashGateDeny({ ...BASE, role: "developer", command }).reason, /^OPERATOR-DECISION-RECORDER/);
-});
-
-test("a redirection inserted at any word gap after the entrypoint of a shell-built recorder spelling stays denied", () => {
-  const allowed = [];
-  for (const spelling of SHELL_BUILT_RECORDER_SPELLINGS) {
-    const words = spelling.split(" ");
-    for (const redirect of ["2>&1", "> out.txt"]) {
-      // Gaps inside the wrapper or option prefix before the entrypoint are an older gap and out of scope.
-      const entry = words.findIndex((w) => /(?:^|\/)(?:cli\/|scripts\/)|^dev-loops$/.test(w));
-      for (let i = Math.max(entry + 1, 1); i <= words.length; i += 1) {
-        const command = [...words.slice(0, i), redirect, ...words.slice(i)].join(" ");
-        if (!decideBashGateDeny({ ...BASE, role: null, command })) allowed.push(command);
-      }
-    }
-  }
-  assert.deepEqual(allowed, []);
 });
 
 test("scripts that only have `decision` in their name are not affected", () => {

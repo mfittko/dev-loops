@@ -479,7 +479,8 @@ test("the work order carries the round and the medium fix window as judge inputs
     assert.match(text, /Dispose each cluster once/);
     assert.match(text, /No rule defers a finding from severity or round alone/);
     assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
-    assert.match(text, /a cluster that contains a `high` or a `question`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /the question coercion \(ADR 0345: an `act` on an all-`question` cluster stands as `defer`/);
     assert.match(text, /`title`.*`detail`.*`fix`.*`reason`/s);
     assert.match(text, /no em dashes and no arrows/);
     assert.equal((await emitJudgeWorkOrder(sources)).workOrder.round, 1);

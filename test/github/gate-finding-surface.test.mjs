@@ -297,11 +297,11 @@ test("buildNonLocatableFindingMarker: only a judge defer stamps disposition=defe
   assert.equal(parseFindingMarker(nit).disposition, null);
   assert.equal(parseFindingMarker(question).disposition, null);
   assert.equal(parseFindingMarker(high).disposition, null);
-  for (const severity of ["high", "question", "nit"]) {
+  for (const severity of ["high", "nit"]) {
     const never = buildNonLocatableFindingMarker({ severity, angle: "security", summary: "injection", judgeDisposition: "defer" }, { round: 1 });
     assert.equal(parseFindingMarker(never).disposition, null, `${severity} with judgeDisposition defer is never stamped`);
   }
-  for (const severity of ["low", "medium"]) {
+  for (const severity of ["low", "medium", "question"]) {
     const ok = buildNonLocatableFindingMarker({ severity, angle: "security", summary: "injection", judgeDisposition: "defer" }, { round: 1 });
     assert.equal(parseFindingMarker(ok).disposition, "deferred");
   }
