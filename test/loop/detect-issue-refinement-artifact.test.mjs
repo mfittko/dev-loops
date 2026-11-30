@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { chmod, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -89,6 +90,31 @@ test("detectIssueRefinementArtifactFromOptions handles --input with prose only",
     assert.equal(result.hasACs, false);
     assert.equal(result.source, "missing");
     assert.equal(result.finding, "missing_refinement_artifact");
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("the CLI --input mode counts a linked doc that exists under the repo root", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "refine-linked-"));
+  try {
+    await mkdir(path.join(tmp, ".git"));
+    await mkdir(path.join(tmp, "tmp", "refinement"), { recursive: true });
+    await writeFile(path.join(tmp, "tmp", "refinement", "735-plan.md"), "# plan\n", "utf8");
+    const input = path.join(tmp, "issue.json");
+    await writeFile(
+      input,
+      JSON.stringify({
+        repo: "owner/repo",
+        issue: 735,
+        body: "Context: prose only.\n\nSee `tmp/refinement/735-plan.md` for the matrix.\n\n## Non-goals\n\n- none\n\n## Simplest design\n\nOne predicate.\n",
+      }),
+      "utf8",
+    );
+    const stdout = execFileSync(process.execPath, [scriptPath, "--input", input], { cwd: tmp, encoding: "utf8" });
+    const result = JSON.parse(stdout);
+    assert.equal(result.hasACs, true);
+    assert.equal(result.source, "linked-doc");
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
