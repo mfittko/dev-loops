@@ -13,8 +13,8 @@
  * deferred to a future phase; currently falls back to sequential).
  */
 
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { runQueue, DEFAULT_QUEUE_DRIVER_OPTIONS } from "@dev-loops/core/loop/queue-driver";
 import { computeParallelSchedule } from "@dev-loops/core/loop/queue-parallel";
 import { readQueue } from "@dev-loops/core/loop/queue-state";
@@ -27,7 +27,6 @@ import {
   EMPTY_NEXT_UP_MESSAGE,
 } from "@dev-loops/core/loop/queue-board-ordering";
 
-const REPO_ROOT = fileURLToPath(new URL("../..", import.meta.url));
 
 const USAGE = `Usage:
   dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>]
@@ -116,7 +115,8 @@ async function main() {
     process.exit(1);
   }
 
-  const queue = await readQueue(REPO_ROOT);
+  const repoRoot = resolveRepoRoot(process.cwd());
+  const queue = await readQueue(repoRoot);
 
   // A configured GitHub Projects board is the authoritative queue MEMBERSHIP
   // source: fold its "Next Up" items into the queue before judging
@@ -125,7 +125,7 @@ async function main() {
   // reconcileBoardMembership already logs an "added N ... from board Next Up"
   // line to stderr (single source of truth); we deliberately do not duplicate
   // it here to avoid noise for JSON consumers of stdout.
-  const membership = await reconcileBoardMembership(REPO_ROOT, args.repo, queue);
+  const membership = await reconcileBoardMembership(repoRoot, args.repo, queue);
 
   if (membership.emptiness === "board_empty") {
     // Distinct from the legacy generic "Queue is empty": the board is the
@@ -201,7 +201,7 @@ async function main() {
   // never be silently dropped because its config could not be read.
   let effectiveMergeAuthorized = args.mergeAuthorized;
   if (args.mergeAuthorized) {
-    const load = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
+    const load = await loadDevLoopConfig({ repoRoot });
     effectiveMergeAuthorized = resolveEffectiveMergeAuthorizedFromLoad(args.mergeAuthorized, load);
     if ((load.errors?.length ?? 0) > 0) {
       console.error(
@@ -214,7 +214,7 @@ async function main() {
     }
   }
 
-  const result = await runQueue(REPO_ROOT, args.repo, {
+  const result = await runQueue(repoRoot, args.repo, {
     ...DEFAULT_QUEUE_DRIVER_OPTIONS,
     mergeAuthorized: effectiveMergeAuthorized,
     reDispatchMaxRetries: args.reDispatchMaxRetries,

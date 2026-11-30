@@ -23,6 +23,7 @@
 import { isClaudeHarness } from "./run-context.mjs";
 import { sanitizeCopilotSummonTokens } from "../github/copilot-helpers.mjs";
 import { trimmedOrNull } from "./normalize.mjs";
+import { MUST_FIX } from "./ui-review-drive.mjs";
 
 /** Findings past this cap are dropped from the artifact and the drop is logged. */
 export const ARTIFACT_MAX_FINDINGS = 100;
@@ -38,7 +39,7 @@ const SERVER_ERROR_KINDS = new Set(["error-response", "server-log-exception"]);
 /** A confirmed user-facing server error: a must-fix error-response / server-log
  * exception. This is the single-source predicate the severity policy keys off. */
 function isBlockingFinding(finding) {
-  return finding?.severity === "must-fix" && SERVER_ERROR_KINDS.has(finding?.kind);
+  return finding?.severity === MUST_FIX && SERVER_ERROR_KINDS.has(finding?.kind);
 }
 
 /** Render a finding's reproduced exception as one line, falling back to its
@@ -87,8 +88,8 @@ export function severityToEvent({ findings = [], submitAuthorized = false } = {}
   const list = Array.isArray(findings) ? findings : [];
   const blocking = list.some(isBlockingFinding);
   const severity = blocking
-    ? "must-fix"
-    : (list.some((f) => f?.severity === "must-fix") ? "must-fix" : (list.length > 0 ? "note" : "none"));
+    ? MUST_FIX
+    : (list.some((f) => f?.severity === MUST_FIX) ? MUST_FIX : (list.length > 0 ? "note" : "none"));
   return {
     event: submitAuthorized && blocking ? "REQUEST_CHANGES" : null,
     blocking,

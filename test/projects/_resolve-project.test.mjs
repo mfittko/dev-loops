@@ -10,6 +10,7 @@ import {
   resolveProjectSelector,
   findProject,
 } from "../../scripts/projects/_resolve-project.mjs";
+import { loadBoardConfig } from "@dev-loops/core/loop/queue-board-sync";
 
 function withTempDevloops(contents, ext, fn) {
   const dir = mkdtempSync(path.join(tmpdir(), "resolve-project-"));
@@ -97,6 +98,23 @@ describe("_resolve-project — resolveSettings", () => {
   it("ignores a quoted-string projectNumber (fail-closed) with no boardTitle", () => {
     withTempDevloops("tracker:\n  board:\n    number: \"5\"\n", "", (dir) => {
       assert.strictEqual(resolveSettings(dir), null);
+    });
+  });
+});
+
+describe("queue-board-sync — loadBoardConfig", () => {
+  it("selects a board by integer number or by title", () => {
+    withTempDevloops("tracker:\n  board:\n    number: 3\n", "", (dir) => {
+      assert.deepStrictEqual(loadBoardConfig(dir), { enabled: true, projectNumber: 3 });
+    });
+    withTempDevloops("tracker:\n  board:\n    title: \" Q \"\n", "", (dir) => {
+      assert.deepStrictEqual(loadBoardConfig(dir), { enabled: true, boardTitle: "Q" });
+    });
+  });
+
+  it("selects no board for a non-integer number", () => {
+    withTempDevloops("tracker:\n  board:\n    number: 1.5\n", "", (dir) => {
+      assert.deepStrictEqual(loadBoardConfig(dir), { enabled: false });
     });
   });
 });

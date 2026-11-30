@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
-import { applyDevloopsBoard, resolveProjectSelector, findProject, parseItemRef } from "./_resolve-project.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
+import { applyDevloopsBoard, resolveProjectSelector, parseItemRef } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, discoverProjects, resolveProjectItem } from "@dev-loops/core/projects/projects-access";
+import { ghGraphql } from "@dev-loops/core/github/gh";
+import { validateProjectsRepo, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue remove --repo <owner/name> --project <number|id|board-uri> --item <number|node-id>
        (dev-loops project remove … is a back-compat alias)
@@ -45,11 +45,6 @@ const DELETE_ITEM = [
 
 export function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) throw parseError(message);
-    return v;
-  };
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -72,26 +67,20 @@ export function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "item":
-        args.item = requireValue(token, "--item requires a value (number or node ID)");
+        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       default:
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
     }
   }
   return args;
-}
-
-function classifyExitCode(err) {
-  if (["INVALID_REPO", "INVALID_PROJECT", "INVALID_ITEM", "INVALID_ARGS"].includes(err.code)) return 1;
-  if (["PROJECT_NOT_FOUND", "ITEM_NOT_FOUND"].includes(err.code)) return 3;
-  return 2;
 }
 
 export async function main(args, { env = process.env, runChild } = {}) {
@@ -101,11 +90,7 @@ export async function main(args, { env = process.env, runChild } = {}) {
   const selector = resolveProjectSelector(args);
   const itemRef = parseItemRef(args.item);
 
-  const projectOwner = selector.projectRef?.kind === "uri" ? selector.projectRef.owner : owner;
-  const ownerKind = selector.projectRef?.kind === "uri"
-    ? selector.projectRef.ownerKind
-    : (await resolveOwner(owner, env, child)).kind;
-  const project = findProject(await discoverProjects(projectOwner, ownerKind, env, child), selector, projectOwner);
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
 
   const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, env, runChild: child });
   const issueNumber = match.content?.__typename === "PullRequest" ? null : (match.content?.number ?? null);
@@ -148,7 +133,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

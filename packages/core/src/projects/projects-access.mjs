@@ -9,16 +9,17 @@
 //     query projection, page size, and traversal boundary)
 //   - the identical single-select `Status` field listing
 //   - `Status` option extraction from an item's field values
+//   - resolveBoardProject, resolveStatusColumn and classifyQueueExitCode
 //
-// It deliberately does NOT own selection policy, caching, null handling,
+// It deliberately does NOT own other selection policy, caching, null handling,
 // error presentation, mutation policy, or public result shaping — those stay
 // in each command/domain owner. It composes the already-canonical GitHub
-// transport (`ghGraphql`); owner resolution (`resolveOwner`) stays canonical
-// at each caller. It adds no second transport, client class, query DSL, or
+// transport (`ghGraphql`) and owner resolution (`resolveOwner`). It adds no second transport, client class, query DSL, or
 // pagination framework.
 //
 // It imports neither queue orchestration nor repository-root scripts.
-import { ghGraphql } from "../github/gh.mjs";
+import { ghGraphql, resolveOwner } from "../github/gh.mjs";
+import { findProject } from "./resolve-project.mjs";
 
 // ── Repository validation ──────────────────────────────────────────────────
 
@@ -185,6 +186,57 @@ export function listProjectFields(projectId, env, runChild) {
   });
 }
 
+/**
+ * Resolve the board for `selector` (from resolveProjectSelector). A board URI
+ * encodes its owner and kind, which skips the owner lookup and overrides the
+ * repo-derived owner so cross-scope boards resolve unambiguously.
+ */
+export async function resolveBoardProject({ owner, selector, env, runChild }) {
+  const uri = selector.projectRef?.kind === "uri" ? selector.projectRef : null;
+  const projectOwner = uri ? uri.owner : owner;
+  const ownerKind = uri ? uri.ownerKind : (await resolveOwner(owner, env, runChild)).kind;
+  const projects = await discoverProjects(projectOwner, ownerKind, env, runChild);
+  return findProject(projects, selector, projectOwner);
+}
+
+/**
+ * Resolve the board's `Status` single-select field and, when `column` is given,
+ * the option with that name. Throws FIELD_NOT_FOUND or COLUMN_NOT_FOUND.
+ * Returns `{ statusField, option }` (option is null without a column).
+ */
+export async function resolveStatusColumn({ project, column = null, env, runChild }) {
+  const fieldNodes = await listProjectFields(project.id, env, runChild);
+  const statusField = fieldNodes.find((f) => f.name === "Status" && f.options);
+  if (!statusField) {
+    throw Object.assign(
+      new Error(`Status field not found in project "${project.title}" (number ${project.number})`),
+      { code: "FIELD_NOT_FOUND" },
+    );
+  }
+  if (column === null) return { statusField, option: null };
+  const option = statusField.options.find((o) => o.name === column);
+  if (!option) {
+    const available = statusField.options.map((o) => o.name).join(", ");
+    throw Object.assign(
+      new Error(`Column "${column}" not found in Status field. Available: ${available}`),
+      { code: "COLUMN_NOT_FOUND" },
+    );
+  }
+  return { statusField, option };
+}
+
+/**
+ * Exit code for a queue script error: `INVALID_*` exits 1, `*_NOT_FOUND` exits
+ * 3, MISSING_REFINEMENT_ARTIFACT exits 4, anything else exits 2.
+ */
+export function classifyQueueExitCode(err) {
+  const code = err?.code ?? "";
+  if (code.startsWith("INVALID_")) return 1;
+  if (code.endsWith("_NOT_FOUND")) return 3;
+  if (code === "MISSING_REFINEMENT_ARTIFACT") return 4;
+  return 2;
+}
+
 // ── Status extraction ──────────────────────────────────────────────────────
 
 /**
@@ -252,7 +304,7 @@ export function assertOnlyNotFoundErrors(payload) {
   if (other.length > 0) {
     throw Object.assign(
       new Error(`GraphQL errors: ${other.map((e) => e.message).join("; ")}`),
-      { code: "GRAPHQL_ERROR" },
+      { code: "GRAPHQL_ERROR", errors: other },
     );
   }
 }

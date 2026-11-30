@@ -18,11 +18,14 @@
  * Out of scope (later stages): review posting, artifact publishing, auto-fixing.
  */
 
+import { parseDiffLines } from "../security/secret-scan.mjs";
+import { MUST_FIX } from "./ui-review-drive.mjs";
+
 const RIGHT = "RIGHT";
 
 /** Severity ordering for the ranked findings list. Unknown severities sort last
  * but before nothing — a finding is never dropped for an unrecognized severity. */
-const SEVERITY_RANK = Object.freeze({ "must-fix": 0, note: 1 });
+const SEVERITY_RANK = Object.freeze({ [MUST_FIX]: 0, note: 1 });
 const severityRank = (s) => (s in SEVERITY_RANK ? SEVERITY_RANK[s] : 2);
 
 /** Frames whose file matches a vendor/framework/runtime marker are NOT in-repo:
@@ -103,59 +106,16 @@ export function topInRepoFrame(frames) {
  * @returns {Map<string, Set<number>>}
  */
 export function parseDiffAnchors(diffOutput = "") {
+  const text = String(diffOutput);
   const map = new Map();
-  const register = (p) => {
-    if (p !== null && !map.has(p)) map.set(p, new Set());
-  };
-  let currentPath = null;
-  let newLine = 0;
-  let inHunk = false;
-  for (const line of String(diffOutput).split("\n")) {
-    if (line.startsWith("diff --git")) {
-      // The only hunk terminator: a bare `diff --git` can never be hunk content
-      // (content lines always carry a `+`/`-`/space prefix), so it always resets.
-      currentPath = null;
-      inHunk = false;
-      // Register the RIGHT-side path so binary/mode-only changes (which carry no
-      // `+++ ` header) still count as changed files.
-      const m = line.match(/^diff --git a\/.+ b\/(.+)$/u);
-      if (m) register(m[1]);
-      continue;
-    }
-    // File headers appear only before the first hunk. Inside a hunk a line
-    // beginning `+++ `/`--- ` is content (an added `++ x` / a deleted `-- x`),
-    // so it must fall through to the `+`/`-` content handling below, not be
-    // misread as a header that rebinds the path or drops the rest of the hunk.
-    if (!inHunk && line.startsWith("+++ ")) {
-      const p = line.slice(4).trim();
-      currentPath = p === "/dev/null" ? null : p.replace(/^b\//u, "");
-      // Register even deletion-only files (they keep a `+++ b/path` header but
-      // add no line) so they report as changed rather than not-among-changed.
-      register(currentPath);
-      continue;
-    }
-    if (!inHunk && line.startsWith("--- ")) {
-      continue;
-    }
-    if (line.startsWith("@@")) {
-      const m = line.match(/@@ -\d+(?:,\d+)? \+(\d+)(?:,\d+)? @@/u);
-      newLine = m ? Number(m[1]) : 0;
-      inHunk = Boolean(m);
-      continue;
-    }
-    if (!inHunk || currentPath === null) continue;
-    if (line.startsWith("+")) {
-      if (!map.has(currentPath)) map.set(currentPath, new Set());
-      map.get(currentPath).add(newLine);
-      newLine += 1;
-    } else if (line.startsWith("-")) {
-      // Deleted line: present only on the old side, so it does not advance the head counter.
-    } else if (line.startsWith("\\")) {
-      // "\ No newline at end of file": a marker, not a content line.
-    } else {
-      // Context line: on both sides, so it advances the head counter but is not an anchor target.
-      newLine += 1;
-    }
+  // The RIGHT-side `diff --git` path registers binary, mode-only and deletion-only files too.
+  for (const m of text.matchAll(/^diff --git a\/.+ b\/(.+)$/gmu)) {
+    if (!map.has(m[1])) map.set(m[1], new Set());
+  }
+  for (const { file, line, added } of parseDiffLines(text)) {
+    if (!added || file === null || line === 0) continue;
+    if (!map.has(file)) map.set(file, new Set());
+    map.get(file).add(line);
   }
   return map;
 }

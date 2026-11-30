@@ -3,13 +3,15 @@ import { test } from "bun:test";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 
 import {
   parseCommentIssueCliArgs,
   commentIssue,
   runCli,
 } from "../../scripts/github/comment-issue.mjs";
-import { captureStream, makeGhStub } from "../_helpers.mjs";
+import { captureStream, makeGhStub, writeGhStub } from "../_helpers.mjs";
 
 const COMMENT_URL = "https://github.com/o/n/issues/7#issuecomment-123";
 
@@ -64,6 +66,14 @@ test("commentIssue: a raw unallowlisted id still refuses (guard, #1731)", async 
   );
 });
 
+test("commentIssue: a `null` body is refused without naming the unsupported --allow-empty-body", async () => {
+  const { run } = stubGh([]);
+  await assert.rejects(
+    () => commentIssue({ repo: "o/n", issue: 7, body: "null" }, { run }),
+    (err) => /only `null`/.test(err.message) && !/allow-empty-body/.test(err.message),
+  );
+});
+
 test("parseCommentIssueCliArgs: --body and --body-file are mutually exclusive", () => {
   assert.throws(
     () => parseCommentIssueCliArgs(["--repo", "o/n", "--issue", "7", "--body", "x", "--body-file", "f"]),
@@ -109,7 +119,20 @@ test("commentIssue: rejects an empty --body-file", async () => {
 
 test("commentIssue: rejects an empty --body", async () => {
   const { run } = stubGh([]);
-  await assert.rejects(() => commentIssue({ repo: "o/n", issue: 7, body: "   " }, { run }), /--body must not be empty/);
+  await assert.rejects(() => commentIssue({ repo: "o/n", issue: 7, body: "   " }, { run }), /--body is empty/);
+});
+
+test("comment-issue --body-file - posts the stdin body under node", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "comment-issue-stdin-"));
+  try {
+    const { env } = await writeGhStub(dir, [{ assertArgs: ["issue", "comment", "7", "--body", "from stdin"], stdout: `${COMMENT_URL}\n` }]);
+    const script = fileURLToPath(new URL("../../scripts/github/comment-issue.mjs", import.meta.url));
+    const res = spawnSync(Bun.which("node") ?? "node", [script, "--repo", "o/n", "--issue", "7", "--body-file", "-"], { env, input: "from stdin", encoding: "utf8" });
+    assert.equal(res.status, 0, res.stderr);
+    assert.equal(JSON.parse(res.stdout).commentUrl, COMMENT_URL);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("commentIssue: throws when gh fails", async () => {
