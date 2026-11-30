@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-30 ([issue 3651](https://github.com/mfittko/dev-loops/issues/3651)).
 
+Amends [ADR 0291](./0291-fixer-focus-items-carry-reply-disposition-and-thread-binding.md) (the reply disposition, the reply note and the threadId binding are deleted).
+
 Amends [ADR 0088](./0088-answered-judge-rejected-question-reject-close.md). That record says `close-gate-findings.mjs` reject-closes a judge-rejected `question` thread only after the thread carries an answer reply. This record drops the answer condition. The reject close of a medium, low or nit defect thread (ADR 0144) and the question handling of ADR 0345 stay as decided.
 
 ## Context

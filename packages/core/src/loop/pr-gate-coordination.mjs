@@ -1389,7 +1389,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
     // ADR 0088: the round's draft_gate marker verdict is ALREADY clean — CI
     // pending/failing or re-running draft_gate can never clear a dangling
-    // gate-authored thread (e.g. an answered, judge-rejected `question`
+    // gate-authored thread (e.g. a judge-rejected `question`
     // close-gate-findings has not yet reject-closed), so this must run BEFORE
     // the CI-status checks below: neither a CI-blocked nor a run_draft_gate
     // result would name the real blocker, and a loop that followed

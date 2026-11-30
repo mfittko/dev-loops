@@ -194,7 +194,7 @@ async function withLedgerFile(fn, { findings = [REJECTED_FINDING] } = {}) {
   }
 }
 
-test("#2381 shared fixture: an answered, judge-rejected question — close-gate-findings closes it, and ready-for-review (reading the now-resolved thread) then succeeds", async () => {
+test("#2381 shared fixture: a judge-rejected question — close-gate-findings closes it, and ready-for-review (reading the now-resolved thread) then succeeds", async () => {
   const threadState = {
     threadId: QUESTION_THREAD_ID,
     isResolved: false,
@@ -279,7 +279,7 @@ test("#2381 shared fixture: a defect (high) thread — close-gate-findings never
   }
 });
 
-// Mixed case: an answered, judge-rejected question (reject-closed) PLUS an
+// Mixed case: a judge-rejected question (reject-closed) PLUS an
 // open defect thread (never auto-resolved) on the same PR — the reported
 // count/refusal must reflect ONLY the still-open defect thread, and the
 // refusal text must name the defect remedy, not the (already-cleared)

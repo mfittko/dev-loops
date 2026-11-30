@@ -606,7 +606,7 @@ test("detect-pr-gate-coordination-state routes a ready PR with only unresolved g
 
 // #2381: the previously deadlocked state — a DRAFT PR with a clean,
 // current-head, contract-complete draft_gate marker, but ONE unresolved
-// gate-authored thread (an answered, judge-rejected question
+// gate-authored thread (a judge-rejected question
 // close-gate-findings has not yet reject-closed). Before this fix,
 // draftGate.currentHeadClean ignored the thread count entirely, so this
 // detector returned mark_ready_for_review while detect-checkpoint-evidence.mjs's

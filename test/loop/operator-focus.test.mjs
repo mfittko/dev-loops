@@ -57,6 +57,8 @@ test("refusals: over-length, empty, unknown field, duplicate fingerprint, too ma
   bad({ round: "x".repeat(501) });
   bad({ round: "<>`" });
   bad({ other: "x" });
+  bad({ items: [{ fingerprint: "f" }] });
+  bad({ items: [{ decision: "d" }] });
   bad({ items: [{ fingerprint: "f", decision: "d" }, { fingerprint: "f", decision: "e" }] });
   bad({ items: Array.from({ length: 21 }, (_, i) => ({ fingerprint: `f${i}`, decision: "d" })) });
 });

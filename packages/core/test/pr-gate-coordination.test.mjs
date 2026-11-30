@@ -113,7 +113,7 @@ test("#2381: a clean draft_gate marker with a dangling unresolvedGateThreadCount
     ciStatus: "success",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-    // One dangling gate-authored thread (e.g. an answered, judge-rejected
+    // One dangling gate-authored thread (e.g. a judge-rejected
     // question close-gate-findings has not yet reject-closed) — the same
     // state detect-checkpoint-evidence.mjs's own unresolved-thread report
     // would refuse ready-for-review on.

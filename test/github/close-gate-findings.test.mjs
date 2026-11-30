@@ -856,7 +856,7 @@ test("issue 3723: a question marker already stamped disposition=deferred with a 
 // #2381: reject-close for an ANSWERED, judge-REJECTED question thread
 // ---------------------------------------------------------------------------
 
-test("an answered, judge-rejected question thread is reject-closed, citing the judge's rationale (tier 1: current ledger)", async () => {
+test("a judge-rejected question thread is reject-closed, citing the judge's rationale (tier 1: current ledger)", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "This was already decided in the linked issue; no new information changes that." };
   const fp = fingerprintFinding(finding);
   const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
@@ -963,6 +963,27 @@ test("an unanswered, judge-rejected question thread is reply-closed with the rej
   ));
 });
 
+test("a gate act thread the coordinator resolved with a rejected reply counts as resolved and gets no further mutation", async () => {
+  const finding = { severity: "high", angle: "scope", summary: "must fix the cache", judgeDisposition: "act", judgeRationale: "Worth fixing." };
+  const fp = fingerprintFinding(finding);
+  const body = `${buildFindingMarker({ fp, severity: "high", angle: "scope", round: 1 })}\n**high** (\`scope\`): must fix the cache`;
+  const thread = threadNode({
+    id: "THREAD_ACT_DECLINED",
+    isResolved: true,
+    commentId: 6275,
+    body,
+    replies: [{ body: "Not changed: the fixer could not reproduce this.", author: "operator" }],
+  });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    roundEntries({ threads: [thread] }),
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.unresolvedGateThreadCount, 0);
+      assert.equal(result.rejectClosed, 0);
+    },
+  ));
+});
+
 // The reject-close pass's per-candidate failure path (runRejectClosePass,
 // mirrors runDispositionPass's own #1973/#1882 fail-closed handling): when
 // the reply POST itself fails (a transient gh/API error, not a guard
@@ -1004,48 +1025,6 @@ test("a reject-close reply POST failure is recorded in dispositionFailures (seve
   ));
 });
 
-// Models the actual unanswered-to-answered TRANSITION dod:1 asks for: the
-// SAME thread/ledger, run through closeGateFindings twice — first with no
-// answer reply (stays open, no mutation), then again after an answer reply
-// lands (reject-closed). A single-call fixture that starts already-answered
-// (the shape most other tests in this file use) cannot show the transition
-// itself, only the already-answered end state.
-test("answering a previously-unanswered, judge-rejected question lets the pass close it (unanswered -> answered transition)", async () => {
-  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
-  const fp = fingerprintFinding(finding);
-  const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), async (ledgerPath) => {
-    const unansweredThread = threadNode({ id: "THREAD_Q_NOW_ANSWERED", commentId: 6272, body: questionBody });
-    await withGhStub(
-      roundEntries({ threads: [unansweredThread] }),
-      async ({ env, ghCommand, runChild, repoRoot }) => {
-        const first = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-        assert.equal(first.rejectClosed, 0);
-        assert.equal(first.unresolvedGateThreadCount, 1);
-      },
-    );
-
-    const answeredThread = threadNode({
-      id: "THREAD_Q_NOW_ANSWERED",
-      commentId: 6272,
-      body: questionBody,
-      replies: [{ body: "Answering now: see the design doc.", author: "operator" }],
-    });
-    await withGhStub(
-      [
-        ...roundEntries({ threads: [answeredThread] }),
-        postReplyEntry(6272, { id: 7272 }),
-        resolveThreadEntry("THREAD_Q_NOW_ANSWERED"),
-      ],
-      async ({ env, ghCommand, runChild, repoRoot }) => {
-        const second = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-        assert.equal(second.rejectClosed, 1);
-        assert.equal(second.unresolvedGateThreadCount, 0);
-      },
-    );
-  });
-});
-
 test("an answered question the judge did NOT reject (act) stays open (only a judge rerun at the current head changes its disposition)", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "act", judgeRationale: "Worth fixing." };
   const fp = fingerprintFinding(finding);
@@ -1073,7 +1052,7 @@ test("an answered question the judge did NOT reject (act) stays open (only a jud
 // ledger file exists (a fresh worktree/clone) — the pass falls back to the
 // ` — judge: reject` suffix already rendered on the thread's own posted
 // comment, with a generic (non-ledger) rationale in the closing reply.
-test("an answered, judge-rejected question with NO ledger match anywhere is still reject-closed via the rendered suffix (tier 3)", async () => {
+test("a judge-rejected question with NO ledger match anywhere is still reject-closed via the rendered suffix (tier 3)", async () => {
   const questionBody = `${buildFindingMarker({ fp: "d381d381d381d381", severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach? — judge: reject`;
   const thread = threadNode({
     id: "THREAD_Q_RENDERED",
@@ -1103,7 +1082,7 @@ test("an answered, judge-rejected question with NO ledger match anywhere is stil
 // findings-log ledger file (same repo/pr/gate) still carries the finding's
 // judgeDisposition + judgeRationale — resolveJudgeRejection finds it there
 // before ever falling back to the rendered-suffix tier.
-test("an answered, judge-rejected question found only in a PRIOR local ledger is reject-closed, citing that ledger's rationale (tier 2)", async () => {
+test("a judge-rejected question found only in a PRIOR local ledger is reject-closed, citing that ledger's rationale (tier 2)", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why did we pick approach X?", judgeDisposition: "reject", judgeRationale: "Approach X was already justified in the linked issue." };
   const fp = fingerprintFinding(finding);
   const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 2 })}\n**question** (\`scope\`): why did we pick approach X?`;

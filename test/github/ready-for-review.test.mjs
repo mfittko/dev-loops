@@ -704,7 +704,7 @@ test("#2381: the refusal text for a question thread names the answer-reply/rejec
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /1 question thread\(s\).*post a resolving answer reply.*rerun close-gate-findings.*reject-closes/i);
+    assert.match(result.stderr, /1 question thread\(s\).*rerun close-gate-findings.*reject-closes/i);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

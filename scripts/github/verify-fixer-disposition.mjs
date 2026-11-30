@@ -597,7 +597,7 @@ async function verifyFixerDispositionCore(
   const initialSnapshot = await captureParsedReviewThreads({ repo: options.repo, pr: options.pr }, runtime);
   let gateLogin = null;
   if (Array.isArray(actList)) gateLogin = await resolveAuthenticatedLogin({ env, ghCommand, runChild });
-  // workOrderDigest drops absolute-path strings, so a pinned note such as "/src/a: ..." is not covered by it; check the focus against its own digest.
+  // workOrderDigest drops absolute-path strings, so the focus is not fully covered by it; check the focus against its own digest.
   if ((operatorFocusDigest ?? null) !== (operatorFocusDigestEntry(operatorFocus).operatorFocusDigest ?? null)) {
     throw new Error(`--fixer-plan "${options.fixerPlan}" operatorFocus does not match its operatorFocusDigest; the plan was edited after emission, re-emit it`);
   }
