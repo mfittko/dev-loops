@@ -4477,9 +4477,9 @@ test("the detector writes the body finding to the derived judge file and removes
   }
 });
 
-// ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed and its sealed delta cleared the current head, and a blocked round 5 sits at that head.
-// `record` "none" writes no delta record; it returns the head and cap-round head the fixture uses.
-async function seedCapFixedRepo(repoRoot, { headSha, seal = true, record: recordKind = "sealed" }) {
+// ADR 0208 (#2462 slice 8): the PR 2976 shape. Cap round 4 found items, the fixer pass landed, no delta or cover record exists, and a blocked round 5 sits at the head.
+// It returns the head and cap-round head the fixture uses.
+async function seedCapFixedRepo(repoRoot, { headSha }) {
   initGitFixture(repoRoot, { branch: "main" });
   const capHead = "c".repeat(40);
   const findings = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-10");
@@ -4488,13 +4488,6 @@ async function seedCapFixedRepo(repoRoot, { headSha, seal = true, record: record
   for (const [i, head] of ["1", "2", "3"].entries()) await ledger(head.repeat(40), "findings_present", i + 1);
   await ledger(capHead, "findings_present", 4);
   await ledger(headSha, "blocked", 5);
-  const deltaDir = path.join(repoRoot, "tmp", "gate-delta");
-  await mkdir(deltaDir, { recursive: true });
-  if (recordKind !== "none") {
-    const record = `${JSON.stringify({ reviewBaselineHead: capHead, candidateHead: headSha, nextStep: "push", outcome: "locally_clear" })}\n`;
-    await writeFile(path.join(deltaDir, `${capHead}.json`), record, "utf8");
-    if (seal) await writeFile(path.join(deltaDir, `${capHead}.json.seal`), `${createHash("sha256").update(record).digest("hex")}\n`, "utf8");
-  }
   return { headSha, capHead };
 }
 
@@ -4527,7 +4520,7 @@ test("detect-pr-gate-coordination-state: a ready PR past the cap with no clean d
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-cap-no-clean-"));
   try {
     const headSha = "abc1234567".repeat(4);
-    await seedCapFixedRepo(tempDir, { headSha, record: "none" });
+    await seedCapFixedRepo(tempDir, { headSha });
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "blocked", findingsSummary: "round_cap_reached", nextAction: "stop" });
     const env = await capFixedDetectorEnv(tempDir, { isDraft: false, headSha, draftGateBody: body });
     const result = await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE }));
@@ -4578,7 +4571,7 @@ test("detect-pr-gate-coordination-state (#3080): a live current-head draft ledge
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-live-round-"));
   try {
     const headSha = "abc1234567".repeat(4);
-    await seedCapFixedRepo(tempDir, { headSha, seal: false });
+    await seedCapFixedRepo(tempDir, { headSha });
     const findings = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
     await writeFile(path.join(findings, `draft_gate-${headSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha, verdict: "findings_present", loggedAt: "2026-11-05T00:00:00.000Z", findings: [{ severity: "medium", summary: "open act", judgeDisposition: "act", judgeFix: "fix it", file: "a.mjs", line: 1 }] }), "utf8");
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "blocked", findingsSummary: "round_cap_reached", nextAction: "stop" });
@@ -4932,7 +4925,7 @@ test("3309: a cap-round act list of PR-body items only names the body-only conve
   const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { file: undefined, severity: "low", summary: "PR body lacks non-goals" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.match(result.agentRemedy?.command ?? "", /upsert-checkpoint-verdict\.mjs .*--converged-json/);
-  assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order|extend-cap-round-chain/);
+  assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
 });
 
 // Issue 3611 (ADR 0332): the same route applies below the cap and at cap 0; run_draft_gate is forbidden and the detector is stable on a rerun.
@@ -5106,7 +5099,7 @@ test("detect-pr-gate-coordination-state (issue 3139 AC4): emits the toolchain fi
   const root = await toolchainFixture();
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-toolchain-"));
   try {
-    await seedCapFixedRepo(tempDir, { headSha: PR_HEAD, seal: true });
+    await seedCapFixedRepo(tempDir, { headSha: PR_HEAD });
     const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: PR_HEAD, verdict: "clean", findingsSummary: "no blocking issues found", nextAction: "mark ready for review" });
     const run = async (toolchain) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(
       await capFixedDetectorEnv(tempDir, { isDraft: true, headSha: PR_HEAD, draftGateBody: body, files: ["scripts/x.mjs"] }),
@@ -5145,14 +5138,14 @@ test("evaluateToolchainAuthority (issue 3139 AC4): a dev-loops package nested in
 });
 
 // Issue 3139 AC1: the three draft-gate satisfaction readers agree on one seeded fixture per state.
-for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, fixture = {} } of [
-  { name: "draft", isDraft: true, seal: true, verdict: "blocked", satisfied: false },
-  { name: "ready with clean evidence", isDraft: false, seal: false, verdict: "clean", satisfied: true },
-  { name: "ready with clean evidence and open gate threads", isDraft: false, seal: false, verdict: "clean", threads: 1, satisfied: true },
-  { name: "ready with clean evidence and an unreadable thread count (-1)", isDraft: false, seal: false, verdict: "clean", threads: -1, satisfied: true },
-  { name: "ready with a valid sealed chain (cap round fixed) and no clean evidence", isDraft: false, seal: true, verdict: "blocked", satisfied: false },
-  { name: "ready with a cap round reached and no clean evidence", isDraft: false, seal: false, verdict: "blocked", satisfied: false, fixture: { record: "none" } },
-  { name: "ready with no cap-round ledger (below the cap, no failure)", isDraft: false, seal: true, verdict: "blocked", seed: false, satisfied: false },
+// A ready PR with no clean evidence reconciles the draft gate whatever its cap round state.
+for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
+  { name: "draft", isDraft: true, verdict: "blocked", satisfied: false },
+  { name: "ready with clean evidence", isDraft: false, verdict: "clean", satisfied: true },
+  { name: "ready with clean evidence and open gate threads", isDraft: false, verdict: "clean", threads: 1, satisfied: true },
+  { name: "ready with clean evidence and an unreadable thread count (-1)", isDraft: false, verdict: "clean", threads: -1, satisfied: true },
+  { name: "ready with a cap round reached and no clean evidence", isDraft: false, verdict: "blocked", satisfied: false },
+  { name: "ready with no cap-round ledger (below the cap, no failure)", isDraft: false, verdict: "blocked", seed: false, satisfied: false },
 ]) {
   test(`issue 3139 AC1: detector, write-gate-context and upsert-checkpoint-verdict agree on draftGateSatisfied for ${name}`, async () => {
     const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-ac1-"));
@@ -5160,7 +5153,7 @@ for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, 
     const origErr = process.stderr.write;
     try {
       let headSha = "abc1234567".repeat(4);
-      if (seed) ({ headSha } = await seedCapFixedRepo(tempDir, { headSha, seal, ...fixture }));
+      if (seed) ({ headSha } = await seedCapFixedRepo(tempDir, { headSha }));
       else initGitFixture(tempDir, { branch: "main" });
       const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict, findingsSummary: verdict === "clean" ? "no blocking issues found" : "round_cap_reached", nextAction: verdict === "clean" ? "mark ready for review" : "stop" });
       const runtime = async () => buildMockRuntime(await capFixedDetectorEnv(tempDir, { isDraft, headSha, draftGateBody: body, threads }), { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE });
@@ -5194,7 +5187,6 @@ for (const { name, isDraft, seal, verdict, threads = 0, seed = true, satisfied, 
       // Any other error (a config load failure, a changed call order) fails the test.
       if (!satisfied) assert.match(String(upsertError?.message), isDraft ? /draft_gate|cap round|round_cap/i : /^Failed to resolve PR node ID for #10: unexpected extra gh call/, `${upsertError?.stack}`);
       else assert.equal(upsertError, null);
-
       assert.deepEqual({ detected, ordering, upserted }, { detected: satisfied, ordering: satisfied, upserted: satisfied });
     } finally {
       process.stderr.write = origErr;

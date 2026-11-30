@@ -86,7 +86,7 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
     assert.throws(() => bodyOnly(items, { ownCommits: 1 }), /own_commit_in_range/);
   });
 
-  test("no body-only refusal text names reviewer-only or a delta review", () => {
+  test("no body-only refusal text names a delta review", () => {
     const items = [bodyItem("medium", 1)];
     const refusals = [
       () => bodyOnly([bodyItem("medium", 1, { angle: "review-thread" })]),
@@ -96,6 +96,6 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
       () => bodyOnly(items, { ownCommits: 1 }),
       () => bodyOnly(items, { converged: { fixerCommit: A, actList: items, deltaResult: {} } }),
     ];
-    for (const run of refusals) assert.throws(run, (err) => !/reviewer-only|delta review/i.test(err.message));
+    for (const run of refusals) assert.throws(run, (err) => !/delta review/i.test(err.message));
   });
 });

@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+
 Accepted, 2026-11-01 ([issue 3010](https://github.com/mfittko/dev-loops/issues/3010)).
 
 ## Context

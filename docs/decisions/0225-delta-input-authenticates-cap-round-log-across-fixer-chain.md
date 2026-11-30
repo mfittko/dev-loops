@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+
 Accepted — 2026-11-02 ([issue 2462](https://github.com/mfittko/dev-loops/issues/2462), follow-up slice B [item 2](https://github.com/mfittko/dev-loops/issues/2462#issuecomment-6558567144), deferred from [PR 2998](https://github.com/mfittko/dev-loops/pull/2998); it extends the 2462 ac:63 chain-end base-only rule to the delta input, the third consumer of the chain).
 
 Amends [0218](0218-slice-a-cap-round-chain-and-single-child-join.md) and [0197](0197-closure-round-survives-a-base-only-merge.md) for the pre-push delta input seam. Accepted records remain unchanged.

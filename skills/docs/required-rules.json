@@ -565,17 +565,12 @@
     {
       "id": "GATE-EXEC-ROUND-CAP",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) and resolveCapRoundFixed in write-gate-context.mjs (the chain proof, read only by extend-cap-round-chain.mjs), with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and emit-fixer-work-order.mjs (refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by upsert-checkpoint-verdict.mjs (choke point, count, past-cap composition via pastCapBlockers in packages/core/src/loop/gate-fanin.mjs) and resolveDraftRoundCap in write-gate-context.mjs (refuses round_cap_base_unresolved when no gate-context artifact records the PR base; remedy --context-tmp-root) with refusesPastScopedRound (the poster and detector refusal past the scoped final round), and capClosedFor at write-gate-findings-log.mjs, and emit-fixer-work-order.mjs (refuses round_cap_reached at a blocked cap round, and past the cap unless an operator focus decision names each act fingerprint); the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-NO-DEAD-END",
       "enforcement": "runtime",
       "enforcementNote": "Invariant: every report_blocked result carries a typed blockedOn or an agentRemedy; enforced by isTypedOrKnownGap in packages/core/src/loop/gate-no-dead-end.mjs (tests: test/loop/gate-no-dead-end.test.mjs) and the blocked-names-decision-or-remedy safetyRules predicate in scripts/docs/validate-state-machine-conformance.mjs. Enforced for a round of PR-body items by composeBodyOnlyConvergedDraftGate in packages/core/src/loop/pre-push-delta-review.mjs, which upsert-checkpoint-verdict.mjs calls for --converged-json with bodyOnly; the rule body in gate-review-sub-loop-contract.md owns the clauses"
-    },
-    {
-      "id": "GATE-EXEC-ROUND-CAP-CHAIN-EXTEND",
-      "enforcement": "runtime",
-      "enforcementNote": "Enforced by extend-cap-round-chain.mjs, which refuses any commit after the start of the logic range that is not docs or tests unless a sealed locally_clear pre-push delta covers it (delta_covered), and verifies the extension with resolveCapRoundFixed; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-ROUND-CAP-THREAD-ROUTE",
@@ -890,10 +885,6 @@
     {
       "id": "PRE-PR-DEVELOPER-SELF-CHECK",
       "enforcement": "runtime"
-    },
-    {
-      "id": "PRE-PUSH-DELTA-INPUT-CAP-CHAIN",
-      "enforcement": "doc"
     },
     {
       "id": "PRE-PUSH-DELTA-NOT-GATE-EVIDENCE",
