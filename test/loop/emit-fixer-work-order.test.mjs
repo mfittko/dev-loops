@@ -3116,7 +3116,9 @@ test("a pre_approval_gate act list at a base-only merge below the cap does not r
 
 // A draft_gate ledger-less base-merged head (cap 2, pre_approval cap `preApprovalCap`). The carry seam refuses (main edits pr.md and the merge keeps the PR side), so only the cap guard can read the cap-round head.
 // `forcedFirst`: the round before the cap round is itself a base-merge-forced round (h1 -> h2 is a base-only merge), so the raw round count of the merged head is one above the effective count.
-async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap = 2, forcedFirst = false, capFindings } = {}) {
+// `conflicted`: the merge of origin/main conflicts on pr.md and is resolved by hand, so it is no base-only merge (isBaseOnlyMergeSince refuses) but still a merges-only round.
+// `earlierRounds`: extra closed rounds before the cap round, which put the round past the cap.
+async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap = 2, forcedFirst = false, capFindings, conflicted = false, earlierRounds = [] } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 }, preApproval: { maxReviewRounds: preApprovalCap } } }));
   const rounds = [];
   if (forcedFirst) {
@@ -3135,7 +3137,7 @@ async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap =
   await writeFile(files.actList, JSON.stringify([act]));
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
   await mkdir(dir, { recursive: true });
-  const closed = forcedFirst ? [head, git(wt, "rev-parse", "HEAD~1"), origin] : ["d".repeat(40), origin];
+  const closed = [...earlierRounds, ...(forcedFirst ? [head, git(wt, "rev-parse", "HEAD~1"), origin] : ["d".repeat(40), origin])];
   for (const [i, sha] of closed.entries()) {
     await writeFile(path.join(dir, `draft_gate-${sha}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: sha === origin ? [act] : [] }));
   }
@@ -3143,7 +3145,12 @@ async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap =
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
-  git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
+  if (conflicted) {
+    assert.throws(() => git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main"), "the merge conflicts on pr.md");
+    await writeFile(path.join(wt, "pr.md"), "resolved content\n");
+    git(wt, "add", "pr.md");
+    git(wt, "commit", "-q", "--no-edit");
+  } else git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
   const merged = git(wt, "rev-parse", "HEAD");
   return { origin, merged, over: { gate: "draft_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
 }
@@ -3156,6 +3163,22 @@ test("a draft_gate act list at a ledgerless base-merged head reads the cap-round
     const fetchVerdictMarkers = (a) => { probed.push(a.headSha); return over.fetchVerdictMarkers(a); };
     assert.equal((await fx.emit({ ...over, fetchVerdictMarkers })).workOrder.source, "act-list");
     assert.equal(probed[1], origin, "the cap guard reads the verdict at the cap-round head under the draft cap of 2 (the pre_approval cap of 3 would not)");
+  });
+});
+
+// Issue 3691: a conflicted merge after a decided draft_gate round past the cap is a merges-only round, so the emitter reads the cap-round ledger and the focus decisions bind to its act list.
+test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the cap writes a work order with a decision per fingerprint, and refuses round_cap_reached without one", async () => {
+  await withFixture(async (fx) => {
+    const { origin, over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
+    const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
+    const focusFile = path.join(fx.root, "tmp", "focus.json");
+    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
+    assert.equal((await fx.emit({ ...over, operatorFocusFile: focusFile })).workOrder.source, "act-list");
+    // A focus file that decides a different fingerprint leaves this one undecided.
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f".repeat(16), decision: "Fix it in this PR" }] }));
+    await assert.rejects(fx.emit({ ...over, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached");
+    assert.ok(origin);
   });
 });
 
