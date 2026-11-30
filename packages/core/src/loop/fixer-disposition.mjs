@@ -192,7 +192,7 @@ function normalizeSiteCoverageRecords(raw, ruleIds) {
  * An act item with a `siteQuery` needs a record that lists the sites the query returned, or a `noSitesReason`.
  * A doc_lag item needs a fixed or skipped site for every `statedSurfaces` entry. A matcher
  * item (`acceptedForms` / `rejectedForms`) needs one `input_form` site per listed form, fixed with a test or skipped with a reason that is not a `FILL:` placeholder.
- * @param {Array<object>} actItems delta act items (each with `fingerprint` or `ref`)
+ * @param {Array<object>} actItems act items (each with `fingerprint` or `ref`)
  * @param {Array<object>|undefined} siteCoverage normalized `siteCoverage` of a handoff
  * @returns {string[]}
  */

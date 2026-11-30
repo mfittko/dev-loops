@@ -34,7 +34,7 @@ const PR = 7;
 // An act item as judge-pass emits it: carrying the canonical fingerprint.
 const withFp = (item) => ({ ...item, fingerprint: fingerprintFinding(item) });
 const ACT = [withFp({ severity: "high", angle: "correctness", summary: "null deref", file: "src/a.mjs", line: 3, judgeDisposition: "act", siteQuery: "git grep -n deref -- src" })];
-// A delta item ref is the act item's fingerprint.
+// An act item ref is the act item's fingerprint.
 const ACT_REF = ACT[0].fingerprint;
 const THREADS = { ok: true, repo: REPO, pr: PR, threads: [{ trusted: true, threadId: "T1", commentId: 1, body: "fix", isResolved: false, isOutdated: false, path: "src/a.mjs", line: 3 }] };
 
@@ -243,6 +243,16 @@ test("a retained plan of a retired phase is superseded by a new full-phase emiss
     await writeFile(old.planPath, JSON.stringify({ ...JSON.parse(await readFile(old.planPath)), workOrder: { ...old.workOrder, phase: "bogus" } }));
     git(wt, "commit", "-q", "--allow-empty", "-m", "next");
     assert.equal((await emit({ phase: "full" })).workOrder.phase, "full");
+  });
+});
+
+test("a retained plan without a work order is refused, not superseded", async () => {
+  await withFixture(async ({ wt, emit }) => {
+    const old = await emit({ phase: "full" });
+    const { workOrder: _dropped, ...bare } = JSON.parse(await readFile(old.planPath));
+    await writeFile(old.planPath, JSON.stringify(bare));
+    git(wt, "commit", "-q", "--allow-empty", "-m", "next");
+    await assert.rejects(emit({ phase: "full" }), /not execution-derived/);
   });
 });
 
@@ -2299,7 +2309,7 @@ const emitCi = async (fx, over = {}, file = ciFailureFor(fx.head)) => {
   return fx.emit({ actListFile: undefined, gate: undefined, ciFile, phase: "full", ...over });
 };
 
-test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing checks, reads no delta record and grants the push", async () => {
+test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing checks and grants the push", async () => {
   await withFixture(async (fx) => {
     const unit = await emitCi(fx, {}, ciFailureFor(fx.head, { failedChecks: [{ name: "build (24)" }, { name: "lint \"x\"" }] }));
     const { workOrder } = unit;
