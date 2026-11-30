@@ -9,7 +9,6 @@ import {
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_FORBIDDEN_ACTIONS,
   normalizeFixerDispositionHandoff,
-  recordedSkipReason,
   siteCoverageGaps,
 } from "../src/loop/fixer-disposition.mjs";
 import { PR_CHECKPOINT_ACTION } from "../src/loop/pr-gate-coordination.mjs";
@@ -376,21 +375,6 @@ test("normalizeFixerDispositionHandoff refuses a count-valued returnedSites and 
   );
 });
 
-test("recordedSkipReason matches an input_form site verbatim and never borrows a trimmed sibling", () => {
-  const skipped = (site, kind) => ({ site, status: "skipped", reason: `reason ${JSON.stringify(site)}`, ...(kind ? { kind } : {}) });
-  const padded = [{ fingerprint: "fp", sites: [skipped(" 12 ", "input_form")] }];
-  assert.equal(recordedSkipReason(padded, "fp", " 12 "), 'reason " 12 "');
-  assert.equal(recordedSkipReason(padded, "fp", "12"), null);
-  const trimmedOnly = [{ fingerprint: "fp", sites: [skipped("12", "input_form")] }];
-  assert.equal(recordedSkipReason(trimmedOnly, "fp", " 12 "), null);
-  const location = [{ fingerprint: "fp", sites: [skipped("src/a.mjs")] }];
-  assert.equal(recordedSkipReason(location, "fp", " src/a.mjs "), 'reason "src/a.mjs"');
-  const both = [{ fingerprint: "fp", sites: [skipped("12"), skipped(" 12 ", "input_form")] }];
-  assert.equal(recordedSkipReason(both, "fp", " 12 "), 'reason " 12 "');
-  const fixedForm = [{ fingerprint: "fp", sites: [{ site: " src/a.mjs ", kind: "input_form", status: "fixed", test: "t" }, skipped("src/a.mjs")] }];
-  assert.equal(recordedSkipReason(fixedForm, "fp", " src/a.mjs "), null);
-});
-
 test("normalizeFixerDispositionHandoff keeps the empty-site relaxation confined to input_form", () => {
   const handoff = (entry) => () => normalizeFixerDispositionHandoff({ headSha: SHA, siteCoverage: [{ fingerprint: "fp", ...entry }] });
   assert.throws(handoff({ returnedSites: [""], sites: [{ site: "", status: "fixed" }] }), /needs a site/);
@@ -524,9 +508,85 @@ test("evaluate: a prior bare Fixed reply does not satisfy a noted partially_fixe
   assert.deepEqual(steps([composeFixerReplyBody(handoff.dispositions[0])]), [FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED]);
 });
 
-test("recordedSkipReason: a residue with no site is skipped only by the record's sitelessSkipReason (issue 3364)", () => {
-  const records = [{ fingerprint: "fp", sites: [{ site: "a.mjs", status: "skipped", reason: "code reason", kind: "location" }], noSitesReason: "query empty", sitelessSkipReason: "body item" }, { fingerprint: "other", noSitesReason: "query empty", sites: [] }];
-  assert.equal(recordedSkipReason(records, "fp", null), "body item");
-  assert.equal(recordedSkipReason(records, "other", null), null);
-  assert.equal(recordedSkipReason(records, "missing", undefined), null);
+// Site coverage cases kept from the deleted remediation-site-coverage test (the non-delta ones).
+const SIBLINGS = ["src/a.mjs:guard", "src/b.mjs:guard", "src/c.mjs:guard"];
+const actEntry = (over = {}) => ({ fingerprint: "fp1", angle: "correctness", severity: "high", file: "src/a.mjs", judgeDisposition: "act", siteQuery: "git grep -n 'catch' -- src/*.mjs", ...over });
+const siteHandoff = (over) => ({ headSha: SHA, dispositions: [{ threadId: "PRRT_T1", fixingCommitSha: SHA, disposition: "tackled", ...over }] });
+const record = (items) => normalizeFixerDispositionHandoff({ headSha: SHA, siteCoverage: items }).siteCoverage;
+const coverageItem = (over = {}) => ({ fingerprint: "fp1", returnedSites: SIBLINGS, sites: SIBLINGS.map((site) => ({ site, status: "fixed" })), ...over });
+
+test("a returned site that is neither fixed nor skipped with a reason fails the disposition", () => {
+  assert.throws(
+    () => normalizeFixerDispositionHandoff(siteHandoff({ returnedSites: SIBLINGS, sites: SIBLINGS.slice(0, 2).map((site) => ({ site, status: "fixed" })) })),
+    /leaves returned site src\/c\.mjs:guard neither fixed nor skipped/,
+  );
+  assert.throws(
+    () => normalizeFixerDispositionHandoff(siteHandoff({ returnedSites: SIBLINGS, sites: [...SIBLINGS.slice(0, 2).map((site) => ({ site, status: "fixed" })), { site: SIBLINGS[2], status: "skipped" }] })),
+    /records no skip reason/,
+  );
+});
+
+test("a skipped site with a reason is accepted", () => {
+  const normalized = normalizeFixerDispositionHandoff(siteHandoff({
+    returnedSites: SIBLINGS,
+    sites: [...SIBLINGS.slice(0, 2).map((site) => ({ site, status: "fixed" })), { site: SIBLINGS[2], status: "skipped", reason: "generated file; the generator owns it" }],
+  }));
+  assert.equal(normalized.dispositions[0].sites[2].reason, "generated file; the generator owns it");
+});
+
+test("a matcher fix names one test per listed input form", () => {
+  const forms = ["--ref x", "--ref=x", "prose mention"];
+  assert.throws(
+    () => normalizeFixerDispositionHandoff(siteHandoff({ returnedSites: forms, sites: forms.map((site) => ({ site, status: "fixed", kind: "input_form" })) })),
+    /names no test/,
+  );
+  const ok = normalizeFixerDispositionHandoff(siteHandoff({ returnedSites: forms, sites: forms.map((site, i) => ({ site, status: "fixed", kind: "input_form", test: `t${i}` })) }));
+  assert.equal(ok.dispositions[0].sites.length, 3);
+});
+
+test("a handback carries site coverage for a threadless act item", () => {
+  assert.equal(record([coverageItem()])[0].sites.length, 3);
+  assert.deepEqual(siteCoverageGaps([actEntry()], record([coverageItem()])), []);
+  assert.throws(() => record([coverageItem({ sites: [] })]), /neither fixed nor skipped/);
+  assert.throws(() => record([coverageItem(), coverageItem()]), /duplicate fingerprint/);
+});
+
+test("an act item with a site query and no record, or no returned sites, is a gap", () => {
+  assert.deepEqual(siteCoverageGaps([actEntry()], undefined), ["act item fp1 has a site query and no site coverage record"]);
+  assert.match(siteCoverageGaps([actEntry()], record([coverageItem({ returnedSites: [], sites: [] })]))[0], /no returned sites/);
+  assert.deepEqual(siteCoverageGaps([{ ...actEntry(), siteQuery: undefined }], []), []);
+});
+
+test("a matcher act item needs one input_form site per accepted and rejected form", () => {
+  const matcher = actEntry({ acceptedForms: ["--ref x", "--ref=x"], rejectedForms: ["prose mention"] });
+  const sites = [{ site: "--ref x", status: "fixed", kind: "input_form", test: "t1" }, { site: "--ref=x", status: "fixed", kind: "input_form", test: "t2" }];
+  const partial = record([coverageItem({ returnedSites: ["--ref x", "--ref=x"], sites })]);
+  assert.deepEqual(siteCoverageGaps([matcher], partial), ['act item fp1 records no input_form site for form "prose mention"']);
+  const full = record([coverageItem({ returnedSites: [...sites.map((s) => s.site), "prose mention"], sites: [...sites, { site: "prose mention", status: "skipped", kind: "input_form", reason: "prose is never a flag" }] })]);
+  assert.deepEqual(siteCoverageGaps([matcher], full), []);
+});
+
+test("ruleCitations are normalized and must be registered rule IDs when the registry is supplied", () => {
+  const [normalized] = normalizeFixerDispositionHandoff(siteHandoff({ ruleCitations: ["LOCAL-COMMENT-DISCIPLINE"] })).dispositions;
+  assert.deepEqual(normalized.ruleCitations, ["LOCAL-COMMENT-DISCIPLINE"]);
+  assert.throws(() => normalizeFixerDispositionHandoff(siteHandoff({ ruleCitations: ["not a rule id"] })), /ruleCitations/);
+  const ruleIds = new Set(["LOCAL-COMMENT-DISCIPLINE"]);
+  const withCitation = (id) => ({ headSha: SHA, siteCoverage: [coverageItem({ ruleCitations: [id] })] });
+  assert.doesNotThrow(() => normalizeFixerDispositionHandoff(withCitation("LOCAL-COMMENT-DISCIPLINE"), { ruleIds }));
+  assert.throws(() => normalizeFixerDispositionHandoff(withCitation("NO-SUCH-RULE"), { ruleIds }), /does not register: NO-SUCH-RULE/);
+});
+
+test("an empty site query result needs a noSitesReason", () => {
+  const empty = { returnedSites: [], sites: [] };
+  assert.match(siteCoverageGaps([actEntry()], record([coverageItem(empty)]))[0], /no noSitesReason/);
+  assert.deepEqual(siteCoverageGaps([actEntry()], record([coverageItem({ ...empty, noSitesReason: "the query returned nothing at the head" })])), []);
+  assert.throws(() => record([coverageItem({ ...empty, noSitesReason: " " })]), /noSitesReason must be a non-empty string/);
+});
+
+test("a doc_lag item needs a fixed or skipped site for every stated surface", () => {
+  const item = actEntry({ statedSurfaces: ["JSDoc", "changes fragment"] });
+  const partial = record([coverageItem({ returnedSites: ["JSDoc"], sites: [{ site: "JSDoc", status: "fixed" }] })]);
+  assert.deepEqual(siteCoverageGaps([item], partial), ['act item fp1 records no fixed or skipped site for stated surface "changes fragment"']);
+  const full = record([coverageItem({ returnedSites: ["JSDoc", "changes fragment"], sites: [{ site: "JSDoc", status: "fixed" }, { site: "changes fragment", status: "skipped", reason: "no fragment for this change" }] })]);
+  assert.deepEqual(siteCoverageGaps([item], full), []);
 });

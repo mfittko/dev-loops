@@ -73,7 +73,6 @@ import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { writePrGateCoordinationSnapshot } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
-import { readSealedGateDeltaRecord, writeGateDeltaRecord } from "../../scripts/loop/_gate-delta-record.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
 
@@ -8011,7 +8010,7 @@ test("writeGateContext REFUSES a same-head rebuild that would rewrite the prior 
   }
 });
 
-for (const reason of ["thread_site_changed", "thread_site_unverifiable", "no_commit"]) test(`C19 ${reason} admits pre_approval_gate with the open thread and no live-baseline delta`, async () => {
+for (const reason of ["thread_site_changed", "thread_site_unverifiable", "no_commit"]) test(`C19 ${reason} admits pre_approval_gate with the open thread`, async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     const { interpretFixLoopState } = await import("@dev-loops/core/loop/fix-loop-state");
@@ -8030,7 +8029,6 @@ for (const reason of ["thread_site_changed", "thread_site_unverifiable", "no_com
     assert.equal(read.sha256, createHash("sha256").update(bytes).digest("hex"));
     assert.deepEqual(JSON.parse(bytes), [{ threadId: "C19_OPEN", isResolved: false, comments: [{ author: "gate", body: `${reason}: reassess this exact open thread` }] }]);
     assert.match(await readFile(path.resolve(repoRoot, read.path.replace(/\.known-findings-[0-9a-f]{12}\.json$/, ".briefing-volatile.txt")), "utf8"), /If any listed thread is unresolved, assess it in this full round/);
-    assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-delta", `${headSha}.json`)), false);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -9372,26 +9370,6 @@ test("resolveCapRound does not count an unfinished or in-rewrite live current-he
     assert.equal(failedClosed, true, "an unparseable live current-head ledger calls onFailClosed");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("the delta record the writer seals is the record the sealed reader returns, and a hand edit is refused", async () => {
-  const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "gate-delta-roundtrip-"));
-  try {
-    const baseline = "a".repeat(40);
-    const candidate = "b".repeat(40);
-    const recordPath = writeGateDeltaRecord({ tmpRoot, sequence: { reviewBaselineHead: baseline, actSetId: "0123456789abcdef" }, candidateHead: candidate, invocation: 1, decision: { outcome: "locally_clear", nextStep: "push" }, result: { actionableItems: [{ ref: "act-1", status: "resolved" }] } });
-    const record = readSealedGateDeltaRecord(tmpRoot, baseline);
-    assert.equal(record.reviewBaselineHead, baseline);
-    assert.equal(record.candidateHead, candidate);
-    assert.equal(record.nextStep, "push");
-    // A second write for the same baseline replaces the record and reseals it.
-    writeGateDeltaRecord({ tmpRoot, sequence: { reviewBaselineHead: baseline, actSetId: "0123456789abcdef" }, candidateHead: "c".repeat(40), invocation: 2, decision: { outcome: "locally_clear", nextStep: "push_to_gate" }, result: {} });
-    assert.equal(readSealedGateDeltaRecord(tmpRoot, baseline).candidateHead, "c".repeat(40));
-    await writeFile(recordPath, `${JSON.stringify({ ...record, nextStep: "push" })}\n`, "utf8");
-    assert.equal(readSealedGateDeltaRecord(tmpRoot, baseline), null);
-  } finally {
-    await rm(tmpRoot, { recursive: true, force: true });
   }
 });
 

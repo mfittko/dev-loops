@@ -702,7 +702,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
     .map((d) => ({ index: d.index, checkedCriteria: d.checkedCriteria, authorizedRemediation: d.authorizedRemediation }));
 
-  // The defect class and site query ride the act item to the fixer and the delta review.
+  // The defect class and site query ride the act item to the fixer.
   const remediationScopes = validated.decisions
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
     .map(({ index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind, acceptedForms, rejectedForms, statedSurfaces }) => ({

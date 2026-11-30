@@ -30,9 +30,10 @@ import {
   evaluateFixerDisposition,
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_COMMIT_CLAIM_KINDS,
+  isBlockedActItem,
+  isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
 } from "@dev-loops/core/loop/fixer-disposition";
-import { isBlockedActItem, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
 import { buildLogPath } from "../github/write-gate-findings-log.mjs";
 import { convergedCarryAccepts } from "../github/_carried-verdict.mjs";
 import { actSetAlreadyHeld, actSetHeld, capRoundActList, countCapRounds, effectiveRounds, isBaseMergeRound, isBodyOnlyRerun, operatorClearsCapStop, prBodySha256, readClosedPriorRoundLogs, refusesPastScopedRound } from "../github/write-gate-context.mjs";
@@ -940,8 +941,8 @@ async function readFixerDispositionEvidence({ repo, pr, currentHeadSha, parsedTh
       const order = plan.workOrder;
       const foreign = (typeof order.target?.repo === "string" && order.target.repo !== repo)
         || (Number.isInteger(order.target?.pr) && order.target.pr !== pr);
-      // A ci-failure plan, or an act-list or threads plan with no delta or completion input (ADR 0235, ADR 0337), writes only { headSha }: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
-      const headOnly = order.source === "ci-failure" || ["act-list", "threads"].includes(order.source) && !order.requiredReads?.some((read) => ["delta-result", "completion-input"].includes(read.kind));
+      // A ci-failure, act-list or threads plan (ADR 0337) writes only { headSha }: its evidence is the settled green CI and the next gate round, so no disposition is verifiable.
+      const headOnly = ["ci-failure", "act-list", "threads"].includes(order.source);
       if (!foreign && !headOnly) {
         if (order.phase !== "full" || order.role !== "fixer" || order.target?.repo !== repo || order.target?.pr !== pr || !order.headSha) {
           throw new Error("active fixer plan is not a full-phase fixer work order for this PR");

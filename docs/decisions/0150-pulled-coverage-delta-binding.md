@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-10-15 ([issue 2784](https://github.com/mfittko/dev-loops/issues/2784))
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-10-15 ([issue 2784](https://github.com/mfittko/dev-loops/issues/2784)). Slice D5 of issue 2937 deleted the delta coverage binding.
 
 ## Context
 

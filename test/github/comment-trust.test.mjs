@@ -3,7 +3,6 @@ import { afterEach, test } from "bun:test";
 
 import { isTrustedCommentAuthor, isTrustedGraphqlComment, isTrustedRestComment, setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { parseReviewThreads, parseUnresolvedThreadBodies } from "@dev-loops/core/github/review-threads";
-import { threadsToActList } from "@dev-loops/core/loop/pre-push-delta-review";
 import { fetchAllReviewThreadsWithSkips } from "../../scripts/github/list-review-threads.mjs";
 import { renderKnownFindings } from "../../scripts/github/write-gate-context.mjs";
 import { summarizeCopilotReviews } from "@dev-loops/core/github/copilot-helpers";
@@ -63,12 +62,6 @@ test("list-review-threads drops untrusted threads and reports them as skipped", 
   // commentId and author are the root comment's (the reply target); only the body is the first trusted comment's.
   assert.deepEqual(threads.map((t) => [t.threadId, t.commentId, t.body, t.author, t.trusted]), [["T_MIXED", 11, "Real finding", "stranger", true]]);
   assert.deepEqual(skipped.map((s) => [s.threadId, s.authors]), [["T_BAD", ["stranger"]]]);
-});
-
-test("threadsToActList refuses a thread file without the ingestion trust marker", () => {
-  const base = { ok: true, repo: "o/r", pr: 1, threads: [{ threadId: "T1", isResolved: false, body: INJECTION }] };
-  assert.throws(() => threadsToActList(base, { repo: "o/r", pr: 1 }), /trusted marker/);
-  assert.equal(threadsToActList({ ...base, threads: [{ ...base.threads[0], trusted: true }] }, { repo: "o/r", pr: 1 }).length, 1);
 });
 
 test("the viewer's own comment is trusted whatever its author type (a gate that posts as a bot)", () => {
@@ -141,12 +134,10 @@ test("a truncated thread with an untrusted first page is trust-incomplete: a blo
   assert.equal(trusted.threads[0].trustIncomplete, undefined);
 });
 
-test("the list reader marks a trust-incomplete thread trusted:false and threadsToActList drops it", async () => {
+test("the list reader marks a trust-incomplete thread trusted:false", async () => {
   const payload = JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [truncatedThread("T_INC", [{ ...comment("c1", "outsider", "NONE", "evil.example"), databaseId: 5 }])] } } } } });
   const { threads } = await fetchAllReviewThreadsWithSkips({ repo: "o/r", pr: 1 }, { runChild: async () => ({ code: 0, stdout: payload, stderr: "" }) });
   assert.deepEqual(threads.map((t) => [t.threadId, t.trusted, t.trustIncomplete, t.body]), [["T_INC", false, true, ""]]);
-  const ok = { trusted: true, threadId: "T1", body: "fix", isResolved: false };
-  assert.deepEqual(threadsToActList({ ok: true, repo: "o/r", pr: 1, threads: [ok, threads[0]] }, { repo: "o/r", pr: 1 }).map((item) => item.ref), ["T1"]);
 });
 
 test("ADR 0273: the exact GitHub Actions bot is trusted with no opt-in; lookalikes and a User account are judged as before", () => {
