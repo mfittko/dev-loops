@@ -475,7 +475,7 @@ export function resolveLinkedIssuesFromPr(prData) {
   const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
   const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
   if (closingFromBody.length > 0) return closingFromBody;
-  return [];
+  return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
 async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
