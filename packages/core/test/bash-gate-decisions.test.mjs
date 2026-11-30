@@ -819,6 +819,10 @@ const MERGE_READ_ONLY_FORMS = [
   `sed -n '1,40p' ${MERGE_PATH}`,
   `grep -n x ${MERGE_PATH}`,
   `rg ${MERGE_SCRIPT} cli/`,
+  // A quoted or escaped backtick is text, and a quoted `(` opens no command head.
+  `echo '\`${MERGE_SCRIPT}\`'`,
+  `echo \\\`${MERGE_SCRIPT}\\\``,
+  `grep -nE "(${MERGE_SCRIPT})" cli/`,
   `cat ${MERGE_PATH}`,
   `head -20 ${MERGE_PATH}`,
   `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,

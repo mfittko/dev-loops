@@ -1274,8 +1274,9 @@ export function commandRunsMergeScript(command) {
     let open = false;
     for (const w of words) {
       if (w.op || ENV_ASSIGNMENT_WORD_RE.test(w.raw)) continue;
-      const v = w.value.replace(/^(?:[<>]?\(+)+/, "").replace(/\)+$/, "");
-      open ||= /^[<>]?\(/.test(w.value);
+      const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text
+      const v = (paren ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, "");
+      open ||= paren;
       if (!v) continue;
       vals.push(v);
       opens.push(open);
@@ -1291,9 +1292,10 @@ export function commandRunsMergeScript(command) {
   const walk = (segments) => segments.some((seg) => {
     // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 0347, extend the tokenizer when a lane shows it.
     if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
-    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || [...w.value.matchAll(/`([^`]*)`/g)].some((m) => commandRunsMergeScript(m[1])) || walk(w.subs.flatMap((sub) => sub.segments)));
+    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
-  return walk(tok.segments);
+  // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
+  return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
 }
 
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;
