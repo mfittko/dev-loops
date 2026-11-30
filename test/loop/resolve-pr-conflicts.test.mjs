@@ -694,7 +694,9 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     const put = async (side) => {
       for (const f of files) {
         await mkdir(path.dirname(path.join(workDir, f.file)), { recursive: true });
-        await writeFile(path.join(workDir, f.file), f[side], "utf8");
+        // A null side deletes the file.
+        if (f[side] === null) await rm(path.join(workDir, f.file));
+        else await writeFile(path.join(workDir, f.file), f[side], "utf8");
       }
     };
     await put("base");
@@ -740,7 +742,7 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
       assert.deepEqual(rec.calls, [{
         file: "package-lock.json",
         argv: ["npm", "install", "--package-lock-only", "--ignore-scripts"],
-        cwd: workDir,
+        cwd: realpathSync(workDir),
       }]);
       assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
       assert.equal(git(workDir, ["rev-list", "--parents", "-n", "1", "HEAD"]).trim().split(" ").length, 3);
@@ -860,12 +862,72 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
     try {
       const head = git(workDir, ["rev-parse", "HEAD"]);
-      await assert.rejects(() => resolveWith(workDir, recorder(1).fn), /install exploded/);
+      await assert.rejects(() => resolveWith(workDir, recorder(1).fn), (error) => {
+        assert.match(error.message, /install exploded/);
+        assert.deepEqual(error.conflictFiles, ["package-lock.json"]);
+        return true;
+      });
       assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
       assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
       const retry = recorder();
       assert.equal((await resolveWith(workDir, retry.fn)).action, "resolved");
       assert.equal(retry.calls.length, 1);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a timed-out regenerate step aborts the merge", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const timedOut = async () => ({ code: null, stdout: "", stderr: "timed out after 300000ms" });
+      await assert.rejects(() => resolveWith(workDir, timedOut), /timed out after 300000ms.*merge aborted/);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a lockfile deleted on the branch and modified on the base is refused, not resurrected", async () => {
+    const { tempDir, workDir } = await setupMulti([{ file: "package-lock.json", base: "{}\n", ours: null, theirs: '{"b":2}\n' }]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const rec = recorder();
+      await assert.rejects(() => resolveWith(workDir, rec.fn), /package-lock\.json was deleted on this branch/);
+      assert.equal(rec.calls.length, 0);
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a --repo-root inside a subdirectory runs the regenerate step at the toplevel", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json")]);
+    try {
+      await mkdir(path.join(workDir, "sub"));
+      const rec = recorder();
+      const result = await resolvePrConflicts(
+        { repoRoot: path.join(workDir, "sub"), base: "main", verify: false, push: false },
+        { env: GIT_ENV, regenerateLockfile: rec.fn },
+      );
+      assert.equal(result.action, "resolved");
+      assert.equal(rec.calls[0].cwd, realpathSync(workDir));
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("a failed bun.lock regenerate removes the deps stamp so the next run reinstalls", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("bun.lock")]);
+    try {
+      const stamp = path.join(workDir, "node_modules", ".dev-loops-deps-stamp");
+      await mkdir(path.dirname(stamp), { recursive: true });
+      await writeFile(stamp, "stale", "utf8");
+      await assert.rejects(() => resolveWith(workDir, recorder(1).fn), /install exploded/);
+      await assert.rejects(() => readFile(stamp, "utf8"), { code: "ENOENT" });
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }

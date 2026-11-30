@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -11,7 +12,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
 import { commandEnv, readBaseValidation } from "./resolve-validation.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { defaultInstallDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
+import { DEPS_STAMP, defaultInstallDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
@@ -57,7 +58,7 @@ ${JQ_OUTPUT_USAGE}
 with --json; the default non-JSON success summary is unaffected.)
 
 Exit codes:
-  0  Clean merge (incl. already up to date) or auto-resolved CHANGELOG
+  0  Clean merge (incl. already up to date) or auto-resolved additive CHANGELOG / root lockfile
   1  Argument error, git failure, or UNRESOLVABLE conflict (fail closed)
   2  Invalid --jq filter`.trim();
 
@@ -74,8 +75,10 @@ const LOCKFILE_COMMANDS = {
 };
 const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
 
+const REGENERATE_TIMEOUT_MS = 300_000;
+
 async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
-  return run(argv[0], argv.slice(1), { cwd, env });
+  return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
 }
 
 // Fallback identity for merge/resolve commits, applied only when the effective
@@ -146,22 +149,27 @@ export function parseResolvePrConflictsCliArgs(argv) {
   return options;
 }
 
-function run(command, args, { cwd, env = process.env } = {}) {
+function run(command, args, { cwd, env = process.env, timeoutMs } = {}) {
   const attempt = async () => {
     if (command === "gh") await takeGhSlot({ env, cwd });
-    return spawnChild(command, args, { cwd, env });
+    return spawnChild(command, args, { cwd, env, timeoutMs });
   };
   return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
 }
-function spawnChild(command, args, { cwd, env }) {
+function spawnChild(command, args, { cwd, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const child = spawnRecorded(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs) : null;
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", reject);
-    child.on("close", (code) => { resolve({ code, stdout, stderr }); });
+    child.on("error", (error) => { clearTimeout(timer); reject(error); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? null : code, stdout, stderr: timedOut ? `${stderr}timed out after ${timeoutMs}ms` : stderr });
+    });
   });
 }
 
@@ -326,7 +334,13 @@ async function abortMerge({ cwd, env }) {
 }
 
 export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
-  const cwd = options.repoRoot;
+  // Root lockfile paths are root-relative, so every git and regenerate call runs at the toplevel.
+  let cwd = options.repoRoot;
+  try {
+    cwd = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || cwd;
+  } catch {
+    // not a git checkout: keep the given root; the HEAD check below reports it
+  }
   const headResult = await run("git", ["rev-parse", "HEAD"], { cwd, env });
   const preMergeHead = headResult.stdout.trim();
   if (headResult.code !== 0 || !preMergeHead) {
@@ -390,7 +404,9 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
 
   const failMerge = async (message) => {
     await abortMerge({ cwd, env });
-    throw new Error(message);
+    const err = new Error(message);
+    err.conflictFiles = conflictFiles;
+    throw err;
   };
 
   // Check the additive CHANGELOG first: it is cheap, and a refusal then skips the slow regenerate.
@@ -413,17 +429,27 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
   // The resolver merges origin/<base> into the branch, so "theirs" is the base lockfile.
   const lockfiles = conflictFiles.filter(isLockfile);
   for (const file of lockfiles) {
+    // A missing stage-2 (ours) entry means the PR branch deleted the lockfile; checking out the base side would resurrect it.
+    const stages = await run("git", ["ls-files", "-u", "--", file], { cwd, env });
+    if (stages.code !== 0 || !/^\d+ \S+ 2\t/mu.test(stages.stdout)) {
+      await failMerge(`${file} was deleted on this branch and modified on the base; merge aborted, branch unchanged. Resolve ${file} manually.`);
+    }
     const checkout = await run("git", ["checkout", "--theirs", file], { cwd, env });
     if (checkout.code !== 0) await failMerge(`git checkout --theirs ${file} failed: ${checkout.stderr.trim() || `exit ${checkout.code}`}`);
     const cmdText = LOCKFILE_COMMANDS[file].join(" ");
+    // A failed full bun install can leave node_modules changed behind a still-matching deps stamp.
+    const failRegen = async (message) => {
+      if (file === "bun.lock") rmSync(path.join(cwd, DEPS_STAMP), { force: true });
+      await failMerge(message);
+    };
     let regen;
     try {
       regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
     } catch (error) {
-      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+      await failRegen(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
     }
     if (regen.code !== 0) {
-      await failMerge(`Lockfile regeneration (${LOCKFILE_COMMANDS[file].join(" ")}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
+      await failRegen(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
     }
     const addLock = await run("git", ["add", file], { cwd, env });
     if (addLock.code !== 0) await failMerge(`git add ${file} failed: ${addLock.stderr.trim() || `exit ${addLock.code}`}`);

@@ -23,6 +23,5 @@ Rejected: resolving `package.json` conflicts (a manifest merge is a semantic cho
 A lockfile-only base conflict no longer stops the loop. The regenerated lockfile is part of the merge commit, so the validation of the resolved files runs on it.
 
 Known limits, each a follow-up outside this issue:
-- `yarn install` has no `--ignore-scripts` flag, so lifecycle scripts can run.
+- Yarn berry rejects `--ignore-scripts`, so the fixed `yarn install` command omits it for both Yarn generations and lifecycle scripts can run.
 - pnpm and yarn berry may default to a frozen install under `CI=true`, which makes the regenerate fail and abort the merge.
-- The regenerate step has no timeout, so a hung install hangs the resolver.
