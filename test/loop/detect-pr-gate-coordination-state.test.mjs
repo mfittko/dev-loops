@@ -4824,7 +4824,7 @@ test("3691: a merges-only head after a decided round past the cap carries the ro
 });
 
 // Issue 3691: a real conflicted merge (resolved by hand) follows the decided round head by merges only, so the cap brakes read that round's facts and the focus decisions clear them.
-test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-merge head, and keeps its result for the other three inputs", async () => {
+test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-merge head, and keeps its result for the other four inputs", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "cap-brakes-conflicted-"));
   try {
     const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
@@ -4858,12 +4858,17 @@ test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-m
     assert.deepEqual(carried.items, (await brakes(round)).items);
     assert.equal(carried.operatorCleared, true);
     assert.equal(carried.round, 1, "the merge-forced head does not count");
-    // A focus file that misses one fingerprint clears nothing.
-    assert.equal((await brakes(merged, await focus(fingerprints.slice(0, 1), "partial.json"))).operatorCleared, undefined);
+    // A focus file that misses one fingerprint clears nothing, and an undecided merges-only head keeps the forced round.
+    assert.equal(await brakes(merged, await focus(fingerprints.slice(0, 1), "partial.json")), null);
+    assert.equal(await brakes(merged), null);
     // A non-merge commit since the round head: no merges-only round, so no facts.
     git("checkout", "-q", "-b", "later", merged);
     const later = await commit("own.txt", "own change");
     assert.equal(await brakes(later, full), null);
+    // A merge that does not advance the merged base (`-s ours` of the already merged main): no merges-only round.
+    git("checkout", "-q", "-b", "remerge", merged);
+    git("merge", "-q", "--no-ff", "-s", "ours", "-m", "re-merge main", "main");
+    assert.equal(await brakes(git("rev-parse", "HEAD"), full), null);
     // A head with a ledger of its own keeps its own facts.
     await ledger(later, 2);
     assert.equal((await brakes(later, full)).items.length, 2);

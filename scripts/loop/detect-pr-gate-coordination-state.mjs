@@ -1549,7 +1549,7 @@ export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }
 
 /**
  * GATE-EXEC-CAP-BRAKES: the facts of the gate whose judged round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate),
- * or null when that head holds no judged round with an open act item. A head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included, `isBaseMergeRound`) reads that round. The evaluator applies the one policy (decideCapRound) to them.
+ * or null when that head holds no judged round with an open act item. A head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included, `isBaseMergeRound`) reads that round only when an operator focus decision clears it (`operatorCleared: true`), and is null otherwise so the forced round runs. The evaluator applies the one policy (decideCapRound) to them.
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
@@ -1597,9 +1597,12 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
     items: [...new Map([...capRoundActList(last.findings, last.headSha), ...(effectiveLatest && effectiveLatest !== last ? capRoundActList(effectiveLatest.findings, effectiveLatest.headSha) : [])].map((a) => [a.fingerprint, a])).values()].map((a) => `${a.fingerprint} [${normalizeSeverity(a.severity)}] ${String(a.summary ?? "").trim()}`),
   };
   // A set that already had its one re-open is not clearable by any focus file: the reason names the operator-only step (GATE-EXEC-NO-DEAD-END).
-  if (cap > 0 && round > cap + 1 && actSetHeld({ logs, effective, cap })) return { ...facts, notClearable: true };
+  if (cap > 0 && round > cap + 1 && actSetHeld({ logs, effective, cap }) && lastHead === head) return { ...facts, notClearable: true };
   // Fail closed: a focus file that fails to read here clears nothing, and the cap stop stays.
-  return await operatorClearsCapStop({ repo: context.repo, pr: context.pr, gate, operatorFocusFile }, { repoRoot, logs, effective }).catch(() => false) ?{ ...facts, operatorCleared: true } : facts;
+  const cleared = await operatorClearsCapStop({ repo: context.repo, pr: context.pr, gate, operatorFocusFile }, { repoRoot, logs, effective }).catch(() => false);
+  // A merges-only head carries the round's facts only with the operator's decision; an undecided head keeps the forced round.
+  if (cleared) return { ...facts, operatorCleared: true };
+  return lastHead === head ? facts : null;
 }
 
 // Builds the exact input object passed to evaluatePrGateCoordination.
