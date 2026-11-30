@@ -251,7 +251,7 @@ const resolveBody = (options) => resolveBodyOrFile({ body: options.body, bodyFil
 
 // The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable, the spike
 // no-merge marker (ADR 0293) must not change, and unless the caller is the waiver writer the body may not
-// change an `adr-tripwire:allow` line or untick a checked row. `subject` names the target ("PR #1", "#1").
+// change an `adr-tripwire:allow` line or untick a checked row. `subject` names the target.
 export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, waiverWriter = false, allowUntick = false }) {
   if (typeof baseline !== "string") {
     throw new Error(
@@ -394,7 +394,7 @@ export async function editPr(
       });
       if (refusal) throw new Error(refusal);
     }
-    // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS (#1628): behind the --enforce-grill opt-in,
+    // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: behind the --enforce-grill opt-in,
     // refuse to write a body that embeds grill transcript/synthesis/Q&A headings
     // (the raw Q&A and synthesis belong in an ephemeral tmp artifact, not the
     // durable PR body). Judgment-bound grill clauses stay agent-level.
