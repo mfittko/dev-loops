@@ -14,8 +14,7 @@ import { validateHandoffEnvelope } from "./handoff-envelope.mjs";
 const INPUT_KEYS = new Set(["envelope", "allowedFiles"]);
 
 // C9: the order names the rule owners (`<doc>#<RULE-ID>`) and carries no rule prose.
-// ADR numbers observed in a directory are candidates, revalidated at use (ADR-PATH-NUMBERING);
-// a guard failure stays a failure and is reported, never bypassed.
+// A guard failure stays a failure and is reported, never bypassed.
 const WORKTREE_DOC = "skills/docs/worktree-guidance.md";
 export const RULE_REFERENCES = {
   operationalRules: [
@@ -24,7 +23,6 @@ export const RULE_REFERENCES = {
     "skills/docs/copilot-loop-operations.md#OPS-NO-INLINE-INTERPRETER",
     "skills/docs/validation-policy.md#VALIDATE-TARGETED-FIRST",
   ],
-  adrCandidateRevalidation: ["skills/docs/decision-record-contract.md#ADR-PATH-NUMBERING"],
   // The order carries no head SHA or ledger path: state comes from loop startup and gate-coordination.
   stateDerivation: ["skills/docs/main-agent-contract.md#COORDINATOR-ROUND-BOUNDARY-HANDBACK"],
   guardFailure: { onFailure: "stop_and_report", rules: [`${WORKTREE_DOC}#WORKTREE-COMMIT-MSG-GUARD`, `${WORKTREE_DOC}#WORKTREE-DEFAULT-BRANCH-GUARD`, `${WORKTREE_DOC}#WORKTREE-WRONG-CHECKOUT-GUARD`] },

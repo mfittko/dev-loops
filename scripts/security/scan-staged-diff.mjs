@@ -70,7 +70,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // A hit (or an unexpected non-ok result) prints to STDERR, mirroring the
   // sibling guards: a git hook's stdout is easy to miss, stderr is what an
   // operator actually reads when a commit is refused.
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: payload.ok ? stdout : stderr, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: payload.ok ? stdout : stderr, stderr });
   return payload;
 }
 

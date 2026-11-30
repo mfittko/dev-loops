@@ -181,18 +181,21 @@ test("RFC-2: genuine cross-session state bleed (prior reviewer sentinel for the 
 });
 
 test("verify-fresh-review-context --scope rejects path traversal", async () => {
-  const result = runScript(["--scope", "../../.git/config"]);
+  const result = runScript(["--scope", "../../.git/config", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "\.\.\/\.\.\/\.git\/config": must be non-empty/);
 });
 
 test("verify-fresh-review-context --scope rejects empty value", async () => {
-  const result = runScript(["--scope", ""]);
+  const result = runScript(["--scope", "", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
 });
 
 test("verify-fresh-review-context --scope rejects values with slashes", async () => {
-  const result = runScript(["--scope", "foo/bar"]);
+  const result = runScript(["--scope", "foo/bar", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "foo\/bar": must be non-empty/);
 });
 
 // Issue #1957: a gate-group scope hand-composed from the underscore gate id
@@ -235,8 +238,9 @@ test("verify-fresh-review-context --scope with missing value fails closed", asyn
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
-    const result = runScript(["--scope"], { cwd: tmpDir });
+    const result = runScript(["--scope", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(result.status, 2, result.stderr);
+    assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -282,7 +286,12 @@ test("head round: same scope across commits passes on each new head, fails close
     // Same head, same scope -> contamination fail-closed.
     const r1b = runScript(["--scope", "correctness", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(r1b.status, 1, r1b.stderr);
-    assert.equal(JSON.parse(r1b.stdout.trim()).fresh, false);
+    const out1b = JSON.parse(r1b.stdout.trim());
+    assert.equal(out1b.fresh, false);
+    assert.match(out1b.recovery, /emit-fanout-dispatch\.mjs/);
+    assert.match(out1b.recovery, /--pending --retry-crashed <unit>/);
+    assert.match(out1b.recovery, /emitted unit name/);
+    assert.match(out1b.recovery, /retire-gate-round\.mjs/);
 
     // New commit -> new head -> fresh again, no manual clear step.
     await writeFile(path.join(tmpDir, "a.txt"), "2", "utf8");
@@ -798,10 +807,8 @@ test("--same-head-retry without a prefix hash is a usage error, and the removed 
       ["--scope", "alias-angle", "--prefix-hash", hash, "--pr-body-fix-retry"],
       { cwd: tmpDir },
     );
-    assert.equal(viaAlias.status, 1, viaAlias.stderr);
-    const output = JSON.parse(viaAlias.stdout.trim());
-    assert.equal(output.fresh, false);
-    assert.match(output.reason, /inherited session context detected/);
+    assert.equal(viaAlias.status, 2, viaAlias.stderr);
+    assert.match(viaAlias.stderr, /Unknown argument: --pr-body-fix-retry/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

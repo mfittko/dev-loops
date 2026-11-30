@@ -72,8 +72,8 @@ whatever its disposition, because it blocks `clean`. A finding with no judge dis
 without a judge) keeps the severity rule: it is visible when it ranks at or above
 `gates.<gate>.inlineSeverityFloor`. The floor's valid values are `medium` (default), `low`, `nit`.
 The severity rank order is high, question, medium, low, nit. A `question` NEVER folds at any
-floor, because its resolvable thread blocks gate-close until answered
-(`GATE-EXEC-THREAD-DISPOSITION`). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
+floor, so the operator sees it; a judge-deferred question closes through a `close-gate-findings` rerun
+(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
 verdict body's one `Details` block, grouped by disposition: `Deferred (N)`, `Rejected (N)` and
 `Not judged (N)`. Each folded entry renders as a `file:line`-prefixed (when known)
 severity/angle/summary bullet plus its own INVISIBLE fingerprint marker (`disposition=deferred` only on a folded entry the judge disposed `defer`; Rejected and Not judged markers carry no `disposition` field, and neither does a folded `high`, possible only when `blockCleanOnFindingSeverities` excludes `high`, like a body-filed `high` marker) at
@@ -379,7 +379,7 @@ clean current-head `pre_approval_gate`.
 A body-only round (`GATE-EXEC-NO-DEAD-END`, ADR 0271, ADR 0332) renders the same line at the reviewed head with
 the fixer commit equal to the PR head, or to a commit that a later base merge carries from under the full base-merge carry classifier (`convergedCarryAccepts`, ADR 0294; see
 `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` for the converged carry origin); its digest is the sha256 of the body-only evidence (the reviewed and
-live PR-body digests and the act list), not a delta result.
+live PR-body digests and the act list).
 
 ## Verdict definitions
 

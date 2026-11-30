@@ -59,6 +59,15 @@ function addOrigin(repoRoot) {
 
 const args = (headSha, profile = "full-repository", gate = "draft_gate") => ["--profile", profile, "--repo", "owner/repo", "--pr", "1", "--gate", gate, "--head-sha", headSha];
 
+test("--profile=<value> parses like --profile <value>", () => {
+  const sha = "a".repeat(40);
+  const rest = ["--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate", "--head-sha", sha, "--suite", "test:x"];
+  const spaced = parseResolveValidationArgs(["--profile", "targeted", ...rest]);
+  assert.deepEqual(parseResolveValidationArgs(["--profile=targeted", ...rest]), spaced);
+  assert.throws(() => parseResolveValidationArgs(["--profile=", ...rest]), /exactly one --profile/);
+  assert.throws(() => parseResolveValidationArgs(["--profile=targeted", "--profile", "targeted", ...rest]), /exactly one --profile/);
+});
+
 test("full validation resolves through gate CLI and preserves the legacy artifact", async () => {
   const { repoRoot, headSha } = await fixture();
   try {
@@ -396,32 +405,6 @@ test("an untracked .pi/agents symlink makes the tree dirty", async () => {
   try {
     await mkdir(path.join(repoRoot, ".pi"), { recursive: true });
     await symlink("../scripts", path.join(repoRoot, ".pi", "agents"));
-    const dirty = await resolveValidation(parseResolveValidationArgs([...args(headSha, "targeted"), "--suite", "test:scripts"]), { repoRoot });
-    assert.equal(dirty.status, "incomplete");
-    assert.match(dirty.reason, /clean worktree/);
-  } finally { await rm(repoRoot, { recursive: true, force: true }); }
-});
-
-test("an untracked developer.agent.md under .pi/agents stays clean", async () => {
-  const { repoRoot, headSha } = await fixture();
-  try {
-    await mkdir(path.join(repoRoot, ".pi", "agents"), { recursive: true });
-    await writeFile(path.join(repoRoot, ".pi", "agents", "developer.agent.md"), "x\n");
-    const ok = await resolveValidation(parseResolveValidationArgs([...args(headSha, "targeted"), "--suite", "test:scripts"]), { repoRoot });
-    assert.doesNotMatch(ok.reason ?? "", /clean worktree/);
-  } finally { await rm(repoRoot, { recursive: true, force: true }); }
-});
-
-test("a modified tracked developer.agent.md under .pi/agents keeps the tree dirty", async () => {
-  const { repoRoot } = await fixture();
-  try {
-    await mkdir(path.join(repoRoot, ".pi", "agents"), { recursive: true });
-    const file = path.join(repoRoot, ".pi", "agents", "developer.agent.md");
-    await writeFile(file, "x\n");
-    execFileSync("git", ["add", "-f", ".pi/agents/developer.agent.md"], { cwd: repoRoot });
-    execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-qm", "track agent"], { cwd: repoRoot });
-    const headSha = execFileSync("git", ["rev-parse", "HEAD"], { cwd: repoRoot, encoding: "utf8" }).trim();
-    await writeFile(file, "changed\n");
     const dirty = await resolveValidation(parseResolveValidationArgs([...args(headSha, "targeted"), "--suite", "test:scripts"]), { repoRoot });
     assert.equal(dirty.status, "incomplete");
     assert.match(dirty.reason, /clean worktree/);

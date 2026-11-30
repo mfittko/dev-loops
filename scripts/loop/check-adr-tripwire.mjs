@@ -62,6 +62,7 @@ import { parse as parseYaml } from "yaml";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
 import { classifyWaiverReason } from "./adr-waiver-markers.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 
@@ -520,10 +521,7 @@ export async function evaluateAdrTripwire({
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  // Inline the dir-override strip (the shared gitEnvWithoutDirOverrides
-  // helper reads process.env directly and cannot honor an injected env) so
-  // the env param here actually reaches the git subprocesses.
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.
@@ -601,7 +599,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const result = await evaluateAdrTripwire({ base: options.base, head: options.head, prBody, repoRoot, env });
   const payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "adr_tripwire_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 

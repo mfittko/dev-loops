@@ -48,6 +48,18 @@ for (const article of RENDERED_ARTICLES) {
   });
 }
 
+test("bold and emphasis markers inside a code span stay literal", async () => {
+  const shell = await readFile(shellUrl, "utf8");
+  const original = await readFile(new URL(RENDERED_ARTICLES[0].md, articlesUrl), "utf8");
+  const body = original.slice(original.match(/^---\n([\s\S]*?)\n---\n/)[0].length);
+  const title = body.match(/^# (.+)$/m)[1];
+  const md = `---\ntitle: ${JSON.stringify(title)}\nheroLede: "A \`**x**\` and \`*y*\` and **z**."\n---\n${body}`;
+  const html = renderArticleHtml(md, shell, RENDERED_ARTICLES[0].md);
+  assert.ok(html.includes("<code>**x**</code>"));
+  assert.ok(html.includes("<code>*y*</code>"));
+  assert.ok(html.includes("<strong>z</strong>"));
+});
+
 test("in-page anchors written in the markdown resolve in the rendered HTML", async () => {
   for (const article of RENDERED_ARTICLES) {
     const mdSource = await readFile(new URL(article.md, articlesUrl), "utf8");
@@ -77,18 +89,18 @@ function doc(body, { title = "T", heroLede = "L", outro } = {}) {
 const render = (body, fm) => renderArticleHtml(doc(body, fm), MIN_SHELL, "t.md");
 
 test("renderer fails closed on unsupported markdown constructs", () => {
-  for (const body of [
-    "| a | b |",
-    "  indented block start",
-    "```text\nunterminated fence",
-    "<!-- not-a-metrics-marker -->",
-    "<!-- metrics -->\n- **1** item",
-    "<!-- metrics:start -->\n- **1** unterminated block",
-    "## ¿¿¿\n\nempty slug heading",
+  for (const [body, reason] of [
+    ["| a | b |", /unsupported markdown construct/],
+    ["  indented block start", /unsupported markdown construct/],
+    ["```text\nunterminated fence", /unterminated code fence/],
+    ["<!-- not-a-metrics-marker -->", /unsupported HTML comment/],
+    ["<!-- metrics -->\n- **1** item", /unsupported HTML comment/],
+    ["<!-- metrics:start -->\n- **1** unterminated block", /unterminated metrics block/],
+    ["## ¿¿¿\n\nempty slug heading", /empty slug id/],
   ]) {
-    assert.throws(() => render(body), `should throw for: ${JSON.stringify(body)}`);
+    assert.throws(() => render(body), reason, `should throw ${reason} for: ${JSON.stringify(body)}`);
   }
-  assert.throws(() => renderArticleHtml("# no frontmatter\n\ntext\n", MIN_SHELL, "t.md"));
+  assert.throws(() => renderArticleHtml("# no frontmatter\n\ntext\n", MIN_SHELL, "t.md"), /must start with YAML frontmatter/);
   assert.throws(() => renderArticleHtml('---\ntitle: "T"\n---\n\n# T\n\ntext\n', MIN_SHELL, "t.md"), /heroLede/);
   assert.throws(() => renderArticleHtml(doc("text"), MIN_SHELL, ""), /sourceBasename/);
   assert.throws(() => renderArticleHtml('---\ntitle: "T"\nheroLede: "L"\n---\n\n# Other\n\ntext\n', MIN_SHELL, "t.md"), /h1 matching/);

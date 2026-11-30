@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { createHash, randomUUID } from "node:crypto";
-import { link, lstat, mkdir, mkdtemp, open, readFile, realpath, rm, writeFile } from "node:fs/promises";
+import { link, lstat, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -15,28 +15,24 @@ import { isTrustedDispositionAuthor, readReviewBodyMarkers, readReviewMarkerComm
 import { selectActThreadBinding } from "./_fixer-act-thread-bindings.mjs";
 import { resolveAuthenticatedLogin } from "./post-gate-findings.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
-import { captureParsedReviewThreads, findDeltaBlockedFixedReply, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
+import { captureParsedReviewThreads, replyAndMaybeResolve, resolveThread } from "./_review-thread-mutations.mjs";
 import { planBatchReplyTargets } from "./reply-resolve-review-threads.mjs";
 import { buildContainmentMap, isCommitContainedByHead } from "./_commit-containment.mjs";
-import { DELIVERY_WAIT_SECONDS, EXECUTION_IDENTITY_RE, fixerReportPath, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
+import { DELIVERY_WAIT_SECONDS, fixerReportPath, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
 import {
   evaluateFixerDisposition,
   composeFixerReplyBody,
   FIXER_COMMIT_CLAIM_KINDS,
   FIXER_DISPOSITION_FAILED_STEP,
   FIXER_DISPOSITION_KIND,
-  fullPhaseEmitCommand,
+  isDeltaBodyItem,
   normalizeFixerDispositionHandoff,
   siteCoverageGaps,
 } from "@dev-loops/core/loop/fixer-disposition";
-import { deltaCoverageBinding, isDeltaBodyItem, isDeltaResultFresh, startDeltaSequence, toDeltaActItems, validateDeltaResult } from "@dev-loops/core/loop/pre-push-delta-review";
-import { DELTA_CLEARING_NEXT_STEPS, listGateDeltaRecords, readGateDeltaRecord } from "../loop/_gate-delta-record.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { LOOP_DERIVED_CI_CHECK_NAMES } from "@dev-loops/core/loop/copilot-ci-status";
-import { assertFixerReviewBaseline } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { fixerEmitCarryAccepts } from "./_carried-verdict.mjs";
-import { revalidateLegacyCompletion } from "./_legacy-fixer-revalidation.mjs";
 import { authenticateOriginalPlan } from "./_fixer-emission-evidence.mjs";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
 import { operatorFocusDigestEntry } from "../loop/_operator-focus.mjs";
@@ -45,9 +41,8 @@ import { observeHeadCiSignals } from "./observe-head-ci.mjs";
 import { normalizeHeadScopedCiContract } from "@dev-loops/core/loop/copilot-ci-status";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
-// Provenance mark: the sha256 of the report bytes --construct wrote, kept beside the report.
-const RESIDUAL_REPLY_MARKER = "Residual delta status:";
-const constructMarkPath = (handoffPath) => `${handoffPath}.constructed`;
+// A work-order read binds its bytes by a bare or `sha256:`-prefixed hex digest; compare the bare hex.
+const bytesMatchReadSha256 = (bytes, sha256) => createHash("sha256").update(bytes).digest("hex") === String(sha256 ?? "").replace(/^sha256:/, "");
 
 const USAGE = `Usage: verify-fixer-disposition.mjs --repo <owner/name> --pr <number> --head-sha <sha> --fixer-plan <path> [--tmp-root <path>]
 Enforce GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: verify every review thread a fixer
@@ -103,27 +98,15 @@ Required:
                         base-only merge passes; other uncertainty names
                         pre_approval_gate (ready PR) or the next draft_gate round
                         (draft PR) with --known-findings.
+CI guard: a plan that has a source refuses when the head's checks are not settled green:
+  ci_failed (red), ci_pending (pending), ci_unknown (unreadable or unsupported).
+  The guard judges only check runs listed in the PR statusCheckRollup, the set
+  wait-pr-checks uses. A pushed head with no checks is judged against the order
+  head: ci_pending when the order head ran CI, otherwise it passes. A ci_pending
+  refusal publishes no report. Resolve no thread and hand back the code; on a
+  first ci_pending refusal follow its recovery once.
 Optional:
-  --construct                 Construct the full worker's canonical report (ACT: from
-                               authenticated completion input; THREAD: from the threads
-                               source, the clearing delta record and the pushed head);
-                               no checkpoint or GitHub mutation. Not --check. Normal
-                               and --check modes accept only a report this wrote, and
-                               refuse when the plan has a source and the head's checks are not
-                               settled green: ci_failed (red), ci_pending (pending),
-                               ci_unknown (unreadable or unsupported). The guard judges only
-                               check runs listed in the PR statusCheckRollup, the set
-                               wait-pr-checks uses. A pushed head with no checks is judged
-                               against the order head: ci_pending when the order head ran CI,
-                               otherwise it passes. A ci_pending refusal publishes no report.
-                               Resolve no thread and hand back the code; on a first
-                               ci_pending refusal follow its recovery once. Normal mode
-                               also posts one residual-status reply on each deferred thread
-                               whose delta status is not_resolved or cannot_verify and leaves
-                               it open. A residual reply that
-                               failed to post, or is not live under --check, returns
-                               ok:false (residual_reply_failed, complete:false).
-  --check                     Read-only delivery and live-state check; never
+  --check                      Read-only delivery and live-state check; never
                                write a checkpoint or reply/resolve a thread.
   --report-path <path>         Absolute path of the join report. Valid only with --check
                                (refused otherwise, and when it equals the
@@ -145,13 +128,10 @@ already resolved live is left alone.
 In --check mode checkpointPath is null and all evidence remains unchanged.
 Output for normal verification or --check (stdout, JSON):
   { "ok": true, "repo": "owner/name", "pr": 17, "headSha": "...", "checkpointPath": "...",
-    "complete": true|false, "incomplete": [{ threadId | reviewId, expectedCommit, failedStep, error?, deltaStatus?, deltaRecord? }],
+    "complete": true|false, "incomplete": [{ threadId | reviewId, expectedCommit, failedStep, error? }],
     "forbiddenActions": [...], "nextAction": "..."|null, "reason": "..."|null,
     "actions": [{ threadId | reviewId, ok, step? , error? }] }
   A review-body run reports reviewId entries; its action step is marker_comment_posted.
-Output for --construct (stdout, JSON):
-  { "ok": true, "constructed": true, "outputRef": "..." }
-  complete and checkpointPath are absent; normal verification remains mandatory.
 Error output (stderr, JSON):
   { "ok": false, "error": "...", "hint"?: "..." }
 ${JQ_OUTPUT_USAGE}
@@ -171,7 +151,6 @@ export function parseVerifyFixerDispositionCliArgs(argv) {
     options: {
       help: { type: "boolean", short: "h" },
       check: { type: "boolean" },
-      construct: { type: "boolean" },
       repo: { type: "string" },
       pr: { type: "string" },
       "head-sha": { type: "string" },
@@ -187,7 +166,6 @@ export function parseVerifyFixerDispositionCliArgs(argv) {
   const options = {
     help: false,
     check: false,
-    construct: false,
     repo: undefined,
     pr: undefined,
     headSha: undefined,
@@ -206,8 +184,8 @@ export function parseVerifyFixerDispositionCliArgs(argv) {
       options.help = true;
       return options;
     }
-    if (token.name === "check" || token.name === "construct") {
-      options[token.name] = true;
+    if (token.name === "check") {
+      options.check = true;
       continue;
     }
     if (token.name === "repo") {
@@ -245,7 +223,6 @@ export function parseVerifyFixerDispositionCliArgs(argv) {
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   const missing = ["repo", "pr", "headSha", "fixerPlan"].filter((k) => options[k] === undefined);
-  if (options.check && options.construct) throw parseError("--construct and --check are mutually exclusive");
   if (options.reportPath !== undefined && !options.check) throw parseError(REPORT_PATH_NEEDS_CHECK_ERROR);
   if (missing.length > 0) {
     throw parseError(`Missing required arguments: ${missing.join(", ")}`);
@@ -291,10 +268,6 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
       || typeof order.executionRules?.contract !== "string" || typeof order.executionRules.validation !== "string") throw new Error("complete requires empty source selectors, branch, single output and execution rules");
     if (!["act-list", "threads"].includes(order.source) || !required(order.source)
       || ofKind(order.source === "act-list" ? "threads" : "act-list").length || !digest("sourceDigest")) throw new Error("complete requires exactly one authenticated ACT or THREAD source");
-    if (order.source === "act-list") {
-      if (!required("delta-result") || !digest("deltaResultDigest") || !required("completion-input")
-        || !digest("completionInputDigest") || !digest("completionInputBytesDigest")) throw new Error("complete ACT requires required Delta/completion input and semantic/byte authorities");
-    } else if (ofKind("completion-input").length || ["completionInputDigest", "completionInputBytesDigest", "reviewBaselineHead"].some((key) => Object.hasOwn(order.authority ?? {}, key))) throw new Error("complete THREAD refuses ACT/completion-input authority");
   }
   // outputRefs is local material outside the digest, so an edited plan field is never trusted: the
   // handoff path is derived from the plan location and execution, exactly as the emitter builds it.
@@ -337,7 +310,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
         planPath, subject: receipt.receipt.subject, outputMissing };
     } catch { return; }
   };
-  if (receipt.reason === "result_missing" && !options.construct) {
+  if (receipt.reason === "result_missing") {
     const error = new Error(`result_missing: no fixer disposition handoff at the work order's outputRef ${handoffPath}; a receipt alone is never completion`);
     const activeFixer = await bindActiveFixer(true);
     if (activeFixer) Object.assign(error, { code: "FIXER_RESULT_MISSING", activeFixer });
@@ -347,91 +320,18 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (receipt.reason === "result_predates_pull") {
     throw new Error(`result_predates_pull: the disposition handoff ${handoffPath} was written before the pull at ${receipt.receipt.pulledAt}; a stale or replayed disposition never advances`);
   }
-  const bytesByRead = new Map();
-  if (Object.hasOwn(order.authority ?? {}, "reviewBaselineHead")) {
-    for (const read of order.requiredReads ?? []) {
-      if (["act-list", "delta-result"].includes(read?.kind)) bytesByRead.set(read, await readFile(read.path));
-    }
-  }
-  const baselineAuthority = assertFixerReviewBaseline(order, bytesByRead);
-  const completionReads = (order.requiredReads ?? []).filter((read) => read?.kind === "completion-input");
-  const optionalCompletion = complete && order.source === "act-list" || completionReads.length > 0 || Object.hasOwn(order.authority ?? {}, "completionInputDigest")
-    || Object.hasOwn(order.authority ?? {}, "completionInputBytesDigest");
-  let completion = null;
-  if (optionalCompletion || options.construct) {
-    const executionDir = path.join(await realpath(path.dirname(planPath)), plan.executionIdentity);
-    const symlinks = await Promise.all([path.dirname(handoffPath), handoffPath].map(async (file) => {
-      const info = await lstat(file).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-      return info && (info.isSymbolicLink() || file === path.dirname(handoffPath) && !info.isDirectory());
-    }));
-    if (symlinks.some(Boolean) || path.normalize(realpathNearestExisting(path.dirname(handoffPath))) !== executionDir
-      || path.normalize(realpathNearestExisting(handoffPath)) !== path.join(executionDir, "fixer-disposition.json")) {
-      throw new Error("completion output or execution directory redirects outside its canonical execution path");
-    }
-  }
-  if (optionalCompletion) {
-    const read = completionReads[0];
-    if (completionReads.length !== 1 || read.required !== true || typeof read.path !== "string"
-      || !/^[a-f0-9]{64}$/.test(read.sha256 ?? "") || !/^[a-f0-9]{64}$/.test(order.authority?.completionInputDigest ?? "")
-      || !/^[a-f0-9]{64}$/.test(order.authority?.completionInputBytesDigest ?? "")) {
-      throw new Error("completion input requires one required read and both semantic/byte authorities");
-    }
-    const bytes = await readFile(read.path);
-    const byteDigest = createHash("sha256").update(bytes).digest("hex");
-    completion = JSON.parse(bytes.toString("utf8"));
-    if (byteDigest !== read.sha256 || byteDigest !== order.authority.completionInputBytesDigest
-      || sha256Hex(completion).slice(7) !== order.authority.completionInputDigest) {
-      throw new Error("completion input differs from its semantic or exact-byte authority");
-    }
-    if (!completion || !normalizeFullHeadSha(completion.headSha)
-      || normalizeFullHeadSha(completion.fixingCommitSha) !== completion.fixingCommitSha
-      || !Array.isArray(completion.siteCoverage) || !Array.isArray(completion.threadBindings)) {
-      throw new Error("completion input requires the actual full candidate/fixing heads, coverage and thread bindings");
-    }
-    const decision = readGateDeltaRecord(receiptTmpRoot, baselineAuthority?.reviewBaselineHead ?? order.headSha);
-    if (decision && decision.candidateHead !== completion.headSha) throw new Error("completion input requires the actual full candidate/fixing heads from its clearing decision");
-    const subject = receipt.receipt.subject;
-    if (!/^f\d+-[a-f0-9]{8}$/.test(plan.executionIdentity) || plan.workOrderRef !== `fixer:${options.repo}#${options.pr}:${order.headSha}:${plan.executionIdentity}`
-      || subject.repo !== options.repo || subject.pr !== options.pr || subject.headSha !== order.headSha
-      || subject.branch !== order.mutationAuthority?.branch || subject.phase !== "full") {
-      throw new Error("completion current pull subject does not match its full fixer authority");
-    }
-  }
-  if (options.construct && !completion && order.source !== "threads") throw new Error("--construct requires authenticated ACT completion input or a THREAD plan");
   const observedHead = options.headSha;
-  let threadDelta;
-  if (order.source === "threads") {
-    const read = order.requiredReads.find((read) => read.kind === "delta-result");
-    if (read) {
-      const bytes = await readFile(read.path).catch(() => { throw new Error("THREAD needs a clearing delta record matching its authenticated emission"); });
-      threadDelta = JSON.parse(bytes);
-      if (createHash("sha256").update(bytes).digest("hex") !== read.sha256
-        || sha256Hex(threadDelta).slice(7) !== order.authority.deltaResultDigest) throw new Error("THREAD needs a clearing delta record matching its authenticated emission");
-    }
-  }
-  const constructionHead = completion?.headSha ?? (order.source === "threads" && !complete
-    ? threadDelta?.candidateHead ?? observedHead : observedHead);
-  let raw = options.construct ? { headSha: constructionHead, dispositions: [], ...(completion ? { siteCoverage: completion.siteCoverage } : {}) } : null;
+  let raw;
   try {
-    if (!options.construct) {
-      const text = await readFile(handoffPath, "utf8");
-      raw = JSON.parse(text);
-      // Emitted plans carry a source: only the report this verifier's own --construct wrote counts.
-      // A review-body handoff is the fixer's own write: no verifier --construct exists for it.
-      if (order.source && order.source !== "review-body" && await readFile(constructMarkPath(handoffPath), "utf8").catch(() => null) !== sha256Hex(text)) {
-        throw Object.assign(new Error(`Fixer disposition handoff ${handoffPath} was not written by this verifier's --construct; never hand-write it; rm only this execution's refused report ${handoffPath} and its corresponding stale marker ${constructMarkPath(handoffPath)}, then run the verifier with --construct. Preserve accepted construction evidence and unrelated files`), { handWritten: true });
-      }
-    }
-  } catch (error) {
-    if (error.handWritten) throw error;
+    raw = JSON.parse(await readFile(handoffPath, "utf8"));
+  } catch {
     throw new Error(`Fixer disposition handoff ${handoffPath} is not valid JSON`);
   }
   if (raw?.headSha !== observedHead && (!order.source || !normalizeFullHeadSha(raw?.headSha))) {
     throw new Error(`Fixer disposition handoff claims head ${raw?.headSha}, not the observed head ${options.headSha}; refresh the PR state before verifying`);
   }
-  // Keep every existing report/Delta authority at X; only live observation and delivery run at H.
+  // Keep every existing report authority at X; only live observation and delivery run at H.
   options = { ...options, headSha: raw.headSha };
-  if (completion && completion.headSha !== options.headSha) throw new Error("completion input candidate differs from the constructed report");
   if (order.headSha !== options.headSha) {
     let contained = await isCommitContainedByHead({ repo: options.repo, commitSha: order.headSha, headSha: options.headSha }, runtime);
     // A descendant re-entry (issue 2787 C14) emits a complete order at the live head L, ahead of the candidate C: the order head L must stay contained by the observed live head, so a PR reset to C refuses.
@@ -442,7 +342,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   let source;
   if (threadsRead) {
     const bytes = await readFile(threadsRead.path);
-    if (createHash("sha256").update(bytes).digest("hex") !== String(threadsRead.sha256 ?? "").replace(/^sha256:/, "")) {
+    if (!bytesMatchReadSha256(bytes, threadsRead.sha256)) {
       throw new Error(`the work order's threads ${threadsRead.path} differ from the sha256 the work order binds`);
     }
     source = JSON.parse(bytes.toString("utf8"));
@@ -453,33 +353,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
       throw new Error(`the work order's threads ${threadsRead.path} have invalid thread IDs`);
     }
   }
-  if (!completion && order.source === "threads" && (options.construct || options.headSha !== observedHead)) {
-    // THREAD route: the clearing delta record bound to the pushed head decides each thread. An ordinary order's head is
-    // the review baseline; a complete order's head is the pushed candidate, so its record is found by candidateHead.
-    // A record decides only when it clears the pushed head and its items cover the pinned thread IDs: an ACT-route or
-    // other-sequence record for the same candidate must not. A complete THREAD order carries no sequence identity, so a
-    // record binds by the pinned thread IDs plus the pushed head. Zero or several matches refuse; only the matches are
-    // sorted (the directory read is not).
-    const pinned = source.threads.map(({ threadId }) => threadId);
-    const clears = (candidate) => candidate && DELTA_CLEARING_NEXT_STEPS.includes(candidate.nextStep) && candidate.candidateHead === options.headSha
-      && pinned.every((id) => (candidate.items ?? []).some((item) => item?.ref === id));
-    const candidates = [readGateDeltaRecord(receiptTmpRoot, order.headSha), ...(complete ? listGateDeltaRecords(receiptTmpRoot) : [])].filter(Boolean);
-    const matches = [...new Map(candidates.filter(clears).map((candidate) => [candidate.reviewBaselineHead, candidate])).values()]
-      .sort((x, y) => x.reviewBaselineHead.localeCompare(y.reviewBaselineHead));
-    if (matches.length > 1) {
-      throw new Error(`--construct found several clearing delta records (baselines ${matches.map((m) => m.reviewBaselineHead).join(", ")}) covering the pinned threads for the pushed head ${options.headSha}; refusing an ambiguous record`);
-    }
-    const [record] = matches;
-    if (!record) {
-      throw new Error(`--construct needs a clearing delta record ${complete ? "" : `for baseline ${order.headSha} `}whose candidateHead is the pushed head ${options.headSha} and whose items cover the pinned threads; push the reviewed candidate first`);
-    }
-    const resolved = new Set((record.items ?? []).filter((item) => item?.status === "resolved").map((item) => item.ref));
-    const dispositions = source.threads.map(({ threadId }) => ({ threadId, fixingCommitSha: options.headSha, ...pinnedDisposition(order.operatorFocus, [threadId], resolved.has(threadId)) }));
-    if (options.construct) raw.dispositions = dispositions;
-    else if (raw.dispositions.length !== dispositions.length || dispositions.some((expected) => !raw.dispositions.some((entry) => entry.threadId === expected.threadId
-      && entry.fixingCommitSha === expected.fixingCommitSha && entry.disposition === expected.disposition && entry.replyNote === expected.replyNote))) throw new Error("THREAD report differs from the clearing candidate dispositions");
-  }
-  let handoff = normalizeFixerDispositionHandoff(raw, { ruleIds: loadKnownRuleIds() });
+  const handoff = normalizeFixerDispositionHandoff(raw, { ruleIds: loadKnownRuleIds() });
   if (threadsRead) {
     const disposed = new Set(handoff.dispositions.map((entry) => entry.threadId));
     const missing = source.threads.filter((thread) => !disposed.has(thread.threadId));
@@ -498,7 +372,7 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   if (reviewRead) {
     const bytes = await readFile(reviewRead.path);
     const snapshot = JSON.parse(bytes.toString("utf8"));
-    if (createHash("sha256").update(bytes).digest("hex") !== reviewRead.sha256 || sha256Hex(snapshot).slice(7) !== order.authority?.sourceDigest) {
+    if (!bytesMatchReadSha256(bytes, reviewRead.sha256) || sha256Hex(snapshot).slice(7) !== order.authority?.sourceDigest) {
       throw new Error(`the work order's review snapshot ${reviewRead.path} differs from the sha256 or authority.sourceDigest the work order binds`);
     }
     reviewId = snapshot.reviewId;
@@ -521,14 +395,13 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
   // GATE-EXEC-REMEDIATION-SITE-QUERY: an act-list work order's items with a siteQuery need a coverage record.
   const actRead = (order.requiredReads ?? []).find((read) => read?.kind === "act-list");
   let actList = null;
-  let deltaStatuses = null;
   if (actRead) {
     try {
-      const actBytes = bytesByRead.get(actRead) ?? await readFile(actRead.path);
-      if (createHash("sha256").update(actBytes).digest("hex") !== String(actRead.sha256 ?? "").replace(/^sha256:/, "")) {
+      const actBytes = await readFile(actRead.path);
+      if (!bytesMatchReadSha256(actBytes, actRead.sha256)) {
         throw new Error(`the work order's act list ${actRead.path} differs from the sha256 the work order binds; it was rewritten after emission`);
       }
-      actList = baselineAuthority ? baselineAuthority.actList : JSON.parse(actBytes.toString("utf8"));
+      actList = JSON.parse(actBytes.toString("utf8"));
     } catch (error) {
       if (/differs from the sha256/.test(error.message)) throw error;
       throw new Error(`Cannot read the work order's act list ${actRead.path}`);
@@ -536,139 +409,24 @@ async function loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot, runtime
     if (order.authority?.sourceDigest && sha256Hex(actList).slice(7) !== order.authority.sourceDigest) {
       throw new Error("the work order's act list differs from authority.sourceDigest");
     }
-    const residualRefs = new Set();
-    const deltaRead = (order.requiredReads ?? []).find((read) => read?.kind === "delta-result");
-    // Legacy deliveries remain strict without both semantic authorities.
-    if (deltaRead && order.authority?.sourceDigest && order.authority?.deltaResultDigest) {
-      const bytes = bytesByRead.get(deltaRead) ?? await readFile(deltaRead.path);
-      if (createHash("sha256").update(bytes).digest("hex") !== String(deltaRead.sha256 ?? "").replace(/^sha256:/, "")) {
-        throw new Error("the work order's delta result differs from its sha256");
-      }
-      const delta = baselineAuthority ? baselineAuthority.delta : JSON.parse(bytes.toString("utf8"));
-      if (sha256Hex(delta).slice(7) !== order.authority.deltaResultDigest) {
-        throw new Error("the work order's delta result differs from authority.deltaResultDigest");
-      }
-      const baseline = baselineAuthority?.reviewBaselineHead ?? (completion ? delta.reviewBaselineHead : order.headSha);
-      if (completion && normalizeFullHeadSha(baseline) !== baseline) throw new Error("completion Delta requires its full original reviewed baseline");
-      const sequence = startDeltaSequence({ reviewBaselineHead: baseline, actList });
-      const errors = validateDeltaResult(delta, { sequence, membershipOnly: true });
-      if (errors.length) throw new Error(`Invalid delta result: ${errors.join("; ")}`);
-      const decision = readGateDeltaRecord(receiptTmpRoot, baseline);
-      const pairs = (items) => (items ?? []).map(({ ref, status }) => JSON.stringify([ref, status])).sort().join("\n");
-      if (!decision || !DELTA_CLEARING_NEXT_STEPS.includes(decision.nextStep)
-        || decision.reviewBaselineHead !== baseline || decision.actSetId !== sequence.actSetId
-        || decision.candidateHead !== options.headSha || !Array.isArray(decision.items)
-        || pairs(decision.items) !== pairs(delta.actionableItems)) {
-        throw new Error("the delta clearing decision does not match the baseline, act set, item statuses or actual pushed candidate");
-      }
-      const bounded = decision.outcome === "bounded_out" && decision.nextStep === "push_to_gate" && decision.invocation === 3;
-      if (!bounded && !(decision.outcome === "locally_clear" && decision.nextStep === "push"
-        && Number.isInteger(decision.invocation) && decision.invocation >= 1 && decision.invocation <= 3
-        && delta.outcome === "locally_clear" && isDeltaResultFresh(delta, options.headSha))) {
-        throw new Error("the delta decision is neither locally clear nor invocation-three bounded_out");
-      }
-      const statuses = new Map(delta.actionableItems.map(({ ref, status }) => [ref, status]));
-      deltaStatuses = new Map();
-      // A shared fingerprint permits tackled/live resolution only when every member is resolved.
-      const codeEntries = actList.filter((entry) => !isDeltaBodyItem(entry));
-      for (const [index, item] of sequence.actItems.entries()) {
-        const fingerprint = codeEntries[index]?.fingerprint ?? fingerprintFinding(codeEntries[index]);
-        const status = statuses.get(item.ref);
-        if (!deltaStatuses.has(fingerprint) || status !== "resolved") deltaStatuses.set(fingerprint, status);
-      }
-      if (bounded) {
-        for (const [ref, status] of statuses) if (status === "not_resolved" || status === "cannot_verify") residualRefs.add(ref);
-      }
-      if (completion) {
-        const digest = sha256Hex(completion.siteCoverage).slice(7);
-        const origin = completion.origin;
-        if (!origin || typeof origin.executionIdentity !== "string" || !EXECUTION_IDENTITY_RE.test(origin.executionIdentity)
-          || !/^f\d+-[a-f0-9]{8}$/.test(origin.executionIdentity) || origin.executionIdentity === plan.executionIdentity
-          || !/^sha256:[a-f0-9]{64}$/.test(origin.workOrderDigest ?? "")
-          || origin.workOrderRef !== `fixer:${options.repo}#${options.pr}:${baseline}:${origin.executionIdentity}`) {
-          throw new Error("completion origin is not a distinct original-baseline fixer execution");
-        }
-        const originPath = path.join(path.dirname(planPath), origin.executionIdentity, "fixer-disposition.json");
-        const prior = await verifyPulledResult({ resultPath: originPath, receiptTmpRoot, role: "fixer",
-          workOrderRef: origin.workOrderRef, workOrderDigest: origin.workOrderDigest, executionIdentity: origin.executionIdentity });
-        if (!prior.ok) throw new Error(`completion origin pull/result failed verification: ${prior.reason}`);
-        const subject = prior.receipt.subject;
-        if (subject?.repo !== options.repo || subject.pr !== options.pr || subject.headSha !== baseline
-          || subject.branch !== order.mutationAuthority?.branch || subject.phase !== "commit_only"
-          || typeof subject.planPath !== "string" || await real(subject.planPath) !== await real(planPath)) {
-          throw new Error("completion origin pull subject does not match the original commit_only authority");
-        }
-        const priorBytes = await readFile(originPath);
-        const priorRaw = JSON.parse(priorBytes);
-        normalizeFixerDispositionHandoff(priorRaw, { ruleIds: loadKnownRuleIds() });
-        if (priorRaw.headSha !== completion.fixingCommitSha || sha256Hex(priorRaw.siteCoverage).slice(7) !== digest) {
-          throw new Error("completion fixing commit/coverage differs from the actual prior filled handback");
-        }
-        if (Object.hasOwn(completion, "legacyRevalidation")) {
-          await revalidateLegacyCompletion({ completion, plan, planPath, priorBytes, actList, delta, decision, receiptTmpRoot, repoRoot });
-        } else if (delta.siteCoverageDigest !== digest || decision.siteCoverageDigest !== digest) {
-          throw new Error("completion coverage differs from the Delta result or clearing decision identity");
-        }
-        if (deltaCoverageBinding(delta) || deltaCoverageBinding(decision)) {
-          const expected = { coverageProtocol: "pulled_commit_only_v1", siteCoverageDigest: digest, handbackBytesDigest: sha256Hex(priorBytes).slice(7), origin };
-          deltaCoverageBinding(delta, expected);
-          deltaCoverageBinding(decision, expected);
-        }
-        for (const commitSha of new Set([baseline, completion.fixingCommitSha])) {
-          const contained = await isCommitContainedByHead({ repo: options.repo, commitSha, headSha: options.headSha }, runtime);
-          if (!contained.contained) throw new Error(`completion commit ${commitSha} is not contained by the actual candidate: ${contained.reason}`);
-        }
-        if (options.construct) {
-          raw.dispositions = completion.threadBindings.map(({ threadId, fingerprints }) => ({
-            threadId, fixingCommitSha: completion.fixingCommitSha,
-            ...pinnedDisposition(order.operatorFocus, Array.isArray(fingerprints) ? fingerprints : [], Array.isArray(fingerprints) && fingerprints.every((fp) => deltaStatuses.get(fp) === "resolved")),
-          }));
-          handoff = normalizeFixerDispositionHandoff(raw, { ruleIds: loadKnownRuleIds() });
-        } else if (sha256Hex(raw.siteCoverage).slice(7) !== digest
-          || handoff.dispositions.some((entry) => entry.fixingCommitSha !== completion.fixingCommitSha)) {
-          throw new Error("delivered coverage/fixing commits differ from authenticated completion input");
-        }
-      }
-    }
     const dispositionCoverage = handoff.dispositions.filter((entry) => entry.fingerprint && (entry.sites || entry.returnedSites || entry.noSitesReason));
-    if (completion && dispositionCoverage.length) throw new Error("disposition-level coverage cannot override authenticated completion input");
     const coverage = [...(handoff.siteCoverage ?? []), ...dispositionCoverage];
-    // A PR-body item leaves the delta act set (ADR 0271), so its coverage is not required here either; the next gate round verifies the body.
-    const gaps = siteCoverageGaps(toDeltaActItems(actList).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage, residualRefs);
+    // A PR-body item is not an act item here (ADR 0271), so its coverage is not required either; the next gate round verifies the body.
+    const gaps = siteCoverageGaps(actList.map((item, i) => ({ ...item, ref: item.ref ?? `act-${i + 1}` })).filter((_, i) => !isDeltaBodyItem(actList[i])), coverage);
     if (gaps.length > 0) throw new Error(`GATE-EXEC-REMEDIATION-SITE-QUERY: the disposition handoff leaves site coverage incomplete: ${gaps.join("; ")}`);
   }
-  if (completion && (!actList || !deltaStatuses)) throw new Error("completion requires semantic ACT and Delta authorities");
   return {
     handoff,
     orderHeadSha: order.headSha,
     actList,
-    deltaStatuses,
-    completion,
-    constructedReport: raw,
     operatorFocus: order.operatorFocus,
     operatorFocusDigest: order.operatorFocusDigest,
     reviewId,
     reviewBodySha256,
     reviewCommitId,
     source: order.source,
-    handoffPath,
     bindActiveFixer,
     delivery: { workOrderRef: plan.workOrderRef, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity },
-  };
-}
-
-// The disposition and note of one thread. The delta status decides it, except where the operator pinned a reply:
-// a pinned deferred or rejected overrides it, and a pinned tackled or partially_fixed applies only to a resolved thread.
-function pinnedDisposition(operatorFocus, keys, deltaResolved) {
-  const pins = (operatorFocus?.items ?? []).filter((item) => item.replyDisposition && keys.includes(item.threadId ?? item.fingerprint));
-  const [pin] = pins;
-  if (pins.some((other) => other.replyDisposition !== pin.replyDisposition || other.replyNote !== pin.replyNote)) {
-    throw new Error(`operator focus pins conflicting reply dispositions on one thread (${pins.map((item) => item.threadId ?? item.fingerprint).join(", ")})`);
-  }
-  const applies = pin && (deltaResolved || pin.replyDisposition === FIXER_DISPOSITION_KIND.DEFERRED || pin.replyDisposition === FIXER_DISPOSITION_KIND.REJECTED);
-  return {
-    disposition: applies ? pin.replyDisposition : deltaResolved ? FIXER_DISPOSITION_KIND.TACKLED : FIXER_DISPOSITION_KIND.DEFERRED,
-    ...(applies && pin.replyNote ? { replyNote: pin.replyNote } : {}),
   };
 }
 
@@ -710,56 +468,15 @@ export function assertNotesPinned(handoff, operatorFocus, membersOf) {
 // cycle: the handoff needs a disposition entry for that thread, never a threadless claim.
 // Gate-authored is the authenticated login on the thread ROOT comment, never marker text alone;
 // every matching thread needs its own entry.
-function assertActItemThreadsDisposed(actList, handoff, parsed, gateLogin, deltaStatuses, completion, operatorFocus) {
+function assertActItemThreadsDisposed(actList, handoff, parsed, gateLogin) {
   const entries = new Map(handoff.dispositions.map((entry) => [entry.threadId, entry]));
   const actFingerprints = new Set(actList.map((item) => item?.fingerprint ?? fingerprintFinding(item)));
-  const bindings = new Map();
-  for (const binding of completion?.threadBindings ?? []) {
-    if (typeof binding?.threadId !== "string" || !binding.threadId || bindings.has(binding.threadId)
-      || !Array.isArray(binding.fingerprints) || !binding.fingerprints.length
-      || new Set(binding.fingerprints).size !== binding.fingerprints.length
-      || binding.fingerprints.some((fp) => !actFingerprints.has(fp))) {
-      throw new Error("completion thread bindings require unique root IDs and complete unique ACT members");
-    }
-    bindings.set(binding.threadId, new Set(binding.fingerprints));
-  }
-  const matchedBindings = new Set();
-  for (const entry of handoff.dispositions) {
-    if (!deltaStatuses) continue;
-    const { members } = selectActThreadBinding(parsed, entry.threadId, gateLogin, actFingerprints);
-    if (!members.length
-      || (entry.fingerprint && (!deltaStatuses.has(entry.fingerprint) || !members.includes(entry.fingerprint)))) {
-      throw new Error(`delta status and live thread disposition disagree for ${entry.threadId} (${entry.fingerprint})`);
-    }
-  }
   const missing = [];
   for (const thread of parsed.threads) {
     const { members } = selectActThreadBinding(parsed, thread.id, gateLogin, actFingerprints);
     if (!members.length) continue;
-    if (completion) {
-      const pinned = bindings.get(thread.id);
-      if (!pinned || pinned.size !== members.length || members.some((fp) => !pinned.has(fp))) {
-        throw new Error(`completion binding does not match complete live ACT membership for ${thread.id}`);
-      }
-      matchedBindings.add(thread.id);
-    }
-    const entry = entries.get(thread.id);
-    if (entry?.fingerprint && !members.includes(entry.fingerprint) && deltaStatuses) {
-      throw new Error(`delta status and live thread disposition disagree for ${thread.id} (${entry.fingerprint})`);
-    }
-    if (deltaStatuses) {
-      // One root may merge several fingerprints, each already aggregating repeated ACT refs.
-      const residual = members.some((fp) => deltaStatuses.get(fp) !== "resolved");
-      // A noted pinned reply resolves a residual thread, so a re-run sees it resolved.
-      const pinned = pinnedDisposition(operatorFocus, members, !residual);
-      if ((residual && !pinned.replyNote && thread.isResolved !== false)
-        || (entry && (entry.disposition !== pinned.disposition || (entry.replyNote ?? null) !== (pinned.replyNote ?? null)))) {
-        throw new Error(`delta status and live thread disposition disagree for ${thread.id} (${members.join(", ")})`);
-      }
-    }
-    if (!entry && (deltaStatuses || !thread.isResolved)) missing.push(thread.id);
+    if (!entries.has(thread.id) && !thread.isResolved) missing.push(thread.id);
   }
-  if (completion && matchedBindings.size !== bindings.size) throw new Error("completion binding includes a foreign, unmarked or missing live root");
   if (missing.length > 0) {
     throw new Error(`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY: the handoff has no disposition entry for gate thread(s) ${missing.join(", ")} that carry a judge-act fingerprint; an act item with a matching inline gate thread is never threadless, record its complete root disposition`);
   }
@@ -864,9 +581,9 @@ export async function verifyFixerDisposition(options, deps = {}) {
   if (!path.isAbsolute(options.reportPath)) throw new Error("--report-path must be an absolute path; pass <outputRef>.report from the emitted fixer plan (joinRef)");
   // Compare through the real parent directory so a symlinked alias (macOS /tmp vs /private/tmp) cannot name a protected file.
   const canonical = (file) => path.join(realpathNearestExisting(path.dirname(file)), path.basename(file));
-  const protectedFiles = [planPath, ...(typeof outputRef === "string" ? [outputRef, `${outputRef}.constructed`] : [])];
+  const protectedFiles = [planPath, ...(typeof outputRef === "string" ? [outputRef] : [])];
   if (protectedFiles.some((file) => canonical(file) === canonical(options.reportPath))) {
-    throw new Error(`--report-path ${options.reportPath} equals the fixer plan or its outputRef, which --construct writes early; pass ${typeof outputRef === "string" ? fixerReportPath(outputRef) : "<outputRef>.report"} (the emitted joinRef)`);
+    throw new Error(`--report-path ${options.reportPath} equals the fixer plan or its outputRef; pass ${typeof outputRef === "string" ? fixerReportPath(outputRef) : "<outputRef>.report"} (the emitted joinRef)`);
   }
   let result;
   try {
@@ -882,15 +599,14 @@ export async function verifyFixerDisposition(options, deps = {}) {
 
 async function verifyFixerDispositionCore(
   options,
-  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = process.cwd(), open: openFile = open, link: linkFile = link, rm: removeFile = rm } = {},
+  { env = process.env, ghCommand = "gh", runChild = defaultRunChild, repoRoot = process.cwd() } = {},
 ) {
-  if (options.construct && options.check) throw new Error("--construct and --check are mutually exclusive");
   if (options.tmpRoot) assertTmpRootOutsideLinkedWorktree(path.resolve(repoRoot, options.tmpRoot), repoRoot);
   const tmpRoot = options.tmpRoot || resolveGateArtifactTmpRoot(repoRoot);
   const logPath = buildLogPath({ repo: options.repo, pr: options.pr, gate: "fixer-disposition", headSha: options.headSha, tmpRoot });
   const fullPath = path.resolve(repoRoot, logPath);
   const runtime = { env, ghCommand, runChild };
-  const { handoff, orderHeadSha, actList, deltaStatuses, completion, constructedReport, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, handoffPath, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
+  const { handoff, orderHeadSha, actList, operatorFocus, operatorFocusDigest, reviewId, reviewBodySha256, reviewCommitId, source, delivery, bindActiveFixer } = await loadDeliveredHandoff(options, { repoRoot, receiptTmpRoot: path.resolve(repoRoot, tmpRoot), runtime });
   // The observed head must be the live PR head, never a caller claim.
   const live = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid,statusCheckRollup,baseRefName"], env);
   const livePayload = live.code === 0 ? (() => { try { return JSON.parse(live.stdout); } catch { return null; } })() : null;
@@ -913,52 +629,16 @@ async function verifyFixerDispositionCore(
   }
   assertNotesPinned(handoff, operatorFocus, (threadId) => (Array.isArray(actList) ? selectActThreadBinding(initialSnapshot, threadId, gateLogin, actFingerprints).members : []));
   if (Array.isArray(actList)) {
-    assertActItemThreadsDisposed(actList, handoff, initialSnapshot, gateLogin, deltaStatuses, completion, operatorFocus);
+    assertActItemThreadsDisposed(actList, handoff, initialSnapshot, gateLogin);
   }
   if (handoff.headSha !== options.headSha) {
-    if (source === "act-list" && !completion) throw new Error("thread_site_unverifiable: descendant ACT delivery needs authenticated completion input; on a ready PR run pre_approval_gate with the open threads in --known-findings; on a draft PR run the next draft_gate round with the threads in --known-findings");
+    if (source === "act-list") throw new Error("thread_site_unverifiable: a descendant ACT delivery is not verifiable; on a ready PR run pre_approval_gate with the open threads in --known-findings; on a draft PR run the next draft_gate round with the threads in --known-findings");
     const contained = await isCommitContainedByHead({ repo: options.repo, commitSha: handoff.headSha, headSha: options.headSha }, runtime);
     if (!contained.contained) throw new Error(`candidate is not contained by the observed head: ${contained.reason}; run a full gate round`);
     await assertDescendantThreadSites({ ...options, baseRef, candidateHead: handoff.headSha, handoff, parsed: initialSnapshot, repoRoot }, runtime);
-    // Catch movement during the historical proof before construction, checkpoints or GitHub writes.
+    // Catch movement during the historical proof before checkpoints or GitHub writes.
     const current = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"], env);
     if (current.code !== 0 || JSON.parse(current.stdout).headRefOid !== options.headSha) throw new Error("live head changed during thread-site proof; refresh and run a full gate round");
-  }
-  if (options.construct) {
-    await mkdir(path.dirname(handoffPath), { recursive: true });
-    const text = `${JSON.stringify(constructedReport, null, 2)}\n`;
-    let report, marker, temporary, markerIdentity, published = false;
-    try {
-      const existing = await lstat(handoffPath).catch((error) => { if (error.code === "ENOENT") return null; throw error; });
-      if (existing) throw Object.assign(new Error(`EEXIST: report already exists at ${handoffPath}`), { code: "EEXIST" });
-      temporary = await mkdtemp(path.join(path.dirname(handoffPath), ".fixer-construction-"));
-      const pending = path.join(temporary, "report.json");
-      report = await openFile(pending, "wx");
-      await report.writeFile(text, "utf8");
-      await report.close();
-      report = null;
-      marker = await openFile(constructMarkPath(handoffPath), "wx");
-      markerIdentity = await marker.stat();
-      await marker.writeFile(sha256Hex(text), "utf8");
-      await marker.close();
-      marker = null;
-      // Publish exclusively only after both files close; cleanup is never admission authority.
-      await linkFile(pending, handoffPath);
-      published = true;
-    } catch (cause) {
-      throw Object.assign(new Error(`Fixer construction failed: ${cause.message}`, { cause }), { code: "FIXER_CONSTRUCTION_FAILED" });
-    } finally {
-      await Promise.allSettled([report, marker].filter(Boolean).map((file) => file.close()));
-      // Recover caught failures only; never remove a pre-existing or replaced marker.
-      if (!published && markerIdentity) {
-        const current = await lstat(constructMarkPath(handoffPath)).catch(() => null);
-        if (current?.dev === markerIdentity.dev && current.ino === markerIdentity.ino) {
-          await removeFile(constructMarkPath(handoffPath)).catch(() => {});
-        }
-      }
-      if (temporary) await removeFile(temporary, { recursive: true, force: true }).catch(() => {});
-    }
-    return { ok: true, constructed: true, outputRef: handoffPath };
   }
   if (source) {
     // A red head resolves nothing: the fixer hands back ci_failed with these check names.
@@ -1022,69 +702,13 @@ async function verifyFixerDispositionCore(
   let evaluation = await evaluate();
 
   const actions = [];
-  const residualFailures = [];
-  // A deferred thread the delta review left not_resolved or cannot_verify gets one residual-status reply and stays open.
-  // Shared by the ACT and THREAD routes; --check only observes the reply and reports it missing; a live reply carrying the marker makes re-entry post nothing.
-  {
-    const deferred = handoff.dispositions.filter((entry) => entry.disposition === FIXER_DISPOSITION_KIND.DEFERRED && !entry.replyNote);
-    const openTargets = deferred.length > 0 ? planBatchReplyTargets(initialSnapshot, "all").matchedTargets : [];
-    for (const entry of deferred) {
-      const target = openTargets.find((candidate) => candidate.threadId === entry.threadId);
-      if (!target) continue;
-      // The ACT route's authenticated delta statuses are authoritative; the delta record lookup serves the THREAD route.
-      let blocked = null;
-      if (Array.isArray(actList) && deltaStatuses) {
-        const actFingerprints = new Set(actList.map((item) => item?.fingerprint ?? fingerprintFinding(item)));
-        const { members } = selectActThreadBinding(initialSnapshot, entry.threadId, gateLogin, actFingerprints);
-        const status = members.map((fp) => deltaStatuses.get(fp)).find((value) => value === "not_resolved" || value === "cannot_verify");
-        if (status) blocked = { status };
-      }
-      blocked ??= await findDeltaBlockedFixedReply(
-        [{ threadId: entry.threadId, body: "", commit: entry.fixingCommitSha }],
-        { repo: options.repo, pr: options.pr, parsed: initialSnapshot, tmpRoot: path.resolve(repoRoot, tmpRoot) },
-        runtime,
-      );
-      if (!blocked) continue;
-      // Idempotent per fixing commit: a marker from an earlier round's commit never suppresses this round's status.
-      if (initialSnapshot.comments.some((comment) => comment.threadId === entry.threadId
-        && String(comment.body).includes(RESIDUAL_REPLY_MARKER) && String(comment.body).includes(entry.fixingCommitSha))) continue;
-      if (options.check) {
-        residualFailures.push({ threadId: entry.threadId, expectedCommit: entry.fixingCommitSha, failedStep: "residual_reply_failed", error: "residual-status reply not observed live" });
-        continue;
-      }
-      try {
-        await replyAndMaybeResolve(
-          {
-            repo: options.repo, pr: options.pr, commentId: target.commentId, threadId: entry.threadId,
-            body: `${RESIDUAL_REPLY_MARKER} ${blocked.status} after the delta review of commit ${entry.fixingCommitSha}; this thread stays open for the next gate round.`,
-            resolve: false, validatedSnapshot: initialSnapshot,
-          },
-          runtime,
-        );
-        actions.push({ threadId: entry.threadId, ok: true, step: "residual_replied" });
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        actions.push({ threadId: entry.threadId, ok: false, error: message });
-        residualFailures.push({ threadId: entry.threadId, expectedCommit: entry.fixingCommitSha, failedStep: "residual_reply_failed", error: message });
-      }
-    }
-  }
+  const markerFailures = [];
   // Only progress steps that ARE authorized (commit contained) and that are
   // actually actionable via reply/resolve; commit_not_contained and
   // missing_from_handoff never trigger a mutation (Non-goals: a SHA alone, or
   // a claim with no ledger entry, is never evidence).
-  // A thread the delta review of the fix left not_resolved or cannot_verify gets no "Fixed" reply.
   const entryFor = (threadId) => handoff.dispositions.find((candidate) => candidate.threadId === threadId);
-  const deltaBlocked = new Map();
-  for (const entry of evaluation.incomplete.filter((e) => e.threadId && e.expectedCommit && (e.failedStep === FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING || e.failedStep === FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED))) {
-    const blocked = await findDeltaBlockedFixedReply(
-      [{ threadId: entry.threadId, body: composeFixerReplyBody(entryFor(entry.threadId)), commit: entry.expectedCommit }],
-      { repo: options.repo, pr: options.pr, parsed: initialSnapshot, tmpRoot: path.resolve(repoRoot, tmpRoot) },
-      runtime,
-    );
-    if (blocked) deltaBlocked.set(entry.threadId, blocked);
-  }
-  const actionable = evaluation.incomplete.filter((entry) => entry.threadId && !deltaBlocked.has(entry.threadId) && (
+  const actionable = evaluation.incomplete.filter((entry) => entry.threadId && (
     entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING
     || entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.NOT_RESOLVED
   ));
@@ -1152,7 +776,7 @@ async function verifyFixerDispositionCore(
       const ownLogin = matches.some((marker) => !marker.trusted) ? await resolveAuthenticatedLogin(runtime).catch(() => null) : null;
       const prior = matches.find((marker) => marker.trusted || ownLogin === null || (marker.author ?? "").toLowerCase() === ownLogin.toLowerCase());
       if (prior) {
-        if (!prior.trusted) residualFailures.push(untrustedMarker(id, expectedCommit, prior.author ?? "an unknown identity"));
+        if (!prior.trusted) markerFailures.push(untrustedMarker(id, expectedCommit, prior.author ?? "an unknown identity"));
         continue;
       }
       try {
@@ -1176,52 +800,38 @@ async function verifyFixerDispositionCore(
     evaluation = await evaluate();
     for (const { reviewId: id, expectedCommit } of evaluation.incomplete.filter((entry) => entry.reviewId === reviewId && entry.failedStep === FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING && postedBy.has(entry.reviewId))) {
       const { login, trusted } = postedBy.get(id);
-      residualFailures.push(trusted
+      markerFailures.push(trusted
         ? { reviewId: id, expectedCommit, failedStep: FIXER_DISPOSITION_FAILED_STEP.REPLY_MISSING, error: `the trusted marker comment by ${login} for review ${id} is not listed yet; re-run the verifier` }
         : untrustedMarker(id, expectedCommit, login));
     }
   }
 
-  const incomplete = [...evaluation.incomplete, ...residualFailures].map((entry) => (deltaBlocked.has(entry.threadId)
-    ? { ...entry, failedStep: FIXER_DISPOSITION_FAILED_STEP.DELTA_BLOCKED, deltaStatus: deltaBlocked.get(entry.threadId).status, deltaRecord: deltaBlocked.get(entry.threadId).recordPath }
-    : entry));
+  const incomplete = [...evaluation.incomplete, ...markerFailures];
   const activeFixer = evaluation.ok ? undefined : await bindActiveFixer(false);
-  if (!options.check && evaluation.ok && residualFailures.length === 0) {
+  if (!options.check && evaluation.ok && markerFailures.length === 0) {
     await writeFile(fullPath, `${JSON.stringify({ ...handoff, ...delivery, headSha: options.headSha, complete: true }, null, 2)}\n`, "utf8");
   }
   return {
-    // A failed residual-status reply is not delivered: nonzero exit naming the thread.
-    ok: residualFailures.length === 0,
-    ...(residualFailures.length ? { error: residualReason(residualFailures) } : {}),
+    // A review-body marker that failed to post or is untrusted is not delivered: nonzero exit naming the review.
+    ok:markerFailures.length === 0,
+    ...(markerFailures.length ? { error: markerFailureReason(markerFailures) } : {}),
     repo: options.repo,
     pr: options.pr,
     headSha: options.headSha,
     checkpointPath: options.check ? null : logPath,
-    complete: evaluation.ok && residualFailures.length === 0,
+    complete: evaluation.ok && markerFailures.length === 0,
     ...(activeFixer ? { activeFixer } : {}),
     incomplete,
     forbiddenActions: evaluation.forbiddenActions,
     nextAction: evaluation.nextAction,
-    reason: residualFailures.length > 0 ? residualReason(residualFailures)
-      : deltaBlocked.size > 0 ? deltaBlockedReason(incomplete) : evaluation.reason,
+    reason: markerFailures.length > 0 ? markerFailureReason(markerFailures) : evaluation.reason,
     actions,
   };
 }
 
-// A thread residual names its threads; a review-body residual names the review and carries its own remedy.
-function residualReason(failures) {
-  const threads = failures.filter((failure) => failure.threadId);
-  return [
-    ...(threads.length ? [`residual-status reply failed for thread(s) ${threads.map((failure) => failure.threadId).join(", ")}; re-run the verifier`] : []),
-    ...failures.filter((failure) => !failure.threadId).map((failure) => `review ${failure.reviewId}: ${failure.failedStep}: ${failure.error}`),
-  ].join("; ");
-}
-
-// Re-derived from the remapped incomplete list so one output never carries two failedStep values.
-function deltaBlockedReason(incomplete) {
-  const parts = incomplete.map((entry) => `thread ${entry.threadId} (failed step: ${entry.failedStep}${entry.deltaStatus ? `, delta status: ${entry.deltaStatus}` : ""})`);
-  return `Fixer disposition is incomplete for ${incomplete.length} tackled thread(s): ${parts.join("; ")}. `
-    + "A delta_blocked thread is not fixed yet: fix it. The delta review is retired, so run `" + fullPhaseEmitCommand() + "`, then re-run this verifier.";
+// A review-body failure names the review and carries its own remedy.
+function markerFailureReason(failures) {
+  return failures.map((failure) => `review ${failure.reviewId}: ${failure.failedStep}: ${failure.error}`).join("; ");
 }
 
 async function main() {

@@ -209,7 +209,8 @@ Fail-closed semantics:
   - `bundleKind = needs_reconcile`
   - `routeKind = needs_reconcile`
   - `selectedStrategy = null` in the canonical bundle (`none` is permitted only as the startup wrapper's display key)
-  - `loopState = unknown`
+  - `loopState` = the passed resolved `loopState`, or `unknown` when none was resolved
+  - `executionMode` = the requested mode
   - `nextAction` must instruct reconciliation before routing/status answers
 - `loop build-envelope` MUST accept that intentional null strategy and emit an actionable terminal reconciliation envelope; it MUST NOT coerce the result into a routed strategy
   - exception: a `config_load_failed` startup (`bundle.configError` present) stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed` (`CONFIG-LOAD-FAIL-CLOSED` in [Artifact authority contract](artifact-authority-contract.md))
@@ -329,7 +330,7 @@ For issue targets, authoritative issue↔PR linkage resolution remains part of s
 
 - when canonical issue state includes `linkedPr`, route selection first uses that linked PR as the authoritative routable artifact
 - when canonical issue state does **not** include `linkedPr`, status/reporting consumers must still require explicit authoritative linkage resolution before asserting there is no open linked PR
-- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled
+- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled; a body whose single `Closes #<n> [slice: <id>]` line names the issue skips the sibling check, and `pr create` still fails closed without that line
   Issue and PR startup reuse the same PR route and derive ownership from its author. For coordinator startup, a single GitHub `closingIssuesReferences` issue populates the existing target issue field; several closing issues refuse with the candidate list unless `--issue <n>` names one of them, which startup then binds, and the refusal's `recovery` names `loop startup --issue <lowest candidate>`. Emission reads no `--issue`: it accepts the startup-recorded issue while that issue is still one of the live closing issues, and a secondary closing issue linked after startup is ownership-checked at the next startup. Zero keeps the existing issue-less authority (a promoted plan file or the validated lightweight PR-body spec) and binds no target issue. `--issue` startup refuses when the linked PR's single closing issue is not the requested issue, including when the PR closes no issue. Authorized human linked drafts carry the same draft-gate continuation through either entrypoint. Lifecycle umbrella refinement keeps its existing multi-issue resolver. See ADR 0264 (`docs/decisions/0264-single-closing-issue-coordinator-startup.md`).
 
 ## Deterministic routing order

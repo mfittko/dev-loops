@@ -64,8 +64,10 @@ function listUserProjectsResponse(projects) {
 function getFieldsResponse(fields) {
   return { data: { node: { fields: { nodes: fields, pageInfo: { hasNextPage: false } } } } };
 }
-function itemsByContentResponse(items) {
-  return { data: { node: { items: { nodes: items, pageInfo: { hasNextPage: false, endCursor: null } } } } };
+// The issue-side lookup envelope: `issueOrPullRequest(n).projectItems`.
+function projectItemsResponse(items) {
+  const nodes = items.map((item) => ({ isArchived: false, project: { id: PROJECT.id }, ...item }));
+  return { data: { repository: { issueOrPullRequest: { projectItems: { nodes, pageInfo: { hasNextPage: false, endCursor: null } } } } } };
 }
 function resolvePrResponse(id) {
   return { data: { repository: { issueOrPullRequest: { id, __typename: "PullRequest" } } } };
@@ -119,7 +121,7 @@ test("enqueueIssuelessLightweightPr: adds a new PR item in In Progress", async (
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([]),
+      projectItemsResponse([]),
       resolvePrResponse("PR_kwDO_42"),
       addItemResponse("PVTI_new"),
       updateFieldResponse(),
@@ -153,7 +155,7 @@ test("enqueueIssuelessLightweightPr: idempotent — an already-present item is n
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([existing]),
+      projectItemsResponse([existing]),
     ];
     const board = await enqueueIssuelessLightweightPr({
       repo: "owner/repo",
@@ -209,7 +211,7 @@ test("enqueueBoardItem: adds a new ISSUE item into the requested Backlog column"
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([]),
+      projectItemsResponse([]),
       resolveIssueResponse("I_kwDO_10"),
       addItemResponse("PVTI_new"),
       updateFieldResponse(),
@@ -240,7 +242,7 @@ test("enqueueBoardItem: default column is In Progress (issue-less lightweight-PR
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([]),
+      projectItemsResponse([]),
       resolvePrResponse("PR_kwDO_42"),
       addItemResponse("PVTI_new"),
       updateFieldResponse(),
@@ -282,7 +284,7 @@ test("create-pr --lightweight on an issue-less body enqueues the new PR board it
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([]),
+      projectItemsResponse([]),
       resolvePrResponse("PR_kwDO_42"),
       addItemResponse("PVTI_new"),
       updateFieldResponse(),
@@ -331,8 +333,6 @@ test("create-pr --lightweight with a Closes #N body is tracker-backed and byte-i
     );
 
     assert.equal(result.code, 0);
-    // The fixture sets no changelog.required, so only the skip notice appears.
-    assert.equal(result.stderr, "[create-pr] changelog completeness check skipped: changelog.required is not set (LIFECYCLE-CHANGELOG-COMPLETENESS)\n");
     assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/42\n");
     const ghCalls = (await readFile(ghLogPath, "utf8")).trim().split("\n").filter(Boolean);
     // linked-PR probe + gh pr create — no board calls
@@ -393,7 +393,7 @@ test("create-pr --lightweight with --repo=owner/repo (equals form) enqueues the 
       userPayload(),
       listUserProjectsResponse([PROJECT]),
       getFieldsResponse([STATUS_FIELD]),
-      itemsByContentResponse([]),
+      projectItemsResponse([]),
       resolvePrResponse("PR_kwDO_42"),
       addItemResponse("PVTI_new"),
       updateFieldResponse(),

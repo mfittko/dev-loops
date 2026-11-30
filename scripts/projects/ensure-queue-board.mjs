@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
 import { resolveSettings } from "./_resolve-project.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
@@ -39,14 +39,6 @@ Exit codes:
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -79,10 +71,10 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project": {
-        const raw = requireValue(token, "--project requires a numeric value");
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const num = Number(raw);
         if (!Number.isInteger(num) || num <= 0) {
           throw parseError(`--project must be a positive integer, got "${raw}"`);
@@ -91,10 +83,10 @@ function parseCliArgs(argv) {
         break;
       }
       case "title":
-        args.title = requireValue(token, "--title requires a value");
+        args.title = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "link-repo":
-        args.linkRepo = requireValue(token, "--link-repo requires a value (owner/name)");
+        args.linkRepo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "repair-rename":
         if (token.value !== undefined) {
@@ -103,7 +95,7 @@ function parseCliArgs(argv) {
         args.repairRename = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
@@ -230,10 +222,6 @@ async function resolveRepoId(slug, env, runChild) {
   }
   return payload.data.repository.id;
 }
-
-// ── Paginated project listing (shared discovery) ──────────────────────────
-
-const listAllProjects = discoverProjects;
 
 // ── Paginated field listing ──────────────────────────────────────────────
 // ensure reads a WIDER option projection (color/description) than the shared
@@ -437,7 +425,7 @@ async function main(args, { env = process.env, runChild } = {}) {
   const { id: ownerId, kind: ownerKind } = await resolveOwner(owner, env, child);
 
   // 2. Look for existing project
-  const projects = await listAllProjects(owner, ownerKind, env, child);
+  const projects = await discoverProjects(owner, ownerKind, env, child);
   let project;
   if (args.project) {
     project = projects.find((p) => p.number === args.project);
@@ -450,6 +438,35 @@ async function main(args, { env = process.env, runChild } = {}) {
   } else {
     project = projects.find((p) => p.title === title);
   }
+
+  // Link the project to the repo when requested; returns the linked slug or null.
+  const link = async (proj) => {
+    if (!linkRepo) return null;
+    const repoId = await resolveRepoId(linkRepo, env, child);
+    await ghGraphql(LINK_PROJECT_TO_REPO, {
+      projectId: proj.id,
+      repositoryId: repoId,
+    }, env, child);
+    return linkRepo;
+  };
+  const report = (proj, statusFieldId, linkedRepo, repairs) => ({
+    ok: true,
+    project: {
+      id: proj.id,
+      number: proj.number,
+      title: proj.title,
+      url: proj.url,
+      statusFieldId,
+      ...(linkedRepo ? { linkedRepo } : {}),
+    },
+    repairs,
+  });
+  const createStatusField = async (proj, failure) => {
+    const payload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, { projectId: proj.id }, env, child);
+    const newField = payload?.data?.createProjectV2Field?.projectV2Field;
+    if (!newField) throw Object.assign(new Error(failure), { code: "CREATE_FIELD_FAILED" });
+    return newField;
+  };
 
   if (project) {
     // Project exists — verify Status field (paginated)
@@ -467,60 +484,12 @@ async function main(args, { env = process.env, runChild } = {}) {
         env,
         child,
       );
-
-      let linkedRepo = null;
-      if (linkRepo) {
-        const repoId = await resolveRepoId(linkRepo, env, child);
-        await ghGraphql(LINK_PROJECT_TO_REPO, {
-          projectId: project.id,
-          repositoryId: repoId,
-        }, env, child);
-        linkedRepo = linkRepo;
-      }
-      return {
-        ok: true,
-        project: {
-          id: project.id,
-          number: project.number,
-          title: project.title,
-          url: project.url,
-          statusFieldId: statusField.id,
-          ...(linkedRepo ? { linkedRepo } : {}),
-        },
-        repairs,
-      };
+      return report(project, statusField.id, await link(project), repairs);
     }
 
     // No Status field — create it
-    const createFieldPayload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, {
-      projectId: project.id,
-    }, env, child);
-    const newField = createFieldPayload?.data?.createProjectV2Field?.projectV2Field;
-    if (!newField) {
-      throw Object.assign(new Error("Failed to create Status field"), { code: "CREATE_FIELD_FAILED" });
-    }
-
-    let linkedRepo = null;
-    if (linkRepo) {
-      const repoId = await resolveRepoId(linkRepo, env, child);
-      await ghGraphql(LINK_PROJECT_TO_REPO, {
-        projectId: project.id,
-        repositoryId: repoId,
-      }, env, child);
-      linkedRepo = linkRepo;
-    }
-    return {
-      ok: true,
-      project: {
-        id: project.id,
-        number: project.number,
-        title: project.title,
-        url: project.url,
-        statusFieldId: newField.id,
-        ...(linkedRepo ? { linkedRepo } : {}),
-      },
-      repairs: EMPTY_REPAIRS,
-    };
+    const newField = await createStatusField(project, "Failed to create Status field");
+    return report(project, newField.id, await link(project), EMPTY_REPAIRS);
   }
 
   // 3. Create project
@@ -533,38 +502,10 @@ async function main(args, { env = process.env, runChild } = {}) {
     throw Object.assign(new Error("Failed to create project board"), { code: "CREATE_PROJECT_FAILED" });
   }
 
-  // 4. Link to repo if --link-repo provided
-  let linkedRepo = null;
-  if (linkRepo) {
-    const repoId = await resolveRepoId(linkRepo, env, child);
-    await ghGraphql(LINK_PROJECT_TO_REPO, {
-      projectId: project.id,
-      repositoryId: repoId,
-    }, env, child);
-    linkedRepo = linkRepo;
-  }
-
-  // 5. Create Status field on new project
-  const createFieldPayload = await ghGraphql(CREATE_SINGLE_SELECT_FIELD, {
-    projectId: project.id,
-  }, env, child);
-  const newField = createFieldPayload?.data?.createProjectV2Field?.projectV2Field;
-  if (!newField) {
-    throw Object.assign(new Error("Failed to create Status field on new project"), { code: "CREATE_FIELD_FAILED" });
-  }
-
-  return {
-    ok: true,
-    project: {
-      id: project.id,
-      number: project.number,
-      title: project.title,
-      url: project.url,
-      statusFieldId: newField.id,
-      ...(linkedRepo ? { linkedRepo } : {}),
-    },
-    repairs: EMPTY_REPAIRS,
-  };
+  // 4. Link to repo if --link-repo provided, then create the Status field
+  const linkedRepo = await link(project);
+  const newField = await createStatusField(project, "Failed to create Status field on new project");
+  return report(project, newField.id, linkedRepo, EMPTY_REPAIRS);
 }
 
 // ── CLI entrypoint ──────────────────────────────────────────────────────
@@ -594,7 +535,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
 
   try {
     const result = await main(args, { env });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(`${formatCliError(err)}\n`);
     process.exitCode = classifyExitCode(err);

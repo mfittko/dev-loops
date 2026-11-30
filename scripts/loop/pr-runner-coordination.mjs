@@ -213,7 +213,7 @@ async function main() {
         return;
       }
     }
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     const payload = formatCliError(error, { usage: USAGE });
     console.error(JSON.stringify(payload));

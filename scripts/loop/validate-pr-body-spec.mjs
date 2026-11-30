@@ -25,7 +25,8 @@ const USAGE = `Usage:
 Validate that a PR body carries the lightweight spec-of-record invariants
 (Objective/why, In scope, Explicit non-goals, testable Acceptance criteria,
 Definition of done, Open questions/risks, and — unless --no-issue is given —
-a GitHub closing-keyword issue reference such as \`Closes #123\`).
+a GitHub closing-keyword issue reference such as \`Closes #123\`, or a
+\`Refs #123 [slice: <id>]\` slice line, which counts as the issue reference).
 Required (exactly one):
   --repo <owner/name> --pr <number>   Fetch the PR body via gh and validate it
   --input <path>                      Path to a JSON file with { "body": "..." }
@@ -33,7 +34,7 @@ Required (exactly one):
                                       back in the result when present)
 Optional:
   --expected-issue <n>                Positive integer; the referenced closing
-                                      issue(s) must include this number, else
+                                      or Refs slice issue(s) must include this number, else
                                       "closes_wrong_issue". Mutually exclusive
                                       with --no-issue.
   --no-issue                          Explicit issue-less mode (#1210): the PR
@@ -208,7 +209,7 @@ export async function runCli(
   try {
     const result = await validatePrBodySpecFromOptions(options, { env, ghCommand });
     // Fail closed: a body missing any invariant maps result.ok=false to exit 1.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

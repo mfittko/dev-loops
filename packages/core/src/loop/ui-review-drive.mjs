@@ -26,7 +26,7 @@
 
 import { trimmedOrNull } from "./normalize.mjs";
 
-const MUST_FIX = "must-fix";
+export const MUST_FIX = "must-fix";
 
 /** Request header the drive advertises its drive-session id on, so a cooperating
  * app can tag the dev-DB rows a create/edit/upload persists during the walk.

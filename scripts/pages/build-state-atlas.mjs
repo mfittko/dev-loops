@@ -117,12 +117,10 @@ const outerDiagram = renderStateDiagram(
 const gateDiagram = renderGateFlowchart(PUBLIC_DEV_LOOP_GATE_CONTRACT);
 
 // PR lifecycle: the 13-state vocabulary + required transitions exported by
-// packages/core/src/loop/pr-lifecycle.mjs, re-exported here so
-// this module's public surface is unchanged. The L2/L3 state-machine
+// packages/core/src/loop/pr-lifecycle.mjs. The L2/L3 state-machine
 // conformance harness (scripts/docs/validate-state-machine-conformance.mjs)
 // imports the same core module directly rather than through this one, so it
 // never pulls in this page generator's diagram-rendering work at load time.
-export { PR_LIFECYCLE_STATES, PR_LIFECYCLE_TRANSITIONS };
 const prLifecycleDiagram = renderStateDiagram(PR_LIFECYCLE_TRANSITIONS, PR_LIFECYCLE_STATES);
 
 // --- Statically-authored diagram (documented, table-less source) ---
@@ -239,7 +237,7 @@ const SECTIONS = [
     title: 'Gate fix loop',
     source: 'packages/core/src/loop/fix-loop-state.mjs — FIX_LOOP_STATE + FIX_LOOP_TRANSITIONS',
     prose: [
-      'One fix sequence for a PR head is one state machine: the fixer commits and pushes a candidate in the full phase, CI settles on the pushed candidate, and a tool-built disposition closes the sequence. Every fail-closed state has a sanctioned exit, and a foreign commit (developer, CI fix, base merge) enters the <code>head_moved</code> state, which exits to a full gate round.',
+      'One fix sequence for a PR head is one state machine: the fixer commits and pushes a candidate in the full phase, CI settles on the pushed candidate, and a fixer-written handoff, verified at the candidate or carried to a descendant, closes the sequence. Every fail-closed state has a sanctioned exit, and a foreign commit (developer, CI fix, base merge) enters the <code>head_moved</code> state, which exits to a full gate round.',
       'A full gate round on the live head is the fallback authority and always terminal. Transitions that later slices of issue 2787 implement are tracked as known gaps in the conformance harness.',
     ],
     diagram: fixLoopDiagram,

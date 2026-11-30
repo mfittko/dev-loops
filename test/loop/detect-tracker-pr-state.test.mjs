@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { parseDetectTrackerPrCliArgs } from "../../scripts/loop/detect-tracker-pr-state.mjs";
 
@@ -51,7 +51,8 @@ test("parseDetectTrackerPrCliArgs parses -h", () => {
 });
 
 // ---------------------------------------------------------------------------
-// CLI integration: --input mode
+// CLI integration: --input mode. The per-state matrix lives in
+// packages/core/test/tracker-pr-state.test.mjs; these cases pin the CLI wiring.
 // ---------------------------------------------------------------------------
 
 test("detect-tracker-pr-state CLI emits stable output for ready_no_pr state", async () => {
@@ -73,153 +74,6 @@ test("detect-tracker-pr-state CLI emits stable output for ready_no_pr state", as
     assert.equal(parsed.reverseSyncAction, "none");
     assert.ok(typeof parsed.nextAction === "string" && parsed.nextAction.length > 0);
     assert.ok(parsed.snapshot);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits stable output for draft_pr_open state", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-2",
-      prExists: true,
-      prNumber: 10,
-      prDraft: true,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "draft_pr_open");
-    assert.deepEqual(parsed.allowedTransitions, ["pr_reviewable"]);
-    assert.equal(parsed.reverseSyncAction, "set_in_progress");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits stable output for pr_reviewable state", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-3",
-      prExists: true,
-      prNumber: 11,
-      prHeadSha: "abc1234",
-      prDraft: false,
-      prMerged: false,
-      prClosed: false,
-      draftGateCommentVisible: true,
-      draftGateCommentHeadSha: "abc1234",
-      draftGateCommentVerdict: "clean",
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "pr_reviewable");
-    assert.equal(parsed.reverseSyncAction, "set_reviewable");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits stable output for pr_merged state", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-4",
-      prExists: true,
-      prNumber: 12,
-      prMerged: true,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "pr_merged");
-    assert.deepEqual(parsed.allowedTransitions, []);
-    assert.equal(parsed.reverseSyncAction, "set_done");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits stable output for pr_closed_unmerged state", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-5",
-      prExists: true,
-      prNumber: 13,
-      prClosed: true,
-      prMerged: false,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "pr_closed_unmerged");
-    assert.equal(parsed.reverseSyncAction, "none");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI treats closed draft PR snapshots as pr_closed_unmerged", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-5",
-      prExists: true,
-      prNumber: 13,
-      prClosed: true,
-      prDraft: true,
-      prMerged: false,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "pr_closed_unmerged");
-    assert.equal(parsed.reverseSyncAction, "none");
-    assert.equal(parsed.snapshot.prDraft, true);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits stable output for no_tracker_item state", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: false,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "no_tracker_item");
-    assert.equal(parsed.reverseSyncAction, "none");
-    assert.deepEqual(parsed.allowedTransitions, []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -298,78 +152,6 @@ test("detect-tracker-pr-state CLI emits blocked_needs_user_decision for contradi
     assert.equal(parsed.ok, true);
     assert.equal(parsed.state, "blocked_needs_user_decision");
     assert.equal(parsed.reverseSyncAction, "none");
-    assert.deepEqual(parsed.allowedTransitions, []);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits blocked_needs_user_decision when prNumber is present but prExists is false", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-PARTIAL",
-      prExists: false,
-      prNumber: 55,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.snapshot.prNumber, 55);
-    assert.equal(parsed.snapshot.prExists, false);
-    assert.equal(parsed.state, "blocked_needs_user_decision");
-    assert.equal(parsed.reverseSyncAction, "none");
-    assert.deepEqual(parsed.allowedTransitions, []);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits blocked_needs_user_decision for orphan PR snapshot", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: false,
-      prExists: true,
-      prNumber: 42,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "blocked_needs_user_decision");
-    assert.equal(parsed.reverseSyncAction, "none");
-    assert.deepEqual(parsed.allowedTransitions, []);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("detect-tracker-pr-state CLI emits pr_merged for merged-plus-closed snapshot", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "tracker-pr-state-test-"));
-  try {
-    const snapshotPath = await writeTempJson(tempDir, "snapshot.json", {
-      trackerItemExists: true,
-      trackerItemId: "PROJ-Y",
-      prExists: true,
-      prNumber: 77,
-      prMerged: true,
-      prClosed: true,
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-    assert.equal(result.code, 0, `expected exit 0, got: ${result.stderr}`);
-
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.state, "pr_merged");
-    assert.equal(parsed.reverseSyncAction, "set_done");
     assert.deepEqual(parsed.allowedTransitions, []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });

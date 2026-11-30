@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 const USAGE = `Usage: manage-sub-issues.mjs <command> --repo <owner/name> --issue <number> [options]
 Deterministic helper for reading, linking, ordering, and verifying GitHub sub-issue trees.
@@ -263,12 +264,12 @@ async function ghApi(ghCommand, args, env, expectJson = true) {
 }
 async function listSubIssues(owner, name, issue, { env, ghCommand }) {
   const path = buildSubIssuesListPath(owner, name, issue);
-  const payload = await ghApi(ghCommand, [path], env);
+  const payload = await ghApi(ghCommand, ["--paginate", "--slurp", path], env);
   if (!Array.isArray(payload)) {
     throw new Error("Invalid sub-issues payload: expected an array");
   }
   const subIssues = [];
-  for (const raw of payload) {
+  for (const raw of flattenPaginatedSlurp(payload)) {
     const normalized = normalizeSubIssue(raw);
     if (normalized) {
       subIssues.push(normalized);
@@ -441,7 +442,7 @@ export async function runCli(
   } else if (command === "verify") {
     result = await runVerify({ repo, issue, expected, ordered }, { env, ghCommand });
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {

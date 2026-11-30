@@ -1437,6 +1437,12 @@
               "description": "No-turn-progress window in minutes before a child is treated as stalled.",
               "type": "integer",
               "minimum": 1
+            },
+            "laneThresholdMinutes": {
+              "default": 120,
+              "description": "No-activity window in minutes before `loop info` reports a lane stale (report only).",
+              "type": "integer",
+              "minimum": 1
             }
           },
           "additionalProperties": false
@@ -2182,7 +2188,7 @@
       "properties": {
         "required": {
           "type": "boolean",
-          "description": "`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation, in pre-push-delta results and in `test:docs`. Default `false`: the rule is skipped."
+          "description": "`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped."
         }
       },
       "additionalProperties": false,

@@ -65,7 +65,7 @@ export async function runCli(argv = process.argv.slice(2), { env = process.env, 
   if (env.GITHUB_OUTPUT) {
     await appendFile(env.GITHUB_OUTPUT, `presentations=${result.presentations}\narticles=${result.articles}\n`, "utf8");
   }
-  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, ...result }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   return result;
 }
 

@@ -13,7 +13,7 @@ import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-
 import { evaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval, policyChangeApprovalRefusal } from "./_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
-import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { sanitizeInline } from "./post-gate-findings.mjs";
 import { findOperatorOwnedLineRefusal } from "@dev-loops/core/github/operator-owned-lines";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -113,7 +113,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const reasons = [];
   if (question > 0) {
     reasons.push(
-      `${question} question thread(s): if unanswered, post a resolving answer reply, then rerun close-gate-findings — it reject-closes an answered question the judge rejected (citing the judge's rejection rationale); an answered question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied, is closed by a close-gate-findings rerun, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; an answered question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
+      `${question} question thread(s): if unanswered, post a resolving answer reply, then rerun close-gate-findings — it reject-closes an answered question the judge rejected (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by a close-gate-findings rerun, as is an answered question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next settled gate round does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; an answered question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
     );
   }
   if (nit > 0) {
@@ -159,6 +159,18 @@ async function fetchPrState({ repo, pr }, { env, ghCommand, runChild: runChildIm
   return { id: d.id, isDraft: d.isDraft === true, headRefOid: typeof d.headRefOid === "string" ? d.headRefOid.trim() : null, baseRefName: typeof d.baseRefName === "string" ? d.baseRefName.trim() : null, state: typeof d.state === "string" ? d.state.trim() : null, mergeStateStatus: typeof d.mergeStateStatus === "string" ? d.mergeStateStatus.trim() : null, title: typeof d.title === "string" ? d.title : null, body: typeof d.body === "string" ? d.body : "", closingIssues };
 }
 
+export function normalizeCheckBucket(check = {}) {
+  const bucket = typeof check.bucket === "string" ? check.bucket.trim().toLowerCase() : "";
+  if (bucket) return bucket;
+  const state = typeof check.state === "string" ? check.state.trim().toLowerCase() : "";
+  if (["success", "passed", "pass"].includes(state)) return "pass";
+  if (["skipped", "skipping"].includes(state)) return "skipping";
+  if (["pending", "queued", "in_progress", "waiting", "requested", "expected", "action_required"].includes(state)) return "pending";
+  if (["failure", "failed", "fail", "error", "timed_out", "startup_failure"].includes(state)) return "fail";
+  if (["cancel", "cancelled", "canceled"].includes(state)) return "cancel";
+  return state || "unknown";
+}
+
 export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: runChildImpl }) {
   const result = await runChildImpl(ghCommand, ["pr", "checks", String(pr), "--repo", repo, "--json", "bucket,state,name,workflow"], env);
   if (result.code !== 0 && result.code !== 1 && result.code !== 8) throw new Error(`gh pr checks failed`);
@@ -166,8 +178,7 @@ export async function fetchCiStatus({ repo, pr }, { env, ghCommand, runChild: ru
   if (!stdout) return { status: "none" };
   const payload = parseJsonText(stdout);
   if (!Array.isArray(payload)) return { status: "none" };
-  const buck = (c = {}) => { const b = typeof c?.bucket === "string" ? c.bucket.trim().toLowerCase() : ""; if (b) return b; const s = typeof c?.state === "string" ? c.state.trim().toLowerCase() : ""; if (["success","passed","pass"].includes(s)) return "pass"; if (["skipped","skipping"].includes(s)) return "skipping"; if (["pending","queued","in_progress","waiting"].includes(s)) return "pending"; if (["failure","failed","fail","error","timed_out","startup_failure"].includes(s)) return "fail"; if (["cancel","cancelled"].includes(s)) return "cancel"; return s||"unknown"; };
-  const checks = payload.map(c => ({ bucket: buck(c) }));
+  const checks = payload.map(c => ({ bucket: normalizeCheckBucket(c) }));
   const blocking = checks.filter(c => !["pass","skipping"].includes(c.bucket));
   return { status: blocking.length === 0 ? "success" : "blocked", blockingSummary: blocking.length > 0 ? `Blocking: ${blocking.map(c=>c.bucket).join(", ")}` : null };
 }
@@ -288,23 +299,19 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   if (commentDiscipline.outcome === "block") {
     throw new Error(`PR #${options.pr} blocked by comment discipline: ${commentDiscipline.reasons.join("; ")}`);
   }
-  if (sizeBudget.waiver.t1Valid || sizeBudget.waiver.defaultValid) {
-    await postSizeBudgetWaiverComment(
-      { repo: options.repo, pr: options.pr, headSha, sizeBudget, reason: options.reason, approvedBy: options.approvedBy },
-      { env, ghCommand, runChild: runChildImpl },
-    );
-  }
   // Fail-closed PR-description contract for a TRACKER-BACKED PR (issue #1863):
   // mirrors pre-pr-ready-gate.mjs's guard on the raw `gh pr ready` path — no
   // waiver surface for this check (unlike size budget, a stripped-down PR
   // description is never an acceptable trade-off). `null` (not run) for an
   // issue-less PR — that path stays validate-pr-body-spec's existing
   // --no-issue job, unchanged.
-  const prBodySpec = prState.closingIssues.length > 0
-    ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: prState.closingIssues })
+  const sliceRef = extractSliceRef(prState.body);
+  const specIssues = prState.closingIssues.length > 0 ? prState.closingIssues : (sliceRef?.keyword === "Refs" ? [sliceRef.issue] : []);
+  const prBodySpec = specIssues.length > 0
+    ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
-    throw new Error(`PR #${options.pr} closes ${prState.closingIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference.`);
+    throw new Error(`PR #${options.pr} ${prState.closingIssues.length > 0 ? "closes" : "links"} ${specIssues.map((n) => `#${n}`).join(", ")} but its own body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the PR body must independently carry Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #N/Fixes #N reference (or a Refs #N [slice: <id>] line).`);
   }
   // restore-ready's seam (skipCiPrecondition) skipped CI, so the marker
   // verdict read above is the ONLY evidence the head is still clean; re-read
@@ -316,6 +323,12 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
     if (recheck.headRefOid !== headSha) {
       throw new Error(`PR #${options.pr} head changed from ${headSha.slice(0,7)} to ${recheck.headRefOid ? recheck.headRefOid.slice(0,7) : "unknown"} since draft_gate evidence was read; refusing to restore ready. Re-run restore-ready.`);
     }
+  }
+  if (sizeBudget.waiver.t1Valid || sizeBudget.waiver.defaultValid) {
+    await postSizeBudgetWaiverComment(
+      { repo: options.repo, pr: options.pr, headSha, sizeBudget, reason: options.reason, approvedBy: options.approvedBy },
+      { env, ghCommand, runChild: runChildImpl },
+    );
   }
   const readyResult = await runChildImpl(ghCommand, ["pr", "ready", String(options.pr), "--repo", options.repo], env);
   if (readyResult.code !== 0) throw new Error(`gh pr ready failed: ${readyResult.stderr?.trim() || `exit code ${readyResult.code}`}`);
@@ -340,10 +353,10 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   const options = parseReadyForReviewCliArgs(argv);
   if (options.help) { process.stdout.write(`${USAGE}\n`); return 0; }
   const result = await readyForReview(options, runtime);
-  return emitResult(result, { jq: options.jq, silent: options.silent });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReadyForReviewCliArgs(process.argv.slice(2)).help);
-  main().then(c => { process.exitCode = c; }).catch(e => { process.stderr.write(`${formatCliError(e, { usage: USAGE })}\n`); process.exitCode = 1; });
+  main().then(c => { process.exitCode = c; }).catch(e => { process.stderr.write(`${formatCliError(e)}\n`); process.exitCode = 1; });
 }

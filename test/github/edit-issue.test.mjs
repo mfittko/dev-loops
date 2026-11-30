@@ -42,6 +42,21 @@ test("editIssue (#2898): refuses to untick a checked row unless --allow-untick",
   assert.equal(parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1", "--body", "x", "--allow-untick=false"]).allowUntick, false);
 });
 
+test("editIssue: a body that drops the spike no-merge marker line is accepted (the marker rule is PR-only)", async () => {
+  const live = "text\n\n<!-- dev-loops:spike-pr no-merge -->\n";
+  const stub = makeGhStub([{ code: 0, stdout: "u\n", stderr: "" }], { repeatLastOnOverflow: true });
+  const run = (cmd, args, env) =>
+    args[1] === "view" ? Promise.resolve({ code: 0, stdout: JSON.stringify({ body: live }), stderr: "" }) : stub.run(cmd, args, env);
+  await editIssue({ repo: "o/n", issue: 7, body: "text", addAssignees: [], removeAssignees: [] }, { run });
+  assert.equal(stub.calls.length, 1);
+});
+
+test("parseEditIssueCliArgs: --enforce-grill reads =false as false", () => {
+  const args = ["--repo", "o/n", "--issue", "1", "--title", "x"];
+  assert.equal(parseEditIssueCliArgs([...args, "--enforce-grill"]).enforceGrill, true);
+  assert.equal(parseEditIssueCliArgs([...args, "--enforce-grill=false"]).enforceGrill, false);
+});
+
 test("parseEditIssueCliArgs: requires --repo, --issue and at least one edit", () => {
   assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n"]), /requires both --repo/);
   assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1"]), /at least one of/);

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -459,7 +459,7 @@ test("buildResolveDevLoopStartupResult returns reconcile reads when authoritativ
   assert.equal(result.selectedStrategy, "none");
   assert.deepEqual(result.requiredReads, ["skills/docs/public-dev-loop-contract.md"]);
   assert.match(result.nextAction, /reconcile/i);
-  assert.equal(result.canonicalStateSummary.loopState, "unknown");
+  assert.equal(result.canonicalStateSummary.loopState, "active");
 });
 
 test("summarizeCanonicalState keeps the public status summary fields stable", () => {
@@ -1609,8 +1609,8 @@ test("AC5 (3127): a failed spec-change read stops startup on prefer_local with a
   assert.ok(routed.warnings.some((w) => /spec-change read failed: \S/.test(w)));
 });
 
-test("AC5 (3127): the freshness check runs when the issue body has no AC heading", async () => {
-  const noAcBody = grilledFacts({ body: PROSE_BODY }).body; // a linked refinement doc and no AC-like heading
+test("AC5 (3127): the freshness check runs when the issue body has an AC / DoD matrix and no 'Acceptance Criteria' heading", async () => {
+  const noAcBody = grilledFacts().body; // the AC / DoD matrix heading only
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\n" + GRILL_REVIEW_LINE, createdAt: "2026-11-06T10:00:00Z" };
   const changed = await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
@@ -1625,14 +1625,14 @@ test("AC5 (3127): the freshness check runs when the issue body has no AC heading
   assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
 });
 
-test("3462: a clean linked-doc body without an AC heading is ready", async () => {
+test("3462: a clean body with an AC / DoD matrix and no 'Acceptance Criteria' heading is ready", async () => {
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\n" + GRILL_REVIEW_LINE, createdAt: "2026-11-06T10:00:00Z" };
   const ready = await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
-        stdout: JSON.stringify({ body: PROSE_BODY, lastEditedAt: null, comments: { nodes: [results] } }) },
+        stdout: JSON.stringify({ body: grilledFacts().body, lastEditedAt: null, comments: { nodes: [results] } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
     ], { matchMode: "claims" });
     return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
@@ -1654,7 +1654,8 @@ function grilledFacts({ section = true, review = true, matrix = true, body: over
 
 const GRILL_STOP_CASES = [
   ["never grilled", { comments: [] }, "provenance_missing"],
-  ["never grilled, prose-only body", { body: PROSE_BODY, comments: [] }, "provenance_missing"],
+  // Issue 3472: the fixture repo has no tmp/refinement/735-plan.md, so the linked doc does not resolve and is no refinement artifact.
+  ["never grilled, prose-only body", { body: PROSE_BODY, comments: [] }, "await_answers"],
   ["no Simplest design section", { section: false }, "simplest_design_missing"],
   ["no simplicity-review line", { review: false }, "simplicity_review_missing"],
   ["no AC / DoD matrix", { matrix: false }, "await_answers"],
@@ -1688,6 +1689,21 @@ for (const preference of ["prefer_local", "prefer_github_first"]) {
     });
   }
 }
+
+test("3472: a linked-doc-only body is ready when the linked doc exists in the repo", async () => {
+  const input = await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await mkdir(path.join(tempDir, "tmp", "refinement"), { recursive: true });
+    await writeFile(path.join(tempDir, "tmp", "refinement", "735-plan.md"), "# plan\n", "utf8");
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      grillGraphqlEntry({ body: PROSE_BODY }),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+    ], { matchMode: "claims" });
+    return buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: false, targetPreference: "prefer_local", env: { ...stub.env, ...resolverTestEnv() } });
+  }, { prefix: "resolve-dev-loop-linked-doc-" });
+  assert.equal(input.issueReadiness, "ready");
+});
 
 test("3462: a clean grill proceeds on prefer_local, with and without --lightweight", async () => {
   const run = (extra) => withTempDir(async (tempDir) => {
@@ -4807,11 +4823,13 @@ test("resolveIssuelessLightweightEligibility: missing size evidence fails closed
 });
 
 // Issue 3224 AC1: `loop startup --claim` gives the lane a run id only in a linked worktree.
-async function runClaimStartup(cwd) {
-  execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd, stdio: "ignore" });
-  await writeFile(path.join(cwd, ".devloops"), "version: 1\nstrategy: local-first\ninputSource: phase-docs\n", "utf8");
+async function runClaimStartup(cwd, runId, { setup = true } = {}) {
+  if (setup) {
+    execFileSync("git", ["remote", "add", "origin", "git@github.com:mfittko/dev-loops.git"], { cwd, stdio: "ignore" });
+    await writeFile(path.join(cwd, ".devloops"), "version: 1\nstrategy: local-first\ninputSource: phase-docs\n", "utf8");
+  }
   const ghStub = await writeGhStubHelper(cwd, []);
-  return runNode(["--issue", "1025", "--claim"], { cwd, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: undefined }) } });
+  return runNode(["--issue", "1025", "--claim"], { cwd, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_RUN_ID: runId }) } });
 }
 
 test("runCli --claim from a linked worktree writes the run-context file and reports runContext", async () => {
@@ -4886,4 +4904,56 @@ test("--claim refuses with a remedy when the run-context file is a symlink (PR 3
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+test("loop startup refreshes lastHeartbeatAt only when the resolved run id matches the file (issue 1963)", async () => {
+  await withTempDir(async (tempDir) => {
+    writeFileSync(path.join(tempDir, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
+    mkdirSync(path.join(tempDir, ".pi"));
+    const file = path.join(tempDir, ".pi", "dev-loop-run-context.json");
+    const stamped = { runId: "devloops-lane", mintedAt: "2026-11-30T00:00:00.000Z", lastHeartbeatAt: "2026-11-30T01:00:00.000Z" };
+    writeFileSync(file, JSON.stringify(stamped));
+    const inputPath = await writeTempJson(tempDir, "startup.json", {
+      currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+      artifactState: "open",
+      issueLinkageResolution: "not_applicable",
+    });
+    // A foreign run id (the loop info preview) writes nothing.
+    await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stamped);
+    // Two matching startups keep runId and mintedAt, move only lastHeartbeatAt, and leave no temp file.
+    for (let i = 0; i < 2; i++) {
+      await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "devloops-lane" } });
+      const after = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(after.runId, stamped.runId);
+      assert.equal(after.mintedAt, stamped.mintedAt);
+      assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(stamped.lastHeartbeatAt));
+    }
+    assert.deepEqual(readdirSync(path.join(tempDir, ".pi")).filter((n) => n.endsWith(".tmp")), []);
+  }, { prefix: "startup-heartbeat-" });
+});
+
+test("loop startup --claim mints a run-context file that a later startup keeps and refreshes (issue 1963)", async () => {
+  await withTempDir(async (tempDir) => {
+    const main = path.join(tempDir, "main");
+    await mkdir(main);
+    await initFeatureBranchRepo(main);
+    const lane = path.join(tempDir, "lane");
+    execFileSync("git", ["worktree", "add", "-b", "issue-1025", lane], { cwd: main, stdio: "ignore" });
+    const first = await runClaimStartup(lane);
+    assert.equal(first.code, 0, first.stderr);
+    const { runId } = JSON.parse(first.stdout).runContext;
+    const file = path.join(lane, ".pi", "dev-loop-run-context.json");
+    const minted = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(minted.runId, runId);
+    // Backdate the heartbeat so the second startup's refresh is observable.
+    const old = "2026-11-30T00:00:00.000Z";
+    writeFileSync(file, JSON.stringify({ ...minted, lastHeartbeatAt: old }));
+    const second = await runClaimStartup(lane, runId, { setup: false });
+    assert.equal(second.code, 0, second.stderr);
+    const after = JSON.parse(readFileSync(file, "utf8"));
+    assert.equal(after.runId, runId);
+    assert.equal(after.mintedAt, minted.mintedAt);
+    assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(old));
+  }, { prefix: "resolve-dev-loop-claim-heartbeat-" });
 });

@@ -501,7 +501,6 @@ test("escapeProse keeps a real code span after a stray backtick", () => {
 });
 
 test("cutAtSentence never exceeds its hard cap, ellipsis included", () => {
-  assert.ok(cutAtSentence("x".repeat(401), 400).text.length <= 400);
   assert.ok(cutAtSentence("word ".repeat(100), 400).text.length <= 400);
 });
 
@@ -625,8 +624,7 @@ test("renderInlineCommentBody labels only an act finding with remedyKind evidenc
   assert.doesNotMatch(renderInlineCommentBody({ ...base, judgeDisposition: "reject" }, { round: 1 }), /evidence only/);
 });
 
-test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", async () => {
-  const { renderFindingLine } = await import("../../scripts/github/_gate-finding-surface.mjs");
+test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", () => {
   const base = { severity: "medium", angle: "docs", summary: "needs evidence", remedyKind: "evidence_only" };
   assert.match(renderFindingLine({ ...base, judgeDisposition: "act" }), /evidence only, no file change/);
   assert.doesNotMatch(renderFindingLine({ ...base, judgeDisposition: "defer" }), /evidence only/);

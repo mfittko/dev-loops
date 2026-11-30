@@ -192,7 +192,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <repo> --pr <n> --timeout 600",
     "dev-loops loop startup --pr <n>",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr 7",
-    "dev-loops gate extend-cap-round-chain --head <40-hex>",
+    "dev-loops gate resolve-validation --head <40-hex>",
     "",
     "   ",
   ];
@@ -225,7 +225,7 @@ test("a refused draft cap round is typed: the operator decision, never a command
 });
 
 test("the remedy texts of the cap-round tools name only CLI commands that exist", () => {
-  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs", "scripts/loop/extend-cap-round-chain.mjs"]) {
+  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs"]) {
     const source = readFileSync(path.join(import.meta.dir, "..", "..", file), "utf8");
     const seen = [...source.matchAll(COMMAND_PATTERN)].map((m) => `${m[1]} ${m[2]}`);
     assert.ok(seen.length > 0, file);

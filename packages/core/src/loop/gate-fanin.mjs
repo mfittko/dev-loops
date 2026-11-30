@@ -22,8 +22,8 @@
  * Severity is the reviewer's advisory weight. Deferral is a DISPOSITION
  * (fan-in leaves every finding unjudged; only a judge `defer` defers a
  * finding), never a severity; pre-rename spellings are accepted on read and normalized (see
- * LEGACY_SEVERITY_ALIASES / normalizeSeverity). A question is answered (never
- * deferred) and an unanswered one blocks gate-close; a nit is never deferred
+ * LEGACY_SEVERITY_ALIASES / normalizeSeverity). A question never blocks: a judge act
+ * on a question cluster stands as defer (issue 3723); a nit is never deferred
  * (the judge disposes it act or reject).
  */
 
@@ -216,9 +216,8 @@ export function reviewerBudgetPreflight(dispatchGroups, availableReviewers, { co
 // Exported as the single ordered copy of the severity vocabulary so consumers
 // (consolidate-fanin.mjs, upsert-checkpoint-verdict.mjs) rank against it rather
 // than each re-listing — ORDER is part of the contract, not just membership.
-// Ranked by gate-close urgency: "question" sits right after "high" because BOTH
-// force gate-close to stay blocked; "medium"/"low" defer only on a judge defer. "nit"
-// trails last: it is never deferred (the judge disposes it act or reject).
+// Ranked by gate-close urgency: "question" sits right after "high"; it never blocks a round (issue 3723:
+// an act on a question cluster stands as defer). "nit" trails last: it is never deferred (the judge disposes it act or reject).
 export const SEVERITY_ORDER = Object.freeze(["high", "question", "medium", "low", "nit"]);
 
 /** The operator step each blocked-by cause without findings names in the derived next action and in the fixer refusal (GATE-COMMENT-BLOCKED-BY). */
@@ -231,8 +230,8 @@ export function isValidDefectKey(value) {
   return typeof value === "string" && DEFECT_KEY_RE.test(value);
 }
 
-// The non-defect subset of SEVERITY_ORDER: a "question" is answered and a
-// "nit" never blocks regardless of any gate's blockCleanOnFindingSeverities;
+// The non-defect subset of SEVERITY_ORDER: a "question" is deferred to the operator
+// (issue 3723) and a "nit" never blocks regardless of any gate's blockCleanOnFindingSeverities;
 // neither belongs in a defect-only blocking vocabulary. The single source for that
 // partition, so a consumer derives "defect severities" as SEVERITY_ORDER minus
 // this set. Object.freeze on a Set locks only its OWN properties, not the
@@ -804,6 +803,10 @@ export function baseAngleName(angle) {
   return angle.replace(/-delta-at-.+$/, "");
 }
 
+// Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
+// must not read as missing); the one rule of both coverage checks and reviewerBudgetPreflight.
+const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
+
 /**
  * Validate a recorded fan-out angle list against a gate's angle contract: every
  * mandatory angle must be represented, and — when a pool is supplied — every
@@ -823,12 +826,12 @@ export function checkFanoutAngleCoverage(recordedAngles, { mandatoryAngles = [],
       .map((e) => (e && typeof e === "object" && typeof e.angle === "string" ? e.angle.trim() : ""))
       .filter((a) => a.length > 0)
     : [];
-  const recordedBases = new Set(recorded.map(baseAngleName));
-  const missingMandatory = mandatoryAngles.filter((a) => !recordedBases.has(a));
+  const recordedBases = new Set(recorded.map(normalizeAngleBase));
+  const missingMandatory = mandatoryAngles.filter((a) => !recordedBases.has(normalizeAngleBase(a)));
   let foreignAngles = [];
   if (Array.isArray(pool) && pool.length > 0) {
-    const poolSet = new Set([...pool, ...FANIN_SYNTHETIC_ANGLES]);
-    foreignAngles = [...new Set(recorded.filter((a) => !poolSet.has(baseAngleName(a))))];
+    const poolSet = new Set([...pool, ...FANIN_SYNTHETIC_ANGLES].map(normalizeAngleBase));
+    foreignAngles = [...new Set(recorded.filter((a) => !poolSet.has(normalizeAngleBase(a))))];
   }
   return { missingMandatory, foreignAngles };
 }
@@ -872,10 +875,6 @@ export function checkResolvedAngleEvidence(resolvedAngles, { recordedAngles, car
       .map((e) => (e && typeof e === "object" && typeof e.angle === "string" ? e.angle.trim() : ""))
       .filter((a) => a.length > 0)
     : [];
-  // Matched base+lowercase (per-angle artifacts are independently authored, so a
-  // case difference must not read as missing), same rule as
-  // checkFanoutAngleCoverage's callers and reviewerBudgetPreflight.
-  const normalizeAngleBase = (a) => baseAngleName(a).toLowerCase();
   const recordedBases = new Set(recorded.map(normalizeAngleBase));
   const carriedBases = new Set(
     [...(carriedAngles ?? [])].map((a) => normalizeAngleBase(String(a).trim())),
@@ -1031,7 +1030,7 @@ export function consolidateFanin({ angleResults, blockCleanOnFindingSeverities }
         };
         if (typeof f.file === "string" && f.file.trim().length > 0) entry.file = f.file.trim();
         if (Array.isArray(f.files)) entry.files = f.files.filter((file) => typeof file === "string" && file.trim().length > 0).map((file) => file.trim());
-        if (typeof f.line === "number" && Number.isFinite(f.line)) entry.line = f.line;
+        if (Number.isInteger(f.line) && f.line > 0) entry.line = f.line;
         if (typeof f.recommendation === "string" && f.recommendation.trim().length > 0) {
           entry.recommendation = f.recommendation.trim();
         }
@@ -1216,18 +1215,18 @@ export function validateJudgeVerdict(verdict) {
 
 /**
  * The severity that forbids a judge `defer` on a cluster's members (GATE-EXEC-THREAD-DISPOSITION):
- * a high or a question, or an all-nit cluster. Null when the cluster may be deferred.
+ * a high, or an all-nit cluster. Null when the cluster may be deferred.
  * @param {Array<{severity?: string}>} members
- * @returns {"high"|"question"|"nit"|null}
+ * @returns {"high"|"nit"|null}
  */
 export function neverDeferredSeverity(members) {
   const severities = members.map((f) => normalizeSeverity(f.severity));
-  return severities.find((s) => s === "high" || s === "question") ?? (severities.every((s) => s === "nit") ? "nit" : null);
+  return severities.find((s) => s === "high") ?? (severities.every((s) => s === "nit") ? "nit" : null);
 }
 
 /**
  * The never-deferred rule after cluster projection: a defer copied onto a cluster
- * must not reach a high, a question or an all-nit cluster. Throws (fail closed).
+ * must not reach a high or an all-nit cluster. Throws (fail closed).
  * @param {Array<object>} enriched findings after projectClusterDisposition
  * @param {Array<{memberIndices: number[]}>} clusters
  */
@@ -1236,7 +1235,7 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
     const members = cluster.memberIndices.map((i) => enriched[i]);
     const blocked = members.some((f) => f.judgeDisposition === "defer") ? neverDeferredSeverity(members) : null;
     if (blocked) {
-      throw new Error(`projected judge defer reaches a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
+      throw new Error(`projected judge defer reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
     }
   }
 }
@@ -1259,10 +1258,10 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
  *
  * @param {Array<object>} findings — the flat consolidated findings array
  * @param {object} judgeVerdict — the validated judge verdict artifact
- * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate)
+ * @param {{ pastCap?: boolean, round?: number, operatorDeferred?: string[], operatorRejected?: string[] }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate); `operatorDeferred`/`operatorRejected`: the operator-decided fingerprints (GATE-EXEC-OPERATOR-FOCUS) that an `act` repeat through `resurfaces` takes as `defer`/`reject`
  * @returns {{ findings: Array<object>, scopeDrift: object }}
  */
-export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0 } = {}) {
+export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0, operatorDeferred = [], operatorRejected = [] } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const list = Array.isArray(findings) ? findings : [];
   const enriched = list.map((f) => ({ ...f }));
@@ -1284,10 +1283,10 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       ? enriched.flatMap((_f, i) => (clusterOf(i) === d.index ? [i] : []))
       : [...new Set([...(projectedClusters.find((c) => c.memberIndices.includes(d.index))?.memberIndices ?? []), ...enriched.flatMap((_f, i) => (clusterOf(i) === d.index ? [i] : []))])];
     if (d.disposition === "defer") {
-      // GATE-EXEC-THREAD-DISPOSITION: a high, a question and an all-nit cluster are never deferred.
+      // GATE-EXEC-THREAD-DISPOSITION: a high and an all-nit cluster are never deferred.
       const blocked = neverDeferredSeverity(memberIndices.map((i) => enriched[i]));
       if (blocked) {
-        throw new Error(`judge disposition for cluster ${d.index} defers a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
+        throw new Error(`judge disposition for cluster ${d.index} defers a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION) — fail closed`);
       }
     }
     // ADR 0188: an `act` on a cluster is coerced from the cluster each finding is projected into and the ORIGINAL severities
@@ -1298,6 +1297,26 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     let disposition = d.disposition;
     let reason = d.reason;
     let followUpDraft = d.followUpDraft;
+    // GATE-EXEC-OPERATOR-FOCUS: a repeat of an act item the operator rejected or deferred takes that decision, whatever the wording. Before the low floor.
+    const repeatOf = typeof d.resurfaces === "string" ? d.resurfaces.trim() : "";
+    if (disposition === "act" && repeatOf) {
+      if (Array.isArray(operatorRejected) && operatorRejected.includes(repeatOf)) {
+        disposition = "reject";
+        reason = `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        followUpDraft = undefined;
+      } else if (Array.isArray(operatorDeferred) && operatorDeferred.includes(repeatOf) && !neverDeferredSeverity(memberIndices.map((i) => enriched[i]))) {
+        disposition = "defer";
+        reason = `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
+        followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
+      }
+    }
+    // Issue 3723: a question never blocks. An act on an all-question cluster stands as defer (a reject by the operator took reject above); the coordinator hand-back asks the operator.
+    const allQuestion = memberIndices.every((i) => originalSeverities[i] === "question");
+    if (disposition === "act" && allQuestion) {
+      disposition = "defer";
+      reason = "question_defer (issue 3723)";
+      followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
+    }
     let promote = false;
     // The projection copies one member's disposition onto the rest, so any act failOpen inside the projected cluster counts.
     // Unstamped only: on a stamped ledger `index` is a clusterId, not a finding position.
@@ -1331,7 +1350,8 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
       if (promote) target.severity = "medium";
       // The judge-marked failOpen reaches the ledger (pastCapBlockers reads it); an all-nit cluster ignores it (ADR 0188).
       delete target.failOpen;
-      if (failOpen && !allNit) target.failOpen = true;
+      // A question never carries failOpen: pastCapBlockers would count the closed item as a blocker (ADR 0345).
+      if (failOpen && !allNit && !allQuestion) target.failOpen = true;
       delete target.resurfaces;
       if (typeof d.resurfaces === "string" && d.resurfaces.trim().length > 0) target.resurfaces = d.resurfaces.trim();
       target.judgeDisposition = disposition;
@@ -1395,8 +1415,8 @@ export function capClosedFor(finding, { round, cap }) {
 /**
  * Blockers a past-cap draft_gate round composes into `blocked` (GATE-EXEC-SOFT-CAP, ADR 0251). A blocker exists only for a named human decision:
  * a `high` act item without a non-blank `judgeFix` (at the cap round a high with a `judgeFix` goes to the fixer; after it a high always blocks),
- * a `question`-severity act item, a `failOpen: true` or `high` finding the judge defers or rejects, and a finding with no valid disposition or severity
- * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Medium, low, nit and unknown-severity act items and a medium defer or reject without `failOpen` never block: they reach the fixer and the pre-push delta.
+ * a `failOpen: true` or `high` finding the judge defers or rejects, and a finding with no valid disposition or severity
+ * and an act item with a missing or blank severity (evidence integrity, `severity_disagreement`). Medium, low, nit and unknown-severity act items and a medium defer or reject without `failOpen` never block: they reach the fixer.
  * `scoped: true` (the scoped final round of a gate past its cap, GATE-EXEC-CAP-BRAKES) makes every open act item a blocker: each finding of that round goes to the operator.
  * @returns {Array<{ kind: "round_cap_reached", reason: "new_act"|"resurfaced"|"severity_disagreement", item: string }>}
  */
@@ -1412,7 +1432,7 @@ export function pastCapBlockers(findings, { round, cap, scoped = false } = {}) {
       if (!hasSeverityText(f)) {
         // The fixer act-list matcher refuses a missing or blank severity, so the item is an evidence-integrity blocker.
         blockers.push({ kind: "round_cap_reached", reason: "severity_disagreement", item: label(f, "severity_disagreement") });
-      } else if (scoped || severity === "question" || (severity === "high" && !(atCap && hasFix))) {
+      } else if (scoped || (severity === "high" && !(atCap && hasFix))) {
         const reason = f.resurfaces ? "resurfaced" : "new_act";
         blockers.push({ kind: "round_cap_reached", reason, item: label(f, reason) });
       }

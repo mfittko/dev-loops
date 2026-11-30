@@ -46,13 +46,14 @@
 // Downstream (the dev-loop skill) resolves authoritative state from this number;
 // this helper deliberately makes no further decisions.
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { runChild as defaultRunChild, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { EMPTY_NEXT_UP_MESSAGE } from "@dev-loops/core/loop/queue-board-ordering";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import {
   OWNERSHIP_STATE,
   classifyOwnership,
@@ -111,14 +112,6 @@ invalid filter) — fail closed surfaces as a falsy \`.ok\`, i.e. exit 1, not 3.
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE, code: "INVALID_ARGS" });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -148,13 +141,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
@@ -461,12 +454,6 @@ async function main(args, { env = process.env, runChild = defaultRunChild, cwd =
   return collapseToTarget(items);
 }
 
-function classifyExitCode(err) {
-  if (err.code === "INVALID_ARGS" || err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT") return 1;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "FIELD_NOT_FOUND" || err.code === "COLUMN_NOT_FOUND") return 3;
-  return 2;
-}
-
 async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, env = process.env, runChild = defaultRunChild, cwd = process.cwd() } = {}) {
   let args;
   try {
@@ -491,6 +478,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, {
       jq: args.jq,
       silent: args.silent,
+      fields: args.fields,
       stdout,
       stderr,
       ok: result.ok,
@@ -500,7 +488,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     }
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

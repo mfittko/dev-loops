@@ -149,8 +149,7 @@ export function parseCodeowners(content) {
 export function codeownersMatch(pattern, filePath) {
   const file = filePath.replace(/^\.?\//, "");
   let pat = pattern;
-  const dirOnly = pat.endsWith("/");
-  if (dirOnly) pat = pat.slice(0, -1);
+  if (pat.endsWith("/")) pat = pat.slice(0, -1);
   // Bare name (no slash, not anchored): match any path segment subtree.
   const anchored = pat.startsWith("/");
   if (anchored) pat = pat.slice(1);
@@ -183,11 +182,7 @@ export function codeownersMatch(pattern, filePath) {
 
   const body = toRegex(pat);
   // Anchored (or contains slash): match from root, allow subtree under it.
-  const re = new RegExp(`^${body}(?:/|$)`);
-  if (re.test(file)) return true;
-  // Directory pattern also matches the directory's whole subtree.
-  if (dirOnly) return new RegExp(`^${body}/`).test(file);
-  return false;
+  return new RegExp(`^${body}(?:/|$)`).test(file);
 }
 
 /**
@@ -428,7 +423,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
     { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
     { ...deps, config, repoRoot },
   );
-  return emitResult(result, { jq: options.jq, silent: options.silent });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

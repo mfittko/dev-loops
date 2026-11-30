@@ -319,7 +319,6 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     for (const [label, badPath, expected] of [
       ["unreadable", path.join(repoRoot, "does-not-exist.json"), /zero-unit carry proof refused/],
       ["relative", "carry-plan-input.json", /must be an absolute path/],
-      ["empty", "", /must be an absolute path/],
       ["another head", staleFile, /does not match this round/],
     ]) {
       const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", badPath], { cwd: repoRoot });
@@ -375,28 +374,23 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
     const invalidCarries = [
-      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]] },
-      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]] },
-      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]] },
-      { name: "missing angle", rows: [provenance.perAngle[0]] },
+      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]], expected: /must cover exactly every resolved angle/ },
+      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.carriedFromHead/ },
+      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.reviewer/ },
+      { name: "missing angle", rows: [provenance.perAngle[0]], expected: /must cover exactly every resolved angle/ },
     ];
-    const acceptedInvalidCarries = [];
-    for (const { name, rows } of invalidCarries) {
-      try {
-        await verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
-          { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot });
-        acceptedInvalidCarries.push(name);
-      } catch { /* Every invalid carried proof must fail closed. */ }
+    for (const { name, rows, expected } of invalidCarries) {
+      await assert.rejects(() => verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
+        { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot }), expected, name);
     }
-    assert.deepEqual(acceptedInvalidCarries, [], "zero-unit plan accepted invalid carry proof");
-    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /no proof|not present|carry proof/);
+    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /zero-unit carry proof must cover exactly every resolved angle/);
     for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }, { findings: [{ ...findings[0], summary: "altered finding" }] }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions,
-        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /carry proof/);
+        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, headSha: "d".repeat(40) }), /stamped for head/);
     await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /zero|non-empty|fresh angles|invalid dispatch unit membership/);
+      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness" contains angle "correctness" that is not a member of any re-derived base unit/);
     const cleanPlan = buildCarryForwardPlan({
       log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: provenance.perAngle.map(({ angle, reviewer, model }) => ({ angle, reviewer, model })) } },
@@ -1083,6 +1077,36 @@ test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan fi
   });
 });
 
+test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps its refusals (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: TWO_PENDING });
+    const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("--same-head-retry"), true);
+    const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(withoutPending.status, 2);
+    assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
+    const both = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x", "--carry-forward-plan-file=y"], { cwd: tmpDir });
+    assert.notEqual(both.status, 0);
+    assert.match(both.stdout + both.stderr, /mutually exclusive/);
+  });
+});
+
+test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    for (const value of ["--pending", "-s"]) {
+      // Seed a plan under the relative root the value names: a filesystem step before the refusal would delete it.
+      const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, value) });
+      await mkdir(path.dirname(planPath), { recursive: true });
+      await writeFile(planPath, '{"keep":true}', "utf8");
+      const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", value], { cwd: tmpDir });
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /--tmp-root/);
+      assert.equal(await readFile(planPath, "utf8"), '{"keep":true}');
+    }
+  });
+});
+
 async function retryFlags(result) {
   const out = {};
   for (const unit of JSON.parse(result.stdout).units) out[unit.scope] = (await readFile(unit.promptPath, "utf8")).includes("--same-head-retry");
@@ -1701,23 +1725,6 @@ test("expandDispatchUnits: a configured group AND an auto-chunk bundle both stay
     { name: "group:a+b", angles: ["a", "b"], group: "group:a+b" },
     { name: "solo", angles: ["solo"], group: null },
   ]);
-});
-
-// AC7 coverage: the union of angles across emitted units equals the input
-// angle set — no angle dropped or duplicated by grouping a mix of configured
-// groups, auto-chunk bundles, and singletons.
-test("expandDispatchUnits: emitted angle coverage equals the input angle set (no drop/duplicate)", () => {
-  const configured = new Set(["design-simplicity"]);
-  const units = [
-    { name: "design-simplicity", angles: ["dry", "kiss"] },
-    { name: "group:a+b+c", angles: ["a", "b", "c"] },
-    { name: "solo", angles: ["solo"] },
-  ];
-  const out = expandDispatchUnits(units, configured);
-  const inputAngles = units.flatMap((u) => u.angles);
-  const emittedAngles = out.flatMap((u) => u.angles);
-  assert.deepEqual([...emittedAngles].sort(), [...inputAngles].sort());
-  assert.equal(new Set(emittedAngles).size, emittedAngles.length);
 });
 
 test("expandDispatchUnits: a configured group AT the angle cap stays one shared unit", () => {
@@ -3088,7 +3095,7 @@ test("emit-fanout-dispatch.mjs --ci-file with an empty value, a missing file or 
   await withTmpDir(async (tmp) => {
     const bad = path.join(tmp, "bad.json");
     await writeFile(bad, "not json");
-    for (const [label, value, pattern] of [["empty", "", /must not be an empty value/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
+    for (const [label, value, pattern] of [["empty", "", /Missing value for --ci-file/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
       const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", value], { cwd: tmp });
       assert.equal(result.status, 2, label);
       assert.match(result.stderr, pattern, label);

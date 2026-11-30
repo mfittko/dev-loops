@@ -47,10 +47,11 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { isDirectCliRun } from "../lib/direct-run.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
 import { emitResult } from "../lib/jq-output.mjs";
 import { extractFullVersion } from "./assert-core-dependency-version.mjs";
 import { extractChangelogSection } from "./extract-changelog-section.mjs";
-import { FRAGMENTS_DIR, FRAGMENT_SECTIONS, assembleFragments, groupUnreleasedLines, readFragments } from "./assemble-changelog-fragments.mjs";
+import { FRAGMENTS_DIR, FRAGMENT_SECTIONS, UNRELEASED_HEADING_RE, assembleFragments, groupUnreleasedLines, readFragments, versionHeadingRe } from "./assemble-changelog-fragments.mjs";
 
 const CORE_DEP = "@dev-loops/core";
 // A bare full semver token, optionally with a prerelease suffix. Build metadata
@@ -198,9 +199,9 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
   const heads = lines.flatMap((l, i) => (/^##\s/.test(l) ? [i] : []));
   const sections = heads.map((start, k) => ({ start, end: heads[k + 1] ?? lines.length }));
   const pre = sections.filter((s) => preRe.test(lines[s.start]));
-  const unreleased = sections.find((s) => /^##\s+Unreleased\b/i.test(lines[s.start]));
+  const unreleased = sections.find((s) => UNRELEASED_HEADING_RE.test(lines[s.start]));
   if (pre.length === 0 && (!unreleased || !hasFragments)) return changelog;
-  if (pre.length > 0 && new RegExp(`^##\\s+v?${escaped}(?=\\s|$)`, "m").test(changelog)) {
+  if (pre.length > 0 && versionHeadingRe(version, "m").test(changelog)) {
     throw new Error(`CHANGELOG.md already has a "## ${version}" section and prerelease section(s) to fold into it; resolve by hand before bumping`);
   }
   const merged = new Map(FRAGMENT_SECTIONS.map((name) => [name, []]));
@@ -247,7 +248,7 @@ export function foldPrereleaseSections(changelog, version, hasFragments = false)
  */
 export function stampChangelog(changelog, version) {
   const lines = changelog.split("\n");
-  const headingIdx = lines.findIndex((line) => /^##\s+Unreleased\b/i.test(line));
+  const headingIdx = lines.findIndex((line) => UNRELEASED_HEADING_RE.test(line));
 
   if (headingIdx !== -1) {
     // Body = entries until the next "## " heading. Empty body means an
@@ -364,9 +365,8 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   // Detect the target heading by PRESENCE, not by populated content: an existing
   // but empty "## <version>" heading still duplicates when a second is stamped.
   // Same heading shape extractChangelogSection matches (version, optional "v").
-  const escapedVersion = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const targetAlreadyStamped = new RegExp(`^##\\s+v?${escapedVersion}(?=\\s|$)`, "m").test(currentChangelog);
-  const hasUnreleased = /^##\s+Unreleased\b/im.test(currentChangelog);
+  const targetAlreadyStamped = versionHeadingRe(version, "m").test(currentChangelog);
+  const hasUnreleased = currentChangelog.split("\n").some((line) => UNRELEASED_HEADING_RE.test(line));
   if (targetAlreadyStamped && (fragments.length > 0 || hasUnreleased)) {
     throw new Error(
       `CHANGELOG.md already has a "## ${version}" section; assembling ${fragments.length} pending fragment(s) or stamping the existing "## Unreleased" would duplicate that heading and omit entries. Fold pending notes into the existing section or bump a new version.`,
@@ -421,7 +421,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   }
 
   // Stage only the enumerated release paths — never `git add -A` / `git add .`.
-  // Consumed fragment paths are included so `git add --` stages their deletion.
+  // Consumed fragment paths are included so `git add -u --` stages their deletion.
   const stagedPaths = [
     ...manifestPaths,
     changelogPath,
@@ -429,38 +429,37 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
     path.join(repoRoot, "bun.lock"),
     path.join(repoRoot, ".claude"),
   ];
-  if (stage) runChild("git", ["add", "--", ...stagedPaths], repoRoot, silent);
+  if (stage) runChild("git", ["add", "-u", "--", ...stagedPaths], repoRoot, silent);
 
   return { ok: true, version, surfaces, staged: stagedPaths };
 }
 
+const USAGE = "Usage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]";
+
+// An unknown flag, a valueless --repo-root or --jq, or anything but one positional version is a usage error.
 function parseArgs(argv) {
-  const args = [...argv];
-  let repoRoot = null;
-  let jq;
-  let silent = false;
-  const positional = [];
-  for (let i = 0; i < args.length; i += 1) {
-    const arg = args[i];
-    if (arg === "--repo-root") {
-      repoRoot = args[++i];
-    } else if (arg === "--jq") {
-      jq = args[++i];
-    } else if (arg === "--silent" || arg === "-s") {
-      silent = true;
-    } else {
-      positional.push(arg);
-    }
+  try {
+    const { values, positionals } = parseCliTokens(
+      argv,
+      { "repo-root": { type: "string" }, jq: { type: "string" }, silent: { type: "boolean", short: "s" } },
+      null,
+      { allowPositionals: true },
+    );
+    if (positionals.length !== 1) return null;
+    return { version: positionals[0], repoRoot: values.get("repo-root") ?? null, jq: values.get("jq"), silent: values.get("silent") === true };
+  } catch (error) {
+    process.stderr.write(`${error.message}\n`);
+    return null;
   }
-  return { version: positional[0], repoRoot, jq, silent };
 }
 
 function main(argv) {
-  const { version, repoRoot: repoRootArg, jq, silent } = parseArgs(argv);
-  if (!version) {
-    process.stderr.write("Usage: node scripts/release/bump-version.mjs <target-version> [--repo-root <path>] [--jq <filter>] [--silent]\n");
+  const parsed = parseArgs(argv);
+  if (parsed === null) {
+    process.stderr.write(`${USAGE}\n`);
     process.exit(2);
   }
+  const { version, repoRoot: repoRootArg, jq, silent } = parsed;
   if (!TARGET_RE.test(version)) {
     process.stderr.write(`Invalid target version "${version}": expected a bare semver token (e.g. 1.0.2 or 1.0.2-slim.0).\n`);
     process.exit(2);

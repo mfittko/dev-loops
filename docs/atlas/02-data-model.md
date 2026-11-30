@@ -40,6 +40,7 @@ erDiagram
     RUN_CONTEXT {
         string runId PK
         string mintedAt
+        string lastHeartbeatAt
     }
     RUNNER_CLAIM {
         int schemaVersion
@@ -278,7 +279,7 @@ classDiagram
 
 Type: `flowchart`
 
-The order in which a gate round writes its records, and which script writes each one. Fan-in never disposes a finding: it writes `disposition: unjudged` and only the judge sets `judgeDisposition`. The act list is always a bare array. The pinned spec-authority identity rides on the ledgers as one `specAuthority` key, never on the act list. The verifier's `--construct` step writes `fixer-disposition.json`; the fixer agent must not write it by hand. A well-formed empty fan-in ledger with no pinned Copilot body ends the lineage early: `emit-judge-work-order.mjs` writes no order and returns `judgeSkipped`, and no judge or `judge-pass.mjs` runs. Derived from `packages/core/src/loop/gate-fanin.mjs` (`consolidateFanin`, `UNJUDGED_DISPOSITION`), `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/judge-pass.mjs` and `scripts/loop/emit-fixer-work-order.mjs`.
+The order in which a gate round writes its records, and which script writes each one. Fan-in never disposes a finding: it writes `disposition: unjudged` and only the judge sets `judgeDisposition`. The act list is always a bare array. The pinned spec-authority identity rides on the ledgers as one `specAuthority` key, never on the act list. The fixer agent writes `fixer-disposition.json` with the Write tool; the verifier reads it. A well-formed empty fan-in ledger with no pinned Copilot body ends the lineage early: `emit-judge-work-order.mjs` writes no order and returns `judgeSkipped`, and no judge or `judge-pass.mjs` runs. Derived from `packages/core/src/loop/gate-fanin.mjs` (`consolidateFanin`, `UNJUDGED_DISPOSITION`), `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/judge-pass.mjs` and `scripts/loop/emit-fixer-work-order.mjs`.
 
 ```mermaid
 flowchart LR
@@ -296,7 +297,7 @@ flowchart LR
     P --> AL[("act list<br/>bare array")]
     AL --> F["emit-fixer-work-order.mjs"]
     F --> WF[("fixer work order")]
-    WF --> X["fixer agent + verifier --construct"]
+    WF --> X["fixer agent + verifier"]
     X --> D[("fixer-disposition.json")]
 ```
 
@@ -565,7 +566,7 @@ xychart-beta
 
 Type: `treemap-beta`
 
-The top-level field count of each loop record, optional fields included. Values are reviewer hand counts of the writer object literals and their conditional spreads, with no command: `writeRunContext` (2), `createRunnerCoordinationState` (6), the coordinator `workOrder` literal (6), the judge `workOrder` literal (23: 17 fixed plus `copilotBodyClusterId`, `closureRound`, `operatorFocus`, `operatorFocusDigest`, `sliceLinkage` and `sliceLinkageIssues`), the fixer `workOrder` literal (22, with `threadsShape`, `failedChecks`, `failedChecksOmitted`, `deltaFindings`, `operatorFocus` and `operatorFocusDigest` optional), the handoff `envelope` (26: the 18-key literal plus eight keys set after it, such as `gateConfig`, `unitBoundaries`, `specSource` and `gateState`), the fan-in `ledgerWrapper` after `stampOptionalSpecAuthority` (5), the judge-pass `ledgerRecord` after the stamp (5), the judge verdict (3), the disposition entry (11), the hand-back `FIELD_CHECKS` (4) and the `complete` retrospective payload (5). The spec-authority stamp adds one top-level key, `specAuthority`, which nests its four fields. The handoff envelope, the judge order and the fixer order are the widest records. The two orders are wide because they pin every input by digest. Derived from `packages/core/src/loop/run-context.mjs`, `scripts/loop/_pr-runner-coordination.mjs`, `packages/core/src/loop/coordinator-work-order.mjs`, `packages/core/src/loop/handoff-envelope.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/emit-fixer-work-order.mjs`, `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/judge-pass.mjs`, `scripts/loop/_coordinator-handback.mjs`, `scripts/loop/checkpoint-contract.mjs`, `scripts/lib/spec-authority-stamp.mjs` and `packages/core/src/loop/spec-authority.mjs` (`stampSpecAuthorityIdentity`).
+The top-level field count of each loop record, optional fields included. Values are reviewer hand counts of the writer object literals and their conditional spreads, with no command: `writeRunContext` (2), `createRunnerCoordinationState` (6), the coordinator `workOrder` literal (6), the judge `workOrder` literal (23: 17 fixed plus `copilotBodyClusterId`, `closureRound`, `operatorFocus`, `operatorFocusDigest`, `sliceLinkage` and `sliceLinkageIssues`), the fixer `workOrder` literal (20, with `failedChecks`, `failedChecksOmitted`, `operatorFocus` and `operatorFocusDigest` optional), the handoff `envelope` (26: the 18-key literal plus eight keys set after it, such as `gateConfig`, `unitBoundaries`, `specSource` and `gateState`), the fan-in `ledgerWrapper` after `stampOptionalSpecAuthority` (5), the judge-pass `ledgerRecord` after the stamp (5), the judge verdict (3), the disposition entry (11), the hand-back `FIELD_CHECKS` (4) and the `complete` retrospective payload (5). The spec-authority stamp adds one top-level key, `specAuthority`, which nests its four fields. The handoff envelope, the judge order and the fixer order are the widest records. The two orders are wide because they pin every input by digest. Derived from `packages/core/src/loop/run-context.mjs`, `scripts/loop/_pr-runner-coordination.mjs`, `packages/core/src/loop/coordinator-work-order.mjs`, `packages/core/src/loop/handoff-envelope.mjs`, `scripts/loop/emit-judge-work-order.mjs`, `scripts/loop/emit-fixer-work-order.mjs`, `scripts/loop/consolidate-fanin.mjs`, `scripts/loop/judge-pass.mjs`, `scripts/loop/_coordinator-handback.mjs`, `scripts/loop/checkpoint-contract.mjs`, `scripts/lib/spec-authority-stamp.mjs` and `packages/core/src/loop/spec-authority.mjs` (`stampSpecAuthorityIdentity`).
 
 ```mermaid
 treemap-beta

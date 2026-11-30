@@ -15,6 +15,16 @@ export function mapAxeImpactToFindingSeverity(impact) {
   return AXE_IMPACT_TO_FINDING_SEVERITY[key] ?? 'medium';
 }
 
+// Per named state: each field must be non-empty; in vision mode a path must also end with its suffix.
+const ARTIFACT_FIELDS = [
+  ['stateName', null],
+  ['screenshotPath', 'screenshot.png'],
+  ['statePath', 'state.json'],
+  ['snapshotPath', 'snapshot.json'],
+  ['axePath', 'axe.json'],
+  ['consolePath', 'console.json'],
+];
+
 export function validateUiDesignerReviewInput(input = {}) {
   if (input.workType !== 'ui' || input.uiReviewRequested !== true) {
     return {
@@ -60,38 +70,11 @@ export function validateUiDesignerReviewInput(input = {}) {
   }
   const incompleteArtifacts = [];
   namedStates.forEach((state, index) => {
-    if (typeof state.stateName !== 'string' || state.stateName.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].stateName`);
-    }
-    if (typeof state.screenshotPath !== 'string' || state.screenshotPath.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].screenshotPath`);
-    }
-    if (typeof state.statePath !== 'string' || state.statePath.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].statePath`);
-    }
-    if (typeof state.snapshotPath !== 'string' || state.snapshotPath.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].snapshotPath`);
-    }
-    if (typeof state.axePath !== 'string' || state.axePath.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].axePath`);
-    }
-    if (typeof state.consolePath !== 'string' || state.consolePath.trim().length === 0) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].consolePath`);
-    }
-    if (reviewMode === 'vision' && typeof state.screenshotPath === 'string' && state.screenshotPath.trim().length > 0 && !state.screenshotPath.trim().endsWith('screenshot.png')) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].screenshotPath`);
-    }
-    if (reviewMode === 'vision' && typeof state.statePath === 'string' && state.statePath.trim().length > 0 && !state.statePath.trim().endsWith('state.json')) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].statePath`);
-    }
-    if (reviewMode === 'vision' && typeof state.snapshotPath === 'string' && state.snapshotPath.trim().length > 0 && !state.snapshotPath.trim().endsWith('snapshot.json')) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].snapshotPath`);
-    }
-    if (reviewMode === 'vision' && typeof state.axePath === 'string' && state.axePath.trim().length > 0 && !state.axePath.trim().endsWith('axe.json')) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].axePath`);
-    }
-    if (reviewMode === 'vision' && typeof state.consolePath === 'string' && state.consolePath.trim().length > 0 && !state.consolePath.trim().endsWith('console.json')) {
-      incompleteArtifacts.push(`artifactBundle.namedStates[${index}].consolePath`);
+    for (const [field, suffix] of ARTIFACT_FIELDS) {
+      const value = typeof state[field] === 'string' ? state[field].trim() : '';
+      if (value.length === 0 || (reviewMode === 'vision' && suffix && !state[field].trim().endsWith(suffix))) {
+        incompleteArtifacts.push(`artifactBundle.namedStates[${index}].${field}`);
+      }
     }
   });
   if (incompleteArtifacts.length > 0) {

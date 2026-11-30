@@ -327,7 +327,7 @@ export async function runCli(
   if (options.outputPath) {
     await writeOutputFile(options.outputPath, payload);
   }
-  return emitResult(payload, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseCaptureCliArgs(process.argv.slice(2)).help);

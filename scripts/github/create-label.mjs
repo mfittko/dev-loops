@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
-import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
@@ -29,9 +29,9 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 export function parseCreateLabelCliArgs(argv) {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: {
+  const { values: parsed } = parseCliTokens(
+    argv,
+    {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
       name: { type: "string" },
@@ -40,9 +40,10 @@ export function parseCreateLabelCliArgs(argv) {
       force: { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
-    allowPositionals: false,
-    strict: false,
-  });
+    parseError,
+    { flagPattern: /^-/u },
+  );
+  const values = Object.fromEntries(parsed);
   if (values.help) {
     return { help: true };
   }
@@ -68,6 +69,7 @@ export function parseCreateLabelCliArgs(argv) {
     force: values.force === true,
     jq: values.jq,
     silent: values.silent === true,
+    fields: values.fields,
   };
 }
 
@@ -123,7 +125,7 @@ export function run(
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 export const main = run;

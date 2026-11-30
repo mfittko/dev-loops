@@ -454,8 +454,7 @@ test("the hook is executable, or git would ignore it entirely", async () => {
 
 test("the generated pre-push hook has no push-authority block (ADR 0323)", () => {
   const prePush = renderGuardHook("pre-push", "main");
-  assert.ok(!prePush.includes("gate-delta"));
-  assert.ok(!prePush.includes("PRE-PUSH-DELTA-PUSH-AUTHORITY"));
+  assert.ok(!prePush.includes("PUSH-AUTHORITY"));
 });
 
 test("renderGuardHook emits a runnable script that names what it refused", () => {

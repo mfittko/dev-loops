@@ -8984,6 +8984,33 @@ test("upsert-checkpoint-verdict --findings-ledger suppresses a finding an OWN-au
   }, { prefix: "dev-loops-upsert-single-surface-suppress-" });
 });
 
+// 3577: a coerced non-act repeat whose `resurfaces` names a posted fingerprint opens no new thread; a non-act finding without it still posts.
+test("upsert-checkpoint-verdict --findings-ledger suppresses a non-act repeat bound to a posted fingerprint through resurfaces (3577)", async () => {
+  await withTempDir(async (tempDir) => {
+    const reworded = { severity: "worth-fixing-now", angle: "dry", summary: "the query builder concatenates input into SQL again", files: ["src/utils.mjs"], judgeDisposition: "reject", resurfaces: fingerprintFinding(LOCATABLE_FINDING) };
+    const unbound = { severity: "worth-fixing-now", angle: "dry", summary: "duplicated validation logic", files: ["src/utils.mjs"], judgeDisposition: "reject" };
+    const rewordedDefer = { ...reworded, summary: "query builder interpolates user text into SQL again", judgeDisposition: "defer" };
+    // An act repeat stays visible: only a non-act disposition suppresses (ng:5).
+    const actRepeat = { ...reworded, summary: "the SQL builder still trusts raw input", judgeDisposition: "act" };
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [reworded, rewordedDefer, actRepeat, unbound]);
+    const posted = { id: "THREAD_gate-bot", isResolved: true, isOutdated: false, path: LOCATABLE_FINDING.files[0], line: LOCATABLE_FINDING.line ?? null, comments: { nodes: [{ id: "gid-1", databaseId: 601, body: buildFindingMarker({ fp: fingerprintFinding(LOCATABLE_FINDING), severity: LOCATABLE_FINDING.severity, angle: LOCATABLE_FINDING.angle, round: 1 }), authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } };
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ threads: [posted] }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":703,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-703"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "2 findings",
+      findingsLedger: ledgerPath, nextAction: "stay draft and fix", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.suppressed, 2);
+    const body = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText).body;
+    assert.doesNotMatch(body, /concatenates input into SQL/);
+    assert.doesNotMatch(body, /interpolates user text into SQL/);
+    assert.match(body, /still trusts raw input/);
+    assert.match(body, /duplicated validation logic/);
+  }, { prefix: "dev-loops-upsert-resurfaces-suppress-" });
+});
+
 // AC4: a same-head rerun corrects the existing REVIEW in place. GitHub exposes
 // no endpoint to add inline comments to a submitted review, so every
 // still-unposted finding is body-filed instead of dropped.
@@ -12648,10 +12675,10 @@ test("#2257: a new draft_gate verdict folds prior same-gate verdict reviews as O
       claim({
         assertArgContains: ["reviews(first:100)"],
         stdout: JSON.stringify({ data: { repository: { pullRequest: { reviews: { nodes: [
-          { id: "PRR_super", isMinimized: false, body: reviewBody("draft_gate", PRIOR) },
-          { id: "PRR_cur", isMinimized: false, body: reviewBody("draft_gate", CUR) },
-          { id: "PRR_pre", isMinimized: false, body: reviewBody("pre_approval_gate", PRIOR) },
-          { id: "PRR_min", isMinimized: true, body: reviewBody("draft_gate", "9".repeat(40)) },
+          { id: "PRR_super", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", PRIOR) },
+          { id: "PRR_cur", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", CUR) },
+          { id: "PRR_pre", isMinimized: false, viewerDidAuthor: true, body: reviewBody("pre_approval_gate", PRIOR) },
+          { id: "PRR_min", isMinimized: true, viewerDidAuthor: true, body: reviewBody("draft_gate", "9".repeat(40)) },
         ] } } } } }) + "\n",
       }),
       // The minimize mutation for the one superseded draft_gate review.

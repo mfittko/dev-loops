@@ -54,7 +54,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
 
   const emit = (payload, target) => {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: target, stderr });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: target, stderr });
     return payload;
   };
 
@@ -72,7 +72,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.requireWorktree || options.blockMainCheckout) {
     let mainWorktreePath = null;
     if (options.blockMainCheckout) {
-      try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch {}
+      try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch (error) {
+        return emit({
+          ok: false,
+          error: "worktree_list_failed",
+          detail: error.message,
+          recovery: "Run the guard again from the PR worktree once `git worktree list` succeeds.",
+        }, stderr);
+      }
     }
     if (options.requireWorktree) {
       worktreeOk = isUnderWorktreePath(cwd);

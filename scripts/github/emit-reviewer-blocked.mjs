@@ -12,7 +12,8 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { HEAD_SHA_RE } from "./record-dispatch-prompt-layout.mjs";
 import { sanitizeScopeSegment } from "./_dispatch-units.mjs";
 import {
@@ -64,13 +65,21 @@ Exit codes:
 
 const parseError = buildParseError(USAGE);
 
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) return "";
-  return val;
-}
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  "head-sha": { type: "string" },
+  run: { type: "string" },
+  angles: { type: "string" },
+  "completed-angles": { type: "string" },
+  "model-turns": { type: "string" },
+  "tool-calls": { type: "string" },
+  "max-model-turns": { type: "string" },
+  "max-tool-calls": { type: "string" },
+  "findings-dir": { type: "string" },
+  "unit-bound": { type: "string" },
+  harness: { type: "string" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
 
 function parseCsv(value) {
   return value.split(",").map((s) => s.trim()).filter((s) => s.length > 0);
@@ -88,8 +97,16 @@ export async function main(argv = process.argv.slice(2), { mkdirFn = mkdir, writ
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const headShaArg = resolveFlagValue(argv, "--head-sha");
-  if (headShaArg === null || headShaArg === "" || !HEAD_SHA_RE.test(headShaArg)) {
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
+  } catch (err) {
+    process.stderr.write(`${formatCliError(err)}\n`);
+    return 2;
+  }
+  const flagValue = (name) => values.get(name) ?? null;
+  const headShaArg = flagValue("head-sha");
+  if (headShaArg === null || !HEAD_SHA_RE.test(headShaArg)) {
     process.stderr.write(`${formatCliError(parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`))}\n`);
     return 2;
   }
@@ -97,58 +114,50 @@ export async function main(argv = process.argv.slice(2), { mkdirFn = mkdir, writ
   // --run is OPTIONAL: it defaults to --head-sha, the one round identity a
   // reviewer always has in hand, so the escape hatch is invokable without
   // inventing a run id.
-  const runArg = resolveFlagValue(argv, "--run");
-  if (runArg === "") {
-    process.stderr.write(`${formatCliError(parseError("--run must be non-empty when provided."))}\n`);
-    return 2;
-  }
+  const runArg = flagValue("run");
   const run = runArg === null ? headSha : runArg;
-  const anglesArg = resolveFlagValue(argv, "--angles");
-  if (anglesArg === null || anglesArg === "") {
+  const anglesArg = flagValue("angles");
+  if (anglesArg === null) {
     process.stderr.write(`${formatCliError(parseError("--angles is required and must be a non-empty comma-separated list."))}\n`);
     return 2;
   }
   const angles = parseCsv(anglesArg);
-  const completedAnglesArg = resolveFlagValue(argv, "--completed-angles");
+  const completedAnglesArg = flagValue("completed-angles");
   const completedAngles = completedAnglesArg === null ? undefined : parseCsv(completedAnglesArg);
-  const modelTurnsArg = resolveFlagValue(argv, "--model-turns");
-  const toolCallsArg = resolveFlagValue(argv, "--tool-calls");
-  if (modelTurnsArg === null || modelTurnsArg === "" || toolCallsArg === null || toolCallsArg === "") {
+  const modelTurnsArg = flagValue("model-turns");
+  const toolCallsArg = flagValue("tool-calls");
+  if (modelTurnsArg === null || toolCallsArg === null) {
     process.stderr.write(`${formatCliError(parseError("--model-turns and --tool-calls are required non-negative integers."))}\n`);
     return 2;
   }
-  const maxModelTurnsArg = resolveFlagValue(argv, "--max-model-turns");
-  const maxToolCallsArg = resolveFlagValue(argv, "--max-tool-calls");
-  if (maxModelTurnsArg === "" || maxToolCallsArg === "" || (maxModelTurnsArg === null) !== (maxToolCallsArg === null)) {
+  const maxModelTurnsArg = flagValue("max-model-turns");
+  const maxToolCallsArg = flagValue("max-tool-calls");
+  if ((maxModelTurnsArg === null) !== (maxToolCallsArg === null)) {
     process.stderr.write(`${formatCliError(parseError("--max-model-turns and --max-tool-calls must be passed together as non-negative integers."))}\n`);
     return 2;
   }
-  const findingsDir = resolveFlagValue(argv, "--findings-dir");
-  if (findingsDir === null || findingsDir === "") {
+  const findingsDir = flagValue("findings-dir");
+  if (findingsDir === null) {
     process.stderr.write(`${formatCliError(parseError("--findings-dir is required and must be non-empty."))}\n`);
     return 2;
   }
-  const unitBoundArg = resolveFlagValue(argv, "--unit-bound");
-  if (unitBoundArg === "" || (unitBoundArg !== null && !/^[1-9]\d*$/.test(unitBoundArg))) {
+  const unitBoundArg = flagValue("unit-bound");
+  if ((unitBoundArg !== null &&!/^[1-9]\d*$/.test(unitBoundArg))) {
     process.stderr.write(`${formatCliError(parseError("--unit-bound must be a positive integer; omit the flag for the default of 5."))}\n`);
     return 2;
   }
-  const harness = resolveFlagValue(argv, "--harness");
-  if (harness === "" || (harness !== null && !HARNESS_VALUES.includes(harness))) {
+  const harness = flagValue("harness");
+  if ((harness !== null &&!HARNESS_VALUES.includes(harness))) {
     process.stderr.write(`${formatCliError(parseError(`--harness must be one of: ${HARNESS_VALUES.join(", ")}${harness ? ` (got ${JSON.stringify(harness)})` : ""}.`))}\n`);
     return 2;
   }
 
-  const jqArg = resolveFlagValue(argv, "--jq");
-  if (jqArg === "") {
-    process.stderr.write(`${formatCliError(parseError("Invalid --jq value: must be non-empty."))}\n`);
-    return 2;
-  }
+  const jqArg = flagValue("jq");
   const jq = jqArg === null ? undefined : jqArg;
-  const silent = argv.includes("--silent") || argv.includes("-s");
+  const silent = values.get("silent") === true;
   const jqSyntaxError = preflightJqFilter(jq);
   if (jqSyntaxError !== undefined) return jqSyntaxError;
-  const finish = (payload, ok) => emitResult(payload, { jq, silent, ok });
+  const finish = (payload, ok) => emitResult(payload, { jq, silent, fields: values.get("fields"), ok });
 
   let modelTurns;
   let toolCalls;

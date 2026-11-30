@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import { chmod, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import fsp from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
-import { afterAll, beforeAll, describe, it, test } from "bun:test";
-import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { afterAll, beforeAll, describe, it, mock, test } from "bun:test";
+import { captureStream, makeGhMock as makeGhMockRaw, runNode as runNodeHelper, trustGhEntries, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 // Gate-formatted fixture comments need a maintainer identity (ADR 0248).
 const makeGhMock = (entries, options) => makeGhMockRaw(trustGhEntries(entries), options);
@@ -268,6 +269,30 @@ test("request-copilot-review reports already-requested without mutating PR state
     });
 });
 
+test("request-copilot-review loads the config once per request", async () => {
+  // Counts reads of the fixture .devloops file; one config load is the baseline.
+  const devloopsPath = path.join(capFixtureRepoRoot, ".devloops");
+  const real = fsp.readFile;
+  let reads = 0;
+  mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, readFile: (...args) => { if (String(args[0]) === devloopsPath) reads += 1; return real(...args); } }));
+  let perLoad;
+  try {
+    await loadDevLoopConfigStrict({ repoRoot: capFixtureRepoRoot });
+    perLoad = reads;
+    reads = 0;
+    // No review yet: the request takes the marker-suppression branch, then the round-cap branch, which both read the config.
+    // The run ends in a thrown read or delay once the config was read; only the read count matters here.
+    await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
+      { stdout: '{"users":[],"teams":[]}\n' },
+      { stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[],"statusCheckRollup":[]}\n' },
+    ]).catch(() => {});
+  } finally {
+    mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, readFile: real }));
+  }
+  assert.ok(perLoad > 0);
+  assert.equal(reads, perLoad);
+});
+
 test("request-copilot-review suppresses same-head clean re-request by default", async () => {
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       {
@@ -317,6 +342,10 @@ test("request-copilot-review does NOT suppress when Copilot's current-head body 
       {
         assertArgs: ["api", "graphql"],
         stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
+      },
+      {
+        // The body-feedback read of the PR's issue comments.
+        stdout: "\n",
       },
       {
         stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
@@ -1417,7 +1446,7 @@ test("request-copilot-review wraps invalid gh JSON deterministically", async () 
     assert.equal(result.stdout, "");
     assert.deepEqual(JSON.parse(result.stderr), {
       ok: false,
-      error: "Invalid JSON from gh: not-json",
+      error: "Invalid JSON from gh requested reviewers",
     });
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1821,33 +1850,6 @@ test("request-copilot-review blocks request when PR is in draft state", async ()
       reviewer: "Copilot",
       detail: "PR is in draft state; review requests are blocked until the PR is marked ready for review.",
     });
-});
-
-test("request-copilot-review does not block request when PR is not draft", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
-        stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"],
-        stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n',
-      },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"isDraft":false,"state":"OPEN","number":17,"reviews":[]}\n',
-      },
-    ]);
-
-  assert.equal(result.status, "requested");
 });
 
 test("request-copilot-review draft check takes precedence over round cap", async () => {
@@ -2805,7 +2807,8 @@ describe("converged-once mode suppresses a post-convergence request as suppresse
 });
 
 // GATE-EXEC-FIXER-DISPOSITION-BOUNDARY (PR 2647 replay): a verify that failed on missing arguments wrote no
-// checkpoint, then the request ran. A delivered tackled handoff with no checkpoint for the live head blocks it.
+// checkpoint, then the request ran. A delivered tackled handoff with no checkpoint for the live head lets the
+// request proceed with a fixerDispositionWarning (not_verified) that names the unverified threads.
 const FIXER_HEAD = "abc9988776";
 async function withFixerHandoff(fn, { checkpoint = false, active, receiptMtime } = {}) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-fixer-"));

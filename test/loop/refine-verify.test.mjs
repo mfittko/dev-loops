@@ -127,6 +127,20 @@ test("runScopeBoundaryCrossChecker flags a shared token when one sibling's line 
   assert.ok(dup(make(["- This issue owns the API", "- Also this issue owns the API", "- Now this issue owns the API"])).some((e) => e.message.includes("'the api'")));
 });
 
+test("runScopeBoundaryCrossChecker ignores a negated ownership claim in either apostrophe form and still counts a plain claim", () => {
+  const dup = (boundary) => runScopeBoundaryCrossChecker(normalizeTreePayload({
+    root: 1,
+    issues: [
+      { number: 1, children: [2, 3], body: buildBody({ scope: "owns parent" }) },
+      { number: 2, parentNumber: 1, children: [], body: buildBody({ scope: "owns api" }) },
+      { number: 3, parentNumber: 1, children: [], body: buildBody({ scope: "owns ui", boundary }) },
+    ],
+  })).errors.filter((e) => e.code === "duplicate_ownership");
+  assert.equal(dup("It doesn't own api (#2).").length, 0);
+  assert.equal(dup("It doesn’t own api (#2).").length, 0);
+  assert.ok(dup("It owns api.").some((e) => e.message.includes("'api'")));
+});
+
 test("runScopeBoundaryCrossChecker flags a line that three of four siblings repeat", () => {
   const tree = normalizeTreePayload({
     root: 1,
@@ -456,11 +470,13 @@ test("each refusal names the rule it upholds (AC5)", () => {
 });
 
 test("checker USAGE strings mention the new validation categories (AC1)", async () => {
-  const completenessSrc = await readFile("scripts/refine/refinement-completeness-checker.mjs", "utf8");
-  assert.match(completenessSrc, /scope-boundary ownership prose \(missing_scope_boundary\)/);
+  const completeness = await runNode(path.resolve("scripts/refine/refinement-completeness-checker.mjs"), ["--help"]);
+  assert.equal(completeness.code, 0, completeness.stderr);
+  assert.match(completeness.stdout, /scope-boundary ownership prose \(missing_scope_boundary\)/);
 
-  const linkageSrc = await readFile("scripts/refine/prose-linkage-detector.mjs", "utf8");
-  assert.match(linkageSrc, /duplicate a child checklist \(duplicate_child_checklist\)/);
+  const linkage = await runNode(path.resolve("scripts/refine/prose-linkage-detector.mjs"), ["--help"]);
+  assert.equal(linkage.code, 0, linkage.stderr);
+  assert.match(linkage.stdout, /duplicate a child checklist \(duplicate_child_checklist\)/);
 });
 
 test("hasScopeBoundary: partial boundary without issue ref fires missing_scope_boundary (AC2 negative)", () => {
@@ -659,6 +675,20 @@ test("runProseLinkageDetector flags lowercase and uppercase 'child of #' lines",
     issues: [{ number: 1, children: [], body: `${buildBody({ scope: "owns root" })}\n${line}` }],
   }));
   for (const line of ["child of #12", "- CHILD OF #12", "Child Of #12", "child Of #12"]) assert.equal(run(line).ok, false, line);
+});
+
+test("runScopeBoundaryCrossChecker ignores a negated 'does not own' or 'doesn't own' line", () => {
+  const make = (negated) => normalizeTreePayload({
+    root: 1,
+    issues: [
+      { number: 1, children: [2, 3], body: buildBody({ scope: "owns parent" }) },
+      ...[2, 3].map((n) => ({ number: n, parentNumber: 1, children: [], body: buildBody({ scope: `owns own${n}`, boundary: `owns own${n}\n${n === 2 ? negated : "- Also this issue owns API"}` }) })),
+    ],
+  });
+  const dup = (tree) => runScopeBoundaryCrossChecker(tree).errors.filter((e) => e.code === "duplicate_ownership");
+  assert.equal(dup(make("- This issue does not own API")).length, 0);
+  assert.equal(dup(make("- This issue doesn't own API")).length, 0);
+  assert.ok(dup(make("- This issue owns API")).some((e) => e.message.includes("'api'")));
 });
 
 test("runScopeBoundaryCrossChecker counts an ownership claim wrapped across lines", () => {

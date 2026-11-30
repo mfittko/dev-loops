@@ -11,13 +11,12 @@ import {
   authorMatchesFilter,
   captureParsedReviewThreads,
   assertFixedReplyShas,
-  assertFixedRepliesNotDeltaBlocked,
   assertReplyDisposition,
   REPLY_DISPOSITIONS,
   replyAndMaybeResolve,
   validateResolutionMessage,
 } from "./_review-thread-mutations.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 const USAGE = `Usage: reply-resolve-review-threads.mjs --repo <owner/name> --pr <number> [--author <login>] (((--message <text> | stdin) --disposition <fixed|deferred|rejected>) | --message-map <path>) [--resolve]
 Reply to all matching unresolved review threads on one PR and optionally resolve them.
@@ -406,6 +405,12 @@ export async function runCli(
     stdout.write(`${USAGE}\n`);
     return;
   }
+  // Reject a bad --jq or --fields before any reply or resolve mutation, so a late output error cannot trigger a duplicate retry.
+  const outputError = preflightJqFilter(options.jq, { stderr }) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
+    return;
+  }
   const messageMap = options.messageMap === undefined ? null : await loadMessageMap(options.messageMap);
   const message = await resolveMessageInput(options, { stdin });
   if (typeof message === "string") {
@@ -443,14 +448,6 @@ export async function runCli(
     { repo: options.repo, pr: options.pr },
     { env, ghCommand },
   );
-  await assertFixedRepliesNotDeltaBlocked(
-    matchedTargets
-      .map((target) => ({ threadId: target.threadId, entry: resolveEntryForThread(target.threadId) }))
-      .filter(({ entry }) => entry.disposition === "fixed")
-      .map(({ threadId, entry }) => ({ threadId, body: entry.body })),
-    { repo: options.repo, pr: options.pr, parsed },
-    { env, ghCommand },
-  );
   if (matchedTargets.length === 0) {
     process.exitCode = emitResult(createSuccessPayload({
       repo: options.repo,
@@ -462,7 +459,7 @@ export async function runCli(
       resolvedThreadCount: 0,
       skippedThreadCount,
       results: [],
-    }), { jq: options.jq, silent: options.silent, stdout, stderr });
+    }), { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;
   }
   const results = [];
@@ -532,7 +529,7 @@ export async function runCli(
     resolvedThreadCount,
     skippedThreadCount,
     results,
-  }), { jq: options.jq, silent: options.silent, stdout, stderr });
+  }), { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseReplyResolveThreadsCliArgs(process.argv.slice(2)).help);

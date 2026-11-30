@@ -1,9 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
-import { buildParseError, formatCliError, parseJsonText, parseReviewThreads } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, parseReviewThreads } from "../_core-helpers.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
@@ -426,10 +424,9 @@ export async function runCli(
     return;
   }
   const snapshot = await inspectRun(options, { env, ghCommand });
-  process.exitCode = emitResult(snapshot, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(snapshot, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isDirectRun) {
+if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseInspectRunCliArgs(process.argv.slice(2)).help);
   runCli().catch((error) => {
     process.stderr.write(`${formatCliError(error)}\n`);

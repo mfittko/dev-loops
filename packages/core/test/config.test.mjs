@@ -358,6 +358,14 @@ describe("schema validation", () => {
     );
     assert.equal(overridden.enabled, false);
     assert.equal(overridden.thresholdMinutes, 9);
+
+    // laneThresholdMinutes (#1963): default 120, int >= 1, configurable
+    assert.equal(resolved.laneThresholdMinutes, 120);
+    const lane = { version: 1, workflow: { requireRetrospective: false, requireDraftFirst: false, devModeDefault: false } };
+    const withLane = DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 30 } } });
+    assert.ok(withLane.success);
+    assert.equal(resolveWorkflowConfig(withLane.data, "stallDetection").laneThresholdMinutes, 30);
+    assert.ok(!DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 0 } } }).success);
   });
 
   test("S11: strategy.default bad enum", () => {
@@ -951,7 +959,7 @@ describe("BUILT_IN_DEFAULTS", () => {
       requireRetrospective: false,
       requireDraftFirst: false,
       devModeDefault: false,
-      stallDetection: { enabled: true, thresholdMinutes: 5 },
+      stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
     });
   });
 });
@@ -977,7 +985,9 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing config");
+      assert.deepEqual(result.warnings, [], "a missing .pi/dev-loop/defaults layer adds no warning");
+      const missingExtension = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath: path.join(tmpDir, "no-such-extension-defaults") });
+      assert.ok(missingExtension.warnings.some((w) => w.startsWith("extensionDefaults config not found")), "a missing extension-defaults layer still warns");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1316,7 +1326,7 @@ describe("loader — graceful degradation", () => {
         requireRetrospective: true,
         requireDraftFirst: true,
         devModeDefault: false,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -1486,6 +1496,19 @@ describe("loader — graceful degradation", () => {
     }
   });
 
+  test("L8b: .devloops is a directory (EISDIR) names the .devloops layer and the defaults still load", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L8b-"));
+    try {
+      await mkdir(path.join(tmpDir, ".devloops"));
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.equal(result.config.version, 1);
+      assert.ok(result.errors.some((error) => JSON.stringify(error).includes(".devloops")), `errors: ${JSON.stringify(result.errors)}`);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("L10: defaults.json is empty file", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L10-"));
     try {
@@ -1590,7 +1613,7 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing defaults");
+      assert.deepEqual(result.warnings, []);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1902,7 +1925,7 @@ describe("loader — precedence", () => {
         requireRetrospective: true,
         requireDraftFirst: false,
         devModeDefault: true,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -2528,7 +2551,7 @@ describe("role resolution", () => {
     assert.equal(result.fallback, false);
   });
 
-  test("R16: angle entry model wins over persona (single source now, no separate defaultModel layer)", () => {
+  test("R16: angle entry model wins over persona", () => {
     const result = resolveReviewerRole(
       { gates: { draft: { angles: [{ name: "dry", persona: "review", model: "gpt-5" }] } } },
       "dry",

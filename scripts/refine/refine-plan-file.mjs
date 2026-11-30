@@ -172,7 +172,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     // Fail closed: surface the reason, do not write, do not advance, do not promote.
     if (options.json) {
       const failurePayload = { ok: false, reason: result.reason, planFileIntakeState: result.planFileIntakeState ?? null };
-      process.exitCode = emitResult(failurePayload, { jq: options.jq, silent: options.silent, stdout });
+      process.exitCode = emitResult(failurePayload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
     } else {
       stdout.write(`refine-plan-file: FAIL (${result.reason}${result.reason.startsWith("size_estimate_") ? "; PLAN-SIZE-BAND" : ""})\n`);
       process.exitCode = 1;
@@ -192,7 +192,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     sizeEstimate: result.sizeEstimate,
   };
   if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, stdout });
+    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
   } else {
     stdout.write(
       [

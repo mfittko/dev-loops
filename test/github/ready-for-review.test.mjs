@@ -22,7 +22,7 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { describeUnresolvedGateThreadReasons, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
 import { syncBoardStatus as realSyncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -717,8 +717,8 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.match(all, /4 open nit thread\(s\): rerun close-gate-findings.*once the judge has rejected or deferred it/);
   assert.match(all, /2 open defect thread\(s\)/);
   assert.match(all, /whose judge disposition is ambiguous or unrecorded needs an operator decision/);
-  assert.doesNotMatch(all, /question the judge deferred/);
-  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied, is closed by a close-gate-findings rerun, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
+  assert.match(all, /a question the judge deferred \(ADR 0345\) is closed by a close-gate-findings rerun/);
+  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next settled gate round does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
   assert.match(all, /a fixed act nit closes through the fixed-act close at the next gate round; an unjudged nit needs a judge rerun, except a pr_body act thread, which close-gate-findings closes after the PR-body edit once the live body digest differs/);
   assert.match(all, /an unjudged thread needs a judge rerun, except a pr_body act thread/);
   assert.doesNotMatch(all, /left undisposed/);
@@ -862,7 +862,7 @@ function sizeBudgetGhStubEntries({ headSha, baseBranch, extraEntries = [], body 
   ];
 }
 
-async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false }) {
+async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false, stubOptions = {} }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-waiver-"));
   try {
     const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, {
@@ -870,7 +870,7 @@ async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false
       headFiles: [{ path: file, content: repeatedLinesContent(10) }],
     });
     const { env, ghLogPath } = await writeGhStub(tempDir, sizeBudgetGhStubEntries({
-      headSha, baseBranch, extraEntries: allow ? [{ stdout: "" }, { stdout: "" }] : [],
+      headSha, baseBranch, extraEntries: allow ? [{ stdout: "" }, { stdout: "" }] : [], ...stubOptions,
     }));
     const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--waive-size-budget", ...args], { env, cwd: tempDir });
     const calls = await readGhCalls(ghLogPath);
@@ -892,6 +892,43 @@ test("default size waiver succeeds and emits an injection-safe record", async ()
   assert.ok(lines.some((line) => line.startsWith("- **approved by:** n/a (default-tier waiver)")));
   assert.ok(!lines.some((line) => line.startsWith("- **approved by:** attacker")));
   assert.ok(lines.some((line) => line.startsWith("- **justification:** looks fine ## Size-budget waiver granted")));
+});
+
+test("a waived PR whose body fails the PR-description check refuses and posts no waiver comment (issue 3471)", async () => {
+  const { result, calls } = await runWaiverCase({
+    config: DEFAULT_WAIVER,
+    args: ["--reason", "override"],
+    stubOptions: { body: "no spec here", closingIssueNodes: [{ number: 55 }] },
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /PR-description contract/);
+  assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
+});
+
+test("a check in state expected counts as pending and blocks (issue 3471)", async () => {
+  assert.equal(normalizeCheckBucket({ state: "expected" }), "pending");
+  const runChild = async () => ({ code: 8, stdout: JSON.stringify([{ name: "ci", state: "expected" }]), stderr: "" });
+  const ci = await fetchCiStatus({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild });
+  assert.equal(ci.status, "blocked");
+});
+
+test("a gate refusal prints no usage hint; a parse error still does (issue 3471)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-hint-"));
+  try {
+    const gh = path.join(tempDir, "gh");
+    await writeFile(gh, `#!/usr/bin/env sh\nprintf '%s' '${JSON.stringify({ data: { repository: { pullRequest: { id: "PR_x", isDraft: false, headRefOid: "abc123def456", state: "OPEN", closingIssuesReferences: { nodes: [] } } } } })}'\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH}` };
+    const refusal = await runNodeHelper(scriptPath, ["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    assert.equal(refusal.code, 1);
+    const refused = JSON.parse(refusal.stderr.trim());
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /not in draft state/);
+    assert.equal(refused.hint, undefined);
+    const parseFailure = await runNodeHelper(scriptPath, ["--bogus"], { env, cwd: tempDir });
+    assert.ok(JSON.parse(parseFailure.stderr.trim()).hint);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("absolute and unapproved T1 size limits remain unwaivable", async () => {

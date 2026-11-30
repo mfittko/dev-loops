@@ -326,7 +326,7 @@ function formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable = n
     return reason;
   }
 
-  let reason = "The current branch conflicts with the base branch, so resolve the conflict locally on the PR branch (run `node scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG case), rerun validation, rerun gate detection, and only then resume the normal gate path.";
+  let reason = "The current branch conflicts with the base branch, so resolve the conflict locally on the PR branch (run `node scripts/loop/resolve-pr-conflicts.mjs --push` for the safe additive-CHANGELOG and root lockfile cases), rerun validation, rerun gate detection, and only then resume the normal gate path.";
 
   if (mergeable === "CONFLICTING") {
     reason += " GitHub mergeable: CONFLICTING.";
@@ -405,7 +405,7 @@ const REFINEMENT_MISSING_ARM_BY_FINDING = Object.freeze({
   [MISSING_EXPLICIT_NON_GOALS_FINDING]: "an explicit Non-goals section",
 });
 
-function formatRefinementBlockedReason(linkedIssue, status, refinementArtifact) {
+function formatRefinementBlockedReason(linkedIssue, refinementArtifact) {
   const specSource = refinementArtifact?.specSource;
   if (specSource != null && specSource !== REFINEMENT_ARTIFACT_SPEC_SOURCE.LINKED_ISSUE && typeof refinementArtifact?.reason === "string" && refinementArtifact.reason.length > 0) {
     return `The draft gate cannot complete: ${refinementArtifact.reason} finding=${REFINEMENT_ARTIFACT_FINDING}`;
@@ -415,7 +415,7 @@ function formatRefinementBlockedReason(linkedIssue, status, refinementArtifact) 
     : REFINEMENT_ARTIFACT_FINDING;
   const missingArm = REFINEMENT_MISSING_ARM_BY_FINDING[finding];
   if (missingArm !== undefined) {
-    return `Linked issue #${linkedIssue} has an incomplete refinement matrix — it is missing ${missingArm}. Add it to the issue body to complete the AC→DoD mapping matrix + Non-goals refinement floor, then re-open the draft PR. finding=${finding}`;
+    return `${Number.isInteger(linkedIssue) ? `Linked issue #${linkedIssue}` : "The linked issue"} has an incomplete refinement matrix — it is missing ${missingArm}. Add it to the issue body to complete the AC→DoD mapping matrix + Non-goals refinement floor, then re-open the draft PR. finding=${finding}`;
   }
   if (linkedIssue !== null && Number.isInteger(linkedIssue)) {
     return `Linked issue #${linkedIssue} has no refinement artifact (no AC→DoD mapping matrix, or a resolvable linked refinement doc). Refine the issue to the authoritative AC→DoD mapping matrix plus an explicit Non-goals section — or link a refinement doc (tmp/refinement/*.md), a complete artifact on its own — then re-open the draft PR. finding=${REFINEMENT_ARTIFACT_FINDING}`;
@@ -504,53 +504,11 @@ function buildTitleMarkerBlockedResult({
     reason: `Blocked: the PR title contains merge-blocking marker(s): ${markers.join(", ")}. Remove them from the title before the PR can leave draft, enter the pre-approval gate, or reach final approval.`,
     mergeStateStatus,
     conflictFiles,
-      refinementArtifact,
-  });
-}
-
-
-function buildDraftGateNeededForMergeResult({
-  input,
-  currentHeadSha,
-  draftGate,
-  preApprovalGate,
-  mergeStateStatus,
-  conflictFiles,
-  underlyingReason = null,
-  refinementArtifact = null,
-  effectiveLifecycleState = null,
-}) {
-  const allowedNextActions = [];
-  const forbiddenActions = [];
-  pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
-  pushUnique(forbiddenActions, [
-    PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-    PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
-    PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
-    PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-    PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
-    PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
-  ]);
-
-  return buildResult({
-    repo: input.repo ?? null,
-    pr: Number.isInteger(input.pr) ? input.pr : null,
-    currentHeadSha,
-    lifecycleState: effectiveLifecycleState ?? STATE.BLOCKED_NEEDS_USER_DECISION,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    gateBoundary: PR_CHECKPOINT.DRAFT_GATE_NEEDED,
-    draftGateAlreadySatisfied: false,
-    draftGate,
-    preApprovalGate,
-    allowedNextActions,
-    forbiddenActions,
-    nextAction: PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
-    reason: `Clean draft_gate evidence is required before merge (no gate exemptions, #579).${draftGate?.anyVisible ? " A draft_gate comment exists but is not clean; convert the PR back to draft before re-running draft_gate, or clear the existing evidence before running reconcile_draft_gate." : " No visible clean draft_gate comment exists for this PR; run reconcile_draft_gate before proceeding."}${underlyingReason ? ` ${underlyingReason}` : ""}`,
-    mergeStateStatus,
-    conflictFiles,
     refinementArtifact,
   });
 }
+
+
 function buildResult({
   draftGateAlreadySatisfied = false,
   repo = null,
@@ -569,13 +527,11 @@ function buildResult({
   conflictFiles = [],
   gateEvidenceNote = null,
   refinementArtifact = null,
-  inputRefinementArtifact = null,
   copilotReviewRoundCount = null,
   blockedOn = null,
   agentRemedy = null,
   recovery = null,
 }) {
-  const effectiveRefinementArtifact = refinementArtifact ?? inputRefinementArtifact ?? null;
   return {
     ok: true,
     ...(repo ? { repo } : {}),
@@ -596,13 +552,27 @@ function buildResult({
     copilotReviewRoundCount,
     gateEvidenceRequiredForMerge: true,
     ...(gateEvidenceNote ? { gateEvidenceNote } : {}),
-    ...(effectiveRefinementArtifact ? { refinementArtifact: effectiveRefinementArtifact } : {}),
+    ...(refinementArtifact ? { refinementArtifact } : {}),
     ...(blockedOn ? { blockedOn } : {}),
     ...(agentRemedy ? { agentRemedy } : {}),
     ...(recovery ? { recovery } : {}),
   };
 }
 
+
+/**
+ * Boundaries at which a non-draft PR is in or past the pre-approval gate. The
+ * Copilot formal-request guard, the unsettled-review entry guard and the
+ * title-marker guard all fire on exactly these. A WIP/DRAFT/DO NOT MERGE title
+ * is acceptable while the PR is draft; at these boundaries it is a live
+ * merge-contract surface. The guards run once as post-passes over the core
+ * result, so no return site is missed.
+ */
+export const PRE_APPROVAL_BOUNDARIES = Object.freeze([
+  PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
+  PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
+  PR_CHECKPOINT.FINAL_APPROVAL_READY,
+]);
 
 /**
  * Guard: detect when Copilot has reviewed the PR without a formal
@@ -646,12 +616,7 @@ export function shouldGuardCopilotReviewRequest({
   copilotUnavailable = false,
   gateBoundary,
 }) {
-  const gateBoundariesRequiringCopilotFormalRequest = new Set([
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-    PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-    PR_CHECKPOINT.FINAL_APPROVAL_READY,
-  ]);
-  if (!gateBoundariesRequiringCopilotFormalRequest.has(gateBoundary)) {
+  if (!PRE_APPROVAL_BOUNDARIES.includes(gateBoundary)) {
     return false;
   }
   // Copilot review disabled for the repo (maxCopilotRounds: 0): never force a
@@ -693,22 +658,6 @@ export function shouldGuardCopilotReviewRequest({
 }
 
 /**
- * Boundaries at which a non-draft PR must NOT carry a merge-blocking title
- * marker. A WIP/DRAFT/DO NOT MERGE/🚧 title is acceptable
- * while the PR is still in draft, but the moment the PR leaves draft and reaches
- * the pre-approval gate boundary (entry) or the final-approval boundary, the
- * title is a live merge-contract surface and must be clean. The guard is applied
- * once, as a post-pass over the core evaluation result, so no individual return
- * site can be missed even if a PR was un-drafted externally (bypassing
- * ready-for-review).
- */
-const TITLE_MARKER_GUARDED_BOUNDARIES = Object.freeze([
-  PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-  PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  PR_CHECKPOINT.FINAL_APPROVAL_READY,
-]);
-
-/**
  * Independent gate-ENTRY re-check: even when the caller's
  * lifecycleState/sameHeadCleanConverged claims a settled Copilot convergence,
  * an outstanding (`requested`/`already-requested`) Copilot review request on
@@ -728,11 +677,6 @@ const TITLE_MARKER_GUARDED_BOUNDARIES = Object.freeze([
  * exemptions (internal-only and light-dispatched-with-disabled-review
  * PRs never need a Copilot round in the first place).
  */
-const PRE_APPROVAL_ENTRY_BOUNDARIES = Object.freeze([
-  PR_CHECKPOINT.PRE_APPROVAL_GATE_NEEDED,
-  PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  PR_CHECKPOINT.FINAL_APPROVAL_READY,
-]);
 
 /**
  * Identifies the ROUND_CAP_REACHED branch's own defensive grant shape (see
@@ -750,7 +694,7 @@ export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {
 }
 
 function applyUnsettledCopilotReviewEntryGuard(input, result) {
-  if (!result || typeof result !== "object" || !PRE_APPROVAL_ENTRY_BOUNDARIES.includes(result.gateBoundary)) {
+  if (!result || typeof result !== "object" || !PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
     return null;
   }
   if (input.maxCopilotRounds === 0) {
@@ -955,6 +899,7 @@ function applyDraftGateEvidenceGuard(result, { prDraft = false } = {}) {
 
   return {
     ...result,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
     gateBoundary: PR_CHECKPOINT.DRAFT_GATE_NEEDED,
     nextAction: PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE,
     allowedNextActions,
@@ -971,24 +916,6 @@ export const ADR_TRIPWIRE_REMEDIES = Object.freeze([
   "add a docs/decisions/NNNN-*.md decision record",
   "add an `adr-tripwire:allow <reason>` line to the PR body",
 ]);
-
-/** RECOVERY-COMMAND-REQUIRED: the replacement-PR restart is an operator decision (ADR 0255), so its `recovery` is the operator form with the full procedure. One renderer serves every refusal that names it. */
-export const replacementPrOperatorRecovery = (pr) => `operator: push HEAD to a new branch that keeps the issue slug (\`git push origin HEAD:<new-branch>\`), record a pre-PR review on the new branch head (\`node <dev-loops-package-root>/cli/index.mjs loop pre-pr-review ...\`), run \`node <dev-loops-package-root>/cli/index.mjs pr create --head <new-branch> --allow-replacement-pr ${pr}\` while PR #${pr} is still open, then close PR #${pr}`;
-
-const shortSha = (sha) => (typeof sha === "string" && sha ? sha.slice(0, 7) : "?");
-
-/**
- * Issue 3443: names the act refs no record on the chain covers and the records that exist (`{ uncovered, records }` from `capRoundCoverage`); empty when nothing is uncovered.
- * An `unresolved` history (candidates this clone cannot read) names the fetch and lists no ref as uncovered: a covered ref on an unreadable link is not proven uncovered.
- */
-export const capRoundCoverageDetail = (coverage) => {
-  // RECOVERY-COMMAND-REQUIRED: the fetch acts on the repository the check read (`checkout`), never on the caller's cwd.
-  const gitC = typeof coverage?.checkout === "string" && coverage.checkout ? `git -C ${shellQuote(coverage.checkout)}` : "git";
-  if (coverage?.unresolved?.length > 0) return ` The history of ${coverage.unresolved.map(shortSha).join(", ")} cannot be read in this clone, so no act ref is proven uncovered. Remedy: run ${coverage.unresolved.map((sha) => `\`${gitC} fetch origin ${sha}\``).join(" and ")}, then rerun the check.`;
-  return coverage?.uncovered?.length > 0
-    ? ` Uncovered act refs: ${coverage.uncovered.join(", ")}. Records on the chain: ${coverage.records.map((r) => `${shortSha(r.baseline)}..${shortSha(r.candidate)} [${r.refs.join(", ")}]`).join("; ")}.`
-    : "";
-};
 
 /** Typed `adrTripwire` field from an `evaluateAdrTripwire` result (null = evaluation failed). */
 export function buildAdrTripwireField(evaluation) {
@@ -1087,10 +1014,8 @@ function applyEarlySurfaceGuard(result, input) {
  * Evaluates PR gate coordination, then re-asserts the merge-blocking title guard
  * at the pre-approval / final-approval boundary for non-draft PRs.
  *
- * The title check is also performed inline at the three FINAL_APPROVAL_READY
- * sites (defense in depth); this wrapper additionally covers the pre-approval
- * gate boundary, which is reached before any pre-approval evidence exists and so
- * is not protected by the inline checks.
+ * The title check runs here for every PRE_APPROVAL_BOUNDARIES result, so the
+ * core has no inline title or draft_gate tails.
  *
  * Invariant: every return path passes through `applyDraftGateEvidenceGuard`,
  * which rewrites the five DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES boundaries to
@@ -1103,36 +1028,31 @@ function evaluateWithTitleGuard(input = {}) {
   const result = evaluatePrGateCoordinationCore(input);
   const prDraft = input.prDraft === true;
 
-  const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
-  if (unsettledReviewResult) {
-    return applyDraftGateEvidenceGuard(unsettledReviewResult, { prDraft });
-  }
-
   const prTitle = typeof input.prTitle === "string" ? input.prTitle : "";
   // Draft PRs may legitimately carry a WIP title; the marker only blocks once
   // the PR has left draft and is at a pre-approval/final-approval boundary.
-  if (prDraft || !result || typeof result !== "object") {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
-  }
-  if (!TITLE_MARKER_GUARDED_BOUNDARIES.includes(result.gateBoundary)) {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
-  }
-  const markers = findBlockingTitleMarkers(prTitle);
-  if (markers.length === 0) {
-    return applyDraftGateEvidenceGuard(result, { prDraft });
+  // The title check runs before the unsettled-review entry guard so a WIP
+  // title is never masked by the guard's Copilot route.
+  const markers = !prDraft && result && typeof result === "object"
+    && PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)
+    ? findBlockingTitleMarkers(prTitle)
+    : [];
+  if (markers.length > 0) {
+    return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
+      input,
+      currentHeadSha: result.currentHeadSha ?? null,
+      draftGateAlreadySatisfied: result.draftGateAlreadySatisfied === true,
+      draftGate: result.draftGate,
+      preApprovalGate: result.preApprovalGate,
+      mergeStateStatus: result.mergeStateStatus ?? null,
+      conflictFiles: result.conflictFiles ?? [],
+      markers,
+      refinementArtifact: result.refinementArtifact ?? null,
+    }), { prDraft });
   }
 
-  return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult({
-    input,
-    currentHeadSha: result.currentHeadSha ?? null,
-    draftGateAlreadySatisfied: result.draftGateAlreadySatisfied === true,
-    draftGate: result.draftGate,
-    preApprovalGate: result.preApprovalGate,
-    mergeStateStatus: result.mergeStateStatus ?? null,
-    conflictFiles: result.conflictFiles ?? [],
-    markers,
-    refinementArtifact: result.refinementArtifact ?? null,
-  }), { prDraft });
+  const unsettledReviewResult = applyUnsettledCopilotReviewEntryGuard(input, result);
+  return applyDraftGateEvidenceGuard(unsettledReviewResult ?? result, { prDraft });
 }
 
 /**
@@ -1192,7 +1112,6 @@ function evaluatePrGateCoordinationCore(input = {}) {
     : null;
   const postConvergenceSignificantChange = input.postConvergenceSignificantChange === true;
   const roundCapNewCycleRequired = roundCapReached && copilotReviewRoundCount > 0 && postConvergenceSignificantChange;
-  const prTitle = typeof input.prTitle === "string" ? input.prTitle : "";
   // UI e2e auto-scoping: the PR changed-file set + whether the shared UI
   // e2e suite passed for this head. Inclusion is path-triggered, never annotated.
   const changedFiles = Array.isArray(input.changedFiles) ? input.changedFiles : [];
@@ -1232,6 +1151,22 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
   const allowedNextActions = [];
   const forbiddenActions = [];
+  // Every branch result shares these fields; a branch passes only what differs.
+  const result = (fields) => buildResult({
+    repo: input.repo ?? null,
+    pr: Number.isInteger(input.pr) ? input.pr : null,
+    currentHeadSha,
+    draftGateAlreadySatisfied,
+    draftGate,
+    preApprovalGate,
+    allowedNextActions,
+    forbiddenActions,
+    mergeStateStatus,
+    conflictFiles,
+    refinementArtifact,
+    copilotReviewRoundCount,
+    ...fields,
+  });
 
   if (prMerged || prClosed || effectiveLifecycleState === STATE.DONE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_DONE]);
@@ -1242,24 +1177,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.DONE,
       gateBoundary: PR_CHECKPOINT.DONE,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_DONE,
       reason: "The pull request is already closed or merged, so no further gate entry is legal.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1273,20 +1196,21 @@ function evaluatePrGateCoordinationCore(input = {}) {
   const actList = input.draftOpenActList;
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
+  // The poster writes blocked for a scoped round with act items, so an operator-cleared list accepts that verdict too.
+  const actListVerdict = (verdict) => verdict === "findings_present" || (verdict === "blocked" && actList?.operatorCleared === true);
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
-    && carriedMarker.verdict === "findings_present" && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
+    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
   // The one head binding of the open act list: a full current head SHA that the list names as its head or its carried head.
   const actListHeadBound = /^[0-9a-f]{40,64}$/i.test(currentHeadSha ?? "") && [actList?.headSha, actList?.carriedToHead].some((h) => String(h ?? "").toLowerCase() === currentHeadSha.toLowerCase());
-  // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred routes to the clean-verdict post, then the ready flip.
-  // The gate threads of deferred findings stay open until the clean post, which replies to and resolves them (upsert-checkpoint-verdict.mjs), so the count excludes them when the detector supplies it.
+  // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.
+  // The gate threads of deferred or rejected findings stay open until the clean post, which replies to and resolves them (upsert-checkpoint-verdict.mjs), so the count excludes them when the detector supplies it.
   const nonDeferredGateThreads = input.unresolvedUndeferredGateThreadCount ?? input.unresolvedGateThreadCount;
   const deferredClean = actList?.deferredAll === true && actListHeadBound && draftGate.currentHead && draftGate.contractComplete
     // The thread condition currentHeadClean applies (toGateStatus): no signal or a count of 0; a positive, -1 or malformed count blocks.
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (draftGate.verdict === "findings_present" || draftGate.verdict === "blocked");
   const headActList = !draftReady && (markerAtCarriedList || (draftGate.currentHead && draftGate.contractComplete
-    // The poster writes blocked for a scoped round with act items, so an operator-cleared list accepts that verdict too.
-    && (draftGate.verdict === "findings_present" || (draftGate.verdict === "blocked" && actList?.operatorCleared === true))))
+    && actListVerdict(draftGate.verdict)))
     && actListHeadBound
     && Number.isInteger(actList.openActCount) && actList.openActCount > 0
     && input.draftRoundRefused !== true
@@ -1306,27 +1230,15 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
     const named = (input.capBrakes.items ?? []).length > 0 ? ` Items: ${input.capBrakes.items.join("; ")}.` : "";
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
       loopDisposition: DISPOSITION.BLOCKED,
       gateBoundary: PR_CHECKPOINT.BLOCKED,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
       reason: capStopApplies
         ? `${describeCapStop(capStop, { clearable: input.capBrakes.notClearable !== true })} (${input.capBrakes.gate}).${named}${input.capBrakes.notClearable === true ? " This act set already had its one re-open, so a focus file does not clear it and the decision stays with the operator." : " Clear it with --operator-focus-file <path> on loop gate-coordination."}`
         : `growth_unread: the growth limit${input.capBrakes.forecastWloc > 0 ? ` against forecast wloc ${input.capBrakes.forecastWloc}` : ""} could not be read (${input.capBrakes.growthReadError}) (${input.capBrakes.gate}).${named} A rerun of loop gate-coordination after a successful read re-evaluates growth. Or clear the stop with --operator-focus-file <path> on loop gate-coordination.`,
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
-      copilotReviewRoundCount,
     });
   }
 
@@ -1339,25 +1251,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
       gateBoundary: PR_CHECKPOINT.BLOCKED,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       blockedOn: BLOCKED_ON.OPERATOR_DECISION,
       reason: "The PR is in a blocked lifecycle state, so gate progression must stop for a user decision.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1377,24 +1277,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.PENDING,
       gateBoundary: PR_CHECKPOINT.CONFLICT_RESOLUTION,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
       reason: "GitHub has not yet computed mergeability (mergeable=UNKNOWN), so gate progression is held: recheck before proceeding rather than treating an unsettled merge state as clean.",
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
-      copilotReviewRoundCount,
     });
   }
 
@@ -1405,24 +1293,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
   if (!actListWinsOverBehind && (hasBlockedMergeStatus(mergeStateStatus) || mergeable === "CONFLICTING" || conflictFiles.length > 0)) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS]);
     pushUnique(forbiddenActions, CONFLICT_FORBIDDEN_ACTIONS);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.CONFLICT_RESOLUTION,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS,
       reason: formatBlockedMergeReason(mergeStateStatus, conflictFiles, mergeable),
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1444,24 +1320,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.UI_E2E_SCOPING,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE,
       reason: uiE2eScoping.reason,
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
-      copilotReviewRoundCount,
     });
   }
 
@@ -1486,24 +1350,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.DESIGNER_REVIEW_SCOPING,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW,
       reason: uiDesignerScoping.reason,
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
-      copilotReviewRoundCount,
     });
   }
 
@@ -1518,24 +1370,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
         PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         blockedOn: BLOCKED_ON.OPERATOR_DECISION,
-        reason: formatRefinementBlockedReason(refinementLinkedIssue, refinementArtifactStatus, refinementArtifact),
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
+        reason: formatRefinementBlockedReason(refinementLinkedIssue, refinementArtifact),
       });
     }
     const draftReviewForbidden = [
@@ -1570,25 +1411,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
         ...draftReviewForbidden,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: lifecycleState || STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
         reason: "The PR is still draft and this round's draft_gate verdict is clean, but"
           + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by a close-gate-findings rerun once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a code remedy that the current round does not raise again after the fix pass; an open judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit is applied (the live PR body digest differs from the one recorded at the verdict head); a judge-rejected medium, low or nit defect thread is reject-closed by a close-gate-findings rerun (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: unanswered — post an answer reply, then rerun close-gate-findings, which reject-closes it if the judge disposed it reject; answered and judge-disposed reject — rerun close-gate-findings to reject-close it; answered and judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path.",
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
-        copilotReviewRoundCount,
       });
     }
 
@@ -1604,25 +1433,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
         ...draftReviewForbidden,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: lifecycleState || STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
         reason: "The PR is still draft and this round's draft_gate verdict is clean, but"
           + " this round's gate-authored review-thread count could not be read (API failure) — could not read review-thread state; re-run when API connectivity is restored, rather than treating an unreadable count as either clean or a real dangling thread.",
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
-        copilotReviewRoundCount,
       });
     }
 
@@ -1634,24 +1451,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
           PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
           ...draftReviewForbidden,
         ]);
-        return buildResult({
-          repo: input.repo ?? null,
-          pr: Number.isInteger(input.pr) ? input.pr : null,
-          currentHeadSha,
+        return result({
           lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
           loopDisposition: DISPOSITION.BLOCKED,
           gateBoundary: PR_CHECKPOINT.BLOCKED,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          allowedNextActions,
-          forbiddenActions,
           nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
           ...ciAgentRemedy(input, ciStatus),
           reason: draftGateCarried ? "The draft_gate verdict is carried from an earlier head, and this repo requires green current-head CI before `mark-ready`. The current head is failing CI, so fix the checks before marking ready for review." : "The PR is still draft, and this repo requires green current-head CI before entering `draft_gate`. The current head is failing CI, so fix the checks before retrying the draft gate.",
-          mergeStateStatus,
-          conflictFiles,
-            refinementArtifact,
         });
       }
 
@@ -1662,23 +1468,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
           PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW,
           ...draftReviewForbidden,
         ]);
-        return buildResult({
-          repo: input.repo ?? null,
-          pr: Number.isInteger(input.pr) ? input.pr : null,
-          currentHeadSha,
+        return result({
           lifecycleState: STATE.WAITING_FOR_CI,
           loopDisposition: DISPOSITION.PENDING,
           gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          allowedNextActions,
-          forbiddenActions,
           nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
           reason: draftGateCarried ? "The draft_gate verdict is carried from an earlier head, and this repo requires green current-head CI before `mark-ready`, so wait for CI to settle green before marking ready for review." : "The PR is still draft, and this repo requires green current-head CI before entering `draft_gate`, so wait for CI to settle green before running the draft gate.",
-          mergeStateStatus,
-          conflictFiles,
-            refinementArtifact,
         });
       }
     }
@@ -1687,54 +1482,32 @@ function evaluatePrGateCoordinationCore(input = {}) {
     if (headActList && !bodyOnlyList && actBlockers.length === 0) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: STATE.PR_DRAFT,
         loopDisposition: DISPOSITION.ACTION_REQUIRED,
         gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
         ...remedyOrOperator(input, (r, n) => ({
           command: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
           summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it.",
         })),
         reason: `The PR is still draft and the current head carries a posted \`draft_gate\` \`findings_present\` verdict with ${actList.openActCount} open act item(s) and no round-cap blocker, so the fixer runs before any further round or base integration.`,
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
       });
     }
 
     if (deferredClean && !draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...remedyOrOperator(input, (r, n) => ({
           command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review" --operator-focus-file '<operator focus file>' --execution-mode fanout_fanin`,
-          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred (GATE-EXEC-OPERATOR-FOCUS); once it exists, the ready flip is legal.",
+          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected (GATE-EXEC-OPERATOR-FOCUS); once it exists, the ready flip is legal.",
         })),
-        reason: "The PR is still draft and every open `draft_gate` act item of the current head is operator-deferred (GATE-EXEC-OPERATOR-FOCUS). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs --operator-focus-file; no further draft_gate round or fixer runs for it.",
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
+        reason: "The PR is still draft and every open `draft_gate` act item of the current head is closed by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs --operator-focus-file; no further draft_gate round or fixer runs for it.",
       });
     }
 
@@ -1743,18 +1516,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
     if (((input.draftRoundRefused === true && !bodyOnlyRetire) || actBlockers.length > 0 || bodyOnlyList) && !draftReady) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, ...draftReviewForbidden]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
         loopDisposition: DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...(actBlockers.length > 0 ? { blockedOn: BLOCKED_ON.OPERATOR_DECISION } : bodyOnlyList ? remedyOrOperator(input, (r, n) => ({
           command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit${actList.carriedToHead ? ` (${actList.headSha})` : ""}, actList, bodyOnly: true }>'`,
@@ -1767,9 +1532,6 @@ function evaluatePrGateCoordinationCore(input = {}) {
           : "The PR is still draft and the next `draft_gate` round is past the scoped final round of the round cap (`round_cap_reached`, GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; " + (input.draftSetHeld === true
             ? "this act set already had its one re-open, so a focus file does not clear it and the decision stays with the operator."
             : "the operator clears it with an operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> on loop gate-coordination."),
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
       });
     }
 
@@ -1779,28 +1541,16 @@ function evaluatePrGateCoordinationCore(input = {}) {
     }
     pushUnique(forbiddenActions, draftReviewForbidden);
 
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: lifecycleState || STATE.PR_DRAFT,
       loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
       reason: draftGate.currentHeadClean
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `dev-loops pr ready-for-review` is now legal."
         : (draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `dev-loops pr ready-for-review`."
           : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `dev-loops pr ready-for-review`."),
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1818,131 +1568,86 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
 
+  // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
+  function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }) {
+    if (!preApprovalRequireCi) {
+      return null;
+    }
+    if (ciStatus === "failure" || ciStatus === "crediblyGreen") {
+      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+      pushUnique(forbiddenActions, forbidden);
+      return result({
+        lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+        loopDisposition: DISPOSITION.BLOCKED,
+        gateBoundary: PR_CHECKPOINT.BLOCKED,
+        nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+        ...remedy,
+        reason: blockedReason,
+      });
+    }
+    if (ciStatus === "pending" || ciStatus === "none") {
+      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
+      pushUnique(forbiddenActions, forbidden);
+      return result({
+        lifecycleState: STATE.WAITING_FOR_CI,
+        loopDisposition: DISPOSITION.PENDING,
+        gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
+        nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
+        reason: waitReason,
+      });
+    }
+    return null;
+  }
+
   if (effectiveLifecycleState === STATE.PR_READY_NO_FEEDBACK) {
     if (reviewMode === "internal_only") {
       // Explicitly internal-only PR: skip the external Copilot review cycle
-      if (preApprovalRequireCi && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
-        pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-        pushUnique(forbiddenActions, internalOnlyPostDraftForbidden);
-        return buildResult({
-          repo: input.repo ?? null,
-          pr: Number.isInteger(input.pr) ? input.pr : null,
-          currentHeadSha,
-          lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
-          loopDisposition: DISPOSITION.BLOCKED,
-          gateBoundary: PR_CHECKPOINT.BLOCKED,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          allowedNextActions,
-          forbiddenActions,
-          nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-          ...ciAgentRemedy(input, ciStatus),
-          reason: ciStatus === "crediblyGreen"
-            ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
-            : "The current head has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
-          mergeStateStatus,
-          conflictFiles,
-            refinementArtifact,
-        });
+      const internalOnlyCiHold = ciHold({
+        blockedReason: ciStatus === "crediblyGreen"
+          ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
+          : "The current head has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
+        waitReason: "The current head does not yet have green or credibly green CI, so `pre_approval_gate` remains illegal until CI settles.",
+        remedy: ciAgentRemedy(input, ciStatus),
+        forbidden: internalOnlyPostDraftForbidden,
+      });
+      if (internalOnlyCiHold) {
+        return internalOnlyCiHold;
       }
       if (preApprovalGate.currentHeadClean) {
-        const titleMarkers = findBlockingTitleMarkers(prTitle);
-        if (titleMarkers.length > 0) {
-          return buildTitleMarkerBlockedResult({
-            input,
-            currentHeadSha,
-            draftGateAlreadySatisfied,
-            draftGate,
-            preApprovalGate,
-            mergeStateStatus,
-            conflictFiles,
-            markers: titleMarkers,
-            refinementArtifact,
-          });
-        }
-        if (!draftGate.cleanEvidenceExists) {
-          return buildDraftGateNeededForMergeResult({
-            input,
-            currentHeadSha,
-            draftGate,
-            preApprovalGate,
-            mergeStateStatus,
-            conflictFiles,
-            underlyingReason: "Internal-only PR reached pre_approval_gate clean but has no clean draft_gate evidence.",
-            refinementArtifact,
-            effectiveLifecycleState,
-          });
-        }
-
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
         pushUnique(forbiddenActions, internalOnlyPostDraftForbidden);
-        return buildResult({
-          repo: input.repo ?? null,
-          pr: Number.isInteger(input.pr) ? input.pr : null,
-          currentHeadSha,
+        return result({
           lifecycleState: effectiveLifecycleState,
           loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
           gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          allowedNextActions,
-          forbiddenActions,
           nextAction: PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
           reason: copilotReviewDisabled
             ? "Copilot review is disabled for this repo (maxCopilotRounds: 0); with clean draft_gate evidence and current-head clean pre_approval_gate, the PR is ready for final human approval."
             : "This is an explicitly internal-only PR with clean draft_gate evidence and current-head clean pre_approval_gate, so it is ready for final human approval.",
-          mergeStateStatus,
-          conflictFiles,
-            refinementArtifact,
         });
       }
 
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
       pushUnique(forbiddenActions, internalOnlyPostDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
         gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
         reason: copilotReviewDisabled
           ? "Copilot review is disabled for this repo (maxCopilotRounds: 0), so `pre_approval_gate` is the next legal boundary instead of an external Copilot review cycle."
           : "This is an explicitly internal-only PR, so `pre_approval_gate` is the next legal boundary instead of an external Copilot review cycle.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
       });
     }
 
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW]);
     pushUnique(forbiddenActions, postDraftForbidden);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
       reason: "The PR is ready for review but the post-draft external review cycle has not started yet; request Copilot review before any `pre_approval_gate` entry.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1953,26 +1658,14 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
     pushUnique(allowedNextActions, [waitAction]);
     pushUnique(forbiddenActions, postDraftForbidden);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.PENDING,
       gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: waitAction,
       reason: effectiveLifecycleState === STATE.WAITING_FOR_CI
         ? "The post-draft review cycle is waiting on current-head CI, so `pre_approval_gate` remains illegal until CI settles cleanly."
         : "The post-draft review cycle is still pending on Copilot review, so `pre_approval_gate` remains illegal until the current-head review cycle settles.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -1985,123 +1678,49 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       reason: "Every open thread is a gate-authored judge-act thread from a gate round at an earlier head, and a fix pass moved the head past that round, so the gate round itself is next: a round that no longer raises the finding closes its thread, and one that raises it again routes to the fixer.",
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
-      copilotReviewRoundCount,
     });
   }
 
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK]);
     pushUnique(forbiddenActions, postDraftForbidden);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
       reason: "Actionable unresolved feedback exists, so follow-up work must stay in the review/fix cycle and cannot enter `pre_approval_gate` yet.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
   if (effectiveLifecycleState === STATE.ALREADY_FIXED_NEEDS_REPLY_RESOLVE) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS]);
     pushUnique(forbiddenActions, postDraftForbidden);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.UNRESOLVED_FEEDBACK,
       gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
       reason: "Fixes were applied, but unresolved threads still need reply/resolve handling before another gate boundary is legal.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
   if (effectiveLifecycleState === STATE.READY_TO_REREQUEST_REVIEW) {
-    if (preApprovalRequireCi && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
-        loopDisposition: DISPOSITION.BLOCKED,
-        gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        ...ciAgentRemedy(input, ciStatus),
-        reason: ciStatus === "crediblyGreen"
-          ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
-          : "The current head still has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
-    }
-
-    if (preApprovalRequireCi && (ciStatus === "pending" || ciStatus === "none")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.WAITING_FOR_CI,
-        loopDisposition: DISPOSITION.PENDING,
-        gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
-        reason: "The current head does not yet have green or credibly green CI, so `pre_approval_gate` remains illegal until CI settles.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
+    const windowCiHold = ciHold({
+      blockedReason: ciStatus === "crediblyGreen"
+        ? "The current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
+        : "The current head still has failing CI, so gate progression remains blocked until the failing checks are fixed and revalidated.",
+      waitReason: "The current head does not yet have green or credibly green CI, so `pre_approval_gate` remains illegal until CI settles.",
+      remedy: ciAgentRemedy(input, ciStatus),
+    });
+    if (windowCiHold) {
+      return windowCiHold;
     }
 
     const roundExhaustionGateEvidenceNote = (roundCapReached && !roundCapNewCycleRequired)
@@ -2118,58 +1737,18 @@ function evaluatePrGateCoordinationCore(input = {}) {
     if (!sameHeadCleanConverged && !postConvergenceReviewSuppressed && reviewMode !== "internal_only" && (!roundCapReached || roundCapNewCycleRequired)) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW]);
       pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
         gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
         reason: roundCapNewCycleRequired
           ? "The previous Copilot cycle converged at the round cap, but significant post-convergence changes landed on a newer head; start a new Copilot review cycle and re-request review before `pre_approval_gate`."
           : "The review loop is between passes, but the current head does not yet have a clean settled Copilot convergence point, so `pre_approval_gate` is still forbidden. If a Copilot round just landed at this head, it may not be visible to the evaluator yet; re-check after a short propagation wait before treating this as a needed re-request.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
       });
     }
 
     if (preApprovalGate.currentHeadClean) {
-      const titleMarkers = findBlockingTitleMarkers(prTitle);
-      if (titleMarkers.length > 0) {
-        return buildTitleMarkerBlockedResult({
-          input,
-          currentHeadSha,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          markers: titleMarkers,
-          refinementArtifact,
-        });
-      }
-
-      if (!draftGate.cleanEvidenceExists) {
-        return buildDraftGateNeededForMergeResult({
-          input,
-          currentHeadSha,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          underlyingReason: "Converged PR has clean pre_approval_gate but no clean draft_gate evidence.",
-          refinementArtifact,
-          effectiveLifecycleState,
-        });
-      }
-
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
       pushUnique(forbiddenActions, [
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -2177,27 +1756,16 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
         PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
         gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
         reason: roundCapReached
           ? `Round-cap clean fallback (${copilotReviewRoundCount}/${maxCopilotRounds} rounds, zero unresolved threads, ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}) with clean draft_gate evidence; the current head has clean \`pre_approval_gate\` evidence, so the PR is at the final approval boundary.`
           : (ciStatus === "crediblyGreen"
             ? "The current head has both a clean settled review cycle and clean `pre_approval_gate` evidence, and its zero-suite CI state is accepted as credibly green, so the PR is at the final approval boundary."
             : "The current head has both a clean settled review cycle and clean `pre_approval_gate` evidence, so the PR is at the final approval boundary."),
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
       });
     }
 
@@ -2208,18 +1776,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       reason: roundCapReached
         ? `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads with ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}, so \`pre_approval_gate\` fallback is now the next legal boundary.`
@@ -2228,10 +1788,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
           : (ciStatus === "crediblyGreen"
             ? "The current head has a clean settled post-draft review cycle, and its zero-suite CI state is accepted as credibly green, so `pre_approval_gate` is now the next legal boundary."
             : "The current head has a clean settled post-draft review cycle, so `pre_approval_gate` is now the next legal boundary.")),
-      mergeStateStatus,
-      conflictFiles,
       gateEvidenceNote: roundCapReached ? roundExhaustionGateEvidenceNote : null,
-    copilotReviewRoundCount,
     });
   }
 
@@ -2253,92 +1810,15 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // the pre_approval_gate reviews the head itself, with the unavailability noted.
   const copilotUnavailable = effectiveLifecycleState === STATE.COPILOT_UNAVAILABLE && unresolvedThreadCount === 0;
   if (effectiveLifecycleState === STATE.ROUND_CAP_CLEAN_FALLBACK || copilotUnavailable) {
-    if (preApprovalRequireCi && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
-        loopDisposition: DISPOSITION.BLOCKED,
-        gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        reason: buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable }),
-        ...(copilotUnavailable ? ciAgentRemedy(input, ciStatus) : {}),
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
-    }
-    if (preApprovalRequireCi && (ciStatus === "pending" || ciStatus === "none")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.WAITING_FOR_CI,
-        loopDisposition: DISPOSITION.PENDING,
-        gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
-        reason: `${copilotUnavailable ? "Copilot is unavailable (request_not_observable)" : "The Copilot round cap is exhausted"}, but the current head does not yet have green or credibly green CI, so \`pre_approval_gate\` remains illegal until CI settles.`,
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
+    const capFallbackCiHold = ciHold({
+      blockedReason: buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable }),
+      waitReason: `${copilotUnavailable ? "Copilot is unavailable (request_not_observable)" : "The Copilot round cap is exhausted"}, but the current head does not yet have green or credibly green CI, so \`pre_approval_gate\` remains illegal until CI settles.`,
+      remedy: copilotUnavailable ? ciAgentRemedy(input, ciStatus) : {},
+    });
+    if (capFallbackCiHold) {
+      return capFallbackCiHold;
     }
     if (preApprovalGate.currentHeadClean) {
-      const titleMarkers = findBlockingTitleMarkers(prTitle);
-      if (titleMarkers.length > 0) {
-        return buildTitleMarkerBlockedResult({
-          input,
-          currentHeadSha,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          markers: titleMarkers,
-          refinementArtifact,
-        });
-      }
-      // Mirror LOW_SIGNAL_CONVERGED: a clean current head with no clean
-      // draft_gate evidence must reconcile the draft gate rather than jump to
-      // final approval. This is the SAME rule applyDraftGateEvidenceGuard
-      // enforces generically for every DRAFT_GATE_EVIDENCE_GUARDED_BOUNDARIES
-      // boundary on a non-draft PR (draftGate.cleanEvidenceExists false →
-      // reconcile_draft_gate); this inline check covers the same outcome for
-      // FINAL_APPROVAL_READY specifically, before that wrapper-level guard
-      // runs. Without this guard the final-approval-without-draft-gate
-      // branch is dead through the real script and asserts behavior it never
-      // produces.
-      if (!draftGate.cleanEvidenceExists) {
-        return buildDraftGateNeededForMergeResult({
-          input,
-          currentHeadSha,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          underlyingReason: copilotUnavailable
-            ? `Copilot is unavailable (${COPILOT_UNAVAILABLE_REASON}) and the current head has clean pre_approval_gate but no clean draft_gate evidence.`
-            : "Round-cap clean fallback has clean pre_approval_gate but no clean draft_gate evidence.",
-          refinementArtifact,
-          effectiveLifecycleState,
-        });
-      }
-
       // Round-cap clean fallback with clean draft_gate evidence reaches final
       // approval when the current head also has clean pre_approval_gate evidence.
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
@@ -2348,25 +1828,14 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
         PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
         gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
         reason: copilotUnavailable
           ? `Copilot unavailable (${COPILOT_UNAVAILABLE_REASON}) with clean draft_gate evidence; the current head has clean \`pre_approval_gate\` evidence, so the PR is at the final approval boundary.`
           : `Round-cap clean fallback (${copilotReviewRoundCount}/${maxCopilotRounds} rounds, zero unresolved threads, ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}) with clean draft_gate evidence; the current head has clean \`pre_approval_gate\` evidence, so the PR is at the final approval boundary.`,
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
       });
     }
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
@@ -2377,29 +1846,17 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       reason: copilotUnavailable
         ? `Copilot review requests were accepted but never observable (${COPILOT_UNAVAILABLE_REASON}), so \`pre_approval_gate\` is the next legal boundary; it reviews the current head without Copilot.`
         : `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads with ${describeAcceptedCiState(ciStatus, preApprovalRequireCi)}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
-      mergeStateStatus,
-      conflictFiles,
-      refinementArtifact,
       gateEvidenceNote: copilotUnavailable
         ? `Copilot was unavailable (${COPILOT_UNAVAILABLE_REASON}): review requests were accepted but never observable, so this verdict rests on the pre_approval_gate review alone.`
         : buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi }),
-    copilotReviewRoundCount,
     });
   }
 
@@ -2444,42 +1901,6 @@ function evaluatePrGateCoordinationCore(input = {}) {
       && input.copilotPriorHeadBodyFeedbackUnresolved === false;
     if (unresolvedThreadCount === 0 && ciConfirmedGreen && (copilotConvergenceOk || absentReviewFallback)) {
       if (preApprovalGate.currentHeadClean) {
-        // Inline title-marker check, mirroring ROUND_CAP_CLEAN_FALLBACK: the
-        // outer post-pass guards FINAL_APPROVAL_READY and
-        // PRE_APPROVAL_GATE_WINDOW, but NOT the DRAFT_GATE_NEEDED boundary the
-        // sub-branch below can return — without this check a marker-titled
-        // head would route to reconcile_draft_gate instead of blocking.
-        const grantTitleMarkers = findBlockingTitleMarkers(prTitle);
-        if (grantTitleMarkers.length > 0) {
-          return buildTitleMarkerBlockedResult({
-            input,
-            currentHeadSha,
-            draftGateAlreadySatisfied,
-            draftGate,
-            preApprovalGate,
-            mergeStateStatus,
-            conflictFiles,
-            markers: grantTitleMarkers,
-            refinementArtifact,
-          });
-        }
-        // Mirror ROUND_CAP_CLEAN_FALLBACK: a clean current head with no clean
-        // draft_gate evidence must reconcile the draft gate rather than jump to
-        // final approval.
-        if (!draftGate.cleanEvidenceExists) {
-          return buildDraftGateNeededForMergeResult({
-            input,
-            currentHeadSha,
-            draftGate,
-            preApprovalGate,
-            mergeStateStatus,
-            conflictFiles,
-            underlyingReason: "Round-cap exhaustion fallback has clean pre_approval_gate but no clean draft_gate evidence.",
-            refinementArtifact,
-            effectiveLifecycleState,
-          });
-        }
-
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
         pushUnique(forbiddenActions, [
           PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -2487,23 +1908,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
           PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
           PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
         ]);
-        return buildResult({
-          repo: input.repo ?? null,
-          pr: Number.isInteger(input.pr) ? input.pr : null,
-          currentHeadSha,
+        return result({
           lifecycleState: effectiveLifecycleState,
           loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
           gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          allowedNextActions,
-          forbiddenActions,
           nextAction: PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
           reason: `Round-cap exhaustion fallback (${copilotReviewRoundCount}/${maxCopilotRounds} rounds, zero unresolved threads, ${ciClause}) with clean draft_gate evidence; the current head has clean \`pre_approval_gate\` evidence, so the PR is at the final approval boundary.`,
-          mergeStateStatus,
-          conflictFiles,
-          refinementArtifact,
         });
       }
 
@@ -2515,25 +1925,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW,
         PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
         gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
         reason: `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads and ${ciClause}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
         gateEvidenceNote: buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciDescriptor: ciClause }),
-        copilotReviewRoundCount,
       });
     }
 
@@ -2552,26 +1950,14 @@ function evaluatePrGateCoordinationCore(input = {}) {
       pushUnique(allowedNextActions, capActions);
       pushUnique(forbiddenActions, postDraftForbidden);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: capPending ? STATE.WAITING_FOR_CI : effectiveLifecycleState,
         loopDisposition: capPending ? DISPOSITION.PENDING : DISPOSITION.UNRESOLVED_FEEDBACK,
         gateBoundary: capPending ? PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW : PR_CHECKPOINT.FEEDBACK_RESOLUTION,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: capActions[0],
         reason: capPending
           ? `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) and CI at head ${currentHeadSha ?? "unknown"} is ${ciStatus}; wait for CI to settle, then re-run gate-coordination (zero unresolved threads, green CI and Copilot convergence, or no current-head Copilot review, open the \`run_pre_approval_gate\` route).`
           : `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) with ${unresolvedThreadCount} unresolved thread(s); no new Copilot cycle is legal past the cap. Address the feedback and reply/resolve the threads, then re-run gate-coordination${ciStatus === "success" ? " (resolved threads, green CI and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route)" : !preApprovalRequireCi ? " (resolved threads and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route; CI is not required)" :` (CI at the head is ${ciStatus ?? "unknown"}; it must also be green before \`run_pre_approval_gate\`)`}.`,
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
-        copilotReviewRoundCount,
       });
     }
 
@@ -2581,106 +1967,28 @@ function evaluatePrGateCoordinationCore(input = {}) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, postDraftForbidden);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         reason: buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha }),
-        mergeStateStatus,
-        conflictFiles,
-        refinementArtifact,
-        copilotReviewRoundCount,
       });
     }
   }
 
   if (effectiveLifecycleState === STATE.LOW_SIGNAL_CONVERGED) {
-    if (preApprovalRequireCi && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
-        loopDisposition: DISPOSITION.BLOCKED,
-        gateBoundary: PR_CHECKPOINT.BLOCKED,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        ...ciAgentRemedy(input, ciStatus),
-        reason: ciStatus === "crediblyGreen"
-          ? "The low-signal heuristic indicates convergence, but the current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
-          : "The low-signal heuristic indicates convergence, but the current head still has failing CI, so gate progression remains blocked.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
-    }
-    if (preApprovalRequireCi && (ciStatus === "pending" || ciStatus === "none")) {
-      pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.WAIT_FOR_CI]);
-      pushUnique(forbiddenActions, postDraftForbidden);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
-        lifecycleState: STATE.WAITING_FOR_CI,
-        loopDisposition: DISPOSITION.PENDING,
-        gateBoundary: PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
-        nextAction: PR_CHECKPOINT_ACTION.WAIT_FOR_CI,
-        reason: "The low-signal heuristic indicates convergence, but the current head does not yet have green or credibly green CI.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
-      });
+    const lowSignalCiHold = ciHold({
+      blockedReason: ciStatus === "crediblyGreen"
+        ? "The low-signal heuristic indicates convergence, but the current head has unconfirmed CI (credibly green), so gate progression remains blocked until CI is confirmed green."
+        : "The low-signal heuristic indicates convergence, but the current head still has failing CI, so gate progression remains blocked.",
+      waitReason: "The low-signal heuristic indicates convergence, but the current head does not yet have green or credibly green CI.",
+      remedy: ciAgentRemedy(input, ciStatus),
+    });
+    if (lowSignalCiHold) {
+      return lowSignalCiHold;
     }
     if (preApprovalGate.currentHeadClean) {
-      const titleMarkers = findBlockingTitleMarkers(prTitle);
-      if (titleMarkers.length > 0) {
-        return buildTitleMarkerBlockedResult({
-          input,
-          currentHeadSha,
-          draftGateAlreadySatisfied,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          markers: titleMarkers,
-          refinementArtifact,
-        });
-      }
-
-      if (!draftGate.cleanEvidenceExists) {
-        return buildDraftGateNeededForMergeResult({
-          input,
-          currentHeadSha,
-          draftGate,
-          preApprovalGate,
-          mergeStateStatus,
-          conflictFiles,
-          underlyingReason: "Low-signal converged PR has clean pre_approval_gate but no clean draft_gate evidence.",
-          refinementArtifact,
-          effectiveLifecycleState,
-        });
-      }
-
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
       pushUnique(forbiddenActions, [
         PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
@@ -2688,23 +1996,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
         PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
         PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
       ]);
-      return buildResult({
-        repo: input.repo ?? null,
-        pr: Number.isInteger(input.pr) ? input.pr : null,
-        currentHeadSha,
+      return result({
         lifecycleState: effectiveLifecycleState,
         loopDisposition: DISPOSITION.DONE,
         gateBoundary: PR_CHECKPOINT.FINAL_APPROVAL_READY,
-        draftGateAlreadySatisfied,
-        draftGate,
-        preApprovalGate,
-        allowedNextActions,
-        forbiddenActions,
         nextAction: PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL,
         reason: "Low-signal heuristic indicates convergence and current-head clean pre_approval_gate evidence exists.",
-        mergeStateStatus,
-        conflictFiles,
-          refinementArtifact,
       });
     }
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
@@ -2714,24 +2011,12 @@ function evaluatePrGateCoordinationCore(input = {}) {
       PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
       PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
     ]);
-    return buildResult({
-      repo: input.repo ?? null,
-      pr: Number.isInteger(input.pr) ? input.pr : null,
-      currentHeadSha,
+    return result({
       lifecycleState: effectiveLifecycleState,
       loopDisposition: DISPOSITION.DONE,
       gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-      draftGateAlreadySatisfied,
-      draftGate,
-      preApprovalGate,
-      allowedNextActions,
-      forbiddenActions,
       nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
       reason: "Low-signal heuristic indicates convergence (diminishing-returns signal detected), routing to pre_approval_gate instead of re-requesting Copilot.",
-      mergeStateStatus,
-      conflictFiles,
-        refinementArtifact,
-    copilotReviewRoundCount,
     });
   }
 
@@ -2743,22 +2028,11 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ]);
-  return buildResult({
-    repo: input.repo ?? null,
-    pr: Number.isInteger(input.pr) ? input.pr : null,
-    currentHeadSha,
+  return result({
     lifecycleState: effectiveLifecycleState,
     loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
     gateBoundary: PR_CHECKPOINT.BLOCKED,
-    draftGateAlreadySatisfied,
-    draftGate,
-    preApprovalGate,
-    allowedNextActions,
-    forbiddenActions,
     nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
     reason: `The PR gate-boundary evaluator could not map lifecycle state \`${effectiveLifecycleState}\` to a legal gate transition. Re-resolve with \`node <dev-loops-package-root>/cli/index.mjs loop startup --pr ${Number.isInteger(input.pr) ? input.pr : "<n>"}\` and follow its nextAction.`,
-    mergeStateStatus,
-    conflictFiles,
-      refinementArtifact,
   });
 }

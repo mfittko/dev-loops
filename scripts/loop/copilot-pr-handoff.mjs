@@ -446,8 +446,8 @@ export function isBehindBaseMergeState(snapshot) {
 }
 
 // Default base integration: the sanctioned resolve-pr-conflicts.mjs fetches
-// origin/<base>, merges (auto-resolving ONLY the safe additive CHANGELOG case,
-// else fail-closed), verifies the resolved files with the base validation.paths, and pushes. It operates on repoRoot's
+// origin/<base>, merges (auto-resolving ONLY the safe additive CHANGELOG case
+// and root lockfiles, else fail-closed), verifies the resolved files with the base validation.paths, and pushes. It operates on repoRoot's
 // checked-out branch, so repoRoot MUST be the PR head's worktree (the sanctioned
 // per-PR pickup checkout) — the same assumption the resolve-pr-conflicts CLI
 // carries. Injected in tests.
@@ -1093,7 +1093,7 @@ export async function runCli(
     return;
   }
   const result = await runHandoff(options, { env, ghCommand });
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseHandoffCliArgs(process.argv.slice(2)).help);

@@ -103,11 +103,9 @@ export const isFileableDeferral = isDeferredAtRound;
 // inline is the fail-safe surface — it creates a resolvable thread that blocks
 // gate-close, never silently hidden.
 //
-// A `question` NEVER folds, at any floor: unlike a defect severity, a question
-// is answered (never deferred) and an unanswered question blocks gate-close
-// exactly like an open defect via its resolvable thread (GATE-EXEC-THREAD-DISPOSITION).
-// Folding it would drop that thread and let an unanswered question slip past
-// ready-for-review. `question` sorts ABOVE `medium` in SEVERITY_ORDER, so the
+// A `question` NEVER folds, at any floor: it stays inline and visible so the operator sees it
+// (issue 3723: a question never blocks; its thread leaves through the deferral close).
+// `question` sorts ABOVE `medium` in SEVERITY_ORDER, so the
 // default floor already keeps it inline. The config floor enum is now constrained
 // to <= `medium` (["medium","low","nit"]), so a config-driven floor can no longer
 // even reach the case where a question would rank below it. This guard is
@@ -594,9 +592,9 @@ export function renderInlineCommentBody(finding, { round }) {
 export function buildNonLocatableFindingMarker(finding, { round, issue }) {
   const fp = fingerprintFinding(finding);
   const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-  // A nit, high or question member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
+  // A nit or high member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
   const stamp = isDeferredAtRound(finding.judgeDisposition) ? "deferred" : undefined;
-  const disposition = severity === "nit" || severity === "high" || severity === "question" ? undefined : stamp;
+  const disposition = severity === "nit" || severity === "high" ? undefined : stamp;
   // Carry the operator-visibility signal onto the marker (ov=1 only when
   // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
   // can decide fileability without re-reading the ephemeral ledger. Backward
@@ -611,7 +609,7 @@ export function buildNonLocatableFindingMarker(finding, { round, issue }) {
 export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (finding.judgeDisposition === "act") return true;
   const severity = normalizeSeverity(finding.severity);
-  // A question never folds (its thread blocks gate-close) and an unrecognized severity fails open.
+  // A question never folds (it stays visible; a judge-deferred one closes through the deferral close) and an unrecognized severity fails open.
   if (severity === "question" || !SEVERITY_ORDER.includes(severity)) return true;
   if (blockingSeverities.some((s) => normalizeSeverity(s) === severity)) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);
@@ -973,17 +971,7 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
   if (!Array.isArray(threads)) {
     throw new Error(`countUnresolvedGateAuthoredThreads: threads must be an array, got ${typeof threads}`);
   }
-  // Any falsy login (null/undefined/"") falls back to the MARKER-ONLY proxy —
-  // it must over-count and block (fail-closed), never silently skip threads.
-  const loginKnown = typeof login === "string" && login.length > 0;
-  let count = 0;
-  for (const thread of threads) {
-    if (thread.isResolved) continue;
-    if (loginKnown && thread.author !== login) continue;
-    if (!parseFindingMarker(thread.body)) continue;
-    count += 1;
-  }
-  return count;
+  return countUnresolvedGateAuthoredThreadsBySeverity(threads, login).total;
 }
 
 /**
@@ -1153,7 +1141,6 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
     draftGateMarker,
     unresolvedGateThreadCount,
     unresolvedGateThreadBreakdown,
-    draftGatePostedHeads: draftGatePostedHeads(comments.map((c) => c?.body)),
     currentHeadClean,
     preApprovalCurrentHeadClean,
     cleanEvidenceExists,
@@ -1403,15 +1390,6 @@ export function collectVerdictHeadShas(comments, gate, headShas) {
     const headSha = extractReviewedHeadSha(comment.body);
     if (headSha) headShas.add(headSha);
   }
-}
-
-// The head SHAs (as recorded in the header, possibly abbreviated) of every posted draft_gate review body.
-export function draftGatePostedHeads(bodies) {
-  return (bodies ?? []).flatMap((body) => {
-    const header = typeof body === "string" ? body.match(REVIEW_HEADER_RE) : null;
-    // `verdict` is the posted verdict (a bare post without one reads as findings_present): a posted `blocked` round stays blocked for every reader of this list.
-    return header && header[1] === "draft_gate" ? [{ head: header[2].toLowerCase(), round: Number(header[3]), verdict: body.match(/\*\*Verdict:\*\*\s*(clean|findings_present|blocked)/)?.[1] ?? "findings_present" }] : [];
-  });
 }
 
 // Scoped strictly to review bodies carrying THIS gate's own header marker —

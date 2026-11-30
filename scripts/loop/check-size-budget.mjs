@@ -46,7 +46,8 @@ import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>] [--waived] [--approved-by <name>]
@@ -504,7 +505,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
-    env: gitEnvWithoutDirOverrides(),
+    env: gitEnvNoDirOverrides(),
     // Explicit stdio so a git WARNING on stderr (e.g. a deprecated ambient
     // GIT_CONFIG_* override) never leaks onto the calling CLI's own stderr —
     // execFileSync's stderr is only captured into the thrown error's
@@ -602,24 +603,14 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = process.
     process.stdout.write(`${USAGE}\n`);
     return { ok: true, help: true };
   }
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  const sizeConfig = config?.gates?.size ?? {};
-  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({
+  const result = await evaluatePrSizeBudget({
     base: options.base,
     head: options.head ?? "HEAD",
     repoRoot,
-  });
-  const result = computeSizeBudget({
-    nameStatusOutput,
-    diffOutput,
-    numstatOutput,
-    sizeConfig,
-    configErrors,
     waived: options.waived,
     approvedBy: options.approvedBy,
-    rules: resolveClassifyRules(config),
   });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   return result;
 }
 

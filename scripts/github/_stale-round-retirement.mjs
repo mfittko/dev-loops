@@ -2,7 +2,7 @@ import { access, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
-import { isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
+import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";

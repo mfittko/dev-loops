@@ -8,6 +8,8 @@ import { fileURLToPath } from "node:url";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
 import { evaluateSubagentStop } from "../../.claude/hooks/subagent-stop-uncommitted-guard.mjs";
 import { buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 // Hook scripts live under the plugin root (.claude/hooks) so the Claude plugin can bundle them
@@ -37,6 +39,10 @@ function runHook(script, payload, env = {}) {
   // "fail-open when unset" e2e case run under such a session would otherwise inherit strict
   // enforcement from the parent process and exercise the deny path instead (Copilot review, #2082).
   delete childEnv["DEVLOOPS_COORDINATOR_READONLY"];
+  // Strip the main-agent read-only flag and its bypass so the host session's values never change
+  // the hook decision; a test that needs either sets it through `env` below.
+  delete childEnv["DEVLOOPS_MAIN_AGENT_READONLY"];
+  delete childEnv["DEVLOOPS_ALLOW_MAIN"];
   const res = spawnSync("node", [path.join(hooksDir, script)], {
     input: JSON.stringify(payload),
     encoding: "utf8",
@@ -319,7 +325,7 @@ test("bash-gate hook denies a raw gh api sub_issues write in the target repo (e2
 // managed-context check never needs repoSlug).
 function makeManagedConfigRepo(configFilename) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), "bash-gate-devloops-variant-"));
-  spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+  initGitFixture(dir, { commit: null });
   if (configFilename) {
     fs.writeFileSync(path.join(dir, configFilename), "schemaVersion: 1\n", "utf8");
   }
@@ -582,21 +588,21 @@ test("write-guard hook allows a dev-loop coordinator tracked-file write when DEV
 // Mutation anchor: revert the catch-block fail-safe and the escaping-target deny stops firing.
 
 // Hermetic git env for the throwaway fixtures: pin an identity (CI runners may omit
-// user.name/email) AND clear any ambient GIT_DIR/GIT_WORK_TREE/GIT_INDEX_FILE so the
-// fixture's git commands can never operate on the wrong repo (e.g. when these tests run
-// inside a git hook or a CI step that sets them). Matches the repo's fixture convention.
-const HERMETIC_GIT_ENV = (() => {
-  const env = {
-    ...process.env,
-    GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
-  };
-  for (const v of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[v];
-  return env;
-})();
+// user.name/email) AND clear any ambient GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR/GIT_INDEX_FILE
+// so the fixture's git commands can never operate on the wrong repo (e.g. when these tests
+// run inside a git hook or a CI step that sets them).
 // `-c commit.gpgsign=false` (a repo-local signing config would fail the throwaway commit)
 // and `-c core.hooksPath=` (never run this repo's own hooks against the fixture).
 const gitFixture = (args, cwd) =>
-  spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...args], { cwd, encoding: "utf8", env: HERMETIC_GIT_ENV });
+  spawnSync("git", ["-c", "commit.gpgsign=false", "-c", "core.hooksPath=", ...args], {
+    cwd,
+    encoding: "utf8",
+    env: {
+      ...gitEnvNoDirOverrides(),
+      GIT_INDEX_FILE: undefined,
+      GIT_AUTHOR_NAME: "t", GIT_AUTHOR_EMAIL: "t@t", GIT_COMMITTER_NAME: "t", GIT_COMMITTER_EMAIL: "t@t",
+    },
+  });
 
 // A self-contained main checkout + a real linked worktree under its tmp/worktrees/, in os.tmpdir()
 // (never under this repo, so it never pollutes repoRoot's own `git worktree list`).
@@ -604,14 +610,10 @@ function makeMainAndLinkedWorktree() {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "wcg-e2e-"));
   const main = path.join(root, "main");
   fs.mkdirSync(main, { recursive: true });
-  const git = (args, cwd) => gitFixture(args, cwd);
-  git(["init", "-q", "-b", "main"], main);
-  fs.writeFileSync(path.join(main, "seed.txt"), "seed\n", "utf8");
-  git(["add", "seed.txt"], main);
-  git(["commit", "-qm", "seed"], main);
+  initGitFixture(main, { branch: "main" });
   const wt = path.join(main, "tmp", "worktrees", "dev-loops", "issue-x");
   fs.mkdirSync(path.dirname(wt), { recursive: true });
-  git(["worktree", "add", "-q", "-b", "issue-x", wt], main);
+  runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-x", wt]);
   return { root, main, wt };
 }
 
@@ -713,7 +715,7 @@ function makeWorktree(slug, dirty) {
   // is intentionally avoided so the test does not depend on a configured git user identity —
   // CI runners may omit user.name/user.email, which left `committed.txt` staged and made the
   // "clean" case dirty (the #1619 CI regression). An untracked file is enough to be dirty.
-  spawnSync("git", ["init", "-q"], { cwd: dir, encoding: "utf8" });
+  initGitFixture(dir, { commit: null });
   if (dirty) {
     fs.writeFileSync(path.join(dir, "uncommitted.txt"), "dirty\n", "utf8");
   }
@@ -890,7 +892,7 @@ test("agent-guard hook denies a dev-loop gate-pointer review dispatch, allows a 
   const judge = runHook("pre-tool-use-agent-guard.mjs", { tool_name: "Agent", tool_input: { subagent_type: "dev-loops:judge", description: "judge", prompt: "Judge PR 7." }, cwd: repoRoot, agent_type: "dev-loops:dev-loop" });
   assert.equal(judge.json?.hookSpecificOutput?.permissionDecision, "deny");
   assert.match(judge.json.hookSpecificOutput.permissionDecisionReason, /GATE_COORDINATOR_REQUIRED/);
-  const prose = run("Delta review of the act-list fix: git diff abc123..def456.", "dev-loops:dev-loop");
+  const prose = run("Pre-PR review of the fix: git diff abc123..def456.", "dev-loops:dev-loop");
   assert.equal(prose.code, 0);
   assert.equal(prose.json, null, "no deny output for a prose-briefed dev-loop review dispatch");
   const allowed = run("Review PR 7.");
@@ -943,19 +945,15 @@ test("agent-guard hook resolves a short judge pointer through the execution inde
 function withNestedWorktree(fn) {
   const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-guard-nested-")));
   const main = path.join(base, "main");
-  const git = (cwd, ...args) => {
-    const result = gitFixture(["-c", "user.name=t", "-c", "user.email=t@t", ...args], cwd);
-    assert.equal(result.status, 0, `git ${args.join(" ")}: ${result.stderr}`);
-  };
   try {
     fs.mkdirSync(main);
-    git(main, "init", "-q", "-b", "main");
+    initGitFixture(main, { branch: "main", commit: null });
     fs.writeFileSync(path.join(main, ".gitignore"), "tmp/\n");
     fs.writeFileSync(path.join(main, "README.md"), "x\n");
-    git(main, "add", ".");
-    git(main, "commit", "-q", "-m", "init");
+    runGitFixture(main, ["add", "."]);
+    runGitFixture(main, ["commit", "-q", "-m", "init"]);
     const wt = path.join(main, "tmp", "worktrees", "issue-1");
-    git(main, "worktree", "add", "-q", "-b", "issue-1", wt);
+    runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-1", wt]);
     fs.mkdirSync(path.join(wt, "tmp", "scratch"), { recursive: true });
     fn({ main, wt, base });
   } finally {

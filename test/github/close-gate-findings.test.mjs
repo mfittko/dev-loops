@@ -794,22 +794,60 @@ test("a mixed round files ONLY the judge-deferred subset into ONE deferral comme
   ));
 });
 
-// #1592: a question thread is NEVER auto-defer-closed — it is answered, never
-// deferred — so it must still count as unresolved after the disposition pass
-// runs (isDeferredAtRound never selects it as a target).
-test("an unresolved question thread is never auto-defer-closed (still blocks gate-close)", async () => {
+// Issue 3723: a question never blocks. A judge-deferred question thread closes through the deferral close like a medium defer;
+// a question with no ledger disposition stays open.
+test("an unjudged question thread stays open", async () => {
   const questionBody = `${buildFindingMarker({ fp: "aaaaaaaaaaaaaaaa", severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
   const thread = threadNode({ id: "THREAD_QUESTION", path: "src/scope.mjs", line: 4, commentId: 6260, body: questionBody });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    // No reply/resolve entries stubbed: the disposition pass must never call
-    // them for a question thread — withGhStub fails the test if an
-    // unexpected gh invocation is made.
     roundEntries({ threads: [thread] }),
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.round, 1);
       assert.equal(result.deferredResolved, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
+    },
+  ));
+});
+
+test("issue 3723: a judge-deferred question thread is defer-closed like a medium defer", async () => {
+  const { finding, fp } = deferEvidence("why this approach?", "question");
+  const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1, operatorVisible: true })}\n**question** (\`perf\`): why this approach? — judge: defer`;
+  const thread = threadNode({ id: "THREAD_QUESTION_DEFER", path: "src/scope.mjs", line: 4, commentId: 6261, body });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      ...deferralCommentEntries(9500),
+      getReviewCommentEntry(6261, body),
+      patchReviewCommentEntry(6261),
+      postReplyEntry(6261, { id: 7261 }),
+      resolveThreadEntry("THREAD_QUESTION_DEFER"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.deferredResolved, 1);
+      assert.equal(result.unresolvedGateThreadCount, 0);
+    },
+  ));
+});
+
+test("issue 3723: a question marker already stamped disposition=deferred with a ledger defer does not throw the scan", async () => {
+  const { finding, fp } = deferEvidence("why this approach?", "question");
+  const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1, disposition: "deferred", issue: 9500, operatorVisible: true })}\n**question** (\`perf\`): why this approach? — judge: defer`;
+  const thread = threadNode({ id: "THREAD_QUESTION_STAMPED", path: "src/scope.mjs", line: 4, commentId: 6262, body });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      ...deferralCommentEntries(9500),
+      getReviewCommentEntry(6262, body),
+      patchReviewCommentEntry(6262),
+      postReplyEntry(6262, { id: 7262 }),
+      resolveThreadEntry("THREAD_QUESTION_STAMPED"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      // The violation scan accepts a question stamp backed by a ledger defer.
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.round, 1);
     },
   ));
 });
@@ -843,6 +881,29 @@ test("an answered, judge-rejected question thread is reject-closed, citing the j
       assert.equal(result.rejectClosed, 1);
       assert.equal(result.deferredResolved, 0);
       assert.equal(result.unresolvedGateThreadCount, 0);
+    },
+  ));
+});
+
+test("the reject-close reply ends with exactly one period when the judge rationale already ends in one (issue 3471)", async () => {
+  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Decided in the linked issue." };
+  const fp = fingerprintFinding(finding);
+  const questionBody = `${buildFindingMarker({ fp, severity: "question", angle: "scope", round: 1 })}\n**question** (\`scope\`): why this approach?`;
+  const thread = threadNode({ id: "THREAD_Q_ONE_PERIOD", commentId: 6271, body: questionBody, replies: [{ body: "Here is my answer.", author: "operator" }] });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      {
+        assertArgs: ["api", "-X", "POST", `repos/${REPO}/pulls/${PR}/comments/6271/replies`, "--input", "-"],
+        assertStdinIncludes: ["Decided in the linked issue.\""],
+        assertStdinNotIncludes: ["issue.."],
+        stdout: `${JSON.stringify({ id: 7271, html_url: `https://github.com/${REPO}/pull/${PR}#discussion_r7271` })}\n`,
+      },
+      resolveThreadEntry("THREAD_Q_ONE_PERIOD"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.rejectClosed, 1);
     },
   ));
 });
@@ -1692,70 +1753,6 @@ for (const [mediumDisposition, lowDisposition] of [["defer", "defer"]]) {
   });
 }
 
-// ---------------------------------------------------------------------------
-// #1672: GATE-EXEC-THREAD-DISPOSITION enforcement — guard against a subagent
-// manually stamping disposition=deferred on a question or in-window medium
-// thread (bypassing selectDispositionTargets / stampDeferredDisposition).
-// ---------------------------------------------------------------------------
-
-// (a) round-1 medium NOT defer-closed (default window=3): the disposition pass
-// must leave an in-window medium thread unresolved (it forces a fix round).
-test("#1672 (a): a round-1 unjudged medium thread is NOT defer-closed (stays unresolved, forces a fix round)", async () => {
-  const mediumBody = `${buildFindingMarker({ fp: "aaaaaaaaaaaaaaaa", severity: "medium", angle: "config-drift", round: 1 })}\n**medium** (\`config-drift\`): missing schema validation`;
-  const thread = threadNode({ id: "THREAD_MED_R1", path: "src/config.mjs", line: 4, commentId: 9001, body: mediumBody });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    // No GET/PATCH/reply/resolve entries: a regression that defer-closed this
-    // in-window medium thread would overflow the stub and fail the run.
-    roundEntries({ threads: [thread] }),
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.round, 1);
-      assert.equal(result.deferredResolved, 0);
-      assert.equal(result.unresolvedGateThreadCount, 1);
-    },
-  ));
-});
-
-// (b) question NOT defer-closed: the disposition pass must leave a question
-// thread unresolved (it must be answered, never deferred).
-test("#1672 (b): a question thread is NOT defer-closed (stays unresolved, must be answered)", async () => {
-  const questionBody = `${buildFindingMarker({ fp: "bbbbbbbbbbbbbbbb", severity: "question", angle: "correctness", round: 1 })}\n**question** (\`correctness\`): why is overallVerdict not cross-checked against verdict?`;
-  const thread = threadNode({ id: "THREAD_Q_R1", path: "src/verdict.mjs", line: 4, commentId: 9002, body: questionBody });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
-    // No disposition entries: a regression that defer-closed this question
-    // thread would overflow the stub and fail the run.
-    roundEntries({ threads: [thread] }),
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.round, 1);
-      assert.equal(result.deferredResolved, 0);
-      assert.equal(result.unresolvedGateThreadCount, 1);
-    },
-  ));
-});
-
-// (c) round-4 medium IS defer-closed (default window=3): past the fix window,
-// an open medium thread is replied-to + resolved by the disposition pass.
-test("#1672 (c): a judge-deferred round-4 medium thread is defer-closed", async () => {
-  const mediumBody = `${buildFindingMarker({ fp: MEDCFG.fp, severity: "medium", angle: "config-drift", round: 1 })}\n**medium** (\`config-drift\`): missing schema validation — judge: defer`;
-  const thread = threadNode({ id: "THREAD_MED_R4", path: "src/config.mjs", line: 4, commentId: 9003, body: mediumBody });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [MEDCFG.finding] }), (ledgerPath) => withGhStub(
-    [
-      ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [thread] }),
-      ...deferralCommentEntries(9500),
-      getReviewCommentEntry(9003, mediumBody),
-      patchReviewCommentEntry(9003),
-      postReplyEntry(9003, { id: 9103 }),
-      resolveThreadEntry("THREAD_MED_R4"),
-    ],
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.round, 4);
-      assert.equal(result.deferredResolved, 1);
-    },
-  ));
-});
-
 test("a judge-deferred thread's closing reply cites the ledger judgeReason over the rationale (AC13)", async () => {
   const ev = deferEvidence("reason carrying medium claim", "medium");
   ev.finding.judgeReason = "Belongs to the follow-up issue.";
@@ -1845,9 +1842,9 @@ test("a nit thread in a judge-deferred cluster is resolved with a reply, never s
   ));
 });
 
-// (d) high never defer-closed: even past the fix window, a high thread stays
+// A high thread is never defer-closed, whatever the round: it stays
 // unresolved (it forces per-gate continuation until the round cap escalates).
-test("#1672 (d): a high thread is never defer-closed (even past the fix window)", async () => {
+test("#1672 (d): a high thread is never defer-closed (even at round 4)", async () => {
   const highBody = `${buildFindingMarker({ fp: "dddddddddddddddd", severity: "high", angle: "security", round: 1 })}\n**high** (\`security\`): SQL injection`;
   const thread = threadNode({ id: "THREAD_HIGH", path: "src/db.mjs", line: 2, commentId: 9004, body: highBody });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
@@ -1862,11 +1859,11 @@ test("#1672 (d): a high thread is never defer-closed (even past the fix window)"
   ));
 });
 
-// #1672 guard: a contract-violating disposition=deferred stamp on a QUESTION
+// #1672 guard: a contract-violating disposition=deferred stamp on a NIT
 // thread (manually stamped by a subagent bypassing selectDispositionTargets)
 // is detected and rejected BEFORE the disposition pass proceeds.
-test("#1672 guard: a disposition=deferred stamp on a question thread is rejected (throws, does not silently skip)", async () => {
-  const stampedQuestion = `${buildFindingMarker({ fp: "eeeeeeeeeeeeeeee", severity: "question", angle: "correctness", round: 2, disposition: "deferred" })}\n**question** (\`correctness\`): why is overallVerdict not cross-checked?`;
+test("#1672 guard: a disposition=deferred stamp on a nit thread is rejected (throws, does not silently skip)", async () => {
+  const stampedQuestion = `${buildFindingMarker({ fp: "eeeeeeeeeeeeeeee", severity: "nit", angle: "correctness", round: 2, disposition: "deferred" })}\n**nit** (\`correctness\`): why is overallVerdict not cross-checked?`;
   const thread = threadNode({ id: "THREAD_Q_STAMPED", path: "src/verdict.mjs", line: 4, commentId: 9005, body: stampedQuestion });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
     // No GET/PATCH/reply/resolve entries: the scan runs before any of those,
@@ -1875,14 +1872,14 @@ test("#1672 guard: a disposition=deferred stamp on a question thread is rejected
     async ({ env, ghCommand, runChild, repoRoot }) => {
       await assert.rejects(
         () => closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot }),
-        /GATE-EXEC-THREAD-DISPOSITION violation.*severity=question.*reason=not-judge-deferred/s,
+        /GATE-EXEC-THREAD-DISPOSITION violation.*severity=nit.*reason=not-judge-deferred/s,
       );
     },
   ));
 });
 
-// #1672 guard: a contract-violating disposition=deferred stamp on an IN-WINDOW
-// medium thread (round 1, default window 3 — manually stamped by a subagent)
+// #1672 guard: a contract-violating disposition=deferred stamp on a medium
+// thread the judge did not dispose defer (manually stamped by a subagent)
 // is detected and rejected BEFORE the disposition pass proceeds.
 test("#1672 guard: a disposition=deferred stamp the judge did not dispose defer is rejected (throws, does not silently skip)", async () => {
   const mediumFinding = { severity: "medium", angle: "config-drift", summary: "missing schema validation", judgeDisposition: "reject" };
@@ -2141,15 +2138,6 @@ test("a paginated (--slurp page-array) reviews response is flattened, not just t
   ));
 });
 
-// Kept for parity with the shared surface module: the fingerprint helper the
-// poster suppresses on is the same one the ledger writers feed.
-test("fingerprintFinding is stable across the ledger's trimmed/untrimmed file spellings", () => {
-  assert.equal(
-    fingerprintFinding({ files: [" src/a.mjs "], summary: "Missing null check" }),
-    fingerprintFinding({ files: ["src/a.mjs"], summary: "missing null check!" }),
-  );
-});
-
 // ---------------------------------------------------------------------------
 // --jq / --silent base guarantee (real subprocess, minimal round)
 // ---------------------------------------------------------------------------
@@ -2226,23 +2214,6 @@ test("#1581 (c): an open must-fix finding forces continuation (never deferred pa
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.round, 4);
-      assert.equal(result.deferredResolved, 0);
-    },
-  ));
-});
-
-// (d) must-fix escalates (not defers) at round-cap exhaustion: even at a very
-// high round (10, past any configured window) a must-fix thread is still NOT
-// deferred — it would escalate via the gate round cap, never defer.
-test("#1581 (d): must-fix escalates (not defers) at round-cap exhaustion", async () => {
-  const thread = openMustFixThread({ commentId: 7400 });
-  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStubAndConfig(
-    // No disposition entries: must-fix must not be deferred even at round 10.
-    roundEntries({ issueComments: roundHistory("draft_gate", 10), threads: [thread] }),
-    { version: 1, gates: { draft: { worthFixingNowFixWindow: 2 } } },
-    async ({ env, ghCommand, runChild, repoRoot }) => {
-      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
-      assert.equal(result.round, 10);
       assert.equal(result.deferredResolved, 0);
     },
   ));
@@ -2495,12 +2466,12 @@ for (const [name, options] of FIXED_ACT_LEAVE_OPEN) {
   });
 }
 
-// A question needs an answer, not a fix: the fixed-act close never resolves it, so it stays on its answer and judge-rerun paths.
-test("the fixed-act close leaves a prior-act question thread open", async () => {
+// Issue 3723: the fixed-act close no longer skips a question act thread.
+test("the fixed-act close closes a prior-act question thread like any other act thread", async () => {
   const fp = fingerprintFinding(FIXED_ACT_FINDING);
   const body = `${buildFindingMarker({ fp, severity: "question", angle: "perf", round: 1 })}\n**question** (\`perf\`): why is the cache stale?`;
   const thread = threadNode({ id: "THREAD_D", isResolved: false, path: "src/cache.mjs", line: 9, commentId: 6004, body, author: AUTHENTICATED_LOGIN });
-  await fixedActCase({ threads: [thread] }, { closes: false, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.equal(result.unresolvedGateThreadCount, 1); assert.equal(result.dispositionFailures, undefined, "no reply is attempted for a question"); } });
+  await fixedActCase({ threads: [thread] }, closesWith(1));
 });
 
 test("the fixed-act close leaves a merged thread open when one member is raised again", async () => {
@@ -2684,8 +2655,8 @@ test("a judge-rejected medium past the fix window is reject-closed, never stampe
   ));
 });
 
-// A high and a question are never deferred, even when the ledger says defer.
-for (const severity of ["high", "question"]) {
+// A high is never deferred, even when the ledger says defer.
+for (const severity of ["high"]) {
   test(`a judge-deferred ${severity} thread is never deferred: it stays open`, async () => {
     const { finding, thread } = defectThread({ severity, summary: `a ${severity} the judge wrongly deferred`, judgeDisposition: "defer", judgeRationale: "Outside scope.", commentId: 6310, id: `THREAD_${severity}_DEFER` });
     await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(

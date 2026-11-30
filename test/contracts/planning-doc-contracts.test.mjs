@@ -41,7 +41,7 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /include every explicit acceptance criterion, definition-of-done item, and non-goal/i,
     /Proposed DoD/i,
     /explicit non-goals/i,
-    /explicit risks, watchpoints, and unresolved questions/i,
+    /explicit risks and unresolved questions, each resolved before the refinement is ready: an AC row, a non-goal or a named follow-up issue/i,
     /validation steps and tests to write first/i,
     /parallel fresh-context fan-out\/fan-in/i,
     /variant-a.+variant-b|variant-b.+variant-a/is,
@@ -311,9 +311,11 @@ test("refinement docs and prompts wire the optional audit handoff into the refin
     /scope\/AC/i,
     /DoD/i,
     /explicit non-goal \/ defer|non-goal\/defer/i,
-    /risk\/watchpoint/i,
+    /explicit non-goal \/ defer, or risk(?!\/)/i,
     /not.+rewrite or broaden/i,
   ], "agents/refiner.agent.md");
+  assert.doesNotMatch(refinerAgent, /watchpoint/i);
+  assertMatchesAll(await readRepo("skills/loop-grill/SKILL.md"), [/names no open watchpoint, unconfirmed claim or open question/], "skills/loop-grill/SKILL.md");
   assertRuleOwned("REFINER-NO-INVENT-AUDIT-FINDINGS", "agents/refiner.agent.md");
   // Owned-text check — marker survival alone must not mask dropping the no-invent clause.
   assert.match(extractOwnedText(refinerAgent, "REFINER-NO-INVENT-AUDIT-FINDINGS"), /invent audit findings/i);
@@ -343,6 +345,11 @@ test("coordinator.agent.md does NOT exist as a file", async () => {
   );
 });
 
+test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line, not in a matrix row (#3708)", async () => {
+  assert.match(await readRepo("skills/docs/artifact-authority-contract.md"), /Merge conditions, outside the checklist:/);
+  assert.match(await readRepo("skills/loop-grill/SKILL.md"), /merge_condition_row/);
+});
+
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
   assertRuleOwned("REFINE-STATE-RECOVERY-ROWS", "agents/refiner.agent.md");
   const owned = extractOwnedText(await readRepo("agents/refiner.agent.md"), "REFINE-STATE-RECOVERY-ROWS");
@@ -352,4 +359,10 @@ test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judg
   assert.match(await readRepo("skills/docs/docs-grill-step.md"), /REFINE-STATE-RECOVERY-ROWS/);
   assert.match(await readRepo("agents/judge.agent.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
   assert.match(await readRepo("packages/core/src/config/extension-defaults.yaml"), /"C4: [^"]*REFINE-STATE-RECOVERY-ROWS/);
+});
+
+test("GRILL-SUBLOOP-HONEST-HANDOFF: an open watchpoint, unconfirmed claim or open question blocks grill-clean (#3530)", async () => {
+  const owned = extractOwnedText(await readRepo("docs/refinement-grill-state-graph.md"), "GRILL-SUBLOOP-HONEST-HANDOFF");
+  assert.match(owned, /open watchpoint.+unconfirmed claim.+open question/is);
+  assert.match(owned, /N unresolved items/);
 });

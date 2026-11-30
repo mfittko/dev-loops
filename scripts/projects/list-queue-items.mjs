@@ -3,7 +3,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { main, classifyExitCode } from "@dev-loops/core/projects/list-queue-items";
+import { requireTokenValue } from "../_cli-primitives.mjs";
+import { main } from "@dev-loops/core/projects/list-queue-items";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
 
 const USAGE = `Usage: dev-loops queue list [--repo <owner/name>] [--project <number|id>] [--column <name>] [--limit <n>]
@@ -62,14 +64,6 @@ Exit codes:
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -105,16 +99,16 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "column":
-        args.column = requireValue(token, "--column requires a value");
+        args.column = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "limit": {
-        const raw = requireValue(token, "--limit requires a positive integer");
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const val = Number(raw);
         if (!Number.isInteger(val) || val < 1) {
           throw parseError(`--limit must be a positive integer, got "${raw}"`);
@@ -135,7 +129,7 @@ function parseCliArgs(argv) {
         args.table = true;
         break;
       case "group-by": {
-        const val = requireValue(token, "--group-by requires a value (only \"status\" is supported)");
+        const val = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         if (val !== "status") {
           throw parseError(`--group-by only supports "status", got "${val}"`);
         }
@@ -143,7 +137,7 @@ function parseCliArgs(argv) {
         break;
       }
       case "done-limit": {
-        const raw = requireValue(token, "--done-limit requires a non-negative integer");
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const val = Number(raw);
         if (!Number.isInteger(val) || val < 0) {
           throw parseError(`--done-limit must be a non-negative integer, got "${raw}"`);
@@ -152,7 +146,7 @@ function parseCliArgs(argv) {
         break;
       }
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
@@ -223,10 +217,10 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
       stdout.write(renderItemsTable(result.items));
       return;
     }
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

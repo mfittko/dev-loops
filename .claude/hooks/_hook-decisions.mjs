@@ -629,7 +629,7 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop `review` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
-// quoting or wrapping. A prose pre-PR or delta brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
+// quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
 // shell variables at runtime evades it, and the digest-verified pull stays the integrity boundary.
 const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w.-]+#\\d+:|\\b${IDENTITY_PATTERN}\\b`);
 // The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line;
@@ -666,7 +666,7 @@ const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
  * Decide whether a PreToolUse Agent/Task dispatch must be denied (GATE-EXEC-GATE-COORDINATOR,
  * ADRs 0112 and 0116). The dev-loop coordinator dispatches no `judge` agent except the emitted standalone review-gate judge pointer, and never
  * dispatches a `review` agent whose prompt carries a `pull-work-order` invocation with a work-order ref or execution identity, in any flag order or wrapping; its prose-briefed pre-PR
- * and delta `review` dispatches are allowed. The `gate-coordinator` agent dispatches only
+ * `review` dispatches are allowed. The `gate-coordinator` agent dispatches only
  * `review` and `judge`, each with the emitted `dispatchPrompt` byte for byte. Every other
  * caller, including the main session (no `agent_type`), is allowed.
  *

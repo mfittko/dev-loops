@@ -6,6 +6,8 @@ Accepted — 2026-10-12 ([issue 2740](https://github.com/mfittko/dev-loops/issue
 
 Amends: 0094 ([record](./0094-pre-push-reviewer-delta-mode.md)): the act angles as the surface hints, and the `locally_clear` condition. Extends: 0131 ([record](./0131-pre-push-delta-thread-route-and-decision-record.md)). Both records stay unedited.
 
+Slice D5 of [issue 2937](https://github.com/mfittko/dev-loops/issues/2937) deleted the delta lens and the `locally_clear` condition. The stale-surface check lives on in `PRE-PR-STALE-SURFACE-SWEEP`.
+
 ## Context
 
 The pre-push delta review checks a fix commit against the act items of one gate round. [ADR 0094](0094-pre-push-reviewer-delta-mode.md) set the delta review. [ADR 0131](0131-pre-push-delta-thread-route-and-decision-record.md) added the thread route and the decision record. Two gaps remain. The surface hints name only the angles of the act items, so a defect that a fix introduces on another angle of the same round gets no lens. A fix that removes or renames a sentence or identifier can also leave stale copies in other tracked files, and no check finds them.

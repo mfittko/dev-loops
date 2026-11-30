@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 import {
   parseWatchInitialCopilotPrCliArgs,
@@ -698,43 +698,6 @@ test("watch-initial-copilot-pr returns ready_for_followup via CLI when PR is imm
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
-});
-
-test("watch-initial-copilot-pr returns timed_out for bootstrap-only PR", async () => {
-  const detect = makeDetectMock([
-    { ok: true, state: "waiting_for_initial_copilot_implementation", prNumber: 79, prUrl: "https://github.com/owner/repo/pull/79" },
-  ]);
-  const result = await watchInitialCopilotPr(
-    { repo: "owner/repo", issue: 59, pollIntervalMs: 60_000, timeoutMs: 0 },
-    { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {} },
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.status, "timed_out");
-  assert.equal(result.prNumber, 79);
-});
-test("watch-initial-copilot-pr returns timed_out for no_linked_pr", async () => {
-  const detect = makeDetectMock([
-    { ok: true, state: "no_linked_pr", prNumber: null, prUrl: null },
-  ]);
-  const result = await watchInitialCopilotPr(
-    { repo: "owner/repo", issue: 59, pollIntervalMs: 60_000, timeoutMs: 0 },
-    { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {} },
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.status, "timed_out");
-  assert.equal(result.prNumber, null);
-});
-test("watch-initial-copilot-pr returns prior_linked_pr_closed_unmerged", async () => {
-  const detect = makeDetectMock([
-    { ok: true, state: "prior_linked_pr_closed_unmerged", prNumber: 101, prUrl: "https://github.com/owner/repo/pull/101" },
-  ]);
-  const result = await watchInitialCopilotPr(
-    { repo: "owner/repo", issue: 59, pollIntervalMs: 60_000, timeoutMs: 0 },
-    { detectInitialCopilotPrStateImpl: detect, delayImpl: async () => {} },
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.status, "prior_linked_pr_closed_unmerged");
-  assert.equal(result.prNumber, 101);
 });
 
 test("watchCopilotRunUntilComplete retries with the remaining budget and throws RATE_LIMITED when it is spent", async () => {

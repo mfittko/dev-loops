@@ -35,7 +35,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   if (values.log !== undefined && values.log.trim() === "") throw parseError("--log requires a non-empty path");
   const logPath = values.log === undefined ? undefined : path.resolve(values.log.trim());
-  process.exitCode = emitResult({ ok: true, ...summarizeGhCallLog(logPath) }, { jq: values.jq, silent: values.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, ...summarizeGhCallLog(logPath) }, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

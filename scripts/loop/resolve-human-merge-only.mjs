@@ -11,6 +11,5 @@
  */
 import { loadDevLoopConfig, resolveHumanMergeOnly } from "@dev-loops/core/config";
 
-const result = await loadDevLoopConfig({ cwd: process.cwd() });
-const config = result.config ?? result;
-process.stdout.write(resolveHumanMergeOnly(config) ? "true\n" : "false\n");
+const result = await loadDevLoopConfig({ repoRoot: process.cwd() });
+process.stdout.write(resolveHumanMergeOnly(result.config) ? "true\n" : "false\n");

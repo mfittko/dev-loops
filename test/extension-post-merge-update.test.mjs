@@ -2,6 +2,7 @@ import { test } from "bun:test";
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 
 import registerExtension from "../extension/index.ts";
@@ -15,6 +16,7 @@ import {
   extractRepoFlagFromGhPrReady,
   normalizeGitHubRepoSlug,
 } from "../extension/post-merge-update.ts";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mjs";
 
 // Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mjs so
@@ -948,7 +950,7 @@ test("gh pr ready still intercepts when -R targets same repo (case-insensitive)"
     runCommand: async ({ command, cwd }) => {
       calls.push({ command, cwd });
       // Gate script passes
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+      if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
         return { code: 0, stdout: JSON.stringify({ ok: true, draftGateSatisfied: true }), stderr: "", killed: false };
       }
       return { code: 0, stdout: "ok", stderr: "", killed: false };
@@ -962,9 +964,25 @@ test("gh pr ready still intercepts when -R targets same repo (case-insensitive)"
     const command = `gh pr ready 42 -R ${slug}`;
     const result = await hook.onUserBash({ command, cwd: "/repo" }, ctx);
     assert.equal(result.result.exitCode, 0, slug);
-    assert.ok(calls[0].command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs"), slug);
+    assert.ok(calls[0].command.includes("scripts/loop/pre-pr-ready-gate.mjs"), slug);
     assert.equal(calls.length, 2, slug);
   }
+});
+
+test("gh pr ready runs the gate script from the toolchain path, not the repo cwd", async () => {
+  const calls = [];
+  const hook = createPostMergeUpdateHook({
+    resolveRepoContext: async () => ({ repoRoot: "/repo-without-scripts", repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
+    runCommand: async ({ command, cwd }) => {
+      calls.push({ command, cwd });
+      return { code: 0, stdout: JSON.stringify({ ok: true }), stderr: "", killed: false };
+    },
+  });
+  const { ctx } = createUiCalls();
+  await hook.onUserBash({ command: `gh pr ready 42 -R ${TARGET_REPO_SLUG}`, cwd: "/repo-without-scripts" }, ctx);
+  const toolchainScript = fileURLToPath(new URL("../scripts/loop/pre-pr-ready-gate.mjs", import.meta.url));
+  assert.equal(calls[0].cwd, "/repo-without-scripts");
+  assert.ok(calls[0].command.startsWith(`node ${shellQuote(toolchainScript)}`), calls[0].command);
 });
 
 test("gh pr ready blocks when draft-gate script fails", async () => {
@@ -973,7 +991,7 @@ test("gh pr ready blocks when draft-gate script fails", async () => {
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
     runCommand: async ({ command, cwd }) => {
       calls.push({ command, cwd });
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+      if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
         return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "No visible clean draft_gate checkpoint verdict comment found on PR #42 for head abc1234." }), killed: false };
       }
       return { code: 0, stdout: "ok", stderr: "", killed: false };
@@ -991,7 +1009,7 @@ test("gh pr ready blocks when draft-gate script fails", async () => {
     },
   });
   assert.equal(calls.length, 1);
-  assert.ok(calls[0].command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs"));
+  assert.ok(calls[0].command.includes("scripts/loop/pre-pr-ready-gate.mjs"));
 });
 
 test("gh pr ready allows when draft-gate script passes", async () => {
@@ -1000,7 +1018,7 @@ test("gh pr ready allows when draft-gate script passes", async () => {
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),
     runCommand: async ({ command, cwd }) => {
       calls.push({ command, cwd });
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+      if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
         return { code: 0, stdout: JSON.stringify({ ok: true, draftGateSatisfied: true }), stderr: "", killed: false };
       }
       if (command === "gh pr ready 42") {
@@ -1021,7 +1039,7 @@ test("gh pr ready allows when draft-gate script passes", async () => {
     },
   });
   assert.equal(calls.length, 2);
-  assert.ok(calls[0].command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs"));
+  assert.ok(calls[0].command.includes("scripts/loop/pre-pr-ready-gate.mjs"));
   assert.equal(calls[1].command, "gh pr ready 42");
 });
 
@@ -1124,7 +1142,7 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: "acme/widgets", inManagedContext: true }),
     runCommand: async ({ command, cwd }) => {
       calls.push({ command, cwd });
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+      if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
         return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
       }
       if (command === "gh pr merge 42 --squash --delete-branch") {
@@ -1144,7 +1162,7 @@ test("AC1: gh pr ready is gated and gh pr merge is intercepted in a managed cons
       truncated: false,
     },
   });
-  assert.ok(calls[0].command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs"));
+  assert.ok(calls[0].command.includes("scripts/loop/pre-pr-ready-gate.mjs"));
 
   calls.length = 0;
   const mergeResult = await hook.onUserBash({ command: "gh pr merge 42 --squash --delete-branch", cwd: "/repo" }, ctx);
@@ -1257,7 +1275,7 @@ function createFakeGitExec(repoRoot, { remoteUrl = "git@github.com:acme/widgets.
     if (command === "git config --get remote.origin.url") {
       return { code: 0, stdout: `${remoteUrl}\n`, stderr: "", killed: false };
     }
-    if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+    if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
       return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
     }
     return { code: 0, stdout: "ok", stderr: "", killed: false };
@@ -1276,7 +1294,7 @@ test("real .devloops-presence bridge activates the gh pr ready guard when .devlo
     const result = await hook.onUserBash({ command: "gh pr ready 42", cwd: tempDir }, ctx);
 
     assert.ok(
-      calls.some((c) => c.command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")),
+      calls.some((c) => c.command.includes("scripts/loop/pre-pr-ready-gate.mjs")),
       "the real .devloops-presence bridge must resolve inManagedContext true and run the draft-gate guard",
     );
     assert.deepEqual(result, {
@@ -1303,7 +1321,7 @@ test("real .devloops-presence bridge stays off (gh pr ready passes through) when
 
     assert.equal(result, undefined, "no .devloops file means inManagedContext false, pass through");
     assert.equal(
-      calls.some((c) => c.command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")),
+      calls.some((c) => c.command.includes("scripts/loop/pre-pr-ready-gate.mjs")),
       false,
       "the guard must not run the draft-gate script when the bridge resolves inManagedContext false",
     );
@@ -1330,7 +1348,7 @@ test("defaultResolveRepoContext fails closed when the remote-url lookup rejects 
       if (command === "git config --get remote.origin.url") {
         throw new Error("spawn ETIMEDOUT");
       }
-      if (command.startsWith("node scripts/loop/pre-pr-ready-gate.mjs")) {
+      if (command.includes("scripts/loop/pre-pr-ready-gate.mjs")) {
         gateCalls.push({ command, cwd: options.cwd });
         return { code: 1, stdout: "", stderr: JSON.stringify({ ok: false, error: "no clean draft_gate evidence" }), killed: false };
       }

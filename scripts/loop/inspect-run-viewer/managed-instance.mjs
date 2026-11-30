@@ -356,6 +356,16 @@ export function createInspectRunViewerLifecycleManager({
     };
   }
 
+  async function stopAndWait(record) {
+    await stopManagedProcessSafely(record.pid, { stopManagedProcessImpl });
+    return waitForManagedExit(record, {
+      isProcessAliveImpl,
+      listListeningPidsImpl: listListeningPids,
+      waitImpl,
+      nowMsImpl,
+    });
+  }
+
   async function startFresh({ repoRoot, requestedRepo }) {
     const launchArgs = buildLaunchArgs(requestedRepo);
     const recordPath = path.join(repoRoot, INSPECT_RUN_VIEWER_MANAGED_RECORD_PATH);
@@ -457,13 +467,7 @@ export function createInspectRunViewerLifecycleManager({
       }
 
       if (snapshot.state === 'running' && snapshot.record) {
-        await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-        const exited = await waitForManagedExit(snapshot.record, {
-          isProcessAliveImpl,
-          listListeningPidsImpl: listListeningPids,
-          waitImpl,
-          nowMsImpl,
-        });
+        const exited = await stopAndWait(snapshot.record);
         if (!exited) {
           return {
             ...buildFailedStopResult({
@@ -481,13 +485,7 @@ export function createInspectRunViewerLifecycleManager({
         if (snapshot.record?.pid
           && snapshot.listeners.includes(snapshot.record.pid)
           && await isProcessAliveImpl(snapshot.record.pid)) {
-          await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-          const exited = await waitForManagedExit(snapshot.record, {
-            isProcessAliveImpl,
-            listListeningPidsImpl: listListeningPids,
-            waitImpl,
-            nowMsImpl,
-          });
+          const exited = await stopAndWait(snapshot.record);
           if (!exited) {
             return {
               ...buildFailedStopResult({
@@ -569,13 +567,7 @@ export function createInspectRunViewerLifecycleManager({
       const requestedRepo = normalizeRequestedRepo(repo);
       const snapshot = await inspectRecord({ repoRoot });
       if (snapshot.state === 'running' && snapshot.record && canServeRequestedRepo(snapshot.record, requestedRepo)) {
-        await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-        const exited = await waitForManagedExit(snapshot.record, {
-          isProcessAliveImpl,
-          listListeningPidsImpl: listListeningPids,
-          waitImpl,
-          nowMsImpl,
-        });
+        const exited = await stopAndWait(snapshot.record);
         if (!exited) {
           return buildFailedStopResult({
             record: snapshot.record,
@@ -620,13 +612,7 @@ export function createInspectRunViewerLifecycleManager({
         if (snapshot.record?.pid
           && snapshot.listeners.includes(snapshot.record.pid)
           && await isProcessAliveImpl(snapshot.record.pid)) {
-          await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-          const exited = await waitForManagedExit(snapshot.record, {
-            isProcessAliveImpl,
-            listListeningPidsImpl: listListeningPids,
-            waitImpl,
-            nowMsImpl,
-          });
+          const exited = await stopAndWait(snapshot.record);
           if (!exited) {
             return buildFailedStopResult({
               record: snapshot.record,
@@ -675,13 +661,7 @@ export function createInspectRunViewerLifecycleManager({
             record: snapshot.record,
           };
         }
-        await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-        const exited = await waitForManagedExit(snapshot.record, {
-          isProcessAliveImpl,
-          listListeningPidsImpl: listListeningPids,
-          waitImpl,
-          nowMsImpl,
-        });
+        const exited = await stopAndWait(snapshot.record);
         if (!exited) {
           return buildFailedStopResult({
             record: snapshot.record,
@@ -694,13 +674,7 @@ export function createInspectRunViewerLifecycleManager({
         if (snapshot.record?.pid
           && snapshot.listeners.includes(snapshot.record.pid)
           && await isProcessAliveImpl(snapshot.record.pid)) {
-          await stopManagedProcessSafely(snapshot.record.pid, { stopManagedProcessImpl });
-          const exited = await waitForManagedExit(snapshot.record, {
-            isProcessAliveImpl,
-            listListeningPidsImpl: listListeningPids,
-            waitImpl,
-            nowMsImpl,
-          });
+          const exited = await stopAndWait(snapshot.record);
           if (!exited) {
             return buildFailedStopResult({
               record: snapshot.record,

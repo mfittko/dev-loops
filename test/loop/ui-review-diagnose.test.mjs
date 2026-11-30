@@ -70,6 +70,18 @@ test("parseDiffAnchors: hunk content that renders as +++/--- is not misread as a
   assert.deepEqual([...anchors.get("app/x.rb")].sort((a, b) => a - b), [2, 4]);
 });
 
+test("parseDiffAnchors: an added line before any hunk header (line 0) is not an anchor", () => {
+  const diff = `diff --git a/app/y.rb b/app/y.rb
+--- a/app/y.rb
++++ b/app/y.rb
++stray
+@@ -1,1 +1,2 @@
+ keep
++real
+`;
+  assert.deepEqual([...parseDiffAnchors(diff).get("app/y.rb")], [2]);
+});
+
 // ── exception + frame parsing ───────────────────────────────────────────────
 
 test("parseException: extracts the type and message from a JS stack and a Ruby traceback", () => {

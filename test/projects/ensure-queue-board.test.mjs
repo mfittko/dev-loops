@@ -301,12 +301,22 @@ describe("ensure-queue-board", () => {
         { payload: repoIdPayload() },
         { payload: linkRepoResponse() },
       ];
+      const calls = [];
+      const mocked = mockRunChild(responses);
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
+        { env: {}, runChild: async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); } },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.statusFieldId, "PVTSSF_partial");
+      const update = calls.find((args) => args.some((arg) => String(arg).includes("updateProjectV2Field")));
+      assert.ok(update, "the repair issues an updateProjectV2Field mutation");
+      assert.ok(update.includes("fieldId=PVTSSF_partial"), `mutation targets the partial field: ${update.join(" ")}`);
+      const optionsArg = update.find((arg) => String(arg).startsWith("options="));
+      assert.deepEqual(
+        JSON.parse(optionsArg.slice("options=".length)).map((option) => option.name),
+        ["Backlog", "Next Up", "In Progress", "Done"],
+      );
     });
 
     it("auto-repairs completely non-standard columns", async () => {

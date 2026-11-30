@@ -4,7 +4,82 @@
 // the SAME git invocation and isolation flags rather than re-deriving them.
 import { spawn } from "node:child_process";
 import { StringDecoder } from "node:string_decoder";
-import { gitEnvWithoutDirOverrides, hasRenameEntry, normalizeBaseRef, parseChangedFiles } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "../loop/_repo-root-resolver.mjs";
+
+// ponytail: a DENYLIST, not an allowlist — the `git diff` call runs via
+// execFileSync's argv array (no shell), so `base` cannot inject shell syntax
+// and we don't need to enumerate every valid git revision grammar. We reject
+// only what is genuinely unsafe or malformed for OUR use, and let `git diff`
+// itself resolve validity (a syntactically-allowed but nonexistent ref fails
+// closed via the unresolvable-base path). Rejected: empty/whitespace-only; a
+// leading "-" (flag-injection shape, never a valid ref); and ".." (ambiguous
+// with our own "<base>...HEAD" triple-dot construction). Everything else —
+// including HEAD@{upstream}, main@{1}, tag-peel v1.0.0^{commit}, HEAD~3 — is
+// accepted.
+// Revisit toward an explicit allowlist if `base` ever reaches a shell (or any
+// call without execFileSync's no-shell argv guarantee), or if a malformed ref
+// shape is found slipping past these checks into `git diff`.
+export function normalizeBaseRef(value) {
+  const trimmed = String(value).trim();
+  if (trimmed.length === 0 || trimmed.startsWith("-") || trimmed.includes("..")) return null;
+  return trimmed;
+}
+
+/**
+ * Parse `git diff --name-status` output into full repo-relative changed file
+ * paths. Handles rename/copy entries (R100 old new, C75 old new) by recording
+ * the destination path. Tolerates blank lines and malformed rows.
+ * @param {string} nameStatusOutput
+ * @returns {string[]}
+ */
+export function parseChangedFiles(nameStatusOutput) {
+  if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
+    return [];
+  }
+  const files = [];
+  for (const line of nameStatusOutput.split("\n")) {
+    const trimmed = line.replace(/\r$/, "");
+    if (trimmed.trim().length === 0) continue;
+    const cols = trimmed.split("\t");
+    if (cols.length < 2) continue;
+    const status = cols[0].trim();
+    let dest;
+    if (/^[RC]\d*$/i.test(status)) {
+      // Rename (Rxxx) / copy (Cxxx) entries carry status + old + new paths and
+      // must have >= 3 columns; record the new (last) path. A malformed 2-column
+      // rename/copy row (e.g. "R100\told-path", missing the new path) is skipped
+      // rather than misrecording the OLD path as the changed file.
+      if (cols.length < 3) continue;
+      dest = cols[cols.length - 1];
+    } else {
+      dest = cols[1];
+    }
+    const file = (dest ?? "").trim();
+    if (file.length > 0) files.push(file);
+  }
+  return files;
+}
+
+/**
+ * True when `git diff --name-status` output contains ANY rename (Rxxx) or copy
+ * (Cxxx) row. The carry-forward CLI uses this to force the RENAME_ONLY-mapped
+ * angles to re-run: `parseChangedFiles` records only a rename's DESTINATION
+ * path, so classifying that path alone would miss what the rename itself
+ * implicates (a moved doc breaking a link, a moved test/code file shifting
+ * scope/contract-surface). Tolerates blank lines and malformed rows.
+ * @param {string} nameStatusOutput
+ * @returns {boolean}
+ */
+export function hasRenameEntry(nameStatusOutput) {
+  if (typeof nameStatusOutput !== "string" || nameStatusOutput.length === 0) {
+    return false;
+  }
+  for (const line of nameStatusOutput.split("\n")) {
+    const status = line.replace(/\r$/, "").split("\t")[0]?.trim() ?? "";
+    if (/^[RC]\d*$/i.test(status)) return true;
+  }
+  return false;
+}
 
 // git-diff isolation flags: pin the name-status output bytes/rename detection
 // so the changed-file SET is reproducible regardless of ambient gitconfig.
@@ -32,7 +107,7 @@ const GIT_DIFF = [...GIT_ISOLATION, "diff", "--no-ext-diff", "--ignore-submodule
  * @param {string} input.repoRoot
  * @returns {Promise<{ changedFiles: string[], hasRename: boolean }>}
  */
-export function runGitCommand(args, { repoRoot, env = gitEnvWithoutDirOverrides(), spawnImpl = spawn, timeout } = {}) {
+export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), spawnImpl = spawn, timeout } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl("git", args, { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"], ...(timeout ? { timeout } : {}) });
     const stdoutDecoder = new StringDecoder("utf8");

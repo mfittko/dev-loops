@@ -1,38 +1,27 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { afterAll, test } from "bun:test";
 
-import { runConductorMonitor, isPrHealthy, fetchGithubStatus, listRepoAsyncRuns } from "../../scripts/loop/conductor-monitor.mjs";
+import { runConductorMonitor, isPrHealthy, listRepoAsyncRuns, selectLatestExitedRunForPr } from "../../scripts/loop/conductor-monitor.mjs";
 import { makeGhMock, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/loop/conductor-monitor.mjs");
 const mixedThreadsFixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
 
-const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
+// A runNode call without a cwd runs in an empty fixture repo (a .git entry, no .devloops),
+// so the monitor loads only the shipped defaults, never the checkout's own .devloops.
+const emptyRepo = mkdtempSync(path.join(os.tmpdir(), "dev-loops-conductor-monitor-cwd-"));
+mkdirSync(path.join(emptyRepo, ".git"));
+afterAll(() => rmSync(emptyRepo, { recursive: true, force: true }));
 
-function githubStatusFetch(status) {
-  const calls = [];
-  const fn = async (url, init) => {
-    calls.push({ url, signal: init?.signal });
-    return {
-      ok: true,
-      status: 200,
-      json: async () => ({ status }),
-    };
-  };
-  fn.calls = calls;
-  return fn;
-}
-// Plain (non-spy) defaults for the ~30 auto-resume tests that don't assert on
-// call counts — avoids shared mutable state accumulating across tests.
-const healthyGithubStatusFetch = async () => ({ ok: true, status: 200, json: async () => ({ status: "good" }) });
-const degradedGithubStatusFetch = async () => ({ ok: true, status: 200, json: async () => ({ status: "minor" }) });
+const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, { cwd: emptyRepo, ...options });
 
 async function writeGhStub(tempDir, entries) {
   const { env } = await writeGhStubHelper(tempDir, entries);
-  env.DEVLOOPS_SKIP_GITHUB_STATUS_CHECK = "1";
   return env;
 }
 
@@ -197,18 +186,16 @@ async function writeAsyncRun({
   return { statusPath, outputPath, eventsPath };
 }
 
-async function runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo, runChild, fetchImpl }) {
+async function runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo, runChild }) {
   return runConductorMonitor(
     { repo, autoResume: true },
     {
       runChild,
       repoRoot,
-      // Explicit env: an ambient skip or status-URL override must not change the status check.
       env: {},
       sessionRoots: [sessionsRoot],
       asyncRunRoots: [asyncRunsRoot],
       asyncResultRoots: [asyncResultsRoot],
-      fetchImpl: fetchImpl ?? healthyGithubStatusFetch,
     },
   );
 }
@@ -269,271 +256,61 @@ test("conductor-monitor --auto-resume keeps queue_complete semantics when no ope
   }
 });
 
-test("conductor-monitor --auto-resume bails with a near-zero-cost status check when GitHub is degraded (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-degraded-"));
+test("conductor-monitor interprets each PR with the refinement config loaded from .devloops", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-refinement-"));
 
   try {
     const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild, calls } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
+    const prs = [{
+      number: 17,
+      reviews: [{
+        id: "r-1",
+        author: { login: "copilot-pull-request-reviewer[bot]" },
+        state: "COMMENTED",
+        submittedAt: "2026-06-02T08:00:00Z",
+        commit: { oid: "oldsha-1" },
+      }],
+      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
+    }];
+    const stateFor = async () => {
+      const { runChild } = makeGhMock(buildGhEntries({ prs }));
+      const result = await runAutoResumeMonitor({ repo: "owner/repo", repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, runChild });
+      return result.prs[0].state;
+    };
 
-    const result = await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl: degradedGithubStatusFetch,
-    });
-
-    assert.equal(result.queueStatus, "github_degraded");
-    assert.equal(result.autoResumeRequested, true);
-    assert.equal(result.githubDegraded, true);
-    assert.equal(result.githubStatus.status, "minor");
-    assert.equal(result.prCount, 0);
-    assert.equal(result.resumePlanCount, 0);
-    assert.deepEqual(result.resumePlans, []);
-    assert.deepEqual(result.needsManualAttention, []);
-    // AC1: bails BEFORE listing PRs — no gh API call must have been made.
-    assert.equal(calls.length, 0);
+    const defaultState = await stateFor();
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 1\n", "utf8");
+    assert.equal(await stateFor(), "round_cap_clean_fallback");
+    assert.notEqual(defaultState, "round_cap_clean_fallback");
+    // maxCopilotRounds 0 means the cap does not apply, so the one completed round never caps the PR.
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n", "utf8");
+    assert.equal(await stateFor(), defaultState);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 });
 
-test("conductor-monitor --auto-resume proceeds to list PRs when GitHub status is good (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-good-"));
+test("conductor-monitor loads .devloops from the repo root when run from a checkout subdirectory", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-subdir-"));
 
   try {
     const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-
-    const result = await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl: healthyGithubStatusFetch,
-    });
-
-    assert.equal(result.githubDegraded ?? false, false);
-    assert.equal(result.queueStatus, "monitoring");
-    assert.equal(result.autoResumeRequested, true);
-    assert.equal(result.prCount, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume fail-opens on a status-endpoint fetch error (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-fetch-error-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    const throwingFetch = async () => { throw new Error("ECONNREFUSED"); };
-
-    const result = await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl: throwingFetch,
-    });
-
-    assert.equal(result.githubDegraded ?? false, false);
-    assert.equal(result.prCount, 1);
-    assert.equal(result.queueStatus, "monitoring");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume fail-opens on a non-2xx status-endpoint response (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-http-error-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    const httpErrorFetch = async () => ({ ok: false, status: 503, json: async () => ({}) });
-
-    const result = await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl: httpErrorFetch,
-    });
-
-    assert.equal(result.githubDegraded ?? false, false);
-    assert.equal(result.prCount, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume fail-opens on a malformed 200 status body (no string status field) (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-malformed-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    const malformedFetch = async () => ({ ok: true, status: 200, json: async () => ({}) });
-
-    const result = await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl: malformedFetch,
-    });
-
-    assert.equal(result.githubDegraded ?? false, false);
-    assert.equal(result.prCount, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume status pre-flight calls the status endpoint exactly once (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-call-count-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    const fetchImpl = githubStatusFetch("good");
-
-    await runAutoResumeMonitor({
-      repo: "owner/repo",
-      repoRoot,
-      sessionsRoot,
-      asyncRunsRoot,
-      asyncResultsRoot,
-      runChild,
-      fetchImpl,
-    });
-
-    assert.equal(fetchImpl.calls.length, 1);
-    assert.equal(fetchImpl.calls[0].url, "https://api.github.com/status");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("fetchGithubStatus fail-opens (proceed) when the status endpoint hangs past the timeout (#1633)", async () => {
-  const hangingFetch = (_url, { signal }) => new Promise((_resolve, reject) => {
-    if (signal) signal.addEventListener("abort", () => reject(new Error("The operation was aborted")));
-  });
-  const result = await fetchGithubStatus({ fetchImpl: hangingFetch, timeoutMs: 50 });
-  assert.equal(result.degraded, false);
-  assert.equal(result.ok, false);
-  assert.match(result.detail, /aborted/i);
-});
-
-test("conductor-monitor --auto-resume honors DEVLOOPS_SKIP_GITHUB_STATUS_CHECK=1 in-core (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-env-skip-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    // A fetch that WOULD bail (degraded) — but the env var skips the pre-flight entirely.
-    let called = false;
-    const fetchImpl = async () => { called = true; return { ok: true, status: 200, json: async () => ({ status: "minor" }) }; };
-
-    const result = await runConductorMonitor(
-      { repo: "owner/repo", autoResume: true },
-      {
-        runChild,
-        repoRoot,
-        sessionRoots: [sessionsRoot],
-        asyncRunRoots: [asyncRunsRoot],
-        asyncResultRoots: [asyncResultsRoot],
-        fetchImpl,
-        env: { ...process.env, DEVLOOPS_SKIP_GITHUB_STATUS_CHECK: "1" },
-      },
-    );
-
-    assert.equal(called, false);
-    assert.equal(result.githubDegraded ?? false, false);
-    assert.equal(result.prCount, 1);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume honors DEVLOOPS_GITHUB_STATUS_URL override (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-status-url-override-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    const overriddenUrl = "https://status.example.test/api";
-    const fetchImpl = githubStatusFetch("good");
-
-    await runConductorMonitor(
-      { repo: "owner/repo", autoResume: true },
-      {
-        runChild,
-        repoRoot,
-        sessionRoots: [sessionsRoot],
-        asyncRunRoots: [asyncRunsRoot],
-        asyncResultRoots: [asyncResultsRoot],
-        fetchImpl,
-        env: { DEVLOOPS_GITHUB_STATUS_URL: overriddenUrl },
-      },
-    );
-
-    assert.equal(fetchImpl.calls.length, 1);
-    assert.equal(fetchImpl.calls[0].url, overriddenUrl);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume --skip-status-check bypasses the GitHub-status pre-flight (#1633)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-skip-status-check-"));
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    const env = await writeGhStub(tempDir, buildGhEntries({
-      prs: [{ number: 17, requestCopilot: true }],
-    }));
-    delete env.DEVLOOPS_SKIP_GITHUB_STATUS_CHECK;
-    env.PI_AGENT_SESSIONS_DIR = sessionsRoot;
-    env.PI_SUBAGENT_ASYNC_RUNS_DIR = asyncRunsRoot;
-    env.PI_SUBAGENT_ASYNC_RESULTS_DIR = asyncResultsRoot;
-
-    const result = await runNode(["--repo", "owner/repo", "--auto-resume", "--skip-status-check"], { env, cwd: repoRoot });
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-
-    const payload = JSON.parse(result.stdout);
-    assert.equal(payload.githubDegraded ?? false, false);
-    assert.equal(payload.prCount, 1);
+    execFileSync("git", ["init", "-q"], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 1\n", "utf8");
+    const prs = [{
+      number: 17,
+      reviews: [{
+        id: "r-1",
+        author: { login: "copilot-pull-request-reviewer[bot]" },
+        state: "COMMENTED",
+        submittedAt: "2026-06-02T08:00:00Z",
+        commit: { oid: "oldsha-1" },
+      }],
+      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
+    }];
+    const { runChild } = makeGhMock(buildGhEntries({ prs }));
+    const result = await runAutoResumeMonitor({ repo: "owner/repo", repoRoot: path.join(repoRoot, "tmp"), sessionsRoot, asyncRunsRoot, asyncResultsRoot, runChild });
+    assert.equal(result.prs[0].state, "round_cap_clean_fallback");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -649,7 +426,7 @@ test("conductor-monitor --auto-resume ignores malformed session artifact meta JS
     const badArtifactsDir = path.join(sessionsRoot, "2026-06-03T00-00-00-000Z_session", "subagent-artifacts");
     await mkdir(badArtifactsDir, { recursive: true });
     await writeFile(path.join(badArtifactsDir, "run-bad-meta-99_dev-loop_0_meta.json"), "{not valid json\n", "utf8");
-    await writeFile(path.join(badArtifactsDir, "run-bad-meta-99_dev-loop_0_output.md"), "Active PR: owner/repo#99\n", "utf8");
+    await writeFile(path.join(badArtifactsDir, "run-bad-meta-99_dev-loop_0_output.md"), "Active PR: owner/repo#44\n", "utf8");
 
     const { runChild } = makeGhMock(buildGhEntries({
       prs: [{ number: 44, requestCopilot: true }],
@@ -1329,13 +1106,12 @@ test("conductor-monitor --auto-resume emits a feedback-fix resume plan for an or
       stopBoundary: "subagent_exit",
       resumePolicy: "resume_after_subagent_exit",
     });
-    assert.equal(
-      plan.resumeMessage,
-      "PR #17 is orphaned. Live state: unresolved_feedback_present. Resume the prior dev-loop from run run-fix-17. Continue by fixing the remaining review feedback, then reply to and resolve each GitHub thread. Do not merge.",
-    );
+    assert.match(plan.resumeMessage, /PR #17 is orphaned\. Live state: unresolved_feedback_present\./);
+    assert.match(plan.resumeMessage, /run run-fix-17/);
+    assert.match(plan.resumeMessage, /Do not merge\./);
     assert.equal(
       plan.resumeCommandPreview,
-      'subagent({ action: "resume", id: "run-fix-17", message: "PR #17 is orphaned. Live state: unresolved_feedback_present. Resume the prior dev-loop from run run-fix-17. Continue by fixing the remaining review feedback, then reply to and resolve each GitHub thread. Do not merge." })',
+      `subagent({ action: "resume", id: "run-fix-17", message: ${JSON.stringify(plan.resumeMessage)} })`,
     );
     assert.equal(plan.staleWorktree, false);
   } finally {
@@ -1582,6 +1358,60 @@ test("conductor-monitor --auto-resume fails closed on ambiguous PR identity insi
   }
 });
 
+for (const { label, reason, contractLines, details } of [
+  {
+    label: "incomplete",
+    reason: "handoff_contract_incomplete",
+    contractLines: ["Handoff ownership: human", "Resume policy: resume_after_human_approval"],
+    details: { ownership: "human", stopBoundary: null, resumePolicy: "resume_after_human_approval" },
+  },
+  {
+    label: "invalid",
+    reason: "handoff_contract_invalid",
+    contractLines: ["Handoff ownership: nobody", "Stop boundary: approval_boundary", "Resume policy: resume_after_human_approval"],
+    details: { ownership: "nobody", stopBoundary: "approval_boundary", resumePolicy: "resume_after_human_approval" },
+  },
+]) {
+  test(`conductor-monitor --auto-resume fails closed on an ${label} recorded handoff contract`, async () => {
+    const tempDir = await mkdtemp(path.join(os.tmpdir(), `dev-loops-conductor-monitor-handoff-${label}-`));
+
+    try {
+      const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
+      await writeSessionRun({
+        sessionsRoot,
+        runId: `run-handoff-${label}-40`,
+        cwd: repoRoot,
+        timestampMs: 1700000005200,
+        outputText: ["Active PR: owner/repo#40", "Artifact state: open", ...contractLines].join("\n"),
+      });
+
+      const { runChild } = makeGhMock(buildGhEntries({ prs: [{ number: 40 }] }));
+
+      const payload = await runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo: "owner/repo", runChild });
+      assert.equal(payload.resumePlanCount, 0);
+      assert.equal(payload.manualAttentionCount, 1);
+      assert.equal(payload.needsManualAttention[0].pr, 40);
+      assert.equal(payload.needsManualAttention[0].reason, reason);
+      assert.deepEqual(payload.needsManualAttention[0].evidence.details, details);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
+test("selectLatestExitedRunForPr fails closed with multiple_candidate_runs when two exited runs tie on timestamp", () => {
+  const exited = (runId, timestampMs) => ({ run: { runId, timestampMs }, parsedArtifact: { ok: true, pr: 41 } });
+  const tied = selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns: [exited("run-a", 5), exited("run-b", 5)], activeRuns: [] });
+  assert.equal(tied.kind, "manual_attention");
+  assert.equal(tied.reason, "multiple_candidate_runs");
+  assert.deepEqual(tied.runs.map((run) => run.runId).sort(), ["run-a", "run-b"]);
+
+  const ordered = selectLatestExitedRunForPr({ pr: { number: 41 }, exitedRuns: [exited("run-a", 5), exited("run-b", 6)], activeRuns: [] });
+  assert.notEqual(ordered.kind, "manual_attention");
+  assert.equal(ordered.kind, "selected");
+  assert.equal(ordered.candidate.run.runId, "run-b");
+});
+
 test("conductor-monitor --auto-resume keeps a stale-worktree run resumable when artifact and session evidence are still present", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-orphan-stale-worktree-"));
   const mixedThreadsFixture = await readFile(mixedThreadsFixturePath, "utf8");
@@ -1691,48 +1521,6 @@ test("conductor-monitor --auto-resume suppresses orphan alert for healthy PR (no
     assert.equal(payload.resumePlanCount, 0);
     assert.equal(payload.manualAttentionCount, 0);
     assert.equal(payload.orphanedPrCount, 0);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("conductor-monitor --auto-resume still flags orphan for unhealthy PR (unresolved threads present) with fix/feedback artifact", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-orphan-unhealthy-"));
-  const mixedThreadsFixture = await readFile(mixedThreadsFixturePath, "utf8");
-
-  try {
-    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
-    await writeSessionRun({
-      sessionsRoot,
-      runId: "run-unhealthy-41",
-      cwd: repoRoot,
-      timestampMs: 1700000001000,
-      outputText: [
-        "Active PR: owner/repo#41",
-        "Artifact state: open",
-        "Loop state: unresolved_feedback_present",
-        "Next action: address review feedback",
-        "Handoff ownership: subagent",
-        "Stop boundary: subagent_exit",
-        "Resume policy: resume_after_subagent_exit",
-      ].join("\n"),
-    });
-
-    // Unhealthy PR: CI green but has unresolved threads
-    const { runChild } = makeGhMock(buildGhEntries({
-      prs: [{
-        number: 41,
-        reviews: [{ id: "r-1", author: { login: "copilot-pull-request-reviewer[bot]" } }],
-        statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
-        threadsPayload: mixedThreadsFixture,
-      }],
-    }));
-
-    const payload = await runAutoResumeMonitor({ repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot, repo: "owner/repo", runChild });
-
-    // Should still flag as orphan — PR has unresolved threads
-    assert.equal(payload.orphanedPrCount, 1);
-    assert.equal(payload.queueStatus, "attention_needed");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -3,7 +3,7 @@ import { access, mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { OUT_OF_BAND_WRITE, claimRetainedRound, nextRetainedPath, readSealed, writeSealed } from "./_gate-artifact-seal.mjs";
 import path from "node:path";
 import { verifyZeroUnitCarryProvenance } from "./_carried-angles.mjs";
-import { expandDispatchUnits } from "./_dispatch-units.mjs";
+import { configuredFanoutGroupNames, expandDispatchUnits } from "./_dispatch-units.mjs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
@@ -16,6 +16,7 @@ import { DEFECT_KEY_RE, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, apply
 import { JUDGE_DISPOSITIONS as _JUDGE_DISPOSITIONS_ARRAY } from "@dev-loops/core/loop/gate-fanin";
 import { REVIEWER_UNIT_MAX_ANGLES, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 const JUDGE_DISPOSITIONS = new Set(_JUDGE_DISPOSITIONS_ARRAY);
+import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import { loadDevLoopConfigStrict, resolveFanoutGroups, resolveGateConfig, resolveGateAngleContract, resolveRejectForeignAngles } from "@dev-loops/core/config";
 import { capClosedFor } from "@dev-loops/core/loop/gate-fanin";
 import { isInRoundRewrite, listPriorActItems, readReviewedBodySha256, resolveDraftRoundCap } from "./write-gate-context.mjs";
@@ -26,7 +27,7 @@ import { SPEC_AUTHORITY_OUTCOMES, rejectFindingConflicts, validateSpecAuthorityV
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { rejectClosingRefRemoval } from "../loop/_slice-linkage.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
-import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
+import { GATE_NAMES, normalizeGate, normalizeVerdict } from "./_gate-names.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
 import { resolveRoundCause } from "./_round-cause.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -131,8 +132,6 @@ ${JQ_OUTPUT_USAGE}
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
-const normalizeGate = normalizeGateShared;
-const normalizeVerdict = normalizeVerdictShared;
 // Mirrors upsert-checkpoint-verdict.mjs's own GATE_EXECUTION_MODES/
 // DEFAULT_EXECUTION_MODE vocabulary so the fanout/inline distinction resolves
 // the SAME way in both CLIs. Not imported from there (a two-line vocabulary,
@@ -334,7 +333,7 @@ function validateFindingsArray(parsed, flagLabel) {
       throw parseError(`${flagLabel}[${i}].clusterId ${e.clusterId} must be less than ${entries.length} and name an entry whose own clusterId is ${e.clusterId}`);
     }
   }
-  // GATE-EXEC-THREAD-DISPOSITION: a high, a question or an all-nit cluster is never deferred, on every input path
+  // GATE-EXEC-THREAD-DISPOSITION: a high or an all-nit cluster is never deferred, on every input path
   // (the --judge-verdict branch re-checks the projected clusters). Unstamped findings are their own cluster.
   const groups = new Map();
   for (const [i, e] of entries.entries()) {
@@ -344,7 +343,7 @@ function validateFindingsArray(parsed, flagLabel) {
   for (const members of groups.values()) {
     const blocked = members.some(({ e }) => e.judgeDisposition === "defer") ? neverDeferredSeverity(members.map(({ e }) => e)) : null;
     if (blocked) {
-      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer").i}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
+      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer").i}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
     }
   }
   return entries;
@@ -457,8 +456,11 @@ export function parseProvenanceJson(raw, resolvedGroups = null, dispatchUnits = 
  */
 export async function checkProvenanceAngleCoverage(provenance, gate, { repoRoot = process.cwd() } = {}) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
-  const gateKey = GATE_CONFIG_KEY[gate];
-  const { mandatoryAngles, pool } = resolveGateAngleContract(config, gateKey);
+  const gateKey = resolveGateAngleCatalogKey(gate);
+  // Standalone review dispatches the draft + pre-approval union and has no mandatory floor of its own.
+  const { mandatoryAngles, pool } = gate === "review"
+    ? { mandatoryAngles: [], pool: resolveOperationAnglePool(config, "review") }
+    : resolveGateAngleContract(config, gateKey);
   const { missingMandatory, foreignAngles } = checkFanoutAngleCoverage(provenance.perAngle, {
     mandatoryAngles,
     pool,
@@ -495,6 +497,9 @@ export async function verifyEmitPlanProvenance(planPath, provenance, round, { re
   const planPr = typeof plan?.pr === "string" && /^\d+$/.test(plan.pr) ? Number(plan.pr) : plan?.pr;
   if (plan?.repo !== round.repo || planPr !== round.pr || normalizeGate(plan?.gate) !== round.gate || planHeadSha !== round.headSha) {
     throw parseError(`--emit-plan "${planPath}" is stamped for ${JSON.stringify({ repo: plan?.repo, pr: plan?.pr, gate: plan?.gate, headSha: plan?.headSha })} but this findings log writes ${JSON.stringify(round)} — a stale or foreign emit plan must not be consumed`);
+  }
+  if (!Array.isArray(provenance?.perAngle)) {
+    throw parseError(`cannot verify --emit-plan "${planPath}": the findings log carries no provenance.perAngle. Run consolidate-fanin with --emit-plan and --ledger-out, or pass --provenance.`);
   }
   const allCarried = plan.pending === true && provenance.perAngle.length > 0
     && provenance.perAngle.every((entry) => entry.carriedFromHead !== undefined);
@@ -835,7 +840,7 @@ async function readContextFanout({ repo, pr, gate, headSha, contextTmpRoot }, re
 // 5 when absent) from the one read so they always come from the same artifact.
 function dispatchUnitsFromFanout(fanout, config) {
   if (fanout === null) return null;
-  const configuredGroupNames = new Set((config?.gates?.fanout?.groups ?? []).map((g) => g?.name).filter((n) => typeof n === "string" && n.length > 0));
+  const configuredGroupNames = configuredFanoutGroupNames(config);
   return expandDispatchUnits(fanout.groups, configuredGroupNames, fanout.unitBound).map(({ name, angles }) => ({ name, angles }));
 }
 
@@ -993,6 +998,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
   }
   // The writer resolves the round before it retains the live same-head ledger, so it counts that ledger itself, but only when retention will keep it (the shared isInRoundRewrite predicate): every later reader counts it as the retained round.
+  // The operator-decided fingerprints the judge plan pins; a `resurfaces` that names one stays whatever the reason text says (GATE-EXEC-OPERATOR-FOCUS).
+  let operatorDecided = new Set();
   if (options.judgeVerdict) {
     const judgePath = path.resolve(repoRoot, options.judgeVerdict);
     let judgeVerdict;
@@ -1035,6 +1042,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     }
     // The plan must belong to this repo, PR, gate and head, as judge-pass verifyJudgeDelivery requires.
     const planOrder = judgePlan?.workOrder;
+    operatorDecided = new Set([...(planOrder?.operatorDeferred ?? []), ...(planOrder?.operatorRejected ?? [])]);
     if (judgePlan && (planOrder?.target?.repo !== options.repo || planOrder.target.pr !== Number(options.pr) || planOrder.roundIdentity?.gate !== options.gate || String(planOrder.headSha).toLowerCase() !== String(options.headSha).trim().toLowerCase())) {
       throw parseError(`GATE-EXEC-COPILOT-BODY-TO-JUDGE: ${judgePlanPath} is not the judge plan for ${options.repo}#${options.pr} ${options.gate} at ${options.headSha}; re-emit the judge work order`);
     }
@@ -1048,7 +1056,7 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
     // Only the reviewer prefix is provenance-checked; the Copilot cluster is verified separately against its pinned file.
     reviewerFindings = rawFindings.slice(0, prefixLength);
     const pinnedFindings = await withPinnedCopilotBodyCluster(reviewerFindings, judgePlan?.workOrder);
-    const enriched = applyJudgeDispositions(pinnedFindings, judgeVerdict, { pastCap: lowFixCapped, round });
+    const enriched = applyJudgeDispositions(pinnedFindings, judgeVerdict, { pastCap: lowFixCapped, round, operatorDeferred: planOrder?.operatorDeferred, operatorRejected: planOrder?.operatorRejected });
     // Same cluster projection judge-pass applies: one judge decision per root cause, so the durable ledger
     // matches judge-pass's --ledger-out instead of dropping the cluster-normalized dispositions.
     const stamped = enriched.findings.every((f) => Number.isInteger(f?.clusterId));
@@ -1084,7 +1092,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (findings.some((f) => f.resurfaces !== undefined)) {
     const priorFiles = new Map((await listPriorActItems(priorOptions, { repoRoot })).map((item) => [item.fingerprint, item.file]));
     for (const f of findings) {
-      if (f.resurfaces !== undefined && !(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
+      // An operator-decided repeat keeps its binding whatever file the rewording cites (GATE-EXEC-OPERATOR-FOCUS).
+      if (f.resurfaces !== undefined && !operatorDecided.has(f.resurfaces) &&!(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
     }
   }
   // One completed rule for the cap count and the ledger stamp, so a repeated judged write is not counted as an extra round.
@@ -1215,9 +1224,9 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   // and a gate with no mandatory angles configured has no coverage obligation to
   // prove either way.
   if (executionMode === "fanout_fanin" && provenance === undefined) {
-    const gateKey = GATE_CONFIG_KEY[options.gate];
+    const gateKey = resolveGateAngleCatalogKey(options.gate);
     const { config } = await loadDevLoopConfigStrict({ repoRoot });
-    const { mandatoryAngles } = resolveGateAngleContract(config, gateKey);
+    const mandatoryAngles = options.gate === "review" ? [] : resolveGateAngleContract(config, gateKey).mandatoryAngles;
     if (mandatoryAngles.length > 0) {
       throw parseError(
         `Cannot write a fanout_fanin findings log for ${options.gate} (pr ${options.pr}, head ${options.headSha}): gates.${gateKey}.angles configures mandatory angle(s) (${mandatoryAngles.join(", ")}) whose coverage this ledger must prove, but no provenance was supplied. Pass --provenance <json> covering the mandatory angles, or write through a --findings/--findings-file wrapper that already carries its own "provenance".`,
@@ -1390,7 +1399,7 @@ async function main() {
     if (result.warning && !options.silent) {
       process.stderr.write(`WARNING: ${result.warning}\n`);
     }
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;

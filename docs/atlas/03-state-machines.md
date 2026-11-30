@@ -166,16 +166,16 @@ stateDiagram-v2
 
 Type: `sankey-beta`
 
-Each band counts the result sites in the evaluator that pair a `gateBoundary` checkpoint with a literal `nextAction`. `report_blocked` has 15 sites: 10 literal `return buildResult(...)` sites plus 5 calls to `buildTitleMarkerBlockedResult`, which shows how many paths fail closed. The 5 calls to `buildDraftGateNeededForMergeResult` produce `draft_gate_needed` with `reconcile_draft_gate`. The `pre_approval_gate_needed` band is the single rewrite site in the script wrapper. It converts a pre-approval or final-approval boundary when no contract-complete `pre_approval_gate` marker exists. Ternary sites (draft gate versus mark ready, the two wait actions, the round-cap action list) are not literal and are left out. The literal counts come from an `awk` scan of `packages/core/src/loop/pr-gate-coordination.mjs` lines 1290 to 2718 piped to `sort | uniq -c`. The helper counts come from `grep -c "return buildTitleMarkerBlockedResult("` and `grep -c "return buildDraftGateNeededForMergeResult("` on the same file. The wrapper site is in `scripts/loop/detect-pr-gate-coordination-state.mjs`.
+Each band counts the result sites in the evaluator that pair a `gateBoundary` checkpoint with a literal `nextAction`. `report_blocked` has 10 sites: 9 literal result sites plus 1 call to `buildTitleMarkerBlockedResult`, which shows how many paths fail closed. The `draft_gate_needed` band is the single rewrite site in `applyDraftGateEvidenceGuard`, which sends the guarded boundaries to `reconcile_draft_gate` when no clean `draft_gate` evidence exists. The `pre_approval_gate_needed` band is the single rewrite site in the script wrapper. It converts a pre-approval or final-approval boundary when no contract-complete `pre_approval_gate` marker exists. Ternary sites (draft gate versus mark ready, the two wait actions, the round-cap action list) are not literal and are left out. The literal counts come from an `awk` scan of `packages/core/src/loop/pr-gate-coordination.mjs` lines 1188 to 2040 piped to `sort | uniq -c`. The helper count comes from `grep -c "return applyDraftGateEvidenceGuard(buildTitleMarkerBlockedResult("` on the same file. The wrapper site is in `scripts/loop/detect-pr-gate-coordination-state.mjs`.
 
 ```mermaid
 sankey-beta
-blocked,report_blocked,15
+blocked,report_blocked,10
 conflict_resolution,resolve_merge_conflicts,1
 conflict_resolution,wait_for_ci,1
 designer_review_scoping,record_designer_review,1
 done,report_done,1
-draft_gate_needed,reconcile_draft_gate,5
+draft_gate_needed,reconcile_draft_gate,1
 draft_review,address_review_feedback,1
 draft_review,wait_for_ci,1
 feedback_resolution,address_review_feedback,1
@@ -183,9 +183,9 @@ feedback_resolution,reply_resolve_review_threads,3
 final_approval_ready,await_final_human_approval,5
 post_draft_external_review,request_copilot_review,1
 post_draft_external_review,rerequest_copilot_review,1
-post_draft_external_review,wait_for_ci,3
+post_draft_external_review,wait_for_ci,1
 pre_approval_gate_needed,run_pre_approval_gate,1
-pre_approval_gate_window,run_pre_approval_gate,5
+pre_approval_gate_window,run_pre_approval_gate,6
 ui_e2e_scoping,run_ui_e2e_suite,1
 ```
 
@@ -429,32 +429,6 @@ pie showData
   "next_up" : 4
   "done" : 4
   "ready_for_review" : 2
-```
-
-<a id="d41"></a>
-
-### Pre-push delta review results
-
-Type: `stateDiagram-v2`
-
-A delta sequence allows at most 3 reviewer invocations (`DELTA_MAX_INVOCATIONS`). A fresh, valid `locally_clear` result grants the push. Below the bound, any other result is `needs_fix`. A fresh result loops through the fixer, and a stale result re-reviews the moved head. At the bound the sequence ends `bounded_out` and pushes into the normal gate path with no success claim. Per-item statuses are `resolved`, `not_resolved` and `cannot_verify`. Any status other than `resolved`, or a new finding of medium or higher severity, forbids `locally_clear`. Derived from `decideDeltaNextStep` and `deriveDeltaOutcome` in `packages/core/src/loop/pre-push-delta-review.mjs`.
-
-```mermaid
-stateDiagram-v2
-  [*] --> invocation
-  state verdict <<choice>>
-  invocation --> verdict
-  verdict --> locally_clear: valid, fresh, all resolved
-  verdict --> bounded_out: not clear, invocation 3
-  verdict --> needs_fix: not clear, invocation under 3
-  needs_fix --> fix_and_rereview: fresh
-  needs_fix --> rereview_current_head: stale
-  fix_and_rereview --> invocation
-  rereview_current_head --> invocation
-  locally_clear --> push
-  bounded_out --> push_to_gate
-  push --> [*]
-  push_to_gate --> [*]
 ```
 
 <a id="d42"></a>

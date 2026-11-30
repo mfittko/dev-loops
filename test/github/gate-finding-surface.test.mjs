@@ -297,11 +297,11 @@ test("buildNonLocatableFindingMarker: only a judge defer stamps disposition=defe
   assert.equal(parseFindingMarker(nit).disposition, null);
   assert.equal(parseFindingMarker(question).disposition, null);
   assert.equal(parseFindingMarker(high).disposition, null);
-  for (const severity of ["high", "question", "nit"]) {
+  for (const severity of ["high", "nit"]) {
     const never = buildNonLocatableFindingMarker({ severity, angle: "security", summary: "injection", judgeDisposition: "defer" }, { round: 1 });
     assert.equal(parseFindingMarker(never).disposition, null, `${severity} with judgeDisposition defer is never stamped`);
   }
-  for (const severity of ["low", "medium"]) {
+  for (const severity of ["low", "medium", "question"]) {
     const ok = buildNonLocatableFindingMarker({ severity, angle: "security", summary: "injection", judgeDisposition: "defer" }, { round: 1 });
     assert.equal(parseFindingMarker(ok).disposition, "deferred");
   }
@@ -825,14 +825,6 @@ test("#1585: login=null is the marker-only fail-closed proxy (a foreign quote ov
 test("#1585: a thread without a parseable finding marker never counts", () => {
   const noMarker = thread({ body: "looks good to me" });
   assert.equal(countUnresolvedGateAuthoredThreads([noMarker], GATE_LOGIN), 0);
-});
-
-test("#1585 (c) defer-from-round-1 is permitted for nice-to-haves: a round-1 nice-to-have thread is counted (defer allowed from round 1, no fix window)", () => {
-  // The counter is severity-agnostic and round-agnostic: a nice-to-have at
-  // round 1 is a gate-authored thread that must be resolved (the fixed-act close or
-  // defer-close) before gate close — defer is permitted from round 1 on.
-  const nthRound1 = thread({ body: `${buildFindingMarker({ fp: "b".repeat(16), severity: "nice-to-have", angle: "naming", round: 1 })}\n**nice-to-have** (\`naming\`): z` });
-  assert.equal(countUnresolvedGateAuthoredThreads([nthRound1], GATE_LOGIN), 1);
 });
 
 test("#1585: countUnresolvedGateAuthoredThreadsFromRawNodes maps raw GraphQL thread nodes (marker-only, no login round-trip)", () => {

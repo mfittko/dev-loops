@@ -121,7 +121,7 @@ implementation-focused, test-aware instructions.
 
 This section governs tracker-backed (Copilot-handoff) PRs; issue-less/plan-file-backed PRs are governed by merge precondition 7 in merge-preconditions.md instead.
 
-Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done, explicit non-goals, and `Closes #N` (or `Fixes #N`) for the linked issue.
+Author a detailed structured description ([Agent Instructions](../../AGENTS.md) when present, otherwise the [PR Body Skeleton](../dev-loop/templates/pr-body.md)). At minimum include change summary, scope/context, explicit acceptance criteria, explicit definition of done, explicit non-goals, and `Closes #N` (or `Fixes #N`, or a `Refs #N [slice: <id>]` line for a slice PR) for the linked issue.
 
 Checkbox rule: acceptance criteria, definition-of-done items, and any task list must be rendered as real GitHub markdown checkboxes inside list items (`- [ ]` / `- [x]`, also `* [ ]` / `* [x]`). Do not wrap checkbox markers (e.g. `[x]`) in backticks. Do not place checkbox markers inside table cells — task lists are not interactive there even with a leading `- `.
 
@@ -130,7 +130,7 @@ reusing `validatePrBodySpec`) runs at BOTH ends of the lifecycle: `create-pr.mjs
 closed at PR-creation time on a non-conformant tracker-backed body, and `ready-for-review.mjs`
 re-checks it at draft exit. For a PR closing an issue, its OWN body must contain an Objective/why section, an In scope section,
 Acceptance criteria and Definition of done checklists, explicit Non-goals, and
-`Closes #N`/`Fixes #N`; otherwise it fails closed. A linked issue's criteria or reviewer
+`Closes #N`/`Fixes #N` (or a `Refs #N [slice: <id>]` line for a slice PR); otherwise it fails closed. A linked issue's criteria or reviewer
 judgment cannot substitute. The
 [PR Body Skeleton](../dev-loop/templates/pr-body.md) is conformant.
 
@@ -142,7 +142,7 @@ judgment cannot substitute. The
 rejects `--ready`. Agents MUST NOT create ready PRs. The two sanctioned draft exits are
 `ready-for-review.mjs` (`gh pr ready`) for a normal ready flip, and `restore-ready.mjs`
 only to restore a PR that `convert-to-draft.mjs` made a transient draft while CI is
-blocking. Both run through `readyForReview()` and require clean current-head `draft_gate` evidence. Neither accepts the cap-round-fixed proof in its place (`GATE-EXEC-ROUND-CAP`, ADR 0324).
+blocking. Both run through `readyForReview()` and require clean current-head `draft_gate` evidence (`GATE-EXEC-ROUND-CAP`, ADR 0324).
 [TRACKER-PROJECTION-REQUIRED-METADATA](./tracker-first-loop-state.md#31-required-pr-metadata)
 owns the corresponding tracker metadata requirement.
 
@@ -235,7 +235,7 @@ If the polling interval is 1 minute, do not treat silence shorter than one full 
 ## Hard rule: editor-tool writes
 
 <!-- rule: OPS-EDITOR-TOOL-WRITES -->
-`OPS-EDITOR-TOOL-WRITES`: A coordinator (`dev-loop`, `gate-coordinator`), developer or fixer MUST write repository files with the Edit and Write tools, never with a direct shell write (a redirect, `tee`, `sed -i`, `perl -i` or a `cp`/`mv` over an existing file). A repo script that a task or work order names, such as the asset generator or a `--construct` recorder, may write files. The Claude Bash gate denies a shell write whose target is a repository file that is not gitignored (tracked or new), or whose target it cannot resolve. A write is a redirect, `tee`, `sed -i` or `perl -i`. A coordinator is also denied a repo-mutating `cp`/`mv` destination, an `rm`/`mv` of an existing repository file or directory and a `dev-loops-run`, `node` or `bun` script under the repository `tmp/`. A developer or fixer is also denied a `cp`/`mv` over an existing file, including `<dir>/<basename>` for a directory destination, and any `cp`/`mv` under a `.git` segment, and keeps a copy or rename to a new path and `rm`, because Edit and Write cannot rename or delete (`WORKTREE-NONINTERACTIVE-FILE-OPS`). A target under `tmp/`, another gitignored path or outside every repository (`/dev/null`) is allowed. A coordinator deny names `COORDINATOR_DELEGATION_BOUNDARY` (delegate the edit to a developer worker). A developer or fixer deny names this rule (write the file with the Edit or Write tool). A deny of an unresolvable target also says to rerun with a literal path. The gate does not classify `git apply`, `patch`, `git checkout -- <path>`, package managers or scripts under `scripts/` or `cli/` that write files. Pi stays convention-only (ADR 0328).
+`OPS-EDITOR-TOOL-WRITES`: A coordinator (`dev-loop`, `gate-coordinator`), developer or fixer MUST write repository files with the Edit and Write tools, never with a direct shell write (a redirect, `tee`, `sed -i`, `perl -i` or a `cp`/`mv` over an existing file). A repo script that a task or work order names, such as the asset generator, may write files. The Claude Bash gate denies a shell write whose target is a repository file that is not gitignored (tracked or new), or whose target it cannot resolve. A write is a redirect, `tee`, `sed -i` or `perl -i`. A coordinator is also denied a repo-mutating `cp`/`mv` destination, an `rm`/`mv` of an existing repository file or directory and a `dev-loops-run`, `node` or `bun` script under the repository `tmp/`. A developer or fixer is also denied a `cp`/`mv` over an existing file, including `<dir>/<basename>` for a directory destination, and any `cp`/`mv` under a `.git` segment, and keeps a copy or rename to a new path and `rm`, because Edit and Write cannot rename or delete (`WORKTREE-NONINTERACTIVE-FILE-OPS`). A target under `tmp/`, another gitignored path or outside every repository (`/dev/null`) is allowed. A coordinator deny names `COORDINATOR_DELEGATION_BOUNDARY` (delegate the edit to a developer worker). A developer or fixer deny names this rule (write the file with the Edit or Write tool). A deny of an unresolvable target also says to rerun with a literal path. The gate does not classify `git apply`, `patch`, `git checkout -- <path>`, package managers or scripts under `scripts/` or `cli/` that write files. Pi stays convention-only (ADR 0328).
 
 ## Hard rule: no timeout wrapper
 

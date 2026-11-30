@@ -171,7 +171,7 @@ test("detect-reviewer-loop-state auto-detect returns review_requested when revie
         stdout: '{"users":[{"login":"pi-reviewer"}],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: "[]\n",
       },
     ]);
@@ -215,7 +215,7 @@ test("detect-reviewer-loop-state auto-detect returns waiting_for_user_submit for
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           {
             id: 100,
@@ -268,7 +268,7 @@ test("detect-reviewer-loop-state auto-detect treats missing local state as empty
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: "[]\n",
       },
     ]);
@@ -315,7 +315,7 @@ test("detect-reviewer-loop-state auto-detect keeps fresh pending review ahead of
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           {
             id: 200,
@@ -374,7 +374,7 @@ test("detect-reviewer-loop-state auto-detect marks stale draft as review_invalid
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           { id: 101, state: "PENDING", user: { login: "pi-reviewer" }, commit_id: "oldsha", html_url: "u" },
         ]) + "\n",
@@ -410,7 +410,7 @@ test("detect-reviewer-loop-state counts only canonical submitted-review states",
         stdout: '{"users":[],"teams":[]}\n',
       },
       {
-        assertArgs: ["api", "repos/owner/repo/pulls/17/reviews"],
+        assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"],
         stdout: JSON.stringify([
           // The non-canonical state gets the higher id: without the whitelist
           // filter it would win pickLatestById, so this test fails if the
@@ -497,4 +497,30 @@ test("detect-reviewer-loop-state rejects malformed arguments deterministically",
     ok: false,
     error: "Unknown argument: --wat",
   });
+});
+
+test("detect-reviewer-loop-state auto-detect reads every review page and excludes Copilot logins from the human reviewers", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reviewer-auto-pages-"));
+
+  try {
+    const requested = '{"users":[{"login":"Copilot"},{"login":"copilot-pull-request-reviewer[bot]"},{"login":"pi-reviewer"}],"teams":[]}\n';
+    const pageOne = Array.from({ length: 30 }, (_, index) => ({ id: index + 1, state: "COMMENTED", user: { login: "someone-else" }, commit_id: "old" }));
+    const pageTwo = [{ id: 31, state: "APPROVED", user: { login: "pi-reviewer" }, commit_id: "abc123" }];
+    const { env } = await writeGhStub(tempDir, [
+      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo"], stdout: JSON.stringify({ isDraft: false, state: "OPEN", number: 17, headRefOid: "abc123" }) + "\n" },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
+      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: requested },
+      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews"], stdout: JSON.stringify([pageOne, pageTwo]) + "\n" },
+    ]);
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
+
+    assert.equal(result.code, 0);
+    const output = JSON.parse(result.stdout);
+    assert.equal(output.snapshot.reviewerLogin, "pi-reviewer");
+    assert.equal(output.snapshot.submittedReviewPresent, true);
+    assert.equal(output.snapshot.submittedReviewCommitSha, "abc123");
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });

@@ -97,56 +97,6 @@ export function detectIndexErrors(names) {
   return errors;
 }
 
-/**
- * Merge-time number collision check (ADR-PATH-NUMBERING): the base tip listing
- * minus removed names, plus each added name not already on the tip, must keep
- * every added record's number unique. Returns one entry per added name that
- * shares its number with another record. Filename shape and the template stay
- * with detectIndexErrors.
- */
-export function findAdrNumberCollisions({ tipNames = [], addedNames = [], removedNames = [] }) {
-  const removed = new Set(removedNames);
-  const added = new Set(addedNames);
-  const names = tipNames.filter((n) => !removed.has(n));
-  for (const n of addedNames) if (!names.includes(n)) names.push(n);
-  const highest = Math.max(0, ...names.filter((n) => FILENAME_RE.test(n)).map((n) => Number(n.slice(0, 4))));
-  return detectIndexErrors(names)
-    .filter((e) => e.kind === "adr_duplicate_prefix" && added.has(e.file))
-    // Two added records sharing a number the tip lacks: test:docs on the branch owns that collision.
-    .filter((e) => tipNames.some((n) => n !== e.file && n.startsWith(`${e.prefix}-`) && !removed.has(n)))
-    // Each collision gets its own free number so renumbering them all cannot recreate a duplicate.
-    .map((e, i) => ({ file: e.file, prefix: e.prefix, holder: names.find((n) => n !== e.file && n.startsWith(`${e.prefix}-`)), nextFree: String(highest + 1 + i).padStart(4, "0") }));
-}
-
-/**
- * ADR-PATH-NUMBERING repair path: a number collision that already merged is fixed
- * by renaming one record to a free number. The deleted base record counts as that
- * rename only when another record that already held its number at the base still
- * holds it (the collision was merged, not created by this change) and exactly one
- * current record carries its slug under a new number with the base text unchanged
- * apart from the title number. The new path must be absent at the base and must not
- * use the reserved 0000 prefix.
- */
-export async function isCollisionRepairRename(root, names, baseName, baseText, git, base) {
-  const prefix = baseName.slice(0, 4);
-  const slug = baseName.slice(5);
-  const holders = names.filter((n) => n !== baseName && n.startsWith(`${prefix}-`));
-  let mergedCollision = false;
-  for (const n of holders) {
-    if (await git.pathExistsIn(base, `${DECISIONS_DIR}/${n}`)) {
-      mergedCollision = true;
-      break;
-    }
-  }
-  if (!mergedCollision) return false;
-  const renamed = names.filter((n) => n !== TEMPLATE && n.slice(5) === slug && !n.startsWith(`${prefix}-`));
-  if (renamed.length !== 1) return false;
-  // The destination must be a free number: never the reserved 0000, never a path already present at the base.
-  if (renamed[0].startsWith("0000-") || (await git.pathExistsIn(base, `${DECISIONS_DIR}/${renamed[0]}`))) return false;
-  const text = await readFile(path.join(root, DECISIONS_DIR, renamed[0]), "utf8");
-  return text === baseText.replace(new RegExp(`^# ${prefix}\\.`), `# ${renamed[0].slice(0, 4)}.`);
-}
-
 // createGitClient + resolveBaseRef are shared with validate-changelog-completeness.mjs
 // via ./_doc-git-client.mjs so the two base-ref-dependent validators cannot
 // drift. This validator scopes diffNameOnly to the decisions dir and, unlike the
@@ -189,6 +139,24 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
 
   errors.push(...detectIndexErrors(names));
 
+  // ADR-TEMPLATE-SECTIONS: every record carries a Status and a Context section. Decision and
+  // Consequences stay unchecked here: accepted record 0089 has no Consequences section and an
+  // accepted record may only change inside Status (ADR-SUPERSEDE-NOT-REWRITE).
+  for (const name of names) {
+    if (name === TEMPLATE || !FILENAME_RE.test(name)) continue;
+    const text = await readFile(path.join(dir, name), "utf8");
+    for (const section of ["Status", "Context"]) {
+      if (!new RegExp(`^##\\s+${section}\\s*[:;]?\\s*$`, "m").test(text)) {
+        errors.push({
+          kind: "adr_missing_section",
+          rule: "ADR-TEMPLATE-SECTIONS",
+          file: `${DECISIONS_DIR}/${name}`,
+          message: `record '${name}' has no '## ${section}' section; recovery: add a '## ${section}' heading (ADR-TEMPLATE-SECTIONS)`,
+        });
+      }
+    }
+  }
+
   let rule3 = { state: "not_run", notice: null };
   // Only base-resolution failures degrade rule 3 (the legitimate no-history case).
   // Any error inside the per-record loop is a real failure and must surface
@@ -219,7 +187,6 @@ export async function validateDecisionRecords({ root, git = createGitClient(root
         currentText = await readFile(path.join(root, rel), "utf8");
       } catch (err) {
         if (err.code === "ENOENT") {
-          if (await isCollisionRepairRename(root, names, baseName, baseText, git, base)) continue;
           // Deleting an Accepted/Superseded record is itself a post-acceptance
           // rewrite; refuse it instead of passing silently.
           errors.push({
@@ -252,12 +219,6 @@ function resolveDefaultRepoRoot() {
   return fileURLToPath(new URL("../../", import.meta.url));
 }
 
-function renderError(error) {
-  // error.message already embeds the rule (and, where relevant, the file); the
-  // `file` field is a structured convenience for tests, not a second prefix.
-  return error.message;
-}
-
 /**
  * Run the validator end to end, returning the process exit code. Injectable
  * `root`/`git`/`env`/`out` keep the CLI path unit-testable (so the CI-degrade
@@ -278,14 +239,11 @@ export async function run({ root = resolveDefaultRepoRoot(), git = createGitClie
     return 0;
   }
   out.write(`Decision record validation failed (${result.errors.length}):\n`);
-  for (const error of result.errors) out.write(`- ${renderError(error)}\n`);
+  // error.message already embeds the rule (and, where relevant, the file).
+  for (const error of result.errors) out.write(`- ${error.message}\n`);
   return 1;
 }
 
-async function main() {
-  return run();
-}
-
 if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = await main();
+  process.exitCode = await run();
 }

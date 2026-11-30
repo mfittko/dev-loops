@@ -479,7 +479,8 @@ test("the work order carries the round and the medium fix window as judge inputs
     assert.match(text, /Dispose each cluster once/);
     assert.match(text, /No rule defers a finding from severity or round alone/);
     assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
-    assert.match(text, /a cluster that contains a `high` or a `question`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /the question coercion \(ADR 0345: an `act` on an all-`question` cluster stands as `defer`/);
     assert.match(text, /`title`.*`detail`.*`fix`.*`reason`/s);
     assert.match(text, /no em dashes and no arrows/);
     assert.equal((await emitJudgeWorkOrder(sources)).workOrder.round, 1);
@@ -648,6 +649,25 @@ test("operator focus: the round renders before the required reads and is pinned;
   });
 });
 
+test("3577: the work order lists the operator-deferred and operator-rejected fingerprints, sorted, and adds no key when empty (GATE-EXEC-OPERATOR-FOCUS)", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const focusFile = path.join(root, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [
+      { fingerprint: "bb", decision: "defer" }, { fingerprint: "aa", decision: "defer" },
+      { fingerprint: "cc", decision: "reject: keep Closes" }, { fingerprint: "dd", decision: "pick B" },
+    ] }));
+    const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000010-aaaaaaaa" });
+    assert.deepEqual(plan.workOrder.operatorDeferred, ["aa", "bb"]);
+    assert.deepEqual(plan.workOrder.operatorRejected, ["cc"]);
+    assert.match(await readFile(plan.promptPath, "utf8"), /or the same defect in other words\), set `resurfaces`/);
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "dd", decision: "d" }] }));
+    const noDecision = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000011-bbbbbbbb" });
+    const noFocus = await emitJudgeWorkOrder({ ...sources, roundId: "j1790000000012-cccccccc" });
+    for (const order of [noDecision.workOrder, noFocus.workOrder]) assert.deepEqual(["operatorDeferred" in order, "operatorRejected" in order], [false, false]);
+  });
+});
+
 async function runJudgeMain(root, sources, extra) {
   const out = [];
   const err = [];
@@ -713,7 +733,7 @@ test("a PR body Non-goals reopen line puts the slice-linkage sentence and issue 
     const sliceBody = "Closes #2883\n\n## Non-goals\n\n- Reopen #2883 on merge: slices 2+ remain.\n";
     await bindEvidenceToPrBody(root, sources, sliceBody);
     const plan = await emitJudgeWorkOrder(sources);
-    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR keeps its closing reference/);
+    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR that closes its issue keeps its closing reference/);
     assert.deepEqual(plan.workOrder.sliceLinkageIssues, [2883]);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Slice linkage\n\nThe `sliceLinkage` and `sliceLinkageIssues` fields in the work order JSON below state the rule\./);

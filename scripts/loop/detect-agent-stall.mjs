@@ -30,6 +30,8 @@ import {
   DEFAULT_AGENT_STALL_THRESHOLD_MS,
 } from "@dev-loops/core/loop/agent-stall";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { buildParseError, formatCliError } from "../_core-helpers.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
 
@@ -58,6 +60,18 @@ Exit codes:
   2   Invalid --jq filter
 `;
 const parseError = (message) => ({ ok: false, error: message, usage: USAGE });
+const usageError = buildParseError(USAGE);
+const STRING_FLAG_KEYS = {
+  repo: "repo",
+  pr: "pr",
+  status: "statusPath",
+  session: "sessionPath",
+  "threshold-min": "thresholdMin",
+  "pending-marker": "pendingMarker",
+  "run-id": "runId",
+  cwd: "cwd",
+  "last-action": "lastAction",
+};
 
 function parseCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -94,28 +108,20 @@ function parseCliArgs(argv) {
     lastAction: null,
   };
   for (const token of tokens) {
+    if (token.kind === "positional") throw usageError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
     if (token.name === "help") {
       if (token.value !== undefined) {
-        throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
+        throw usageError(`unknown argument: ${token.rawName}=${token.value}`);
       }
       process.stdout.write(USAGE);
       process.exit(0);
     }
-    switch (token.name) {
-      case "repo": opts.repo = token.value ?? null; break;
-      case "pr": opts.pr = token.value ?? null; break;
-      case "status": opts.statusPath = token.value ?? null; break;
-      case "session": opts.sessionPath = token.value ?? null; break;
-      case "threshold-min": opts.thresholdMin = token.value ?? null; break;
-      case "pending-request": opts.pendingRequest = true; break;
-      case "pending-marker": opts.pendingMarker = token.value ?? null; break;
-      case "run-id": opts.runId = token.value ?? null; break;
-      case "cwd": opts.cwd = token.value ?? null; break;
-      case "last-action": opts.lastAction = token.value ?? null; break;
-      default:
-        if (matchJqOutputToken(token, opts)) continue;
-    }
+    if (token.name === "pending-request") { opts.pendingRequest = true; continue; }
+    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, usageError))) continue;
+    const key = STRING_FLAG_KEYS[token.name];
+    if (key === undefined) throw usageError(`Unknown argument: ${token.rawName}`);
+    opts[key] = requireTokenValue(token, usageError);
   }
   return opts;
 }
@@ -274,7 +280,7 @@ async function main() {
   try {
     options = parseCliArgs(process.argv.slice(2));
   } catch (error) {
-    process.stdout.write(JSON.stringify(parseError(error instanceof Error ? error.message : String(error))));
+    process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
     return;
   }
@@ -284,7 +290,7 @@ async function main() {
   } catch (error) {
     result = parseError(error instanceof Error ? error.message : String(error));
   }
-  const code = emitResult(result, { jq: options.jq ?? undefined, silent: options.silent ?? false });
+  const code = emitResult(result, { jq: options.jq ?? undefined, silent: options.silent ?? false, fields: options.fields });
   process.exitCode = code;
 }
 

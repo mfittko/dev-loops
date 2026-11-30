@@ -488,12 +488,41 @@ export function readRunContext({ root, fs = fsDefault }) {
     const raw = fs.readFileSync(file, "utf8");
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed.runId === "string" && parsed.runId.trim().length > 0) {
-      return { runId: parsed.runId.trim(), mintedAt: parsed.mintedAt ?? null };
+      return {
+        runId: parsed.runId.trim(),
+        mintedAt: parsed.mintedAt ?? null,
+        ...(typeof parsed.lastHeartbeatAt === "string" ? { lastHeartbeatAt: parsed.lastHeartbeatAt } : {}),
+      };
     }
     return null;
   } catch {
     return null;
   }
+}
+
+/**
+ * Stamp `lastHeartbeatAt` on this lane's run-context file (stale-lane report, issue 1963).
+ * Writes only in a linked worktree whose file `runId` equals the resolved run id, so the
+ * read-only startup preview that `loop info` spawns never counts as lane activity. Keeps
+ * `runId` and `mintedAt`; publishes with temp file plus rename.
+ *
+ * @returns {string|null} The time written, or null when nothing was written.
+ */
+export function refreshRunContextHeartbeat({ env = process.env, cwd, now = new Date(), fs = fsDefault } = {}) {
+  const root = typeof cwd === "string" && cwd.length > 0 ? resolveRunContextRoot(cwd, { fs }) : null;
+  const current = root === null ? null : readRunContext({ root, fs });
+  if (current === null || current.runId !== resolveRunId(env, { cwd, fs })) return null;
+  const file = runContextPath(root);
+  assertNoRedirectedRunContext(file, fs);
+  const lastHeartbeatAt = now.toISOString();
+  const tmp = `${file}.${process.pid}.${crypto.randomUUID()}.tmp`;
+  try {
+    fs.writeFileSync(tmp, `${JSON.stringify({ runId: current.runId, mintedAt: current.mintedAt, lastHeartbeatAt }, null, 2)}\n`, "utf8");
+    fs.renameSync(tmp, file);
+  } finally {
+    fs.rmSync(tmp, { force: true });
+  }
+  return lastHeartbeatAt;
 }
 
 /**

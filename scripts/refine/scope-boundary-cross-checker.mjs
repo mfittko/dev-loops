@@ -27,7 +27,8 @@ function extractOwnershipClaims(issue) {
   const searchText = [scopeSection, ownershipSection, issue.body].filter(Boolean).join("\n");
 
   // Scan the whole text so a claim wrapped across lines ("owns\nAPI") still counts.
-  for (const match of searchText.matchAll(/\bowns?\s+([^\n.;]+)/giu)) {
+  // A negated claim ("does not own Y", "doesn't own Y") disclaims ownership, so it is not a claim.
+  for (const match of searchText.matchAll(/(?<!(?:\bnot|n['’]t)\s+)\bowns?\s+([^\n.;]+)/giu)) {
     const lineStart = searchText.lastIndexOf("\n", match.index) + 1;
     const end = searchText.indexOf("\n", match.index + match[0].length);
     add(normalizeScopeToken(match[1]), searchText.slice(lineStart, end === -1 ? undefined : end));
@@ -156,7 +157,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   const tree = await loadTreeFromInput(options.input);
   const result = runScopeBoundaryCrossChecker(tree);
-  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent });
+  process.exitCode = writeCheckerOutput(result, { stdout, json: options.json, jq: options.jq, silent: options.silent, fields: options.fields });
   return result;
 }
 

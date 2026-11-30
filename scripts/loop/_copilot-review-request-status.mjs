@@ -33,7 +33,12 @@ export async function fetchCopilotRequested({ repo, pr }, { env = process.env, g
     throw new Error(`gh command failed: ${detail}`);
   }
   const payload = parseJsonText(result.stdout, { label: "gh requested reviewers" });
-  const users = Array.isArray(payload?.users) ? payload.users : [];
+  const users = payload?.users;
+  if (!Array.isArray(users)) {
+    throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
+      recovery: `re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
+    });
+  }
   return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));
 }
 

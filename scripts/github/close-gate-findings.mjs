@@ -2,7 +2,7 @@
 import { parseArgs } from "node:util";
 import { parseAllowedRefsCsv, requireTokenValue } from "../_cli-primitives.mjs";
 import { containsBareCopilotSummon, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mjs";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import {
@@ -53,9 +53,9 @@ with no stamp and no filing. Otherwise only a thread whose every marker the judg
 disposed \`defer\` is replied-to + resolved ("deferred at gate close"), whatever its
 severity or round. Severity and round never defer a thread: the medium fix window
 (default 3, set per gate via gates.<gate>.mediumFixWindow) is an
-input to the judge, and an unjudged or ambiguous thread stays open. A question is
-answered, never deferred, so an unanswered question blocks gate-close exactly like an open defect — with
-ONE reject-close exception (ADR 0088): a question thread is closed here when BOTH
+input to the judge, and an unjudged or ambiguous thread stays open. A question act
+stands as defer (issue 3723) and closes through the deferral close; a question thread is also
+closed here by the reject-close (ADR 0088) when BOTH
 hold: (a) it carries a resolving ANSWER REPLY — a non-empty, non-automation, non-bot
 comment on the thread other than its own finding/marker comment (identity is never
 "author != this gate's login": a single-account setup can post the finding AND every
@@ -164,10 +164,10 @@ async function detectContractViolatingDeferredStamps(threads, login, findings, l
     const marker = parseFindingMarker(thread.body);
     if (!marker) continue;
     if (marker.disposition !== "deferred") continue;
-    // Severity floor: a nit, high or question is never deferred, whatever the ledger says.
+    // Severity floor: a nit or high is never deferred, whatever the ledger says.
     // No ledger evidence (tmp wiped, other host) is not a violation: only a ledger that
     // contradicts the stamp is.
-    const belowFloor = marker.severity === "nit" || marker.severity === "high" || marker.severity === "question";
+    const belowFloor = marker.severity === "nit" || marker.severity === "high";
     const notJudgeDeferred = belowFloor || await ledgerContradictsDeferral(marker.fp, thread.body, findings, lookup);
     const missingIssue = !Number.isInteger(marker.issue) || marker.issue <= 0;
     if (notJudgeDeferred || missingIssue) {
@@ -283,8 +283,8 @@ async function selectDispositionTargets(threads, login, findings = [], lookup = 
     if (thread.author !== login) continue;
     const marker = parseFindingMarker(thread.body);
     if (!marker) continue; // author matches, but carries no parseable finding marker
-    // A high and a question are never deferred (GATE-EXEC-THREAD-DISPOSITION), even if a ledger says defer.
-    if (marker.severity === "high" || marker.severity === "question") continue;
+    // A high is never deferred (GATE-EXEC-THREAD-DISPOSITION), even if a ledger says defer.
+    if (marker.severity === "high") continue;
     // Only a thread whose every marker the judge disposed `defer` is deferred, whatever
     // its severity or round. An act, rejected, unjudged or ambiguous thread is never selected.
     const judgement = await resolveThreadDisposition("defer", { fp: marker.fp, threadBody: thread.body, findings, ...lookup });
@@ -467,12 +467,11 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
 // judge-rejected medium, low or nit defect thread (ADR 0144)
 // ---------------------------------------------------------------------------
 //
-// A `question` thread is NEVER selected by selectDispositionTargets above
-// (a question is never deferred, whatever the ledger says) —
-// it is answered, never deferred. Without this pass, a question the judge
+// A judge-deferred `question` thread (an act coerced to defer, issue 3723) is selected by
+// selectDispositionTargets above and closes through the deferral close. A question the judge
 // REJECTED (so it never entered the fixer's act list — GATE-EXEC-ACT-LIST-SCOPE,
-// out of scope to change) had no sanctioned resolution path at all once
-// someone answered it: unresolvedGateThreadCount could never reach 0. This
+// out of scope to change) has no deferral to close through: without this pass
+// unresolvedGateThreadCount could never reach 0 once someone answered it. This
 // pass closes that case and, per ADR 0144, a medium, low or nit defect thread whose
 // every marker resolves to reject (a high is never reject-closed). An
 // unanswered question, or an answered question the judge did NOT reject, is
@@ -712,8 +711,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // later round that judged the fix closes the thread of a judge-act code finding it does not raise again. Only a settled round
 // (verdict clean or findings_present) that freshly reviewed the thread's angle counts, and only prior-ledger act evidence whose
 // head is a strict ancestor of the current head (a fix commit landed after the act round). A marker the current ledger still
-// carries stays with the fixer, and the two remedy kinds above keep their own passes. A question marker is never closed here:
-// a question needs an answer, so it stays on its answer and judge-rerun paths.
+// carries stays with the fixer, and the two remedy kinds above keep their own passes.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs = [] }, gh) {
   if (verdict !== "clean" && verdict !== "findings_present") return { fixedActClosed: 0, dispositionFailures: [] };
   const freshAngles = new Set((Array.isArray(provenance?.perAngle) ? provenance.perAngle : []).filter((e) => e && typeof e.angle === "string" && !e.carriedFromHead).map((e) => e.angle));
@@ -721,7 +719,7 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
-      if (marker.severity === "question" || !freshAngles.has(marker.angle)) return false;
+      if (!freshAngles.has(marker.angle)) return false;
       const fps = new Set([marker.fp]);
       collectFingerprints(thread.body, fps);
       for (const memberFp of fps) {
@@ -814,7 +812,7 @@ const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; 
 // neutralizeBareIssuePrIds runs on the raw text, before escapeProse, for
 // the same reason formatDeferredFindingEntry orders them that way.
 function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
-  const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT));
+  const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT)).replace(/[.\s]+$/u, "");
   const head = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): `;
   if (severity === "question") return `${head}this question was answered, and the judge rejected the finding — ${rationaleText}.`;
   const summary = escapeProse(extractFindingSummary(body)).replace(/"/g, "'");
@@ -1023,7 +1021,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   // total minus deferredResolved (only the targets runDispositionPass actually
   // replied+resolved — a per-target failure is recorded in dispositionFailures
   // and stays counted here rather than deadlocking the batch). This is high
-  // not yet closed by the fixed-act close, in-window medium, an unanswered question, or any
+  // not yet closed by the fixed-act close, in-window medium, a question the judge did not defer or reject, or any
   // triaged-but-not-closed gate-authored thread. Folded findings never create
   // a thread (they fold into the verdict body's <details> block instead), so
   // they never enter this count either way. The gate-close assertion
@@ -1073,9 +1071,15 @@ async function main() {
     process.stdout.write(`${USAGE}\n`);
     return;
   }
+  // Reject a bad --jq or --fields before the first gh call, so a late output error cannot trigger a duplicate retry.
+  const outputError = preflightJqFilter(options.jq) ?? preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (outputError !== undefined) {
+    process.exitCode = outputError;
+    return;
+  }
   try {
     const result = await closeGateFindings(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     process.exitCode = 1;

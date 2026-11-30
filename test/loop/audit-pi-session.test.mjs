@@ -1065,15 +1065,20 @@ describe("audit-pi-session unit & integration", () => {
           return sessionFile;
         },
       }),
-      2,
+      1,
     );
     assert.equal(latestLookupCalled, false);
     assert.match(stderr.value, /either an explicit session path or --latest/);
 
     stdout = captureStream();
     stderr = captureStream();
-    assert.equal(await runAuditCli([sessionFile, emptyFile], { stdout, stderr }), 2);
+    assert.equal(await runAuditCli([sessionFile, emptyFile], { stdout, stderr }), 1);
     assert.match(stderr.value, /at most one session path/);
+
+    stdout = captureStream();
+    stderr = captureStream();
+    assert.equal(await runAuditCli(["--bogus"], { stdout, stderr }), 1);
+    assert.match(stderr.value, /"ok":false/);
 
     stdout = captureStream();
     stderr = captureStream();
@@ -1286,7 +1291,7 @@ describe("audit-pi-session unit & integration", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("--harness rejects an invalid value with exit code 2", async () => {
+  it("--harness rejects an invalid value with exit code 1", async () => {
     const tmpDir = createTempDir();
     const claudeFile = path.join(tmpDir, "agent-claude-4.jsonl");
     writeClaudeTranscript(claudeFile, [
@@ -1295,7 +1300,7 @@ describe("audit-pi-session unit & integration", () => {
 
     let stdout = captureStream();
     let stderr = captureStream();
-    assert.equal(await runAuditCli([claudeFile, "--harness", "bogus"], { stdout, stderr }), 2);
+    assert.equal(await runAuditCli([claudeFile, "--harness", "bogus"], { stdout, stderr }), 1);
     assert.match(stderr.value, /--harness/);
     assert.equal(stdout.value, "");
 
@@ -1335,20 +1340,6 @@ describe("audit-pi-session unit & integration", () => {
     assert.doesNotMatch(stdout.value + stderr.value, /"harness":"pi"/);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it("shares one audit entrypoint and one threshold set across harnesses (no duplicated metric/threshold logic)", () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), "scripts/lib/audit-pi-session.mjs"),
-      "utf8",
-    );
-    // Claude support extends the one audit entrypoint rather than forking a parallel path.
-    assert.equal((source.match(/^export (async )?function audit\w*Session/gm) || []).length, 1);
-    // Anti-pattern thresholds are defined once and shared by both harnesses.
-    for (const threshold of ["> 100", "> 15", "< 0.70"]) {
-      const occurrences = source.split(threshold).length - 1;
-      assert.equal(occurrences, 1, `threshold ${threshold} should appear exactly once (shared, not duplicated)`);
-    }
   });
 
   it("dedupes interleaved Claude message.id turns by first appearance, keeping each id's last usage", async () => {

@@ -14,6 +14,7 @@ import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mjs";
 // — see _draft-transition.mjs's header comment for the deadlock that reference
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
+import { normalizeCheckBucket } from "./ready-for-review.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
@@ -107,29 +108,6 @@ export function parseReconcileDraftGateCliArgs(argv) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
   return options;
-}
-function normalizeCheckBucket(check = {}) {
-  const bucket = typeof check.bucket === "string" ? check.bucket.trim().toLowerCase() : "";
-  if (bucket) {
-    return bucket;
-  }
-  const state = typeof check.state === "string" ? check.state.trim().toLowerCase() : "";
-  if (["success", "passed", "pass"].includes(state)) {
-    return "pass";
-  }
-  if (["skipped", "skipping"].includes(state)) {
-    return "skipping";
-  }
-  if (["pending", "queued", "in_progress", "waiting", "requested", "expected", "action_required"].includes(state)) {
-    return "pending";
-  }
-  if (["failure", "failed", "fail", "error", "timed_out", "startup_failure"].includes(state)) {
-    return "fail";
-  }
-  if (["cancel", "cancelled", "canceled"].includes(state)) {
-    return "cancel";
-  }
-  return state || "unknown";
 }
 function summarizeBlockingChecks(blockingChecks) {
   if (!Array.isArray(blockingChecks) || blockingChecks.length === 0) {
@@ -307,7 +285,7 @@ async function main() {
   }
   try {
     const result = await reconcileDraftGate(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;
