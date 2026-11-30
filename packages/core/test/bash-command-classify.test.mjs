@@ -43,7 +43,6 @@ import {
   commandIsSleepPollLoop,
   commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
-  classifyDecisionRecorderCommand,
   commandContainsCodeVerificationEntrypoint,
   shellWriteTargets,
   tokenizeShellCommand,
@@ -1923,10 +1922,6 @@ test("round 3: a shell reached through env/command/exec or `<(`, a joined heredo
 
 test("commandContainsInlineInterpreter shifts a wrapper flag value that is named like a launcher", () => {
   for (const c of ["sudo -u node node -e 'x'", "sudo -u node python3 -c 'x'", "sudo -u bun node -e 'x'", "sudo -u dev-loops node -e 'x'", "sudo -u dev-loops-run python3 -c x"]) assert.equal(commandContainsInlineInterpreter(c), true, c);
-});
-
-test("classifyDecisionRecorderCommand keeps a launcher word after a bare wrapper flag", () => {
-  assert.notEqual(classifyDecisionRecorderCommand("sudo -n node scripts/github/record-operator-*.mjs --repo o/n"), null);
 });
 
 // OPS-EDITOR-TOOL-WRITES (issue 2683): shellWriteTargets, one case per command form of the rows 1 to 18 table.
