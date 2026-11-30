@@ -59,6 +59,15 @@ function addOrigin(repoRoot) {
 
 const args = (headSha, profile = "full-repository", gate = "draft_gate") => ["--profile", profile, "--repo", "owner/repo", "--pr", "1", "--gate", gate, "--head-sha", headSha];
 
+test("--profile=<value> parses like --profile <value>", () => {
+  const sha = "a".repeat(40);
+  const rest = ["--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate", "--head-sha", sha, "--suite", "test:x"];
+  const spaced = parseResolveValidationArgs(["--profile", "targeted", ...rest]);
+  assert.deepEqual(parseResolveValidationArgs(["--profile=targeted", ...rest]), spaced);
+  assert.throws(() => parseResolveValidationArgs(["--profile=", ...rest]), /exactly one --profile/);
+  assert.throws(() => parseResolveValidationArgs(["--profile=targeted", "--profile", "targeted", ...rest]), /exactly one --profile/);
+});
+
 test("full validation resolves through gate CLI and preserves the legacy artifact", async () => {
   const { repoRoot, headSha } = await fixture();
   try {

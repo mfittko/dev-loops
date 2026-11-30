@@ -602,22 +602,12 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = process.
     process.stdout.write(`${USAGE}\n`);
     return { ok: true, help: true };
   }
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  const sizeConfig = config?.gates?.size ?? {};
-  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({
+  const result = await evaluatePrSizeBudget({
     base: options.base,
     head: options.head ?? "HEAD",
     repoRoot,
-  });
-  const result = computeSizeBudget({
-    nameStatusOutput,
-    diffOutput,
-    numstatOutput,
-    sizeConfig,
-    configErrors,
     waived: options.waived,
     approvedBy: options.approvedBy,
-    rules: resolveClassifyRules(config),
   });
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   return result;

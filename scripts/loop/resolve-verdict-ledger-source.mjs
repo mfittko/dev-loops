@@ -31,6 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { compareSemver } from "../../cli/index.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
@@ -69,47 +70,12 @@ export function splitVersion(value) {
   return { core, pre };
 }
 
-// Compare two version strings (semver-ish; handles the rc.N prerelease pattern).
-// Returns -1/0/1, or NaN when either input is unparseable.
-export function compareVersions(a, b) {
-  const A = splitVersion(a);
-  const B = splitVersion(b);
-  if (!A || !B) return Number.NaN;
-  const len = Math.max(A.core.length, B.core.length);
-  for (let i = 0; i < len; i++) {
-    const av = A.core[i] ?? 0;
-    const bv = B.core[i] ?? 0;
-    if (av !== bv) return av < bv ? -1 : 1;
-  }
-  if (A.pre === null && B.pre === null) return 0;
-  if (A.pre === null) return 1; // release > prerelease
-  if (B.pre === null) return -1;
-  const toks = (s) => s.split(".").map((t) => (/^\d+$/.test(t) ? { n: Number(t) } : { s: t }));
-  const at = toks(A.pre);
-  const bt = toks(B.pre);
-  const ml = Math.max(at.length, bt.length);
-  for (let i = 0; i < ml; i++) {
-    const aTok = at[i];
-    const bTok = bt[i];
-    if (aTok === undefined) return -1;
-    if (bTok === undefined) return 1;
-    if ("n" in aTok && "n" in bTok) {
-      if (aTok.n !== bTok.n) return aTok.n < bTok.n ? -1 : 1;
-    } else if ("s" in aTok && "s" in bTok) {
-      if (aTok.s !== bTok.s) return aTok.s < bTok.s ? -1 : 1;
-    } else {
-      return "n" in aTok ? -1 : 1; // numeric prerelease segment sorts before string
-    }
-  }
-  return 0;
-}
-
 // Decide which layout to prefer for verdict/ledger tooling.
 export function resolveVerdictLedgerSource({ installedVersion, sourceVersion }) {
   const ip = String(installedVersion ?? "");
   const sp = String(sourceVersion ?? "");
-  const cmp = compareVersions(sp, ip);
-  const stale = cmp > 0; // source newer than installed
+  // compareSemver coerces an unparseable core to 0, so the splitVersion guard keeps "unparseable is never stale".
+  const stale = Boolean(splitVersion(sp) && splitVersion(ip)) && compareSemver(sp, ip) > 0; // source newer than installed
   return {
     ok: true,
     preferredSource: stale ? "worktree" : "installed",
@@ -189,6 +155,10 @@ function parseResolveVerdictLedgerSourceCliArgs(argv) {
       options.jq = token.value;
     } else if (token.name === "silent") {
       options.silent = true;
+    } else if (token.name === "fields") {
+      options.fields = token.value;
+    } else {
+      throw parseError(`Unknown argument: ${token.rawName}`);
     }
   }
   return options;
@@ -228,10 +198,10 @@ export async function main(argv, io = { stdout: process.stdout, stderr: process.
 }
 
 if (isDirectCliRun(import.meta.url)) {
-  try {
-    main(process.argv.slice(2)).then((code) => process.exitCode = code);
-  } catch (error) {
-    process.stderr.write(`${formatCliError(error)}\n`);
-    process.exitCode = 1;
-  }
+  main(process.argv.slice(2))
+    .then((code) => { process.exitCode = code; })
+    .catch((error) => {
+      process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
+      process.exitCode = 1;
+    });
 }
