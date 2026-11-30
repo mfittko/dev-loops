@@ -1,0 +1,40 @@
+import assert from "node:assert/strict";
+import { test } from "bun:test";
+import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
+import { loadRefinementArtifact } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+
+const ISSUE_BODY = "## Acceptance criteria\n\n- [ ] First AC\n\n## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n";
+
+const runChild = async () => ({ code: 0, stdout: `${JSON.stringify({ body: ISSUE_BODY })}\n`, stderr: "" });
+
+const load = (body) => loadRefinementArtifact(
+  { repo: "owner/repo", prData: { number: 5, closingIssuesReferences: [], body }, prDraft: true, prClosed: false, prMerged: false },
+  { runChild },
+);
+
+test("Refs plus slice line resolves the linked issue as spec authority", async () => {
+  const result = await load("Refs #900 [slice: one]\n");
+  assert.equal(result.status, "present");
+  assert.equal(result.linkedIssue, 900);
+  assert.equal(result.specSource, "linked_issue");
+});
+
+test("Refs without a slice line stays missing and names the recovery", async () => {
+  const result = await load("Refs #900\n");
+  assert.equal(result.status, "missing");
+  assert.equal(result.finding, "missing_refinement_artifact");
+  assert.match(result.reason, /Refs #<n> \[slice: <id>\]/);
+});
+
+test("extractSliceRef parses one line per keyword", () => {
+  assert.deepEqual(extractSliceRef("Refs #7 [slice: a-1]"), { issue: 7, keyword: "Refs", sliceId: "a-1" });
+  assert.deepEqual(extractSliceRef("intro\ncloses #7 [slice:b]\n"), { issue: 7, keyword: "Closes", sliceId: "b" });
+});
+
+test("extractSliceRef returns null for none, two lines, fenced and empty input", () => {
+  assert.equal(extractSliceRef("Refs #7"), null);
+  assert.equal(extractSliceRef("Refs #7 [slice: a]\nRefs #8 [slice: b]"), null);
+  assert.equal(extractSliceRef("```\nRefs #7 [slice: a]\n```"), null);
+  assert.equal(extractSliceRef(""), null);
+  assert.equal(extractSliceRef(undefined), null);
+});

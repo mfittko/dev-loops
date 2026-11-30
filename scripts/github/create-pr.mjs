@@ -8,6 +8,7 @@ import {
   detectClosingKeyword,
   extractClosingIssueNumber,
   extractIssueFromBranchSlug,
+  extractSliceRef,
   resolveClosingRefMismatch,
 } from "@dev-loops/core/github/closing-ref-guard";
 import { parseIssueNumber, resolveBodyOrFile, runChild as _runChild } from "../_cli-primitives.mjs";
@@ -345,7 +346,9 @@ export async function enqueueIssuelessLightweightPr({ repo, prNumber, cwd, env, 
 // Return value: `{ refusal: string | null, replaced?: number }` — `refusal`
 // non-null refuses with that reason (null = allow); `replaced` records the
 // prior PR number when a replacement override was honored.
-export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, runtime = {} }) {
+export async function resolveLinkedPrGuard({ repo, issue, allowReplacementPr, body = null, runtime = {} }) {
+  // A slice PR names its issue on a slice line, so sibling slice PRs are expected.
+  if (extractSliceRef(body)?.issue === issue) return { refusal: null };
   // Treat an absent OR empty/whitespace repo slug as missing — an empty
   // `--repo=`/`--repo ""` would otherwise reach the network probe and be
   // misreported as "API unavailable" instead of the honest fail-closed
@@ -790,6 +793,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN),
       issue: closingIssue,
       allowReplacementPr,
+      body,
       runtime,
     });
     if (guard.refusal) {
