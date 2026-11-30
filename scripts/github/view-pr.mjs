@@ -1,9 +1,8 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
+import { runChild } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mjs";
+import { parseViewCliArgs } from "./view-issue.mjs";
 
 // Default PR facts a follow-up run reads: the fields loop info surfaces plus the
 // head SHA. Callers needing a different set pass --json <fields> (a comma list,
@@ -36,73 +35,7 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 export function parseViewPrCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      json: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  const options = {
-    help: false,
-    repo: undefined,
-    pr: undefined,
-    ghFields: DEFAULT_FIELDS,
-    fields: undefined,
-    jq: undefined,
-    silent: false,
-  };
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "repo") {
-      options.repo = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "json") {
-      const fields = requireTokenValue(token, parseError)
-        .split(",")
-        .map((f) => f.trim())
-        .filter((f) => f.length > 0);
-      if (fields.length === 0) {
-        throw parseError("--json must list at least one field");
-      }
-      if (fields.some((f) => !/^[A-Za-z][A-Za-z0-9]*$/.test(f))) {
-        throw parseError("--json fields must be gh pr view field names (letters/digits)");
-      }
-      options.ghFields = fields.join(",");
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
-  }
-  if (options.repo === undefined || options.pr === undefined) {
-    throw parseError("Viewing a PR requires both --repo <owner/name> and --pr <number>");
-  }
-  try {
-    parseRepoSlug(options.repo);
-  } catch (error) {
-    throw parseError(error instanceof Error ? error.message : String(error));
-  }
-  return options;
+  return parseViewCliArgs(argv, "pr", DEFAULT_FIELDS, parseError);
 }
 
 export async function viewPr(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {

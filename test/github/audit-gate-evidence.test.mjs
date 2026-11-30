@@ -385,3 +385,8 @@ test("audit-gate-evidence spawned CLI: verbose mode prints the JSON report and e
     await rm(tempDir, { recursive: true, force: true });
   }
 });
+
+test("audit-gate-evidence spawned CLI: a usage error exits 1, not 2", async () => {
+  const result = await runNode(["--bogus"]);
+  assert.equal(result.code, 1, result.stderr);
+});

@@ -169,7 +169,7 @@ async function main() {
   } catch (err) {
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);
-    process.exit(err.usage ? 1 : 2);
+    process.exit(1);
   }
   if (options.help) {
     console.log(USAGE);

@@ -259,7 +259,7 @@ test("parseRetireGateRoundArgs rejects a non-positive-integer --pr (#1626)", () 
 test("parseRetireGateRoundArgs rejects an empty --repo (#1626)", () => {
   assert.throws(
     () => parseRetireGateRoundArgs(["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--repo", ""]),
-    /--repo requires a non-empty/,
+    /Missing value for --repo/,
   );
 });
 

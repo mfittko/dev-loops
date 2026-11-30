@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue as coreViewIssue, VIEW_ISSUE_DEFAULT_FIELDS } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
@@ -36,13 +36,20 @@ Exit codes:
   2  Invalid --jq filter, or a --jq path that matches no field`.trim();
 const parseError = buildParseError(USAGE);
 
-export function parseViewIssueCliArgs(argv) {
+const NOUNS = {
+  issue: { article: "an issue", parseNumber: parseIssueNumber },
+  pr: { article: "a PR", parseNumber: parsePrNumber },
+};
+
+// One parser for the two view scripts: `noun` is "issue" or "pr" and names the number flag.
+export function parseViewCliArgs(argv, noun, defaultFields, parseError) {
+  const { article, parseNumber } = NOUNS[noun];
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
-      issue: { type: "string" },
+      [noun]: { type: "string" },
       json: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -53,8 +60,8 @@ export function parseViewIssueCliArgs(argv) {
   const options = {
     help: false,
     repo: undefined,
-    issue: undefined,
-    ghFields: DEFAULT_FIELDS,
+    [noun]: undefined,
+    ghFields: defaultFields,
     fields: undefined,
     jq: undefined,
     silent: false,
@@ -74,8 +81,8 @@ export function parseViewIssueCliArgs(argv) {
       options.repo = requireTokenValue(token, parseError).trim();
       continue;
     }
-    if (token.name === "issue") {
-      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
+    if (token.name === noun) {
+      options[noun] = parseNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
     if (token.name === "json") {
@@ -87,7 +94,7 @@ export function parseViewIssueCliArgs(argv) {
         throw parseError("--json must list at least one field");
       }
       if (fields.some((f) => !/^[A-Za-z][A-Za-z0-9]*$/.test(f))) {
-        throw parseError("--json fields must be gh issue view field names (letters/digits)");
+        throw parseError(`--json fields must be gh ${noun} view field names (letters/digits)`);
       }
       options.ghFields = fields.join(",");
       continue;
@@ -95,8 +102,8 @@ export function parseViewIssueCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.repo === undefined || options.issue === undefined) {
-    throw parseError("Viewing an issue requires both --repo <owner/name> and --issue <number>");
+  if (options.repo === undefined || options[noun] === undefined) {
+    throw parseError(`Viewing ${article} requires both --repo <owner/name> and --${noun} <number>`);
   }
   try {
     parseRepoSlug(options.repo);
@@ -104,6 +111,10 @@ export function parseViewIssueCliArgs(argv) {
     throw parseError(error instanceof Error ? error.message : String(error));
   }
   return options;
+}
+
+export function parseViewIssueCliArgs(argv) {
+  return parseViewCliArgs(argv, "issue", DEFAULT_FIELDS, parseError);
 }
 
 export async function viewIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {

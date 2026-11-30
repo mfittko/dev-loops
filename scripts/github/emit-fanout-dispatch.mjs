@@ -6,8 +6,10 @@ import path from "node:path";
 import { requireAbsolutePlanFilePath, validateCarryForwardPlanShape, validateZeroUnitCarryProof, verifyCarryForwardPlanIdentity } from "./_carried-angles.mjs";
 import { angleReviewSurface } from "@dev-loops/core/loop/gate-carry-forward";
 import { VERIFIED_ITEMS_ANGLES, baseAngleName } from "@dev-loops/core/loop/gate-fanin";
+import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
 import { WorkOrderRefusal, buildDispatchPointer, materializationHash, workOrderDigest, writeExecutionIndex } from "./_work-order-protocol.mjs";
@@ -414,42 +416,53 @@ export function unitBudgetBasis(artifact, angles, diffBlocks, rules = null) {
   return { scope: docsOnly ? "docs-only" : "full", files: blocks.length, changedLines };
 }
 
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) return "";
-  return val;
-}
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  repo: { type: "string" },
+  pr: { type: "string" },
+  gate: { type: "string" },
+  "head-sha": { type: "string" },
+  pending: { type: "boolean" },
+  "retry-crashed": { type: "string" },
+  "operator-focus-file": { type: "string" },
+  "ci-file": { type: "string" },
+  "tmp-root": { type: "string" },
+  "carry-forward-plan": { type: "string" },
+  "carry-forward-plan-file": { type: "string" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
 
 export async function main(argv = process.argv.slice(2), { tmpRootDefault = path.join(process.cwd(), "tmp"), ledgerTmpRootDefault = resolveGateArtifactTmpRoot(process.cwd()), persistPlan = writeFile, roundId: injectedRoundId } = {}) {
   if (argv.includes("--help") || argv.includes("-h")) {
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const repo = resolveFlagValue(argv, "--repo");
+  // Lenient read first: a refusal must still remove the stale keyed emit plan, so the strict parse runs after that removal.
+  const lenient = parseArgs({ args: argv, options: FLAG_OPTIONS, allowPositionals: true, strict: false }).values;
+  const flagValue = (name) => (lenient[name] === undefined ? null : typeof lenient[name] === "string" ? lenient[name] : "");
+  const repo = flagValue("repo");
   if (repo === null || repo === "") {
     process.stderr.write(`${formatCliError(parseError("--repo is required and must be non-empty (owner/name)."))}\n`);
     return 2;
   }
-  const pr = resolveFlagValue(argv, "--pr");
+  const pr = flagValue("pr");
   if (pr === null || pr === "") {
     process.stderr.write(`${formatCliError(parseError("--pr is required and must be non-empty."))}\n`);
     return 2;
   }
-  const gateArg = resolveFlagValue(argv, "--gate");
+  const gateArg = flagValue("gate");
   const gate = gateArg === null || gateArg === "" ? null : normalizeGate(gateArg);
   if (!gate) {
     process.stderr.write(`${formatCliError(parseError(`--gate is required and must be one of: draft_gate, pre_approval_gate, review${gateArg ? ` (got ${JSON.stringify(gateArg)})` : ""}.`))}\n`);
     return 2;
   }
-  const headShaArg = resolveFlagValue(argv, "--head-sha");
+  const headShaArg = flagValue("head-sha");
   if (headShaArg === null || headShaArg === "" || !HEAD_SHA_RE.test(headShaArg)) {
     process.stderr.write(`${formatCliError(parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`))}\n`);
     return 2;
   }
   const headSha = headShaArg.toLowerCase();
-  const tmpRootArg = resolveFlagValue(argv, "--tmp-root");
+  const tmpRootArg = flagValue("tmp-root");
   if (tmpRootArg === "") {
     process.stderr.write(`${formatCliError(parseError("Invalid --tmp-root value: must be non-empty."))}\n`);
     return 2;
@@ -475,7 +488,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     process.stderr.write(`${formatCliError(Object.assign(parseError("--retry-crashed applies only to a --pending emission."), { recovery: "re-run with --pending --retry-crashed <unit name> for each unit whose agent ended without result artifacts" }))}\n`);
     return 2;
   }
-  const operatorFocusArg = resolveFlagValue(argv, "--operator-focus-file");
+  const operatorFocusArg = flagValue("operator-focus-file");
   if (operatorFocusArg === "") {
     process.stderr.write(`${formatCliError(parseError("--operator-focus-file must not be an empty value; pass a path or omit the flag"))}\n`);
     return 2;
@@ -538,16 +551,18 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
 
   // The round key is now known and its prior plan is gone, so every remaining
   // refusal — including an explicitly empty --jq value — leaves no stale plan.
-  const jqArg = resolveFlagValue(argv, "--jq");
-  if (jqArg === "") {
-    process.stderr.write(`${formatCliError(parseError("Invalid --jq value: must be non-empty."))}\n`);
+  let strictValues;
+  try {
+    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError));
+  } catch (err) {
+    process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
   }
-  const jq = jqArg === null ? undefined : jqArg;
-  const silent = argv.includes("--silent") || argv.includes("-s");
+  const jq = strictValues.get("jq");
+  const silent = strictValues.get("silent") === true;
   // A full emission retires the stale round before its later steps, so every failure after that reports what moved.
   let retiredRound = null;
-  const finish = (payload, ok) => emitResult(retiredRound && !ok ? { ...payload, retiredRound } : payload, { jq, silent, ok });
+  const finish = (payload, ok) => emitResult(retiredRound && !ok ? { ...payload, retiredRound } : payload, { jq, silent, fields: strictValues.get("fields"), ok });
   // An exit-2 failure writes the error JSON to stderr; after a retirement it carries retiredRound too.
   const failAfterRetirement = (err) => {
     const cli = JSON.parse(formatCliError(err));
@@ -555,7 +570,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return 2;
   };
   // Pre-fan-out CI re-check (GATE-EXEC-GATE-COORDINATOR): a round that fans out on unsettled CI loses its verdict.
-  const ciFileArg = resolveFlagValue(argv, "--ci-file");
+  const ciFileArg = flagValue("ci-file");
   if (ciFileArg === "") {
     process.stderr.write(`${formatCliError(parseError("--ci-file must not be an empty value; pass the CI result JSON path or omit the flag"))}\n`);
     return 2;
@@ -720,7 +735,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — fanout dispatch plan resolves zero units (${pendingOnly ? "pendingGroups" : "groups"}) — nothing to dispatch` }, false);
   }
   // A plan file is validated on every round that passes it, so a bad path fails before any reviewer is dispatched.
-  const planFile = resolveFlagValue(argv, "--carry-forward-plan-file");
+  const planFile = flagValue("carry-forward-plan-file");
   let planFileProof;
   if (planFile !== null) {
     try {
@@ -739,7 +754,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (angles.some((angle) => angleReviewSurface(angle).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
-      const rawProof = planFile !== null ? planFileProof : JSON.parse(resolveFlagValue(argv, "--carry-forward-plan") ?? "null");
+      const rawProof = planFile !== null ? planFileProof : JSON.parse(flagValue("carry-forward-plan") ?? "null");
       carryProof = validateZeroUnitCarryProof(rawProof, angles);
       // A proof resolved from a head whose log was quarantined no longer counts (GATE-EXEC-FINDINGS-LOG-QUARANTINE):
       // fail closed so the caller rebuilds the context and dispatches every angle.
@@ -753,7 +768,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       }
     } catch (error) {
       // Name the flag the caller passed, not the inline one the shape check words its errors with.
-      const message = resolveFlagValue(argv, "--carry-forward-plan-file") !== null ? error.message.replace(/^--carry-forward-plan(?=\s)/, "--carry-forward-plan-file") : error.message;
+      const message = flagValue("carry-forward-plan-file") !== null ? error.message.replace(/^--carry-forward-plan(?=\s)/, "--carry-forward-plan-file") : error.message;
       return finish({ ok: false, error: `zero-unit carry proof refused: ${message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
     }
   }

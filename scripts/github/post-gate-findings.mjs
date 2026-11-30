@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
-import { formatCliError, isDirectCliRun, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { loadDevLoopConfig, resolveGatePostFindingsComments } from "@dev-loops/core/config";
 // Severity vocabulary and its most-urgent-first ordering are owned by gate-fanin.
@@ -54,9 +54,7 @@ Exit codes:
 // "#### undefined (N)" for any severity it forgot.
 const SEVERITY_LABELS = Object.fromEntries(SEVERITY_ORDER.map((s) => [s, s.charAt(0).toUpperCase() + s.slice(1)]));
 
-function parseError(message) {
-  return Object.assign(new Error(message), { usage: USAGE });
-}
+const parseError = buildParseError(USAGE);
 
 // The one gate vocabulary this module knows about. Shared by normalizeGate
 // (CLI --gate parsing) and validateAndSanitizeRenderInputs's own membership
