@@ -280,11 +280,12 @@ test("request-copilot-review loads the config once per request", async () => {
     await loadDevLoopConfigStrict({ repoRoot: capFixtureRepoRoot });
     perLoad = reads;
     reads = 0;
+    // No review yet: the request takes the marker-suppression branch, then the round-cap branch, which both read the config.
+    // The run ends in a thrown read or delay once the config was read; only the read count matters here.
     await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
       { stdout: '{"users":[],"teams":[]}\n' },
-      { stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"newsha"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n' },
-      { stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n' },
-    ]);
+      { stdout: '{"isDraft":false,"state":"OPEN","number":17,"headRefOid":"newsha","reviews":[],"statusCheckRollup":[]}\n' },
+    ]).catch(() => {});
   } finally {
     mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, readFile: real }));
   }
