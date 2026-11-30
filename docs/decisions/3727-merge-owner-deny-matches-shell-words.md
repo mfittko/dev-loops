@@ -14,6 +14,8 @@ ADR 0331 matches the run position of the merge script in the raw command text. R
 
 ## Consequences
 
-A quoted pattern or a newline no longer produces a false deny, and a quote-split name no longer escapes the deny. The allowlist fails closed: no wrapper, long value flag, `env -S` payload or duration word needs parsing, because any command outside the read-only tools that names the script is denied. A tool outside the list, such as `sed` or `echo`, is denied when it names the script.
+A quoted pattern or a newline no longer produces a false deny, and a quote-split name no longer escapes the deny. The rule is exact: a segment that names the script is allowed only when its command word is one of the listed read-only tools, or `git` whose subcommand is `diff`, `show`, `log` or `grep`. The tokenizer skips `-C <dir>`, `--no-pager` and `-P` before the subcommand, so `git -C /w show` is read-only. `git -c k=v` stays denied, because it can run a pager or alias. No wrapper, long value flag, `env -S` payload or duration word needs parsing, because any other command that names the script is denied. A tool outside the list, such as `sed` or `echo`, is denied when it names the script. A listed tool can still run code through a flag such as `rg --pre` or `git grep -O`, so the allowlist is not a proof of read-only behaviour.
+
+`git add`, `git status`, `git restore` and `git blame` that name the script are denied too. To stage the script, use `git add -u` or a directory path, which name no script word.
 
 A heredoc body is not walked. A heredoc whose quote-stripped body holds `merge-pr` stays denied, including a read-only `cat` heredoc that only names the script. The tokenizer is extended to walk heredoc bodies when a lane shows the need.

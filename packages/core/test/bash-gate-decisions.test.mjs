@@ -822,6 +822,10 @@ const MERGE_RUN_FORMS = [
   // The read-only allowlist: a tool outside it (sed, echo) that names the script is denied.
   `sed -n 1,20p ${MERGE_PATH}`,
   `echo ${MERGE_PATH}`,
+  // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
+  `git -C /w add ${MERGE_PATH}`,
+  `git add ${MERGE_PATH}`,
+  `git -c core.pager=node show HEAD:${MERGE_PATH}`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
@@ -838,6 +842,11 @@ const MERGE_READ_ONLY_FORMS = [
   `git show origin/main:docs/decisions/0249-subagent-${MERGE_SCRIPT.replace(".mjs", "")}-deny.md`,
   `git show origin/main:${MERGE_PATH}`,
   `git diff origin/main -- ${MERGE_PATH}`,
+  // Git global options before the subcommand (`-C dir` is the reviewer form).
+  `git -C /w show HEAD:${MERGE_PATH}`,
+  `git -C /w diff origin/main -- ${MERGE_PATH}`,
+  `git --no-pager log -- ${MERGE_PATH}`,
+  `git -P log -- ${MERGE_PATH}`,
   `wc -l ${MERGE_PATH}`,
   `grep -n x ${MERGE_PATH}`,
   `rg ${MERGE_SCRIPT} cli/`,

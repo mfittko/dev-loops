@@ -1291,7 +1291,11 @@ export function commandRunsMergeScript(command) {
     // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
     const readOnly = (h) => {
       const tool = vals[h].split("/").pop();
-      return READ_ONLY_TOOLS.has(tool) || (tool === "git" && READ_ONLY_GIT_SUBCOMMANDS.has(vals[h + 1]));
+      if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
+      // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
+      let g = h + 1;
+      while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
+      return READ_ONLY_GIT_SUBCOMMANDS.has(vals[g]);
     };
     return starts.some((s) => {
       let h = s;
@@ -1302,7 +1306,9 @@ export function commandRunsMergeScript(command) {
   const walk = (segments) => segments.some((seg) => {
     // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727, extend the tokenizer when a lane shows it.
     if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
-    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+    // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
+    const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
+    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
   // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
   return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
