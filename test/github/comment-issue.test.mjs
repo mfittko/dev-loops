@@ -66,6 +66,14 @@ test("commentIssue: a raw unallowlisted id still refuses (guard, #1731)", async 
   );
 });
 
+test("commentIssue: a `null` body is refused without naming the unsupported --allow-empty-body", async () => {
+  const { run } = stubGh([]);
+  await assert.rejects(
+    () => commentIssue({ repo: "o/n", issue: 7, body: "null" }, { run }),
+    (err) => /only `null`/.test(err.message) && !/allow-empty-body/.test(err.message),
+  );
+});
+
 test("parseCommentIssueCliArgs: --body and --body-file are mutually exclusive", () => {
   assert.throws(
     () => parseCommentIssueCliArgs(["--repo", "o/n", "--issue", "7", "--body", "x", "--body-file", "f"]),

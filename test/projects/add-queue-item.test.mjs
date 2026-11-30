@@ -423,6 +423,32 @@ describe("add-queue-item", () => {
     });
   });
 
+  describe("already-present lookup fails closed on a non-FORBIDDEN GraphQL error", () => {
+    for (const payload of [
+      { data: null, errors: [{ type: "INTERNAL", message: "boom" }] },
+      { data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [null] } } } }, errors: [{ type: "TIMEOUT", message: "slow" }] },
+    ]) {
+      it(`rejects with GRAPHQL_ERROR and runs no add or update (${payload.errors[0].type})`, async () => {
+        const calls = [];
+        const responses = [
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          { payload: getFieldsResponse([STATUS_FIELD]) },
+          { payload },
+        ];
+        const mocked = mockRunChild(responses);
+        await assert.rejects(
+          () => main(
+            { repo: "mfittko/dev-loops", project: "1", item: 10 },
+            { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+          ),
+          (err) => err.code === "GRAPHQL_ERROR",
+        );
+        assert.ok(!calls.some((c) => c.includes("addProjectV2ItemById") || c.includes("updateProjectV2ItemFieldValue")));
+      });
+    }
+  });
+
   describe("error paths — not found", () => {
     it("throws PROJECT_NOT_FOUND for missing project", async () => {
       const responses = [

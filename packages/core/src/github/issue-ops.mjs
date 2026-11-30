@@ -126,11 +126,11 @@ export function resolveEditBody(options) {
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.
-export function assertWritableBody(body, source, allowEmptyBody = false) {
+export function assertWritableBody(body, source, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
   if (allowEmptyBody) return;
   if (body.trim().length === 0) throw new Error(`${source} is empty`);
   if (body.trim() === "null") {
-    throw new Error(`${source} is only \`null\`; a failed read written back would wipe the body. Pass --allow-empty-body to write it anyway.`);
+    throw new Error(`${source} is only \`null\`; a failed read written back would wipe the body.${remedy}`);
   }
 }
 
@@ -220,7 +220,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
 // ── comment-issue ───────────────────────────────────────────────────────
 
 export function resolveCommentBody(options) {
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true });
+  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: " Fix the body source and retry." });
 }
 
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {

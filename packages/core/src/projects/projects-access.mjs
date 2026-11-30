@@ -304,7 +304,7 @@ export function assertOnlyNotFoundErrors(payload) {
   if (other.length > 0) {
     throw Object.assign(
       new Error(`GraphQL errors: ${other.map((e) => e.message).join("; ")}`),
-      { code: "GRAPHQL_ERROR" },
+      { code: "GRAPHQL_ERROR", errors: other },
     );
   }
 }

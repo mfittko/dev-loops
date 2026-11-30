@@ -246,9 +246,11 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd() } =
       runChild: child,
     });
   } catch (err) {
-    // A partial error from another board (e.g. FORBIDDEN) with no match on this
-    // board means "not present"; the add below is idempotent.
-    if (err?.code !== "ITEM_NOT_FOUND" && err?.code !== "GRAPHQL_ERROR") throw err;
+    // ITEM_NOT_FOUND, or a GRAPHQL_ERROR made only of FORBIDDEN errors (other
+    // boards the token cannot read), means "not present". Any other GraphQL error
+    // is unverified: rethrow, since the add below would move a present item.
+    const onlyForbidden = err?.code === "GRAPHQL_ERROR" && err.errors?.length > 0 && err.errors.every((e) => e?.type === "FORBIDDEN");
+    if (err?.code !== "ITEM_NOT_FOUND" && !onlyForbidden) throw err;
   }
 
   if (existing) {

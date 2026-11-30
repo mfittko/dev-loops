@@ -195,18 +195,19 @@ function spawnChild(command, args, env, stdinText, timeoutMs, cwd) {
  * @param {string} [input.body] — inline body value, returned as-is when no bodyFile
  * @param {string} [input.bodyFile] — path to read the body from ("-" = stdin, when allowStdin)
  * @param {boolean} [input.allowEmptyBody] — skip the empty/`null` refusal (`--allow-empty-body`); default false
+ * @param {string} [input.emptyBodyRemedy] — recovery text appended to the `null` refusal; default names `--allow-empty-body`
  * @param {boolean} [input.allowStdin] — honor `bodyFile === "-"` as stdin (fd 0); default false
  * @returns {Promise<string | undefined>}
  */
-export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false } = {}) {
+export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy } = {}) {
   if (bodyFile === undefined || bodyFile === null) {
-    if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody);
+    if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody, emptyBodyRemedy);
     return body;
   }
   // fs/promises readFile does not accept an integer fd, so stdin (fd 0) is
   // read synchronously via readFileSync, which does accept one.
   const content = allowStdin && bodyFile === "-" ? readFileSync(0, "utf8") : await readFile(bodyFile, "utf8");
-  assertWritableBody(content, `--body-file ${bodyFile}`, allowEmptyBody);
+  assertWritableBody(content, `--body-file ${bodyFile}`, allowEmptyBody, emptyBodyRemedy);
   return content;
 }
 
