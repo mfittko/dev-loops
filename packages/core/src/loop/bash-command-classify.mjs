@@ -2093,7 +2093,7 @@ export function commandContainsCodeVerificationEntrypoint(command) {
 }
 
 /**
- * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed. A segment names the recorder when,
+ * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed on literal spellings only (ADR 0344). A segment names the recorder when,
  * after quotes and backslashes are stripped and backslash-newline continuations are joined, it holds a word ending
  * in `record-operator-decision.mjs`, or the words `decision record` next to a launcher word (`dev-loops`,
  * `dev-loops-run`, or a `cli/index.mjs` entrypoint under any runner). `canonical` is true only for a raw segment
