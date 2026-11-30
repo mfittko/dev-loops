@@ -464,6 +464,21 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
     if (add.code !== 0) await failMerge(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
   }
+  // A regenerate step (yarn install in a zero-install repo) can rewrite tracked files other than the lockfile.
+  // Committing only the lockfile would push an inconsistent merge, so refuse and restore those paths.
+  const dirty = await run("git", ["diff", "--name-only"], { cwd, env });
+  const dirtyPaths = dirty.stdout.split("\n").filter(Boolean);
+  if (dirty.code !== 0 || dirtyPaths.length > 0) {
+    await abortMerge({ cwd, env });
+    if (dirtyPaths.length > 0) await run("git", ["checkout", "--", ...dirtyPaths], { cwd, env });
+    const err = new Error(
+      dirty.code !== 0
+        ? `git diff failed after lockfile regeneration: ${dirty.stderr.trim() || `exit ${dirty.code}`}; merge aborted, branch unchanged.`
+        : `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted, branch unchanged. Resolve the conflict manually.`,
+    );
+    err.conflictFiles = conflictFiles;
+    throw err;
+  }
   const commit = await run("git", [...identity, "commit", "--no-edit"], { cwd, env });
   if (commit.code !== 0) {
     await abortMerge({ cwd, env });

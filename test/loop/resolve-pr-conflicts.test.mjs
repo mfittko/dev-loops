@@ -791,6 +791,27 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     }
   });
 
+  test("refuses when the regenerate step modifies another tracked file, restoring a clean tree at the pre-merge head", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("yarn.lock"), { file: "pnp.cjs", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      await assert.rejects(
+        () => resolveWith(workDir, async () => {
+          await writeFile(path.join(workDir, "pnp.cjs"), "changed\n", "utf8");
+          return { code: 0, stdout: "", stderr: "" };
+        }),
+        (err) => {
+          assert.match(err.message, /changed other tracked files: pnp\.cjs/);
+          return true;
+        },
+      );
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+      assert.equal(git(workDir, ["status", "--porcelain", "--untracked-files=no"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("refuses a lockfile conflict next to another conflicted path, naming all, with no commit", async () => {
     const { tempDir, workDir } = await setupMulti([lock("package-lock.json"), lock("package.json")]);
     try {
