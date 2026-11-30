@@ -533,7 +533,7 @@ async function emitPlan({
       return currentHeadLedgerExists() ? null : originHead;
     } catch { return null; }
   })();
-  // Issue 3589: a ledgerless head that a base-only merge follows the latest closed round head with reads the cap-round ledger and verdict at that head (the round countCapRounds drops).
+  // A ledgerless head that follows the latest closed round head by merges only (a conflicted merge included) reads the cap-round ledger and verdict at that head (the round countCapRounds drops).
   let baseMergeCapUsed = false; // the publish recheck below also covers a guardHead taken from this path
   const baseMergeCapHead = async () => {
     try {

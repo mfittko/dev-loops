@@ -1484,6 +1484,7 @@ export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = pr
  * Null when the head has no live ledger with an open act item, past the cap (cap > 0 and round > cap) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the cap an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
  * A head with no live ledger that is a base-only merge of the reviewed head carries that list as `carriedToHead` at every round up to the cap (ADR 0294, ADR 0332 decision 4).
+ * Past the cap, with `operatorCleared`, a head that follows the reviewed head by merges only (a conflicted merge included, `isBaseMergeRound`) carries the decided list the same way, as `{ carriedToHead, operatorCleared: true }`.
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers: those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
@@ -1548,11 +1549,11 @@ export async function resolveBodyOnlyRetire(context, { repoRoot, config = null }
 
 /**
  * GATE-EXEC-CAP-BRAKES: the facts of the gate whose judged round is posted at the current head (draft_gate while the PR is draft, else pre_approval_gate),
- * or null when that head holds no judged round with an open act item. The evaluator applies the one policy (decideCapRound) to them.
+ * or null when that head holds no judged round with an open act item. A head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included, `isBaseMergeRound`) reads that round. The evaluator applies the one policy (decideCapRound) to them.
  * It also carries the growth numbers: `forecastWloc` of the linked issue now (null with no linked issue or forecast line) and `wholeLogicLoc` of the head.
  * It adds `operatorCleared: true` when an operator focus decision covers every act fingerprint of that round (see operatorClearsCapStop), which routes past the stop.
  */
-export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase = null, baseMergeRound = isBaseMergeRound }) {
+export async function resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize = evaluatePrSizeBudget, refreshBase = null }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
   const gate = context.prData?.isDraft === true ? "draft_gate" : "pre_approval_gate";
@@ -1563,7 +1564,7 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
   // Issue 3691: a head with no ledger of its own that follows the latest round head by merges only (a conflicted merge included) is that round, not a new one.
   const lastHead = String(last.headSha).trim().toLowerCase();
   const prBase = context.prData?.baseRefName;
-  if (lastHead !== head && !(prBase && await baseMergeRound({ fromHead: lastHead, head, mainRef: `origin/${prBase}`, repoRoot }))) return null;
+  if (lastHead !== head && !(prBase && await isBaseMergeRound({ fromHead: lastHead, head, mainRef: `origin/${prBase}`, repoRoot }))) return null;
   const open = listOpenActItems(last.findings);
   if (open.length === 0) return null;
   const forecastWloc = context.refinementArtifact?.forecastWloc ?? null;
