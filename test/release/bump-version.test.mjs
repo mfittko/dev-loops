@@ -222,7 +222,7 @@ test("bumpVersion assembles pending changeset fragments into the release section
     assert.equal(existsSync(path.join(dir, "changes", "b-second.md")), false);
     assert.equal(existsSync(path.join(dir, "changes", "README.md")), true);
 
-    // The deletions are staged via the enumerated `git add --` pathspec.
+    // The deletions are staged via the enumerated `git add -u --` pathspec.
     const stageCall = calls.find((c) => c.startsWith("git add"));
     assert.ok(stageCall.includes(path.join(dir, "changes", "a-first.md")), stageCall);
     assert.ok(stageCall.includes(path.join(dir, "changes", "b-second.md")), stageCall);
