@@ -223,39 +223,13 @@ stateDiagram-v2
   stopped --> [*]
 ```
 
-<a id="d68"></a>
-
-### Pre-push delta review bound
-
-Type: `stateDiagram-v2`
-
-The decision after each delta invocation. A fresh, valid `locally_clear` result grants the push. Below the bound a stale result re-reviews the current head and a fresh failing one goes back to the fixer. At the third invocation the sequence ends `bounded_out`: it pushes into the normal gate path and claims no success. The bound of 3 was read with `grep -n "DELTA_MAX_INVOCATIONS =" packages/core/src/loop/pre-push-delta-review.mjs`. Derived from `resolveDeltaTrigger`, `deriveDeltaOutcome` and `decideDeltaNextStep` in `packages/core/src/loop/pre-push-delta-review.mjs`.
-
-```mermaid
-stateDiagram-v2
-  [*] --> Trigger
-  Trigger --> NoDelta: no act or thread items, or already pushed
-  Trigger --> Invocation: committed, not pushed
-  Invocation --> Push: valid, fresh, locally_clear
-  Invocation --> Bound: not clear
-  state Bound <<choice>>
-  Bound --> BoundedOut: invocation is 3
-  Bound --> Stale: below bound, stale
-  Bound --> NeedsFix: below bound, fresh
-  Stale --> Invocation: rereview_current_head
-  NeedsFix --> Invocation: fix_and_rereview
-  Push --> [*]
-  BoundedOut --> [*]: push_to_gate
-  NoDelta --> [*]
-```
-
 <a id="d69"></a>
 
 ### Draft-gate round cap and exits
 
 Type: `flowchart`
 
-How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Round cap+1 is the scoped final round of `GATE-EXEC-CAP-BRAKES`, and its clean verdict is the only draft exit after the cap round. A later round goes to the operator. Below the cap, act items go to the fixer and the next full round runs. At the cap, only a named human decision blocks (`pastCapBlockers`); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/pre-push-delta-review.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
+How a `draft_gate` round ends under the round cap. Rounds 1 to the cap run and a clean round stops early. Round cap+1 is the scoped final round of `GATE-EXEC-CAP-BRAKES`, and its clean verdict is the only draft exit after the cap round. A later round goes to the operator. Below the cap, act items go to the fixer and the next full round runs. At the cap, only a named human decision blocks (`pastCapBlockers`); every other act list goes to the fixer. A body-only act list converges through the body-only post at every round up to the cap, and a blocker in it blocks at any round. A cap of 0 disables the cap, because `isRoundRefused` and `isCapRound` both require `cap > 0`. The growth stop (`growth_past_forecast`) is enforced: `resolveCapBrakes` reads the forecast and `decideCapRound` stops the lane. Derived from `packages/core/src/loop/review-round-cap.mjs`, `pastCapBlockers` in `packages/core/src/loop/gate-fanin.mjs`, `composeBodyOnlyConvergedDraftGate` in `packages/core/src/loop/gate-act-items.mjs`, and `countCompletedRounds` in `scripts/github/write-gate-context.mjs`.
 
 ```mermaid
 flowchart TD
@@ -311,7 +285,7 @@ flowchart TD
 
 Type: `classDiagram`
 
-The data shapes passed between the steps of a round. Fan-in adds `angle` and the `unjudged` disposition; the judge keys dispositions by cluster id; the delta result binds to the candidate head. The insight is that each seam has one validator that fails closed. Derived from the shape comments and validators in `packages/core/src/loop/gate-fanin.mjs` (`validateAngleResult`, `validateJudgeVerdict`), `packages/core/src/loop/finding-cluster.mjs` (`computeRootCauseKey`), and `packages/core/src/loop/pre-push-delta-review.mjs` (`deltaResultShapeErrors`).
+The data shapes passed between the steps of a round. Fan-in adds `angle` and the `unjudged` disposition; the judge keys dispositions by cluster id. The insight is that each seam has one validator that fails closed. Derived from the shape comments and validators in `packages/core/src/loop/gate-fanin.mjs` (`validateAngleResult`, `validateJudgeVerdict`) and `packages/core/src/loop/finding-cluster.mjs` (`computeRootCauseKey`).
 
 ```mermaid
 classDiagram
@@ -342,15 +316,8 @@ classDiagram
     failOpen
     followUpDraft
   }
-  class DeltaResult {
-    candidateHead
-    actionableItems[]
-    newFindings[]
-    outcome
-  }
   AngleResult "1" --> "*" ConsolidatedFinding : consolidateFanin
   ConsolidatedFinding "*" --> "1" Disposition : one per cluster
   JudgeVerdict "1" *-- "*" Disposition
-  ConsolidatedFinding ..> DeltaResult : act items checked
 ```
 

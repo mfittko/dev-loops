@@ -431,32 +431,6 @@ pie showData
   "ready_for_review" : 2
 ```
 
-<a id="d41"></a>
-
-### Pre-push delta review results
-
-Type: `stateDiagram-v2`
-
-A delta sequence allows at most 3 reviewer invocations (`DELTA_MAX_INVOCATIONS`). A fresh, valid `locally_clear` result grants the push. Below the bound, any other result is `needs_fix`. A fresh result loops through the fixer, and a stale result re-reviews the moved head. At the bound the sequence ends `bounded_out` and pushes into the normal gate path with no success claim. Per-item statuses are `resolved`, `not_resolved` and `cannot_verify`. Any status other than `resolved`, or a new finding of medium or higher severity, forbids `locally_clear`. Derived from `decideDeltaNextStep` and `deriveDeltaOutcome` in `packages/core/src/loop/pre-push-delta-review.mjs`.
-
-```mermaid
-stateDiagram-v2
-  [*] --> invocation
-  state verdict <<choice>>
-  invocation --> verdict
-  verdict --> locally_clear: valid, fresh, all resolved
-  verdict --> bounded_out: not clear, invocation 3
-  verdict --> needs_fix: not clear, invocation under 3
-  needs_fix --> fix_and_rereview: fresh
-  needs_fix --> rereview_current_head: stale
-  fix_and_rereview --> invocation
-  rereview_current_head --> invocation
-  locally_clear --> push
-  bounded_out --> push_to_gate
-  push --> [*]
-  push_to_gate --> [*]
-```
-
 <a id="d42"></a>
 
 ### Gate fixer loop
