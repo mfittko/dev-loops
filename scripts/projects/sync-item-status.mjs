@@ -97,7 +97,7 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireTokenValue(token, parseError);
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "item":
         // An empty/whitespace value (`--item ""` from an unfilled template
@@ -105,19 +105,19 @@ function parseCliArgs(argv) {
         // leave args.item unset so it falls back to --pr. Bare `--item` forms
         // never reach here: the argv filter above already dropped them.
         if (!token.value?.trim()) break;
-        args.item = requireTokenValue(token, parseError);
+        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "pr":
-        args.pr = requireTokenValue(token, parseError);
+        args.pr = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "to-column":
-        args.toColumn = requireTokenValue(token, parseError);
+        args.toColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "logical-column":
-        args.logicalColumn = requireTokenValue(token, parseError);
+        args.logicalColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
       }
     }

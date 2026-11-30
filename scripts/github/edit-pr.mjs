@@ -249,17 +249,22 @@ export function parseEditPrCliArgs(argv) {
 // --body/--title reject empties). allowStdin: `--body-file -` reads stdin (fd 0).
 const resolveBody = (options) => resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 
-// The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable, the spike
-// no-merge marker (ADR 0293) must not change, and unless the caller is the waiver writer the body may not
-// change an `adr-tripwire:allow` line or untick a checked row. `subject` names the target.
+// PR-only (ADR 0293): the spike no-merge marker must not change. editIssue never calls this.
+function assertSpikeMarkerUnchanged({ baseline, body, subject }) {
+  if (typeof baseline !== "string") return; // assertBodyWriteAllowed refuses an unreadable baseline
+  if (hasSpikePrMarker(baseline) && !hasSpikePrMarker(body)) throw new Error(`refusing to remove the spike no-merge marker from ${subject} or move it off the last non-empty body line.`);
+  if (!hasSpikePrMarker(baseline) && hasSpikePrMarker(body)) throw new Error(`refusing to add the spike no-merge marker to ${subject}: only spike PR creation binds it.`);
+}
+
+// The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable and, unless
+// the caller is the waiver writer, the body may not change an `adr-tripwire:allow` line or untick a
+// checked row. `subject` names the target.
 export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, waiverWriter = false, allowUntick = false }) {
   if (typeof baseline !== "string") {
     throw new Error(
       `ADR-TRIPWIRE-STANDING-WAIVER: cannot read the current body of ${subject} (${viewCommand} failed), so its \`adr-tripwire:allow\` lines cannot be compared — refusing on ambiguity (fail closed).`,
     );
   }
-  if (hasSpikePrMarker(baseline) && !hasSpikePrMarker(body)) throw new Error(`refusing to remove the spike no-merge marker from ${subject} or move it off the last non-empty body line.`);
-  if (!hasSpikePrMarker(baseline) && hasSpikePrMarker(body)) throw new Error(`refusing to add the spike no-merge marker to ${subject}: only spike PR creation binds it.`);
   if (waiverWriter) return;
   const waiverRefusal = waiverLineChangeRefusal({ currentBody: baseline, nextBody: body, action: "write" });
   if (waiverRefusal) throw new Error(waiverRefusal);
@@ -378,7 +383,8 @@ export async function editPr(
   if (options.body !== undefined || options.bodyFile !== undefined) {
     guardBody = await resolveBody(options);
     const baseline = typeof currentBody === "string" ? currentBody : (await readPrContext())?.body;
-    // ADR 0293: the spike marker guard applies to every body write, the waiver writer included.
+    // ADR 0293: the spike marker guard applies to every PR body write, the waiver writer included.
+    assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
     assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", waiverWriter, allowUntick: options.allowUntick });
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
       const ctx = await readPrContext();

@@ -73,13 +73,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireTokenValue(token, parseError);
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireTokenValue(token, parseError);
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "older-than":
-        args.olderThan = requireTokenValue(token, parseError);
+        args.olderThan = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "dry-run":
         if (token.value !== undefined) {
@@ -88,7 +88,7 @@ function parseCliArgs(argv) {
         args.dryRun = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw Object.assign(new Error(`Unknown flag: ${token.rawName}`), { code: "INVALID_ARGS", usage: USAGE });
       }
     }

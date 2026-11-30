@@ -156,6 +156,11 @@ describe("add-queue-item", () => {
       );
     });
 
+    it("refuses a single-dash value for a free-form flag", () => {
+      assert.throws(() => parseCliArgs(["--column", "-x"]), (e) => e.message === "Missing value for --column");
+      assert.equal(parseCliArgs(["--column", "In Progress"]).column, "In Progress");
+    });
+
     it("rejects non-integer item", async () => {
       await assert.rejects(
         () => main({ repo: "mfittko/dev-loops", project: "1", item: "not-a-number" }),
@@ -382,6 +387,29 @@ describe("add-queue-item", () => {
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
         { payload: { data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ ...elsewhere, isArchived: false, project: { id: "PVT_other" } }] } } } } } },
+        { payload: resolveIssueResponse("I_kwDO_10") },
+        { payload: addItemResponse("PVTI_new") },
+        { payload: updateFieldResponse() },
+      ];
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10 },
+        { env: {}, runChild: mockRunChild(responses) },
+      );
+      assert.equal(result.ok, true);
+      assert.equal(result.item.alreadyPresent, false);
+    });
+
+    it("adds the item when another board's FORBIDDEN partial error accompanies no match", async () => {
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        {
+          payload: {
+            data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [null] } } } },
+            errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+          },
+        },
         { payload: resolveIssueResponse("I_kwDO_10") },
         { payload: addItemResponse("PVTI_new") },
         { payload: updateFieldResponse() },

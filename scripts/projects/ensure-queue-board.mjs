@@ -71,10 +71,10 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireTokenValue(token, parseError);
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project": {
-        const raw = requireTokenValue(token, parseError);
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const num = Number(raw);
         if (!Number.isInteger(num) || num <= 0) {
           throw parseError(`--project must be a positive integer, got "${raw}"`);
@@ -83,10 +83,10 @@ function parseCliArgs(argv) {
         break;
       }
       case "title":
-        args.title = requireTokenValue(token, parseError);
+        args.title = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "link-repo":
-        args.linkRepo = requireTokenValue(token, parseError);
+        args.linkRepo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "repair-rename":
         if (token.value !== undefined) {
@@ -95,7 +95,7 @@ function parseCliArgs(argv) {
         args.repairRename = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }

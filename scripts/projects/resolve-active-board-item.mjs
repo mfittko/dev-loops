@@ -141,13 +141,13 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireTokenValue(token, parseError);
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireTokenValue(token, parseError);
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }

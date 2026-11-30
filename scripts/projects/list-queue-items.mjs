@@ -99,16 +99,16 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireTokenValue(token, parseError);
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireTokenValue(token, parseError);
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "column":
-        args.column = requireTokenValue(token, parseError);
+        args.column = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "limit": {
-        const raw = requireTokenValue(token, parseError);
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const val = Number(raw);
         if (!Number.isInteger(val) || val < 1) {
           throw parseError(`--limit must be a positive integer, got "${raw}"`);
@@ -129,7 +129,7 @@ function parseCliArgs(argv) {
         args.table = true;
         break;
       case "group-by": {
-        const val = requireTokenValue(token, parseError);
+        const val = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         if (val !== "status") {
           throw parseError(`--group-by only supports "status", got "${val}"`);
         }
@@ -137,7 +137,7 @@ function parseCliArgs(argv) {
         break;
       }
       case "done-limit": {
-        const raw = requireTokenValue(token, parseError);
+        const raw = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         const val = Number(raw);
         if (!Number.isInteger(val) || val < 0) {
           throw parseError(`--done-limit must be a non-negative integer, got "${raw}"`);
@@ -146,7 +146,7 @@ function parseCliArgs(argv) {
         break;
       }
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }

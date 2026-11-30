@@ -5,6 +5,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { initGitFixture } from "../_helpers.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const cliPath = path.join(repoRoot, "scripts", "loop", "debt-remediate.mjs");
@@ -222,8 +223,7 @@ test("debt-remediate non-actionable outcomes produce zero issue entries", async 
 test("debt-remediate without --repo targets the repository of the working directory", async () => {
   const fixture = await mkdtemp(path.join(os.tmpdir(), "debt-remediate-cwd-"));
   try {
-    spawnSync("git", ["init", "-q", fixture]);
-    spawnSync("git", ["remote", "add", "origin", "git@github.com:fixture-owner/fixture-repo.git"], { cwd: fixture });
+    initGitFixture(fixture, { remote: "git@github.com:fixture-owner/fixture-repo.git", commit: null });
     await withInputFile([buildSignal({ id: uuid(1) })], async (inputPath) => {
       const result = spawnSync((Bun.which("node") ?? "node"), [cliPath, "--input", inputPath, "--dry-run"], {
         cwd: fixture,

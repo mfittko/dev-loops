@@ -2,8 +2,8 @@
 
 - `comment-issue --body-file -` posts the body from stdin; before, it failed under Node (#3470)
 - The container default command is `node cli/index.mjs`; before, `dev-loops` was not on the container path (#3470)
-- `edit-pr`, `edit-issue`, `create-pr` and `ui-review-report` read `--enforce-grill=false` and `--allow-cross-issue=false` as false (#3470)
-- The same commands read `--submit-authorized=false` and `--dry-run=false` as false; before, `--submit-authorized=false` enabled submission (#3470)
+- `edit-pr` and `edit-issue` read `--enforce-grill=false` as false (#3470)
+- `ui-review-report` reads `--submit-authorized=false` and `--dry-run=false` as false; before, `--submit-authorized=false` enabled submission (#3470)
 - Missing flag values in the queue scripts under `scripts/projects` report `Missing value for --<flag>` and still exit 1 (#3470)
 - `ui-review-report` refuses when the live PR head is unknown and names the recovery: re-run once `loop info --pr` returns the head (#3470)
 - Before, the `ui-review-report` head pin passed on an unknown head (#3470)
