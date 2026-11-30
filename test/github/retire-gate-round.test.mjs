@@ -251,12 +251,16 @@ test("CLI entry point: help, arg errors, success, and invalid --jq map to the do
 });
 
 test("parseRetireGateRoundArgs rejects a non-positive-integer --pr (#1626)", () => {
-  for (const bad of ["abc", "0", "-1", "1.5"]) {
+  for (const bad of ["abc", "0", "1.5"]) {
     assert.throws(
       () => parseRetireGateRoundArgs(["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--pr", bad]),
       /--pr .*positive integer/,
     );
   }
+  assert.throws(
+    () => parseRetireGateRoundArgs(["--gate", "draft_gate", "--head-sha", HEAD_A, "--reason", "x", "--pr", "-1"]),
+    /Missing value for --pr/,
+  );
 });
 
 test("parseRetireGateRoundArgs rejects an empty --repo (#1626)", () => {
