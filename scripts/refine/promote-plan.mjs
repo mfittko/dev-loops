@@ -372,7 +372,7 @@ export async function runCli(argv = process.argv.slice(2), {
     };
     emit(stdout, options, summary, [
       `promote-plan: FAIL (${reason})${detail ? `: ${detail}` : ""}`,
-      `  pr: #${prNumber} (open; plan->PR link not pushed — recover manually)`,
+      `  pr: #${prNumber} (open; plan->PR link not recorded — recover manually)`,
     ]);
     return summary;
   };
@@ -396,7 +396,7 @@ export async function runCli(argv = process.argv.slice(2), {
     return failAfterPrOpen(
       "git_link_push_failed",
       linkPush.stderr.trim() || linkPush.stdout.trim(),
-      `PR #${prNumber} is open and the plan->PR link is committed locally on ${branch}, but pushing it failed. Push it with: git push origin ${branch}.`,
+      `PR #${prNumber} is open and the plan->PR link is committed locally on ${branch}, but pushing it failed. Push it with: git push origin "${branch}".`,
     );
   }
 

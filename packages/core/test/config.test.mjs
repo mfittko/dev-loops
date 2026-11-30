@@ -2530,7 +2530,7 @@ describe("role resolution", () => {
     assert.equal(result.fallback, false);
   });
 
-  test("R16: angle entry model wins over persona (single source now, no separate defaultModel layer)", () => {
+  test("R16: angle entry model wins over persona", () => {
     const result = resolveReviewerRole(
       { gates: { draft: { angles: [{ name: "dry", persona: "review", model: "gpt-5" }] } } },
       "dry",

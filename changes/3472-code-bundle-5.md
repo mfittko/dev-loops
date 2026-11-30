@@ -9,4 +9,5 @@
 - A linked refinement doc counts toward the refinement floor only when the caller confirms it resolves (#3472)
 - `validatePrBodySpec` counts AC and DoD checkboxes nested under a `###` sub-heading (#3472)
 - Plan promotion neutralizes `closes owner/repo#N` and `closes: #N`, accepts an empty front-matter block and pushes the link commit (#3472)
+- `Closes: #N` now counts as a closing reference (#3472)
 - The scope-boundary checker ignores "does not own Y"; the ADR waiver ignores cross-repo closing keywords in code; `loop info` reads AC presence from the refinement check (#3472)

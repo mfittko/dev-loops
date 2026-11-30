@@ -771,17 +771,6 @@ const WorktreeConfig = z.strictObject({
   commitMsgGuard: WorktreeCommitMsgGuardConfig.optional().describe("Commit-msg guard policy."),
 });
 
-/**
- * Dev-DB migration sub-recipe for the ui-review run recipe. `statusCommand`
- * lists pending migrations; `applyCommand` applies them.
- *
- * Destructive detection is EXPLICIT and status-format-dependent: the
- * `destructivePattern` regex matches (case-insensitive, per line) against the
- * STATUS OUTPUT, not the migration files. The shipped default assumes
- * SQL-bearing status output; against non-SQL status output it matches nothing
- * and the guard is inert, so such a project MUST set a `destructivePattern`
- * matching its own status format (or make statusCommand emit the SQL/marker).
- */
 // Validate under the exact flags the runtime compile uses at the
 // destructive-migration safety boundary (inspectMigrations), so a pattern valid
 // bare but invalid under `u` is rejected at load time.
@@ -811,6 +800,17 @@ const httpUrl = (label) => z
     }
   }, `${label} must be an http(s) URL`);
 
+/**
+ * Dev-DB migration sub-recipe for the ui-review run recipe. `statusCommand`
+ * lists pending migrations; `applyCommand` applies them.
+ *
+ * Destructive detection is EXPLICIT and status-format-dependent: the
+ * `destructivePattern` regex matches (case-insensitive, per line) against the
+ * STATUS OUTPUT, not the migration files. The shipped default assumes
+ * SQL-bearing status output; against non-SQL status output it matches nothing
+ * and the guard is inert, so such a project MUST set a `destructivePattern`
+ * matching its own status format (or make statusCommand emit the SQL/marker).
+ */
 const UiReviewMigrateConfig = z.strictObject({
   statusCommand: z.string().trim().min(1),
   applyCommand: z.string().trim().min(1),
