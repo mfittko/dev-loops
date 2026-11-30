@@ -1,7 +1,5 @@
 #!/usr/bin/env node
-import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
-import path from "node:path";
 import { parseArgs } from "node:util";
 import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
@@ -12,7 +10,7 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 
 const HELP = `Usage: detect-refinement-grill-state.mjs [--input <path> | --body-file <path> [--surface issue|pr|plan] [--comments-file <path>] [--repo <owner/name> --number <n>]]
 Detect refinement/grill sub-loop state.
@@ -175,14 +173,13 @@ export async function runCli(
     // via the single is-it-refined source of truth, detectIssueRefinementArtifact, plus the
     // recorded-provenance signal from the comments (ADR 0084); startup reads the same facts through the same function.
     // Same repo-anchored resolver as startup, so both agree on a linked-doc-only issue.
-    const repoRoot = resolveRepoRoot(cwd);
     snapshot = buildGrillFactsSnapshot({
       body,
       comments,
       bodyLastEditedAt,
       commentsTruncated: facts?.commentsTruncated,
       surface,
-      resolveLinkedDoc: (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(repoRoot, p)),
+      resolveLinkedDoc: repoLinkedDocResolver(cwd),
     });
   }
 
