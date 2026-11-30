@@ -185,8 +185,14 @@ test("ignores the diff text below the scissors line that git commit -v appends (
   const { dir, gitDir } = await repoFixture();
   try {
     installCommitMsgGuard({ gitDir });
-    for (const c of ["#", ";"]) {
-      const scissors = `${c} ------------------------ >8 ------------------------\n${c} Do not modify or remove the line above.\n${c} Everything below it will be ignored.`;
+    const explanations = [
+      ["#", "Do not modify or remove the line above."],
+      [";", "Do not modify or remove the line above."],
+      ["//", "Do not modify or remove the line above."],
+      ["#", "Ändern oder entfernen Sie nicht die obige Zeile."],
+    ];
+    for (const [c, explanation] of explanations) {
+      const scissors = `${c} ------------------------ >8 ------------------------\n${c} ${explanation}\n${c} Everything below it will be ignored.`;
       const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
       const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
       assert.equal(result.blocked, false, `${c}: ${result.stderr}`);
