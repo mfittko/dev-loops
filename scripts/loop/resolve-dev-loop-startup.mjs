@@ -9,7 +9,7 @@ import {
   resolveCheckpointStateFromArtifact,
 } from "@dev-loops/core/loop/public-dev-loop-routing";
 import { CHECKPOINT_FILE, resolveCheckpointRepoRoot } from "./checkpoint-contract.mjs";
-import { ensureLaneRunContext, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { ensureLaneRunContext, refreshRunContextHeartbeat, resolveNativeCodexContext, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { shellWord } from "../lib/timeout-flag.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
@@ -1758,6 +1758,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       env: adapter.getEnv(),
     });
   }
+  try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
   const result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,

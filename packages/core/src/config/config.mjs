@@ -659,6 +659,7 @@ const WorkflowConfig = z.strictObject({
     .strictObject({
       enabled: z.boolean().default(true).describe("Enable agent-level stall -> auto-fresh-dispatch."),
       thresholdMinutes: z.number().int().min(1).default(5).describe("No-turn-progress window in minutes before a child is treated as stalled."),
+      laneThresholdMinutes: z.number().int().min(1).default(120).describe("No-activity window in minutes before `loop info` reports a lane stale (report only)."),
     })
     .optional(),
   // No default here and absent from BUILT_IN_DEFAULTS — unset means "keep
@@ -1100,7 +1101,7 @@ export const BUILT_IN_DEFAULTS = Object.freeze({
     requireRetrospective: false,
     requireDraftFirst: false,
     devModeDefault: false,
-    stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5 }),
+    stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 }),
   }),
   localImplementation: Object.freeze({
     lightMode: Object.freeze({ enabled: false, maxFiles: 3, maxLines: 200, maxCopilotRounds: 1 }),
@@ -3651,6 +3652,7 @@ export function resolveWorkflowConfig(config, key) {
     return {
       enabled: configured?.enabled ?? def.enabled,
       thresholdMinutes: configured?.thresholdMinutes ?? def.thresholdMinutes,
+      laneThresholdMinutes: configured?.laneThresholdMinutes ?? def.laneThresholdMinutes,
     };
   }
 

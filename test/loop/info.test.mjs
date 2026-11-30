@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtemp, rm, writeFile } from "node:fs/promises";
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -645,6 +646,136 @@ test("info.mjs fails gracefully when repo cannot be detected", async () => {
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
+});
+
+// ── Stale-lane report (issue 1963) ───────────────────────────────────
+
+const LANE_NOW = Date.parse("2026-11-30T12:00:00.000Z");
+const minutesAgo = (m) => new Date(LANE_NOW - m * 60000).toISOString();
+
+async function laneFixture({ heartbeat = null, minted = null, claimAt = null, release = false, config = null } = {}) {
+  const { buildLaneInfo } = await import("../../scripts/loop/info.mjs");
+  const { claimRunnerOwnership, releaseRunnerOwnership } = await import("../../scripts/loop/_pr-runner-coordination.mjs");
+  const root = await mkdtemp(path.join(os.tmpdir(), "info-lane-"));
+  initGitFixture(root);
+  if (config) await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, ...config }));
+  const worktree = path.join(root, "tmp", "worktrees", "dev-loops", "pr-7");
+  if (heartbeat || minted) {
+    mkdirSync(path.join(worktree, ".pi"), { recursive: true });
+    writeFileSync(path.join(worktree, ".pi", "dev-loop-run-context.json"), JSON.stringify({ runId: "r1", mintedAt: minted ?? heartbeat, ...(heartbeat ? { lastHeartbeatAt: heartbeat } : {}) }));
+  }
+  const repo = "o/r";
+  if (claimAt) await claimRunnerOwnership({ repo, pr: 7, runId: "r1", cwd: root, now: claimAt });
+  if (release) await releaseRunnerOwnership({ repo, pr: 7, runId: "r1", cwd: root, now: claimAt });
+  const lane = (extra = {}) => buildLaneInfo({ kind: "pr", number: 7, repo, prNumber: 7, cwd: root, now: LANE_NOW, ...extra });
+  return { root, worktree, lane };
+}
+
+test("lane report prints the newer of the heartbeat and the claim and is stale past the threshold", async () => {
+  const { root, lane } = await laneFixture({ heartbeat: minutesAgo(300), claimAt: minutesAgo(200) });
+  try {
+    assert.deepEqual(await lane(), { lastActivityAt: minutesAgo(200), ageMinutes: 200, thresholdMinutes: 120, stale: true, resume: "loop startup --pr 7" });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("lane report: heartbeat only, mintedAt fallback, fresh claim keeps a stale heartbeat fresh", async () => {
+  for (const [opts, age, stale] of [
+    [{ heartbeat: minutesAgo(10) }, 10, false],
+    [{ minted: minutesAgo(500) }, 500, true],
+    [{ heartbeat: minutesAgo(500), claimAt: minutesAgo(5) }, 5, false],
+  ]) {
+    const { root, lane } = await laneFixture(opts);
+    try {
+      const result = await lane();
+      assert.equal(result.ageMinutes, age);
+      assert.equal(result.stale, stale);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test("lane report: claim only is stale when old; a released claim falls back to the heartbeat", async () => {
+  const claimOnly = await laneFixture({ claimAt: minutesAgo(400) });
+  const released = await laneFixture({ heartbeat: minutesAgo(30), claimAt: minutesAgo(400), release: true });
+  try {
+    assert.equal((await claimOnly.lane()).stale, true);
+    const result = await released.lane();
+    assert.equal(result.stale, false);
+    assert.equal(result.ageMinutes, 30);
+  } finally {
+    await rm(claimOnly.root, { recursive: true, force: true });
+    await rm(released.root, { recursive: true, force: true });
+  }
+});
+
+test("lane report: age equal to the threshold is not stale, one minute more is", async () => {
+  for (const [age, stale] of [[120, false], [121, true]]) {
+    const { root, lane } = await laneFixture({ heartbeat: minutesAgo(age) });
+    try { assert.equal((await lane()).stale, stale); } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test("lane report: no timestamp is unknown and never stale; a corrupt file reads as unknown", async () => {
+  const none = await laneFixture();
+  const corrupt = await laneFixture();
+  mkdirSync(path.join(corrupt.worktree, ".pi"), { recursive: true });
+  writeFileSync(path.join(corrupt.worktree, ".pi", "dev-loop-run-context.json"), "{nope");
+  try {
+    for (const { lane } of [none, corrupt]) {
+      assert.deepEqual(await lane(), { lastActivityAt: null, ageMinutes: null, thresholdMinutes: 120, stale: false, resume: "loop startup --pr 7" });
+    }
+  } finally {
+    await rm(none.root, { recursive: true, force: true });
+    await rm(corrupt.root, { recursive: true, force: true });
+  }
+});
+
+test("lane report honors laneThresholdMinutes and workflow.stallDetection.enabled", async () => {
+  const tuned = await laneFixture({ heartbeat: minutesAgo(30), config: { workflow: { stallDetection: { laneThresholdMinutes: 10 } } } });
+  const off = await laneFixture({ heartbeat: minutesAgo(500), config: { workflow: { stallDetection: { enabled: false } } } });
+  try {
+    const result = await tuned.lane();
+    assert.equal(result.thresholdMinutes, 10);
+    assert.equal(result.stale, true);
+    assert.equal(await off.lane(), null);
+  } finally {
+    await rm(tuned.root, { recursive: true, force: true });
+    await rm(off.root, { recursive: true, force: true });
+  }
+});
+
+test("lane report resolves an issue target's worktree and linked PR claim", async () => {
+  const { root, lane } = await laneFixture({ claimAt: minutesAgo(5) });
+  try {
+    const result = await lane({ kind: "issue", number: 9, prNumber: 7 });
+    assert.equal(result.resume, "loop startup --issue 9");
+    assert.equal(result.stale, false);
+    assert.equal(result.ageMinutes, 5);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("info.mjs --pr --json prints the lane object and text prints the stale line without touching the run-context file", async () => {
+  const { root, worktree } = await laneFixture({ heartbeat: minutesAgo(300) });
+  try {
+    const file = path.join(worktree, ".pi", "dev-loop-run-context.json");
+    const before = readFileSync(file, "utf8");
+    const ghPath = path.join(root, "gh");
+    await writeFile(ghPath, [
+      "#!/usr/bin/env node",
+      "const a = process.argv.slice(2);",
+      "if (a[0] === 'pr' && a[1] === 'view') { process.stdout.write(JSON.stringify({ number: 7, title: 'T', body: '', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', author: { login: 'u' }, mergedAt: null, url: 'u', reviewRequests: [] }) + '\\n'); process.exit(0); }",
+      "process.exit(1);",
+    ].join("\n"));
+    chmodSync(ghPath, 0o755);
+    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    const json = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: worktree });
+    const lane = JSON.parse(json.stdout);
+    assert.equal(lane.stale, true);
+    assert.equal(lane.resume, "loop startup --pr 7");
+    const text = await runNode(["--pr", "7", "--repo", "o/r"], { env, cwd: worktree });
+    assert.match(text.stdout, /Last activity: \S+ \(\d+ min ago\)/);
+    assert.match(text.stdout, /Stale lane: no activity for \d+ min \(threshold 120 min\)\. Resume: loop startup --pr 7/);
+    assert.equal(readFileSync(file, "utf8"), before);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("info.mjs ghJson keeps the RATE_LIMITED code from the gh seam", async () => {

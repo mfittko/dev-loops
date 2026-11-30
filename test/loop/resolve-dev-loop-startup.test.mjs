@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
+import { refreshRunContextHeartbeat } from "@dev-loops/core/loop/run-context";
+import { mkdtempSync, mkdirSync, readdirSync, readFileSync, realpathSync, writeFileSync, rmSync, cpSync, symlinkSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
@@ -4883,6 +4884,47 @@ test("--claim refuses with a remedy when the run-context file is a symlink (PR 3
     const refused = withClaimRunContext({ ok: true, selectedStrategy: "copilot_pr_followup", bundle: {} }, { claim: true, env: {}, cwd: root, issue: 1 });
     assert.equal(refused.bundleKind, "needs_reconcile");
     assert.match(JSON.stringify(refused), /symlink.*rm /s);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+test("loop startup refreshes lastHeartbeatAt only when the resolved run id matches the file (issue 1963)", async () => {
+  await withTempDir(async (tempDir) => {
+    writeFileSync(path.join(tempDir, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
+    mkdirSync(path.join(tempDir, ".pi"));
+    const file = path.join(tempDir, ".pi", "dev-loop-run-context.json");
+    const stamped = { runId: "devloops-lane", mintedAt: "2026-11-30T00:00:00.000Z", lastHeartbeatAt: "2026-11-30T01:00:00.000Z" };
+    writeFileSync(file, JSON.stringify(stamped));
+    const inputPath = await writeTempJson(tempDir, "startup.json", {
+      currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+      artifactState: "open",
+      issueLinkageResolution: "not_applicable",
+    });
+    // A foreign run id (the loop info preview) writes nothing.
+    await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "info-readonly-placeholder" } });
+    assert.deepEqual(JSON.parse(readFileSync(file, "utf8")), stamped);
+    // Two matching startups keep runId and mintedAt, move only lastHeartbeatAt, and leave no temp file.
+    for (let i = 0; i < 2; i++) {
+      await runNode(["--input", inputPath], { cwd: tempDir, env: { ...process.env, DEVLOOPS_RUN_ID: "devloops-lane" } });
+      const after = JSON.parse(readFileSync(file, "utf8"));
+      assert.equal(after.runId, stamped.runId);
+      assert.equal(after.mintedAt, stamped.mintedAt);
+      assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(stamped.lastHeartbeatAt));
+    }
+    assert.deepEqual(readdirSync(path.join(tempDir, ".pi")).filter((n) => n.endsWith(".tmp")), []);
+  }, { prefix: "startup-heartbeat-" });
+});
+
+test("loop startup --claim mints a run-context file that a later startup keeps and refreshes (issue 1963)", () => {
+  const root = mkdtempSync(path.join(os.tmpdir(), "startup-claim-heartbeat-"));
+  try {
+    writeFileSync(path.join(root, ".git"), "gitdir: ./.git-common/worktrees/lane\n");
+    const { runContext } = withClaimRunContext({ ok: true, selectedStrategy: "copilot_pr_followup" }, { claim: true, env: {}, cwd: root });
+    assert.ok(refreshRunContextHeartbeat({ env: {}, cwd: root }));
+    const after = JSON.parse(readFileSync(path.join(root, ".pi", "dev-loop-run-context.json"), "utf8"));
+    assert.equal(after.runId, runContext.runId);
+    assert.equal(typeof after.lastHeartbeatAt, "string");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

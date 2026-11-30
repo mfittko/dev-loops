@@ -443,6 +443,8 @@ workflow:
   stallDetection:
     enabled: true
     thresholdMinutes: 5
+    # Stale-lane report (#1963): `loop info` flags a lane with no activity for this long.
+    laneThresholdMinutes: 120
 
 # Light-mode threshold for small local changes.
 localImplementation:

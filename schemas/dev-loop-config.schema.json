@@ -1437,6 +1437,12 @@
               "description": "No-turn-progress window in minutes before a child is treated as stalled.",
               "type": "integer",
               "minimum": 1
+            },
+            "laneThresholdMinutes": {
+              "default": 120,
+              "description": "No-activity window in minutes before `loop info` reports a lane stale (report only).",
+              "type": "integer",
+              "minimum": 1
             }
           },
           "additionalProperties": false

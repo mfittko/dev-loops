@@ -7,7 +7,12 @@ import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { runContextEnv } from "@dev-loops/core/loop/run-context";
+import { readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
+import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
+import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
+import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mjs";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -427,6 +432,47 @@ function buildIssueInfo(issueNumber, repo, cwd) {
   return { issueData, startupBundle, linkedPrInfo: linkedPrInfo };
 }
 
+/**
+ * Stale-lane report (issue 1963). Read-only: it never refreshes the heartbeat or resumes a lane.
+ * Last activity is the newer of the lane worktree's run-context heartbeat (else `mintedAt`) and
+ * the PR runner claim heartbeat; `detectAgentStall` decides staleness (age equal to the
+ * threshold is fresh, no timestamp is never stale). Returns null when stall detection is disabled.
+ */
+export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd = process.cwd(), now = Date.now() }) {
+  let stall = { enabled: true, laneThresholdMinutes: 120 };
+  const mainRoot = resolveMainWorktreeRoot(cwd);
+  try {
+    stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection");
+  } catch { /* config problems keep the defaults */ }
+  if (stall.enabled === false) return null;
+  const context = readRunContext({ root: resolveWorktreePath({ repoRoot: mainRoot, kind, number }) });
+  const heartbeat = context?.lastHeartbeatAt ?? context?.mintedAt ?? null;
+  let claimAt = null;
+  if (prNumber !== null) {
+    const loaded = await loadRunnerCoordinationState({ repo, pr: prNumber, cwd }).catch(() => null);
+    claimAt = loaded?.state?.activeRun?.updatedAt ?? null;
+  }
+  const thresholdMs = stall.laneThresholdMinutes * 60000;
+  const verdict = detectAgentStall({ lastActivityAt: heartbeat, sanctionedWatchAt: claimAt, now, thresholdMs });
+  const times = [heartbeat, claimAt].map((t) => Date.parse(t ?? "")).filter(Number.isFinite);
+  const latest = times.length > 0 ? Math.max(...times) : null;
+  return {
+    lastActivityAt: latest === null ? null : new Date(latest).toISOString(),
+    ageMinutes: latest === null ? null : Math.floor(Math.max(0, now - latest) / 60000),
+    thresholdMinutes: stall.laneThresholdMinutes,
+    stale: verdict.stalled,
+    resume: `loop startup --${kind} ${number}`,
+  };
+}
+
+function formatLaneLines(lane) {
+  if (!lane) return "";
+  if (lane.lastActivityAt === null) return "\n  Last activity: unknown";
+  const lines = [`  Last activity: ${lane.lastActivityAt} (${lane.ageMinutes} min ago)`];
+  if (lane.stale) lines.push(`  Stale lane: no activity for ${lane.ageMinutes} min (threshold ${lane.thresholdMinutes} min). Resume: ${lane.resume}`);
+  return `\n${lines.join("\n")}`;
+}
+
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
   const opts = parseCliArgs(argv);
   if (opts.help) { stdout.write(`${USAGE}\n`); return; }
@@ -438,19 +484,21 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   
   if (opts.issue !== undefined) {
     const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd);
-    
+    const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkedPrInfo?.number ?? null, cwd });
+
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
-      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + "\n");
+      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + formatLaneLines(lane) + "\n");
     }
   } else {
     const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
+    const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
 
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
-      stdout.write(formatPrSummary(prData, handoffResult, branchRules) + "\n");
+      stdout.write(formatPrSummary(prData, handoffResult, branchRules) + formatLaneLines(lane) + "\n");
     }
   }
 }

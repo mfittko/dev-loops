@@ -19,4 +19,6 @@ Show the dev-loop queue board. Takes no arguments; if `$ARGUMENTS` is non-empty,
      ...
    ```
 
-3. If every column is empty (all counts `0`), print `Queue is empty.` instead of a list.
+3. For each item in the In Progress column, run `node cli/index.mjs loop info --issue <issueNumber> --json --jq '.lane'` (use `--pr <prNumber>` when the item has no issue) and, when `stale` is true, print `  Stale lane: no activity for <ageMinutes> min. Resume: <resume>` under the item. Do not check items in other columns. This check reports only: it never resumes a lane.
+
+4. If every column is empty (all counts `0`), print `Queue is empty.` instead of a list.
