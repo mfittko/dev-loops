@@ -999,7 +999,6 @@ test("a reject-close reply POST failure is recorded in dispositionFailures (seve
     id: "THREAD_Q_REPLY_FAILS",
     commentId: 6274,
     body: questionBody,
-    replies: [{ body: "Answering now: see the design doc.", author: "operator" }],
   });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
     [
