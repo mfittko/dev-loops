@@ -717,7 +717,7 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.match(all, /4 open nit thread\(s\): rerun close-gate-findings.*once the judge has rejected or deferred it/);
   assert.match(all, /2 open defect thread\(s\)/);
   assert.match(all, /whose judge disposition is ambiguous or unrecorded needs an operator decision/);
-  assert.doesNotMatch(all, /question the judge deferred/);
+  assert.match(all, /a question the judge deferred \(ADR 0345\) is closed by a close-gate-findings rerun/);
   assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied, is closed by a close-gate-findings rerun, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
   assert.match(all, /a fixed act nit closes through the fixed-act close at the next gate round; an unjudged nit needs a judge rerun, except a pr_body act thread, which close-gate-findings closes after the PR-body edit once the live body digest differs/);
   assert.match(all, /an unjudged thread needs a judge rerun, except a pr_body act thread/);
