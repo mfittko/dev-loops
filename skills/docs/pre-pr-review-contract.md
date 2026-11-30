@@ -187,8 +187,7 @@ plan and pull receipt hashes and the trailing Work order JSON block, with no re-
 ACT source, branch, baseline and candidate. Result recording recomputes the expected tuple; any
 missing, partial or altered binding refuses before the invocation-three fallback.
 A matching stale result retains ordinary bounded-out behavior. Membership-only callers
-check structure without claiming source authentication; optional completion separately
-checks the genuine origin/report bytes against result and decision. Digest-only old
+check structure without claiming source authentication. Digest-only old
 records stay legacy and unchanged. THREAD carries no ACT binding. See ADR 0150 in the
 [decision records](https://github.com/mfittko/dev-loops/tree/main/docs/decisions).
 
@@ -196,16 +195,13 @@ A gate fix pass for a judge act list or for the captured set of unresolved revie
 
 The decision field list below is the THREAD/legacy base; ACT decisions additionally carry the binding above.
 
-The retired delta checker `--result` run recorded its decision as local evidence at `<tmp-root>/gate-delta/<reviewBaselineHead>.json` (`reviewBaselineHead`, `candidateHead`, `actSetId`, `invocation`, `outcome`, `nextStep`, `items: [{ ref, status }]`, `bodySha256` and `bodyTarget` (`{ repo, pr }`) when a residue has no site, the run knows the PR target (`--repo`/`--pr`, or the authenticated `--fixer-plan` target) and the PR body read succeeds, and `findings[]` when non-empty, at most 20 entries with `summary`, `evidence`, `residueOf` and `site` cut at 2000 characters; the last write for a baseline wins). The run without `--result` writes only the cumulative patch; the `--handback` run writes nothing. The emitter reads no record: a full emission needs no delta decision (ADR 0337). The reply wrappers enforce one refusal from the record. A fixed reply (`reply-resolve-review-thread.mjs`, `reply-resolve-review-threads.mjs`, and the `Fixed in commit` reply of `verify-fixer-disposition.mjs`) is refused for a thread that a record marks `not_resolved` or `cannot_verify`, when the fixing commit is the record's `candidateHead` or lies in `reviewBaselineHead..candidateHead`. A thread matches an item by `threadId` or by the fingerprint of its `dev-loops:finding` marker.
-
-<!-- rule: GATE-EXEC-EVIDENCE-SEALED -->
-`GATE-EXEC-EVIDENCE-SEALED`: a delta result file that a gate tool consumes MUST be bound to the run that produced it. Other evidence files (findings logs, ledgers, judge decisions, dispositions) stay unsealed until slice 2 of issue 2892. The producer run records `<tmp-root>/evidence-runs/<key>.json` with the expected identity fields (`@dev-loops/core/loop/evidence-seal`); the reviewer seals its file with `scripts/loop/seal-evidence.mjs` (sha256 of the exact bytes); the consumer verifies before use. For a delta result the key is `delta-<reviewBaselineHead>-<candidateHead>-<runId>`, where the input run mints `runId` (16 lowercase hex characters) and returns it in `input.runId` and `input.resultShape`, and the result carries it. Both heads MUST be canonical full lowercase commit SHAs, or the key derivation refuses with `evidence_malformed`. The expected fields are `reviewBaselineHead`, `candidateHead`, `actSetId` and `runId`. The input run requires `--result-path`, and the record holds that path's real path, and sealing any other path refuses with `evidence_foreign_run`. Each consumer verifies the result before it uses any of its fields and digests the exact bytes it parsed. The input run records the newest `runId` per baseline and candidate head pair (`evidence-runs/current-delta-<baseline>-<candidate>.txt`), and a sealed result of a superseded run refuses with `evidence_foreign_run`. `--result-path` MUST be an absolute path. A refusal routes to re-running the producer, never to a manual repair of the file: a re-run of the input run mints a new run id and opens a new unsealed record, and the old seal stays final. A seal is final: sealing an already sealed run refuses with `evidence_foreign_run`, and a consumer path whose real path differs from the sealed real path refuses with `evidence_foreign_run`. `seal-evidence.mjs --kind delta` first runs the sequence-free shape and outcome checks and refuses `evidence_malformed` with nothing sealed, so the reviewer corrects its file and reseals. This rule replaces interim rule 37, which barred hand edits of reviewer evidence.
+The retired delta checker `--result` run recorded its decision as local evidence at `<tmp-root>/gate-delta/<reviewBaselineHead>.json` (`reviewBaselineHead`, `candidateHead`, `actSetId`, `invocation`, `outcome`, `nextStep`, `items: [{ ref, status }]`, `bodySha256` and `bodyTarget` (`{ repo, pr }`) when a residue has no site, the run knows the PR target (`--repo`/`--pr`, or the authenticated `--fixer-plan` target) and the PR body read succeeds, and `findings[]` when non-empty, at most 20 entries with `summary`, `evidence`, `residueOf` and `site` cut at 2000 characters; the last write for a baseline wins). The run without `--result` writes only the cumulative patch; the `--handback` run writes nothing. The emitter reads no record: a full emission needs no delta decision (ADR 0337). No reply wrapper and no verifier step reads the record.
 
 <!-- rule: PRE-PUSH-DELTA-RESULT -->
 `PRE-PUSH-DELTA-RESULT`: the reviewer MUST return a `DeltaPrePushReviewResult` bound to the baseline, candidate and act set, with a status and evidence for every claimed act item. The `actSetId` MUST equal the sequence's id, which hashes each act item's ref, angle, severity, file, line and summary (a thread-route item omits the summary, a body excerpt that varies with `--body-max`; the operator-focus item keeps its summary), plus its remediation scope fields (`authorizedRemediation`, `defectClass`, `siteQuery`, `defectKind`, `acceptedForms`, `rejectedForms`, `statedSurfaces`, `siblingRemediations`) when present. Each act item ref appears once, in the act list and in the result. The status MUST be `resolved`, `not_resolved` or `cannot_verify`; `cannot_verify` stays distinct from `not_resolved`. Every `evidence[]` entry, for act items and new findings, MUST be a non-empty string, and each list MUST be non-empty. `widenedReads[]` is required, and empty when nothing was widened; each entry MUST be an object `{ path, reason }` with non-empty strings, never a bare path string. A result with a missing or unknown status is rejected. The status `resolved` requires two conditions: the reported defect is gone, and the applied remedy introduces no new finding of severity medium or higher. Conformance to `authorizedRemediation` alone is not enough; when the remedy itself causes a defect, the reviewer reports it as a `newFindings[]` entry whose evidence cites the remedy text. A result of `locally_clear` MUST be refused while a `staleSurfaceHits[]` entry has neither a `newFindings[]` entry that names its file (as a whole path token: `docs/README.md` and `.claude/skills/x.md` do not name `README.md` and `skills/x.md`) nor a skipped site (with a non-empty `reason`) in `siteCoverage[]` whose site is its bare file, or its file with a `:line` or `:start-end` suffix that covers the hit's line (a skip recorded for another line of the file does not address it); a truncated list (`staleSurfaceTruncated`) is addressed the same way by an entry that names `stale-surface-hits-truncated`; this holds on the act-list route and on the thread route.
 
 ```text
-DeltaPrePushReviewResult {  // Complete THREAD shape; an unsealed or runId-less result is refused under GATE-EXEC-EVIDENCE-SEALED.
+DeltaPrePushReviewResult {  // Complete THREAD shape.
   reviewBaselineHead, candidateHead, actSetId
   runId  // copied unchanged from input.resultShape
   actionableItems[] { ref, status: resolved | not_resolved | cannot_verify, evidence[] }
@@ -219,59 +215,15 @@ Plan-bound ACT results additionally require top-level `coverageProtocol`, `siteC
 `handbackBytesDigest` and `origin`, copied unchanged from `input.resultShape` as defined above.
 The recorded decision and stdout carry that same ACT-only tuple; THREAD cannot claim it.
 
-Pre-push Delta validation and ordinary commit-only coverage remain strict. After the push, full
-completion may retain explicitly skipped residual input forms only under the authenticated
-decision/status checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` in the
-[Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md#finding-threads-and-disposition).
-The clearing decision must name the actual pushed candidate even when the third result is
-stale. Each ACT member still requires its own strict or explicitly residual coverage. Aggregate
-repeated refs and every matching fingerprint on the authenticated root before choosing its single
-disposition: all resolved means tackled; any residual means deferred/open without a Fixed reply.
-A scalar fingerprint cannot narrow root membership, and distinct roots sharing a fingerprint each
-need an entry. This completion exception supplies no lifecycle gate evidence.
-
-After the push is confirmed and CI is green (ADR 0166), the full worker runs
-`--construct` for every full-phase order (ACT and THREAD). For optional authenticated typed completion (ADR 0149), it uses
-`verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan> --construct`
-before normal verification. Follow the complete source,
-prior commit-only provenance, raw coverage identity and live-root checks in
-`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`; retain original Delta baseline A independently of full
-authority/live candidate B. Construction writes only its own report and does not finish delivery.
-Normal verification and `--check` authenticate that same source. Ordinary ACT/full emission now
-requires the immediate genuine commit-only plan/pull/raw report and both complete modern result
-and clearing-decision bindings. It preserves raw coverage and fixing F, checks clean committed
-candidate B on the authority branch, and retains reviewed A as `authority.reviewBaselineHead`.
-CLI/live PR head, Delta and push marker remain A; full order/ref/receipt name B. Locally-clear
-results must be fresh B; invocation-three bounded-out results may remain at F while the decision
-names B. Missing, partial or historical digest-only evidence refuses before replacement/grant.
-Original A retirement is checked using its original execution timestamp before publication and
-after awaited capture. Both emitted verifier commands use the absolute emitting script while
-cwd remains the authority worktree. The constructor writes exclusively; an authentic existing
-report is retried through normal/check, never removed and reconstructed. Legacy deliveries,
-pre-push Delta policy and compact dispatch payloads retain their existing behavior. Isolated
-mixed-root tests establish command routing, not actual worker qualification or recovery.
+After the push is confirmed and CI is green (ADR 0166), an act-list or threads gate fix order ends at the `{ headSha }` handoff and runs no verifier step (ADR 0337). A review-body order writes its disposition handoff and runs
+`verify-fixer-disposition.mjs --repo <owner/repo> --pr <n> --head-sha <sha> --fixer-plan <plan>`;
+follow the source and live-root checks in `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`. The verifier reads the handoff as written and reads no delta record.
 
 Explicit full `operation: complete` requires the authenticated `completesExecution` root `{ executionIdentity, heads[] }` (pull refuses without it) and consumes already-reviewed delivery with empty source
 selectors, exactly one authenticated ACT/THREAD source and only its own output authority.
-Follow `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`: ACT completion input is mandatory, even when
-all optional markers are absent; THREAD reports exactly its pinned IDs, built by `--construct`,
-without ACT/history. Preserve bootstrap/hash checks and immutable output; perform no source
-validation, stage, commit, push, new Delta or counter reset. Complete task prose overrides
-generic guidance and quoted JSON task fields without rewriting that evidence. Consumer
-support does not enable emission or qualify a fresh worker: ordinary producers still emit
-`fix`, and producer eligibility/publication and runtime proof remain later work.
-
-The explicit `legacyRevalidation.origin: "legacy_revalidated"` consumer exception in
-`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` replaces only unavailable historical coverage hashes
-after authenticating the original full archive/prompt/receipt and exact raw prior handback.
-Both historical hashes and all modern binding fields must be absent. Partial/current bindings
-refuse; the commit-only origin triple remains unchanged. Require the exact historical full
-Work order JSON suffix, original/current ACT/Delta bytes and semantic identity, canonical clearing
-bytes and fresh unchanged locally-clear candidate. Rerun the single supported literal through
-bounded native Git and compare exact stdout bytes and all raw file/form coverage on every mode.
-Original evidence stays unchanged. Current sealed authority asserts capture order; later producer
-work must perform/prove pre-overwrite capture and optional-worker smoke. See ADR 0151 in the
-[decision records](https://github.com/mfittko/dev-loops/tree/main/docs/decisions). This enables no producer or A1 recovery.
+Follow `GATE-EXEC-FIXER-DISPOSITION-BOUNDARY`; THREAD reports exactly its pinned IDs, without ACT/history.
+Preserve bootstrap/hash checks and immutable output; perform no source validation, stage, commit or push.
+Complete task prose overrides generic guidance and quoted JSON task fields without rewriting that evidence.
 
 <!-- rule: PRE-PUSH-DELTA-NOT-GATE-EVIDENCE -->
 `PRE-PUSH-DELTA-NOT-GATE-EVIDENCE`: a delta result is ephemeral local evidence. It MUST NOT become a gate verdict, findings ledger entry, PR review, comment, thread or merge-readiness signal. The delta reviewer MUST NOT run gate fan-out, write the findings ledger, post a verdict, resolve threads, satisfy a gate requirement or authorize merge. The pushed fix still gets the full gate round (`PRE-PR-GATE-STILL-AUTHORITY`). The `**Converged:**` marker is not merge evidence, and the `pre_approval_gate` still reviews the final head in full.

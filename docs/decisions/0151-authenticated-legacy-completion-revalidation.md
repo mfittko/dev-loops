@@ -2,7 +2,9 @@
 
 ## Status
 
-Proposed — accepted on merge of [issue 2785](https://github.com/mfittko/dev-loops/issues/2785).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Proposed — accepted on merge of [issue 2785](https://github.com/mfittko/dev-loops/issues/2785). Slice D4 of issue 2937 deleted `_legacy-fixer-revalidation.mjs`.
 
 ## Context
 

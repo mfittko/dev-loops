@@ -105,10 +105,3 @@ test("the harness-join bullet and the dev-loop agent no longer join the fixer th
   }
 });
 
-test("the delta reviewer is told to write its result to the absolute --result path", () => {
-  const sentence = /[Tt]he delta reviewer writes its `DeltaPrePushReviewResult` (?:\(copying `runId` from `input\.resultShape` unchanged\) )?to that path with the file-write tool/;
-  for (const file of ["skills/docs/gate-review-sub-loop-contract.md"]) {
-    assert.match(read(file), sentence, file);
-  }
-});
-

@@ -279,7 +279,7 @@ export function buildDeltaInput({ sequence, candidateHead, runId, specIdentity =
     candidateHead: head,
     diffRange: `${sequence.reviewBaselineHead}..${head}`,
     actSetId: sequence.actSetId,
-    // The producing run's id (GATE-EXEC-EVIDENCE-SEALED): the reviewer copies it into its result unchanged.
+    // The producing run's id: the reviewer copies it into its result unchanged.
     ...(runId ? { runId } : {}),
     actItems: sequence.actItems.map((item) => ({ ...item })),
     specIdentity: nonEmpty(specIdentity) ? specIdentity.trim() : null,
@@ -310,7 +310,7 @@ export function buildDeltaInput({ sequence, candidateHead, runId, specIdentity =
         skipReason: "<non-empty string, optional>",
       }],
       widenedReads: [{ path: "<widened path>", reason: "<why the read was needed>" }],
-      // The seal command refuses a result that breaks the constraint, before it seals.
+      // A result that breaks this constraint fails validation.
       outcome: `${DELTA_OUTCOMES.join("|")} (locally_clear only when every actionableItems status is resolved: never with a cannot_verify or not_resolved item, and never with a medium-or-higher or open residue newFinding)`,
     },
   };
@@ -351,7 +351,6 @@ export function deriveDeltaOutcome(result) {
 /**
  * The sequence-free shape checks of a DeltaPrePushReviewResult: item statuses and evidence, finding fields,
  * widenedReads entries, a known outcome and (with `checkOutcome`) an outcome that agrees with the item statuses.
- * `seal-evidence --kind delta` runs it before it seals, so a shape error costs no invocation.
  * @param {unknown} result
  * @returns {string[]}
  */

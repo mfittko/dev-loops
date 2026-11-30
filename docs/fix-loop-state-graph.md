@@ -25,7 +25,7 @@ Implementation: `packages/core/src/loop/fix-loop-state.mjs` (`FIX_LOOP_STATE`, `
 | `ci_red` | CI failed on C |
 | `ci_green` | CI green on C |
 | `delivery_incomplete` | Report missing, stale or superseded |
-| `disposition_complete` | Tool-built report verified at C or carried to a descendant |
+| `disposition_complete` | Fixer-written handoff verified at C or carried to a descendant |
 | `head_moved` | A commit not made by the active order landed (developer, CI fix, base merge, amend) |
 | `full_gate_round` | The gate reviews the live head in full (terminal) |
 | `stopped` | Operator stop (terminal) |
