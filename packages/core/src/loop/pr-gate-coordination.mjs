@@ -1255,8 +1255,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
   const actList = input.draftOpenActList;
   // A carried list (a base-only merge of the cap head A) keeps its findings_present marker at A: findings_present markers never carry across a merge.
   const carriedMarker = normalizeGateComment(input.draftGateMarker);
+  // The poster writes blocked for a scoped round with act items, so an operator-cleared list accepts that verdict too.
+  const actListVerdict = (verdict) => verdict === "findings_present" || (verdict === "blocked" && actList?.operatorCleared === true);
   const markerAtCarriedList = trimmedOrNull(actList?.carriedToHead)?.toLowerCase() === currentHeadSha?.toLowerCase() && carriedMarker.visible && carriedMarker.contractComplete
-    && carriedMarker.verdict === "findings_present" && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
+    && actListVerdict(carriedMarker.verdict) && carriedMarker.headSha !== null && String(actList.headSha ?? "").toLowerCase().startsWith(carriedMarker.headSha.toLowerCase());
   // The one head binding of the open act list: a full current head SHA that the list names as its head or its carried head.
   const actListHeadBound = /^[0-9a-f]{40,64}$/i.test(currentHeadSha ?? "") && [actList?.headSha, actList?.carriedToHead].some((h) => String(h ?? "").toLowerCase() === currentHeadSha.toLowerCase());
   // GATE-EXEC-OPERATOR-FOCUS: a posted round whose every open act item the operator deferred or rejected routes to the clean-verdict post, then the ready flip.
@@ -1267,8 +1269,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
     && (draftGate.verdict === "findings_present" || draftGate.verdict === "blocked");
   const headActList = !draftReady && (markerAtCarriedList || (draftGate.currentHead && draftGate.contractComplete
-    // The poster writes blocked for a scoped round with act items, so an operator-cleared list accepts that verdict too.
-    && (draftGate.verdict === "findings_present" || (draftGate.verdict === "blocked" && actList?.operatorCleared === true))))
+    && actListVerdict(draftGate.verdict)))
     && actListHeadBound
     && Number.isInteger(actList.openActCount) && actList.openActCount > 0
     && input.draftRoundRefused !== true

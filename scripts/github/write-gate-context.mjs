@@ -2231,7 +2231,7 @@ export async function resolveClosureRound(options, { repoRoot, cap, round }) {
 }
 
 /** `head` is reached from `fromHead` by merges only (no non-merge commit outside the base), so a conflicted merge resolution is a forced round too. */
-async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot }) {
+export async function isBaseMergeRound({ fromHead, head, mainRef, repoRoot }) {
   if (!fromHead || !head || fromHead === head) return false;
   const git = { repoRoot, timeout: 30_000 };
   const ancestor = await runGitCommand(["merge-base", "--is-ancestor", fromHead, head], git);

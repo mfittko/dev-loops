@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { writeFileSync } from "node:fs";
-import { mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
+import { access, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { afterAll, beforeAll, describe, it, test } from "bun:test";
@@ -4796,6 +4796,124 @@ test("3309: a base-only merge head keeps the cap-round body-only list of the cap
     assert.match(result.agentRemedy.command, new RegExp(`--head-sha ${fixture.headSha} .*fixerCommit \\(${fixture.headSha}\\)`));
     assert.equal(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 1, baseOnlyMerge: merge(false) }), null);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3691: a merges-only head after a decided round past the cap carries the round's act list with the operator clear, and only then", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    for (const [i, c] of ["1", "2"].entries()) {
+      const prior = c.repeat(40);
+      await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-1${i + 3}T00:00:00.000Z`, findings: [] }));
+    }
+    const merged = "fe".repeat(20);
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: merged, prData: { baseRefName: "main" } };
+    const seen = [];
+    const stub = (result) => async (args) => { seen.push(args.fromHead); return result; };
+    const resolve = (extra) => resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 2, operatorCleared: true, baseOnlyMerge: stub(false), ...extra });
+    assert.deepEqual(await resolve({ baseMergeRound: stub(true) }), { headSha: fixture.headSha, carriedToHead: merged, openActCount: 1, blockers: [], operatorCleared: true });
+    assert.ok(seen.every((from) => from === fixture.headSha));
+    // No merges-only round (a non-merge commit since the round head, or a merge that does not advance the base): the new round stands.
+    assert.equal(await resolve({ baseMergeRound: stub(false) }), null);
+    // The operator has not decided the list: the forced round stands.
+    assert.equal(await resolve({ operatorCleared: false, baseMergeRound: stub(true) }), null);
+    // Below the cap the list is not carried.
+    assert.equal(await resolve({ cap: 4, baseMergeRound: stub(true) }), null);
+    // A head with a ledger of its own keeps its own list.
+    assert.deepEqual(await resolveDraftOpenActList({ ...context, currentHeadSha: fixture.headSha }, { repoRoot: fixture.tempDir, cap: 2, operatorCleared: true, baseMergeRound: stub(true) }), { headSha: fixture.headSha, openActCount: 1, blockers: [], operatorCleared: true });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+// Issue 3691: a real conflicted merge (resolved by hand) follows the decided round head by merges only, so the cap brakes read that round's facts and the focus decisions clear them.
+test("3691: resolveCapBrakes reads the latest round at a ledgerless conflicted-merge head, and keeps its result for the other four inputs", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "cap-brakes-conflicted-"));
+  try {
+    const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+    const commit = async (file, msg) => { await writeFile(path.join(dir, file), msg, "utf8"); git("add", "-A"); git("commit", "-q", "-m", msg); return git("rev-parse", "HEAD"); };
+    git("init", "-q", "-b", "main");
+    // The ledgers and focus files stay untracked, so no commit or checkout removes them.
+    await writeFile(path.join(dir, ".git", "info", "exclude"), "tmp/\n*.json\n", "utf8");
+    await commit("a.txt", "a");
+    git("checkout", "-q", "-b", "pr");
+    const round = await commit("a.txt", "pr side");
+    git("checkout", "-q", "main");
+    const main = await commit("a.txt", "main side");
+    git("update-ref", "refs/remotes/origin/main", main);
+    git("checkout", "-q", "pr");
+    assert.throws(() => git("merge", "-q", "--no-ff", "-m", "merge main", "main"), "the merge conflicts");
+    await writeFile(path.join(dir, "a.txt"), "resolved", "utf8");
+    git("add", "-A");
+    git("commit", "-q", "--no-edit");
+    const merged = git("rev-parse", "HEAD");
+    const act = (k) => ({ severity: "medium", angle: "correctness", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
+    const ledger = async (head, day) => {
+      const file = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-10", `draft_gate-${head}.json`);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${day}T00:00:00.000Z`, findings: ["a", "b"].map(act) }), "utf8");
+    };
+    await ledger(round, 1);
+    const ctx = (head) => ({ repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft: true, baseRefName: "main" } });
+    const brakes = (head, operatorFocusFile) => resolveCapBrakes(ctx(head), { repoRoot: dir, config: { version: 1 }, operatorFocusFile });
+    const fingerprints = (await brakes(round)).items.map((item) => item.slice(0, 16));
+    const focus = async (fps, name) => { const f = path.join(dir, name); await writeFile(f, JSON.stringify({ items: fps.map((fingerprint) => ({ fingerprint, decision: "fix it" })) }), "utf8"); return f; };
+    const full = await focus(fingerprints, "full.json");
+    const carried = await brakes(merged, full);
+    assert.deepEqual(carried.items, (await brakes(round)).items);
+    assert.equal(carried.operatorCleared, true);
+    assert.equal(carried.round, 1, "the merge-forced head does not count");
+    // A focus file that misses one fingerprint clears nothing, and an undecided merges-only head keeps the forced round.
+    assert.equal(await brakes(merged, await focus(fingerprints.slice(0, 1), "partial.json")), null);
+    assert.equal(await brakes(merged), null);
+    // A non-merge commit since the round head: no merges-only round, so no facts.
+    git("checkout", "-q", "-b", "later", merged);
+    const later = await commit("own.txt", "own change");
+    assert.equal(await brakes(later, full), null);
+    // A merge of the already merged main after a round at `merged` does not advance the merged base: no merges-only round.
+    await ledger(merged, 2);
+    const remerge = git("commit-tree", `${merged}^{tree}`, "-p", merged, "-p", "main", "-m", "re-merge main");
+    await access(full);
+    assert.equal((await brakes(merged, full)).operatorCleared, true, "the round head itself is carried");
+    assert.equal(await brakes(remerge, full), null);
+    // A head with a ledger of its own keeps its own facts.
+    await ledger(later, 3);
+    assert.equal((await brakes(later, full)).items.length, 2);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+// Issue 3691 (GATE-EXEC-CAP-BRAKES): a base merge never turns a once-per-set operator-only stop into an operator clear.
+test("3691: a held act set is notClearable at the round head and null at a ledgerless merges-only head, even with a full focus file", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "cap-brakes-held-"));
+  try {
+    const git = (...a) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", "-c", "commit.gpgsign=false", ...a], { cwd: dir, encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } }).trim();
+    const commit = async (file, msg) => { await writeFile(path.join(dir, file), msg, "utf8"); git("add", "-A"); git("commit", "-q", "-m", msg); return git("rev-parse", "HEAD"); };
+    git("init", "-q", "-b", "main");
+    await writeFile(path.join(dir, ".git", "info", "exclude"), "tmp/\n*.json\n", "utf8");
+    await commit("a.txt", "a");
+    git("checkout", "-q", "-b", "pr");
+    const rounds = [];
+    for (const n of [1, 2, 3, 4]) rounds.push(await commit(`r${n}.txt`, `round ${n}`));
+    git("checkout", "-q", "main");
+    const main = await commit("b.txt", "main side");
+    git("update-ref", "refs/remotes/origin/main", main);
+    git("checkout", "-q", "pr");
+    git("merge", "-q", "--no-ff", "-m", "merge main", "main");
+    const merged = git("rev-parse", "HEAD");
+    const act = (k) => ({ severity: "medium", angle: "correctness", summary: `defect ${k}`, files: [`src/${k}.mjs`], line: 1, judgeDisposition: "act", judgeTitle: `defect ${k}`, judgeFix: "fix it" });
+    for (const [i, head] of rounds.entries()) {
+      const file = path.join(dir, "tmp", "gate-findings", "owner-repo", "pr-10", `pre_approval_gate-${head}.json`);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ repo: "owner/repo", pr: 10, gate: "pre_approval_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: ["a", "b"].map(act) }), "utf8");
+    }
+    const brakes = (head, operatorFocusFile) => resolveCapBrakes({ repo: "owner/repo", pr: 10, currentHeadSha: head, prData: { isDraft: false, baseRefName: "main" } }, { repoRoot: dir, config: { version: 1 }, operatorFocusFile });
+    const facts = await brakes(rounds.at(-1));
+    const full = path.join(dir, "full.json");
+    await writeFile(full, JSON.stringify({ items: facts.items.map((item) => ({ fingerprint: item.slice(0, 16), decision: "fix it" })) }), "utf8");
+    assert.equal((await brakes(rounds.at(-1), full)).notClearable, true, "the round head reports the held set");
+    assert.equal(await brakes(merged, full), null, "the merges-only head keeps the forced round");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("3611: a base-only merge head carries the body-only list below the cap (round 2 of cap 4)", async () => {
