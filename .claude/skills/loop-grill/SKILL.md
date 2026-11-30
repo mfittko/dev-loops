@@ -196,7 +196,7 @@ Three distinct artifacts for tracker-first AND PR-body (two for local-planning, 
 
 1. **Rewritten description** (issue/PR/plan body): the fully rewritten, locked spec — context, decided approach, the authoritative `## AC / DoD matrix`, `## Non-goals`, `## Size forecast`, and `## Simplest design` (optional human-readable AC/DoD prose may accompany the matrix). No raw Q&A, no rationale narrative, no unresolved "suggested … or …" phrasing, no bare non-issue `#<number>`.
 
-2. **Results comment** (issue AND PR surfaces, posted separately per Step 4; its FIRST LINE MUST be exactly `## 🔬 Grill / refinement results`): the rationale. On an issue, a `grill-clean` verdict adds the line `simplicity-review: <n> findings, <n> corrected, <n> rejected`. For an interactive run the `source:` line reads `source: <handle> answers via operator Q&A` using the same resolved handle (fallback: `source: human answers via operator Q&A`).
+2. **Results comment** (issue AND PR surfaces, posted separately per Step 4; its FIRST LINE MUST be exactly `## 🔬 Grill / refinement results`): the rationale. On an issue, a `grill-clean` verdict adds the line `simplicity-review: <n> findings, <n> corrected, <n> rejected`. A results comment that names an open watchpoint, an unconfirmed claim or an open question carries no `simplicity-review:` line and no `grill-clean` verdict (Step 5 check 6, `GRILL-SUBLOOP-HONEST-HANDOFF`). For an interactive run the `source:` line reads `source: <handle> answers via operator Q&A` using the same resolved handle (fallback: `source: human answers via operator Q&A`).
 
 3. **Raw Q&A transcript** (ephemeral `tmp/issues/issue-<n>/grill/<timestamp>.md` only — never the body, never the comment):
 
