@@ -409,6 +409,52 @@ describe("promote-plan CLI", () => {
     }
   });
 
+  test("partial state: a link push failure returns git_link_push_failed and names the push command", async () => {
+    const { tempDir, repoDir, planPath, ghStub } = await setup();
+    try {
+      // A pre-push hook that rejects only the push of the link commit (its subject carries "to PR #").
+      const { mkdir, chmod } = await import("node:fs/promises");
+      const hookDir = path.join(repoDir, ".git", "hooks");
+      await mkdir(hookDir, { recursive: true });
+      const hookPath = path.join(hookDir, "pre-push");
+      await writeFile(hookPath, "#!/bin/sh\ngit log -1 --format=%s | grep -q 'to PR #' && exit 1\nexit 0\n", "utf8");
+      await chmod(hookPath, 0o755);
+
+      const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
+        cwd: repoDir,
+        env: ghStub.env,
+      });
+      assert.equal(result.code, 1);
+      const parsed = JSON.parse(result.stdout);
+      assert.equal(parsed.ok, false);
+      assert.equal(parsed.reason, "git_link_push_failed");
+      assert.equal(parsed.prNumber, 321);
+      assert.match(parsed.recovery, /git push origin /u);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("partial state: pr_number_unparseable recovery is one runnable sequence", async () => {
+    const { tempDir, repoDir, planPath, ghStub } = await setup(READY_PLAN, [
+      { assertArgs: ["pr", "create", "--draft"], stdout: "created\n" },
+    ]);
+    try {
+      const result = await runNode(cliPath, ["--plan-file", planPath, "--json"], {
+        cwd: repoDir,
+        env: ghStub.env,
+      });
+      assert.equal(result.code, 1);
+      const parsed = JSON.parse(result.stdout);
+      assert.equal(parsed.reason, "pr_number_unparseable");
+      assert.match(parsed.recovery, /gh pr list --head ".+" --json number,url\./u);
+      assert.match(parsed.recovery, /git add -- ".+" && git commit -m ".+" && git push origin /u);
+      assert.doesNotMatch(parsed.recovery, /node scripts\/refine\/promote-plan\.mjs/u);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("fail closed: a git diff error (exit >1) surfaces git_diff_failed and opens no PR", async () => {
     const { tempDir, repoDir, planPath } = await setup();
     try {

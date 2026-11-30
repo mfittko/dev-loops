@@ -121,7 +121,6 @@ personas:
     prompt: >-
       Audit for auth bypasses, secret leaks, insecure defaults,
       unsafe command execution, and data exposure risks.
-    defaultModel: null
 
   # Override an existing angle's prompt
   dry:
@@ -129,7 +128,6 @@ personas:
     prompt: >-
       Flag duplication. In this repo, also check for duplicated
       contract language across docs/ and skills/.
-    defaultModel: null
 
 # Override gate requirements
 refinement:

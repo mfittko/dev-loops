@@ -8,6 +8,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
@@ -314,7 +315,7 @@ export function formatPrSummary(prData, handoffResult, branchRules = null) {
   return lines.join("\n");
 }
 
-function formatIssueSummary(issueData, startupBundle, linkedPrData) {
+export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   const lines = [];
   lines.push(`Issue #${issueData.number}: ${issueData.title}`);
   lines.push(`  State: ${issueData.state}`);
@@ -335,8 +336,8 @@ function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   }
   
   if (issueData.body) {
-    const hasAc = /##\s*Acceptance Criteria|##\s*AC\b|###\s*Acceptance Criteria|###\s*AC\b/i.test(issueData.body);
-    lines.push(`  Acceptance criteria: ${hasAc ? "present" : "missing"}`);
+    const artifact = detectIssueRefinementArtifact({ body: issueData.body });
+    lines.push(`  Acceptance criteria: ${artifact.acItems.length > 0 || artifact.matrix.found ? "present" : "missing"}`);
   }
   
   if (linkedPrData) {

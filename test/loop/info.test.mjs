@@ -6,11 +6,26 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { RUN_ID_MARKERS } from "@dev-loops/core/loop/run-context";
+import { formatIssueSummary } from "../../scripts/loop/info.mjs";
 import { ensureTrustConfigCheckout, initGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
 const infoScriptPath = path.resolve("scripts/loop/info.mjs");
 
 const runNode = (args = [], options = {}) => runNodeHelper(infoScriptPath, args, options);
+
+test("formatIssueSummary reports acceptance criteria present for a matrix-only issue body", () => {
+  const matrixBody = [
+    "## Objective", "", "Why.", "",
+    "## AC / DoD matrix", "",
+    "| Outcome | Evidence |", "|---|---|", "| It works | A test proves it |", "",
+    "## Non-goals", "", "- nothing else", "",
+  ].join("\n");
+  const issue = { number: 1, title: "T", state: "OPEN", body: matrixBody };
+  assert.match(formatIssueSummary(issue, null, null), /Acceptance criteria: present/);
+  assert.match(formatIssueSummary({ ...issue, body: "## Objective\n\nWhy.\n" }, null, null), /Acceptance criteria: missing/);
+  // A checklist-only section is present even though it fails the refinement floor (no matrix).
+  assert.match(formatIssueSummary({ ...issue, body: "## Acceptance Criteria\n\n- [ ] works\n" }, null, null), /Acceptance criteria: present/);
+});
 
 // ── Argument parsing ────────────────────────────────────────────────
 

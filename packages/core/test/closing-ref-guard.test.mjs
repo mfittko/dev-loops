@@ -36,6 +36,7 @@ test("extractClosingIssueNumbers returns every closing reference, de-duplicated 
   assert.deepEqual(extractClosingIssueNumbers("Closes #2110 and also Resolves #2071"), [2110, 2071]);
   assert.deepEqual(extractClosingIssueNumbers("Closes #5, Closes #5"), [5]);
   assert.deepEqual(extractClosingIssueNumbers("no closing keyword"), []);
+  assert.deepEqual(extractClosingIssueNumbers("Closes: #5"), [5]);
 });
 
 test("extractIssueFromBranchSlug parses default and prefixed slugs", () => {
