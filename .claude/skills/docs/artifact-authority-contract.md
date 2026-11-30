@@ -155,8 +155,8 @@ The shipped default posture is therefore local-planning (epic #947, decision #7)
 | `scripts/github/resolve-tracker-local-spec.mjs` | Not a gate decision: default tracker adapter |
 | `scripts/loop/_loop-evidence.mjs` | Fail closed: library module that throws `ConfigLoadFailedError` to its caller |
 | `scripts/loop/_pre-pr-review-record.mjs` | Fail closed: uses `loadDevLoopConfigStrict`, so a malformed `.devloops` makes the pre-PR review guard refuse |
-| `scripts/loop/detect-internal-only-pr.mjs` | Fail closed: throws, so no `internalOnly` verdict is produced from a broken `.devloops` |
-| `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load failure throws and the refinement setting has no default fallback |
+| `scripts/loop/detect-internal-only-pr.mjs` | Fail closed: uses `loadDevLoopConfigStrict` from the resolved repo root and throws `config_load_failed`, so no `internalOnly` verdict is produced from a broken `.devloops` |
+| `scripts/loop/conductor-monitor.mjs` | Not a gate decision: read-only monitor report; a config load error falls back to the default refinement settings in the report |
 | `scripts/loop/detect-agent-stall.mjs` | Not a gate decision: stall detection setting |
 | `scripts/loop/inspect-run-viewer/server.mjs` | Not a gate decision: read-only viewer |
 | `scripts/loop/inspect-run.mjs` | Not a gate decision: read-only report; a `config_load_failed` from Copilot evidence drops that evidence and is named in the report missing marker, with no default fallback |

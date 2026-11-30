@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
@@ -948,6 +948,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
           comments: facts.comments,
           bodyLastEditedAt: facts.lastEditedAt,
           commentsTruncated: facts.commentsTruncated,
+          // Same repo-anchored resolver as runPickupRefinementGate, so both agree on a linked-doc-only issue.
+          resolveLinkedDoc: (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(repoRoot, p)),
         }));
         if (grill.state !== GRILL_STATE.GRILL_CLEAN) {
           issueReadiness = "needs_clarification";

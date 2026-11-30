@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { test } from "bun:test";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
+import { afterAll, test } from "bun:test";
 
 import { runConductorMonitor, isPrHealthy, listRepoAsyncRuns, selectLatestExitedRunForPr } from "../../scripts/loop/conductor-monitor.mjs";
 import { makeGhMock, runNode as runNodeHelper, writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
@@ -10,7 +11,13 @@ import { makeGhMock, runNode as runNodeHelper, writeGhStub as writeGhStubHelper 
 const scriptPath = path.resolve("scripts/loop/conductor-monitor.mjs");
 const mixedThreadsFixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
 
-const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
+// A runNode call without a cwd runs in an empty fixture repo (a .git entry, no .devloops),
+// so the monitor loads only the shipped defaults, never the checkout's own .devloops.
+const emptyRepo = mkdtempSync(path.join(os.tmpdir(), "dev-loops-conductor-monitor-cwd-"));
+mkdirSync(path.join(emptyRepo, ".git"));
+afterAll(() => rmSync(emptyRepo, { recursive: true, force: true }));
+
+const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, { cwd: emptyRepo, ...options });
 
 async function writeGhStub(tempDir, entries) {
   const { env } = await writeGhStubHelper(tempDir, entries);
@@ -274,6 +281,9 @@ test("conductor-monitor interprets each PR with the refinement config loaded fro
     await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 1\n", "utf8");
     assert.equal(await stateFor(), "round_cap_clean_fallback");
     assert.notEqual(defaultState, "round_cap_clean_fallback");
+    // maxCopilotRounds 0 means the cap does not apply, so the one completed round never caps the PR.
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n", "utf8");
+    assert.equal(await stateFor(), defaultState);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

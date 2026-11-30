@@ -209,7 +209,8 @@ Fail-closed semantics:
   - `bundleKind = needs_reconcile`
   - `routeKind = needs_reconcile`
   - `selectedStrategy = null` in the canonical bundle (`none` is permitted only as the startup wrapper's display key)
-  - `loopState = unknown`
+  - `loopState` = the passed resolved `loopState`, or `unknown` when none was resolved
+  - `executionMode` = the requested mode
   - `nextAction` must instruct reconciliation before routing/status answers
 - `loop build-envelope` MUST accept that intentional null strategy and emit an actionable terminal reconciliation envelope; it MUST NOT coerce the result into a routed strategy
   - exception: a `config_load_failed` startup (`bundle.configError` present) stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed` (`CONFIG-LOAD-FAIL-CLOSED` in [Artifact authority contract](artifact-authority-contract.md))

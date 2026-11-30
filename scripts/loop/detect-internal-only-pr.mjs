@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -109,7 +110,8 @@ async function fetchPrFiles({ repo, pr }, { env = process.env, ghCommand = "gh",
  * - No blacklist needed — a non-matching file is consumer-facing by definition.
  */
 export async function detectInternalOnly(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const { config } = await loadDevLoopConfig();
+  // Strict: a broken .devloops throws config_load_failed instead of falling back to the shipped patterns.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
   const matchers = buildPatternMatchers(config.internalPathPatterns ?? []);
   const files = await fetchPrFiles(options, { env, ghCommand, runChild });
 

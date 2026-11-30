@@ -727,6 +727,28 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
   }
 });
 
+test("startup readiness and the pickup gate agree on a linked-doc-only issue (resolveLinkedDoc)", async () => {
+  const { runPickupRefinementGate, buildGrillFactsSnapshot } = await import("../src/loop/issue-refinement-artifact.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const pathMod = await import("node:path");
+
+  const repoRoot = mkdtempSync(pathMod.join(tmpdir(), "refine-agree-"));
+  mkdirSync(pathMod.join(repoRoot, "tmp", "refinement"), { recursive: true });
+  writeFileSync(pathMod.join(repoRoot, "tmp", "refinement", "agree-plan.md"), "# plan\n");
+  const body = "## Plan\n\nSee tmp/refinement/agree-plan.md for details.\n" + NGOALS;
+  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ body }), stderr: "" });
+  try {
+    const decision = await runPickupRefinementGate({ issueNumber: 532, repo: "o/r", env: {}, runChild, repoRoot });
+    assert.equal(decision.action, "enqueue");
+    const resolveLinkedDoc = (p) => existsSync(pathMod.resolve(repoRoot, p));
+    assert.equal(buildGrillFactsSnapshot({ body, resolveLinkedDoc }).openGapCount, 0);
+    assert.equal(buildGrillFactsSnapshot({ body }).openGapCount, 1);
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("AC5 (3127): runPickupRefinementGate blocks, or diverts under --auto, a refined issue whose spec changed after the latest grill", async () => {
   const { runPickupRefinementGate } = await import("../src/loop/issue-refinement-artifact.mjs");
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.", createdAt: "2026-11-06T10:00:00Z" };

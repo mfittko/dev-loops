@@ -320,7 +320,8 @@ export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   }
   
   if (issueData.body) {
-    lines.push(`  Acceptance criteria: ${detectIssueRefinementArtifact({ body: issueData.body }).hasACs ? "present" : "missing"}`);
+    const artifact = detectIssueRefinementArtifact({ body: issueData.body });
+    lines.push(`  Acceptance criteria: ${artifact.acItems.length > 0 || artifact.matrix.found ? "present" : "missing"}`);
   }
   
   if (linkedPrData) {

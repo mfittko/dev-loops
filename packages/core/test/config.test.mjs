@@ -1488,6 +1488,19 @@ describe("loader — graceful degradation", () => {
     }
   });
 
+  test("L8b: .devloops is a directory (EISDIR) names the .devloops layer and the defaults still load", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L8b-"));
+    try {
+      await mkdir(path.join(tmpDir, ".devloops"));
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.equal(result.config.version, 1);
+      assert.ok(result.errors.some((error) => JSON.stringify(error).includes(".devloops")), `errors: ${JSON.stringify(result.errors)}`);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("L10: defaults.json is empty file", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L10-"));
     try {

@@ -114,6 +114,12 @@ describe("plan-file-promote-contract: front-matter link", () => {
     assert.equal(out, "---\nprNumber: 7\n---\n# Plan\n");
   });
 
+  test("writeLinkedPrNumber keeps the body when an empty front-matter block is followed by a later horizontal rule", () => {
+    const out = writeLinkedPrNumber("---\n---\n# Plan\n\nIntro\n\n---\n\nMore\n", 7);
+    assert.equal(out, "---\nprNumber: 7\n---\n# Plan\n\nIntro\n\n---\n\nMore\n");
+    assert.equal(parsePlanFrontMatter("---\nprNumber: 1\n---\n# Plan\n").frontMatter.prNumber, "1");
+  });
+
   test("writeLinkedPrNumber preserves other keys and replaces prNumber; idempotent", () => {
     const text = "---\nfoo: bar\nprNumber: 1\n---\n# Plan\n";
     const out = writeLinkedPrNumber(text, 5);

@@ -83,7 +83,7 @@ export const PLAN_FILE_PROMOTION_DOC_PATH_PATTERN =
 export function parsePlanFrontMatter(markdownText) {
   const text = typeof markdownText === "string" ? markdownText : "";
   // The opening fence must be the very first line.
-  const fenceMatch = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)?---[ \t]*(?:\r?\n|$)/u.exec(text);
+  const fenceMatch = /^---[ \t]*\r?\n(?:([\s\S]*?)\r?\n)??---[ \t]*(?:\r?\n|$)/u.exec(text);
   if (!fenceMatch || fenceMatch.index !== 0) {
     return { frontMatter: {}, body: text };
   }

@@ -21,6 +21,8 @@ test("formatIssueSummary reports acceptance criteria present for a matrix-only i
   const issue = { number: 1, title: "T", state: "OPEN", body: matrixBody };
   assert.match(formatIssueSummary(issue, null, null), /Acceptance criteria: present/);
   assert.match(formatIssueSummary({ ...issue, body: "## Objective\n\nWhy.\n" }, null, null), /Acceptance criteria: missing/);
+  // A checklist-only section is present even though it fails the refinement floor (no matrix).
+  assert.match(formatIssueSummary({ ...issue, body: "## Acceptance Criteria\n\n- [ ] works\n" }, null, null), /Acceptance criteria: present/);
 });
 
 // ── Argument parsing ────────────────────────────────────────────────

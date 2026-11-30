@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, rm, writeFile, mkdir } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { spawn } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { afterAll, test } from "bun:test";
 import { writeGhStub as writeGhStubHelper } from "../_helpers.mjs";
@@ -106,6 +106,50 @@ test("a .devloops internalPathPatterns override replaces the shipped default", a
   const custom = "version: 1\ninternalPathPatterns:\n  - \"^custom/\"\n  - \"^internal/\"\n";
   assert.equal((await detect("custom/foo.mjs\ninternal/bar.sh\n", { devloops: custom })).internalOnly, true);
   assert.equal((await detect("scripts/foo.mjs\n", { devloops: custom })).internalOnly, false);
+});
+
+test("an unknown-key .devloops fails closed with config_load_failed and no internalOnly verdict", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-internal-"));
+  try {
+    await mkdir(path.join(tempDir, ".git"));
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\nbogusKey: 1\n");
+    const env = await writeGhStub(tempDir, [
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        stdout: "scripts/x.mjs\n",
+      },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    assert.notEqual(result.code, 0);
+    assert.equal(result.stdout, "");
+    const err = JSON.parse(result.stderr);
+    assert.equal(err.ok, false);
+    assert.equal(err.code, "config_load_failed");
+    assert.equal("internalOnly" in err, false);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("a run from a repo subdirectory reads the repo-root .devloops override", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-detect-internal-"));
+  try {
+    execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
+    await mkdir(path.join(tempDir, "packages"));
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\ninternalPathPatterns:\n  - \"^tools/\"\n");
+    const env = await writeGhStub(tempDir, [
+      {
+        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "files", "--jq", ".files[].path"],
+        stdout: "scripts/x.mjs\n",
+      },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: path.join(tempDir, "packages") });
+    assert.equal(result.code, 0);
+    // The override narrows internal paths to ^tools/, so scripts/ is consumer-facing.
+    assert.equal(JSON.parse(result.stdout).internalOnly, false);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("the shipped default patterns apply when there is no .devloops", async () => {

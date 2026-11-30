@@ -127,6 +127,20 @@ test("runScopeBoundaryCrossChecker flags a shared token when one sibling's line 
   assert.ok(dup(make(["- This issue owns the API", "- Also this issue owns the API", "- Now this issue owns the API"])).some((e) => e.message.includes("'the api'")));
 });
 
+test("runScopeBoundaryCrossChecker ignores a negated ownership claim in either apostrophe form and still counts a plain claim", () => {
+  const dup = (boundary) => runScopeBoundaryCrossChecker(normalizeTreePayload({
+    root: 1,
+    issues: [
+      { number: 1, children: [2, 3], body: buildBody({ scope: "owns parent" }) },
+      { number: 2, parentNumber: 1, children: [], body: buildBody({ scope: "owns api" }) },
+      { number: 3, parentNumber: 1, children: [], body: buildBody({ scope: "owns ui", boundary }) },
+    ],
+  })).errors.filter((e) => e.code === "duplicate_ownership");
+  assert.equal(dup("It doesn't own api (#2).").length, 0);
+  assert.equal(dup("It doesn’t own api (#2).").length, 0);
+  assert.ok(dup("It owns api.").some((e) => e.message.includes("'api'")));
+});
+
 test("runScopeBoundaryCrossChecker flags a line that three of four siblings repeat", () => {
   const tree = normalizeTreePayload({
     root: 1,

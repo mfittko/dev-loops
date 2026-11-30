@@ -1,7 +1,7 @@
 ### Changed
 
 - `review_pr_ui` on a non-PR canonical target reconciles in the startup bundle; before, it routed to a write-capable strategy (#3472)
-- A startup reconcile reports the passed `loopState` and the requested `executionMode`, not `unknown` and the bounded default (#3472)
+- A startup reconcile reports the passed `loopState` and the requested `executionMode` (#3472)
 - `conductor-monitor` interprets each PR with the `.devloops` refinement config, including `maxCopilotRounds` (#3472)
 - `conductor-monitor` no longer runs the GitHub status pre-flight; `--skip-status-check` and its two env vars are removed (#3472)
 - A missing `.pi/dev-loop/defaults` layer adds no config warning (#3472)

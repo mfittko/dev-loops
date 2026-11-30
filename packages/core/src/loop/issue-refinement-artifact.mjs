@@ -1096,12 +1096,11 @@ function scanTopLevelNonCheckboxBulletLines(text) {
  * `findAllSectionsByPatterns` + `flattenSectionDeep` — the same union
  * `extractPrBodyUncheckedChecklistItems` reads) for top-level plain bullets
  * of ANY marker (no checkbox). Shares the section-set read with the
- * completeness block on purpose: a plain bullet invisible to
- * `validatePrBodySpec`'s own single-section read but visible to the
- * completeness block (a duplicate AC/DoD heading, or a bullet nested under a
- * `###` sub-heading) must still reject here, or the two surfaces diverge on
- * the same checkbox-marker fail-open class this module closes for the simple
- * single-section case. Local `scanTopLevelNonCheckboxBulletLines` scan, not
+ * completeness block on purpose: `validatePrBodySpec` and the
+ * completeness block read the same section union (a duplicate AC/DoD heading,
+ * or a bullet nested under a `###` sub-heading), so a plain bullet must reject
+ * here, or the two surfaces diverge on the same checkbox-marker fail-open
+ * class this module closes for the simple single-section case. Local `scanTopLevelNonCheckboxBulletLines` scan, not
  * `parseChecklistItems`'s `checked: null` state, so a non-dash plain bullet
  * (`*`/`+`/ordered) is caught too — `parseChecklistItems` and the shared
  * deterministic pre-approval completeness-block logic it backs (see
@@ -1721,15 +1720,15 @@ export function diffPrBodyAgainstIssue({ prBody = "", issueBody = "" } = {}) {
  * their snapshot here, so both see the same comments and the same open-gap
  * count (GRILL-SUBLOOP-SIMPLICITY-REVIEW). Pure.
  *
- * @param {{body?: string, comments?: Array, bodyLastEditedAt?: string|null, commentsTruncated?: boolean, surface?: string}} input
+ * @param {{body?: string, comments?: Array, bodyLastEditedAt?: string|null, commentsTruncated?: boolean, surface?: string, resolveLinkedDoc?: (path: string) => boolean}} input
  */
-export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue" } = {}) {
+export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue", resolveLinkedDoc } = {}) {
   const provenance = detectGrillProvenance(comments);
   return normalizeGrillSnapshot({
     loaded: true,
     detectRan: true,
     surface,
-    openGapCount: detectIssueRefinementArtifact({ body }).finding ? 1 : 0,
+    openGapCount: detectIssueRefinementArtifact({ body, resolveLinkedDoc }).finding ? 1 : 0,
     unresolvedGapCount: 0,
     provenanceRecorded: provenance.provenanceRecorded,
     provenanceBypass: provenance.bypass,
