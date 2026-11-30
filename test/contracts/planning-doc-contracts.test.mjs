@@ -41,7 +41,7 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /include every explicit acceptance criterion, definition-of-done item, and non-goal/i,
     /Proposed DoD/i,
     /explicit non-goals/i,
-    /explicit risks, watchpoints, and unresolved questions/i,
+    /explicit risks and unresolved questions, each resolved before the refinement is ready: an AC row, a non-goal or a named follow-up issue/i,
     /validation steps and tests to write first/i,
     /parallel fresh-context fan-out\/fan-in/i,
     /variant-a.+variant-b|variant-b.+variant-a/is,
@@ -311,9 +311,11 @@ test("refinement docs and prompts wire the optional audit handoff into the refin
     /scope\/AC/i,
     /DoD/i,
     /explicit non-goal \/ defer|non-goal\/defer/i,
-    /risk\/watchpoint/i,
+    /explicit non-goal \/ defer, or risk(?!\/)/i,
     /not.+rewrite or broaden/i,
   ], "agents/refiner.agent.md");
+  assert.doesNotMatch(refinerAgent, /watchpoint/i);
+  assertMatchesAll(await readRepo("skills/loop-grill/SKILL.md"), [/names no open watchpoint, unconfirmed claim or open question/], "skills/loop-grill/SKILL.md");
   assertRuleOwned("REFINER-NO-INVENT-AUDIT-FINDINGS", "agents/refiner.agent.md");
   // Owned-text check — marker survival alone must not mask dropping the no-invent clause.
   assert.match(extractOwnedText(refinerAgent, "REFINER-NO-INVENT-AUDIT-FINDINGS"), /invent audit findings/i);
