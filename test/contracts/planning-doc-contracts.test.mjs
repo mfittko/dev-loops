@@ -360,3 +360,9 @@ test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judg
   assert.match(await readRepo("agents/judge.agent.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
   assert.match(await readRepo("packages/core/src/config/extension-defaults.yaml"), /"C4: [^"]*REFINE-STATE-RECOVERY-ROWS/);
 });
+
+test("GRILL-SUBLOOP-HONEST-HANDOFF: an open watchpoint, unconfirmed claim or open question blocks grill-clean (#3530)", async () => {
+  const owned = extractOwnedText(await readRepo("docs/refinement-grill-state-graph.md"), "GRILL-SUBLOOP-HONEST-HANDOFF");
+  assert.match(owned, /open watchpoint.+unconfirmed claim.+open question/is);
+  assert.match(owned, /N unresolved items/);
+});

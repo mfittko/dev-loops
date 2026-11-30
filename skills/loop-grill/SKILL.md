@@ -234,7 +234,7 @@ Before emitting the verdict for a tracker-first or PR-body grill whose semantic 
 3. Neither the rewritten description nor the results comment contains a bare non-issue `#<number>`.
 4. A `🔬 Grill / refinement results` comment was actually posted. (Applies to every semantic pass, skip this check only for the provenance-recorded zero-iteration `grill_clean` path from Step 1, which has no rationale to post; a zero-gap semantic pass still MUST post one.)
 5. On an issue, a `grill-clean` results comment has the `simplicity-review: <n> findings, <n> corrected, <n> rejected` line with findings equal to corrected plus rejected. Never emit `grill-clean` without it.
-6. The results comment names no open watchpoint, unconfirmed claim or open question (`GRILL-SUBLOOP-HONEST-HANDOFF`). Never emit `grill-clean` while it does.
+6. The results comment names no open watchpoint, unconfirmed claim or open question (`GRILL-SUBLOOP-HONEST-HANDOFF`). Never emit `grill-clean` while it does. Emit `N unresolved items` instead.
 
 After write-back (and, for tracker-first or PR-body, after the above verification passes), emit the verdict line to stdout:
 
