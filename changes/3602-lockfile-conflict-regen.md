@@ -1,3 +1,3 @@
 ### Added
 
-- `resolve-pr-conflicts.mjs` resolves a root lockfile conflict by checking out the base lockfile and regenerating it with one fixed install command per lockfile name; a failed regenerate aborts the merge (#3602)
+- `resolve-pr-conflicts.mjs` regenerates a conflicted root lockfile from the base side with one fixed install command per name; a failed regenerate aborts the merge (#3602)
