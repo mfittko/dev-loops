@@ -691,7 +691,6 @@ async function emitPlan({
   }
   if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
   if (operatorFocusRaw?.items?.some((item) => (item.threadId !== undefined) !== Boolean(threadsFile))) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by ${threadsFile ? "threadId" : "fingerprint"} on this source`);
-  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined, threadsFile ? (source.parsed?.threads ?? []).map((thread) => thread?.threadId) : undefined);
   // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
   if (threadsFile) {
     const { parsed } = source, src = parsed?.source;
@@ -700,6 +699,7 @@ async function emitPlan({
       throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
     }
   }
+  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined, threadsFile ? (source.parsed?.threads ?? []).map((thread) => thread?.threadId) : undefined);
   // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
   if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
   // Mutation authority comes from the PR itself, never from the caller.

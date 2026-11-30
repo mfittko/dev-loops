@@ -527,6 +527,19 @@ test("a list-shaped threads file is refused with the capture recovery and nothin
   });
 });
 
+test("a list-shaped threads file with a threadId focus pin is refused with the capture recovery", async () => {
+  await withFixture(async ({ root, files, emit }) => {
+    await writeFile(files.threads, JSON.stringify(LIST_SHAPE));
+    const focus = path.join(root, "tmp", "focus-list-shape.json");
+    await writeFile(focus, JSON.stringify({ items: [{ threadId: "T-absent", replyDisposition: "deferred", replyNote: "later" }] }));
+    await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focus }), (error) => {
+      assert.match(error.message, /is not a github-sourced capture-review-threads --unresolved --bodies file/);
+      assert.match(error.recovery, /capture-review-threads\.mjs/);
+      return true;
+    });
+  });
+});
+
 test("a capture for another PR or repo, or an unbound input-sourced capture, is refused", async () => {
   await withFixture(async ({ files, emit }) => {
     for (const source of [{ type: "github", repo: REPO, pr: PR + 1 }, { type: "github", repo: "x/y", pr: PR }, { type: "input", inputPath: "in.json" }, { type: "stdin" }]) {
