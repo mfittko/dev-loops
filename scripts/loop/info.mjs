@@ -380,7 +380,15 @@ function buildPrInfo(prNumber, repo, cwd) {
   return { prData, handoffResult, branchRules };
 }
 
-function buildIssueInfo(issueNumber, repo, cwd) {
+function detectLinkage(issueNumber, repo, cwd) {
+  try {
+    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mjs"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
+  } catch {
+    return null; // Linked PR detection unavailable
+  }
+}
+
+function buildIssueInfo(issueNumber, repo, cwd, linkage) {
   const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
   
   // Run startup resolver with a synthetic neutral run id to avoid
@@ -403,9 +411,7 @@ function buildIssueInfo(issueNumber, repo, cwd) {
   
   let linkedPrInfo = null;
   try {
-    const linkageScript = path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mjs");
-    const linkage = runNode(linkageScript, ["--repo", repo, "--issue", String(issueNumber)], cwd);
-    if (linkage.hasOpenLinkedPr && linkage.prNumber) {
+    if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
       const prData = ghJson(["pr", "view", String(linkage.prNumber), "--repo", repo, "--json", "number,title,state,isDraft,headRefName,baseRefName,author,url"], cwd);
       
       let handoffResult = null;
@@ -439,26 +445,32 @@ function buildIssueInfo(issueNumber, repo, cwd) {
  * threshold is fresh, no timestamp is never stale). Returns null when stall detection is disabled.
  */
 export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd = process.cwd(), now = Date.now() }) {
-  let stall = { enabled: true, laneThresholdMinutes: 120 };
+  let stall = resolveWorkflowConfig({}, "stallDetection");
   const mainRoot = resolveMainWorktreeRoot(cwd);
   try {
     stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection");
   } catch { /* config problems keep the defaults */ }
   if (stall.enabled === false) return null;
   const context = readRunContext({ root: resolveWorktreePath({ repoRoot: mainRoot, kind, number }) });
-  const heartbeat = context?.lastHeartbeatAt ?? context?.mintedAt ?? null;
   let claimAt = null;
   if (prNumber !== null) {
     const loaded = await loadRunnerCoordinationState({ repo, pr: prNumber, cwd }).catch(() => null);
     claimAt = loaded?.state?.activeRun?.updatedAt ?? null;
   }
-  const thresholdMs = stall.laneThresholdMinutes * 60000;
-  const verdict = detectAgentStall({ lastActivityAt: heartbeat, sanctionedWatchAt: claimAt, now, thresholdMs });
-  const times = [heartbeat, claimAt].map((t) => Date.parse(t ?? "")).filter(Number.isFinite);
+  // One parse pass: only string timestamps that parse and are not in the future count. A bad
+  // heartbeat falls back to mintedAt, so a hostile or corrupt file cannot hide a stale lane.
+  const parse = (t) => {
+    const ms = typeof t === "string" ? Date.parse(t) : NaN;
+    return Number.isFinite(ms) && ms <= now ? ms : null;
+  };
+  const fileAt = parse(context?.lastHeartbeatAt) ?? parse(context?.mintedAt);
+  const times = [fileAt, parse(claimAt)].filter((t) => t !== null);
   const latest = times.length > 0 ? Math.max(...times) : null;
+  const thresholdMs = stall.laneThresholdMinutes * 60000;
+  const verdict = detectAgentStall({ lastActivityAt: latest, now, thresholdMs });
   return {
     lastActivityAt: latest === null ? null : new Date(latest).toISOString(),
-    ageMinutes: latest === null ? null : Math.floor(Math.max(0, now - latest) / 60000),
+    ageMinutes: latest === null ? null : Math.ceil((now - latest) / 60000),
     thresholdMinutes: stall.laneThresholdMinutes,
     stale: verdict.stalled,
     resume: `loop startup --${kind} ${number}`,
@@ -483,8 +495,10 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const repo = validateRepo(rawRepo);
   
   if (opts.issue !== undefined) {
-    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd);
-    const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkedPrInfo?.number ?? null, cwd });
+    // The lane is read before any handoff readback: that readback can refresh the claim it reports.
+    const linkage = detectLinkage(opts.issue, repo, cwd);
+    const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
+    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
 
     if (opts.json) {
       process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
@@ -492,8 +506,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + formatLaneLines(lane) + "\n");
     }
   } else {
-    const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
     const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
+    const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
 
     if (opts.json) {
       process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });

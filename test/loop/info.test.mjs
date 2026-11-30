@@ -653,13 +653,19 @@ test("info.mjs fails gracefully when repo cannot be detected", async () => {
 const LANE_NOW = Date.parse("2026-11-30T12:00:00.000Z");
 const minutesAgo = (m) => new Date(LANE_NOW - m * 60000).toISOString();
 
-async function laneFixture({ heartbeat = null, minted = null, claimAt = null, release = false, config = null } = {}) {
+// A real linked worktree, so run-context writers treat the directory as a lane worktree.
+function linkWorktree(root, worktree) {
+  execFileSync("git", ["-C", root, "worktree", "add", "-q", "--detach", worktree], { stdio: "ignore" });
+}
+
+async function laneFixture({ heartbeat = null, minted = null, claimAt = null, release = false, config = null, linked = false } = {}) {
   const { buildLaneInfo } = await import("../../scripts/loop/info.mjs");
   const { claimRunnerOwnership, releaseRunnerOwnership } = await import("../../scripts/loop/_pr-runner-coordination.mjs");
   const root = await mkdtemp(path.join(os.tmpdir(), "info-lane-"));
   initGitFixture(root);
   if (config) await writeFile(path.join(root, ".devloops.json"), JSON.stringify({ version: 1, ...config }));
   const worktree = path.join(root, "tmp", "worktrees", "dev-loops", "pr-7");
+  if (linked) linkWorktree(root, worktree);
   if (heartbeat || minted) {
     mkdirSync(path.join(worktree, ".pi"), { recursive: true });
     writeFileSync(path.join(worktree, ".pi", "dev-loop-run-context.json"), JSON.stringify({ runId: "r1", mintedAt: minted ?? heartbeat, ...(heartbeat ? { lastHeartbeatAt: heartbeat } : {}) }));
@@ -707,11 +713,49 @@ test("lane report: claim only is stale when old; a released claim falls back to 
   }
 });
 
-test("lane report: age equal to the threshold is not stale, one minute more is", async () => {
-  for (const [age, stale] of [[120, false], [121, true]]) {
+test("lane report: age equal to the threshold is not stale, one minute more is, and a stale age prints above the threshold", async () => {
+  for (const [age, stale, printed] of [[120, false, 120], [121, true, 121], [120.5, true, 121]]) {
     const { root, lane } = await laneFixture({ heartbeat: minutesAgo(age) });
-    try { assert.equal((await lane()).stale, stale); } finally { await rm(root, { recursive: true, force: true }); }
+    try {
+      const result = await lane();
+      assert.equal(result.stale, stale);
+      assert.equal(result.ageMinutes, printed);
+    } finally { await rm(root, { recursive: true, force: true }); }
   }
+});
+
+test("lane report: one parse pass, so a numeric mintedAt is unknown and never stale", async () => {
+  const { root, worktree, lane } = await laneFixture();
+  mkdirSync(path.join(worktree, ".pi"), { recursive: true });
+  writeFileSync(path.join(worktree, ".pi", "dev-loop-run-context.json"), JSON.stringify({ runId: "r1", mintedAt: 1000 }));
+  try {
+    assert.deepEqual(await lane(), { lastActivityAt: null, ageMinutes: null, thresholdMinutes: 120, stale: false, resume: "loop startup --pr 7" });
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("lane report: a valid heartbeat is used; an unparseable, empty or future one falls back to mintedAt", async () => {
+  for (const [heartbeat, age] of [[minutesAgo(10), 10], ["x", 500], ["", 500], ["2999-01-01T00:00:00.000Z", 500]]) {
+    const { root, worktree, lane } = await laneFixture();
+    mkdirSync(path.join(worktree, ".pi"), { recursive: true });
+    writeFileSync(path.join(worktree, ".pi", "dev-loop-run-context.json"), JSON.stringify({ runId: "r1", mintedAt: minutesAgo(500), lastHeartbeatAt: heartbeat }));
+    try {
+      const result = await lane();
+      assert.equal(result.ageMinutes, age, `heartbeat ${JSON.stringify(heartbeat)}`);
+      assert.equal(result.stale, age > 120);
+    } finally { await rm(root, { recursive: true, force: true }); }
+  }
+});
+
+test("lane report: an old heartbeat is stale and a startup refresh makes the lane fresh", async () => {
+  const { refreshRunContextHeartbeat } = await import("@dev-loops/core/loop/run-context");
+  const { root, worktree, lane } = await laneFixture({ heartbeat: minutesAgo(300), linked: true });
+  try {
+    assert.equal((await lane()).stale, true);
+    assert.equal(refreshRunContextHeartbeat({ env: { DEVLOOPS_RUN_ID: "r1" }, cwd: worktree, now: new Date(LANE_NOW - 60000) }) !== null, true);
+    const after = await lane();
+    assert.equal(after.stale, false);
+    assert.equal(after.ageMinutes, 1);
+  } finally { await rm(root, { recursive: true, force: true }); }
 });
 
 test("lane report: no timestamp is unknown and never stale; a corrupt file reads as unknown", async () => {
@@ -744,7 +788,10 @@ test("lane report honors laneThresholdMinutes and workflow.stallDetection.enable
 });
 
 test("lane report resolves an issue target's worktree and linked PR claim", async () => {
-  const { root, lane } = await laneFixture({ claimAt: minutesAgo(5) });
+  const { root, lane } = await laneFixture({ claimAt: minutesAgo(50) });
+  const issueWorktree = path.join(root, "tmp", "worktrees", "dev-loops", "issue-9");
+  mkdirSync(path.join(issueWorktree, ".pi"), { recursive: true });
+  writeFileSync(path.join(issueWorktree, ".pi", "dev-loop-run-context.json"), JSON.stringify({ runId: "r9", mintedAt: minutesAgo(400), lastHeartbeatAt: minutesAgo(5) }));
   try {
     const result = await lane({ kind: "issue", number: 9, prNumber: 7 });
     assert.equal(result.resume, "loop startup --issue 9");
@@ -753,8 +800,59 @@ test("lane report resolves an issue target's worktree and linked PR claim", asyn
   } finally { await rm(root, { recursive: true, force: true }); }
 });
 
+const realMinutesAgo = (m) => new Date(Date.now() - m * 60000).toISOString();
+
+test("info.mjs --pr reads the lane before a readback can refresh the stale claim", async () => {
+  const { root } = await laneFixture({ claimAt: realMinutesAgo(400) });
+  try {
+    const coordination = path.resolve("scripts/loop/_pr-runner-coordination.mjs");
+    const ghPath = path.join(root, "gh");
+    // The gh call stands in for the handoff readback: it rewrites the claim as fresh.
+    await writeFile(ghPath, [
+      "#!/usr/bin/env node",
+      "(async () => {",
+      `  const { claimRunnerOwnership } = await import(${JSON.stringify(coordination)});`,
+      `  await claimRunnerOwnership({ repo: 'o/r', pr: 7, runId: 'r1', cwd: ${JSON.stringify(root)}, now: new Date().toISOString() });`,
+      "  process.stdout.write(JSON.stringify({ number: 7, title: 'T', body: '', state: 'OPEN', isDraft: false, headRefName: 'h', baseRefName: 'main', author: { login: 'u' }, mergedAt: null, url: 'u', reviewRequests: [] }) + '\\n');",
+      "})();",
+    ].join("\n"));
+    chmodSync(ghPath, 0o755);
+    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    const result = await runNode(["--pr", "7", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: root });
+    assert.equal(JSON.parse(result.stdout).stale, true, result.stderr);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
+test("info.mjs --issue from a linked lane worktree leaves the run-context file byte-identical", async () => {
+  const { root } = await laneFixture();
+  const issueWorktree = path.join(root, "tmp", "worktrees", "dev-loops", "issue-9");
+  execFileSync("git", ["-C", root, "remote", "add", "origin", "https://github.com/o/r.git"], { stdio: "ignore" });
+  linkWorktree(root, issueWorktree);
+  mkdirSync(path.join(issueWorktree, ".pi"), { recursive: true });
+  const file = path.join(issueWorktree, ".pi", "dev-loop-run-context.json");
+  writeFileSync(file, JSON.stringify({ runId: "r9", mintedAt: realMinutesAgo(300), lastHeartbeatAt: realMinutesAgo(300) }));
+  try {
+    const before = readFileSync(file, "utf8");
+    const ghPath = path.join(root, "gh");
+    await writeFile(ghPath, [
+      "#!/usr/bin/env node",
+      "const a = process.argv.slice(2);",
+      "if (a[0] === 'issue' && a[1] === 'view') { process.stdout.write(JSON.stringify({ number: 9, title: 'T', body: '', state: 'OPEN', labels: [], assignees: [], milestone: null, url: 'u' }) + '\\n'); process.exit(0); }",
+      "if (a[0] === 'api' && a[1] === 'graphql') { process.stdout.write(JSON.stringify({ data: { repository: { issue: { timelineItems: { pageInfo: { hasNextPage: false }, nodes: [] } } } } }) + '\\n'); process.exit(0); }",
+      "process.exit(1);",
+    ].join("\n"));
+    chmodSync(ghPath, 0o755);
+    const env = { ...process.env, PATH: `${root}:${process.env.PATH}` };
+    delete env.DEVLOOPS_RUN_ID;
+    delete env.PI_SUBAGENT_RUN_ID;
+    const result = await runNode(["--issue", "9", "--repo", "o/r", "--json", "--jq", ".lane"], { env, cwd: issueWorktree });
+    assert.equal(JSON.parse(result.stdout).stale, true, result.stderr);
+    assert.equal(readFileSync(file, "utf8"), before);
+  } finally { await rm(root, { recursive: true, force: true }); }
+});
+
 test("info.mjs --pr --json prints the lane object and text prints the stale line without touching the run-context file", async () => {
-  const { root, worktree } = await laneFixture({ heartbeat: minutesAgo(300) });
+  const { root, worktree } = await laneFixture({ heartbeat: realMinutesAgo(300) });
   try {
     const file = path.join(worktree, ".pi", "dev-loop-run-context.json");
     const before = readFileSync(file, "utf8");

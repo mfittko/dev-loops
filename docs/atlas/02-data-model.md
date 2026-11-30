@@ -40,6 +40,7 @@ erDiagram
     RUN_CONTEXT {
         string runId PK
         string mintedAt
+        string lastHeartbeatAt
     }
     RUNNER_CLAIM {
         int schemaVersion
