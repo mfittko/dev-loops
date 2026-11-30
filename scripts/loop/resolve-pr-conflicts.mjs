@@ -376,6 +376,9 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
 
   // diff3 conflict style so conflict hunks carry the merge BASE — the additive
   // CHANGELOG resolver needs it to tell a true insertion from a modify/delete.
+  // Tracked paths already dirty before the merge are the operator's edits: the regenerate check must never restore them.
+  const baselineDiff = await run("git", ["diff", "--name-only", "-z"], { cwd, env });
+  const baselineDirty = new Set(baselineDiff.stdout.split("\0").filter(Boolean));
   const merge = await run("git", [...identity, "-c", "merge.conflictStyle=diff3", "merge", "--no-edit", `origin/${base}`], { cwd, env });
   if (merge.code === 0) {
     const result = { ok: true, action: "clean_merge", base, resolvedFiles: [], pushed: false };
@@ -466,15 +469,20 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
   }
   // A regenerate step (yarn install in a zero-install repo) can rewrite tracked files other than the lockfile.
   // Committing only the lockfile would push an inconsistent merge, so refuse and restore those paths.
-  const dirty = await run("git", ["diff", "--name-only"], { cwd, env });
-  const dirtyPaths = dirty.stdout.split("\n").filter(Boolean);
+  const dirty = lockfiles.length > 0 ? await run("git", ["diff", "--name-only", "-z"], { cwd, env }) : { code: 0, stdout: "", stderr: "" };
+  const dirtyPaths = dirty.stdout.split("\0").filter((p) => p && !baselineDirty.has(p));
   if (dirty.code !== 0 || dirtyPaths.length > 0) {
     await abortMerge({ cwd, env });
-    if (dirtyPaths.length > 0) await run("git", ["checkout", "--", ...dirtyPaths], { cwd, env });
+    const restore = dirtyPaths.length > 0 ? await run("git", ["checkout", "--", ...dirtyPaths], { cwd, env }) : null;
+    const restoreNote = restore && restore.code !== 0
+      ? ` Restoring ${dirtyPaths.join(", ")} failed: ${restore.stderr.trim() || `exit ${restore.code}`}; the working tree is not clean.`
+      : "";
     const err = new Error(
       dirty.code !== 0
         ? `git diff failed after lockfile regeneration: ${dirty.stderr.trim() || `exit ${dirty.code}`}; merge aborted, branch unchanged.`
-        : `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted, branch unchanged. Resolve the conflict manually.`,
+        : restoreNote
+          ? `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted.${restoreNote}`
+          : `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted, branch unchanged. Resolve the conflict manually.`,
     );
     err.conflictFiles = conflictFiles;
     throw err;

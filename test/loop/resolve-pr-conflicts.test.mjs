@@ -812,6 +812,53 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
     }
   });
 
+  test("refuses and restores a regenerate edit to a non-ASCII tracked file", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("yarn.lock"), { file: "ä.txt", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      await assert.rejects(
+        () => resolveWith(workDir, async () => {
+          await writeFile(path.join(workDir, "ä.txt"), "changed\n", "utf8");
+          return { code: 0, stdout: "", stderr: "" };
+        }),
+        (err) => {
+          assert.match(err.message, /changed other tracked files: ä\.txt; merge aborted, branch unchanged/);
+          return true;
+        },
+      );
+      assert.equal(git(workDir, ["status", "--porcelain", "--untracked-files=no"]).trim(), "");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an uncommitted edit to an unrelated tracked file survives a lockfile merge", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("package-lock.json"), { file: "notes.txt", base: "x\n", ours: "x\n", theirs: "x\n" }]);
+    try {
+      await writeFile(path.join(workDir, "notes.txt"), "mine\n", "utf8");
+      const result = await resolveWith(workDir, recorder().fn);
+      assert.equal(result.action, "resolved");
+      assert.equal(await readFile(path.join(workDir, "notes.txt"), "utf8"), "mine\n");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
+  test("an uncommitted edit to an unrelated tracked file survives a CHANGELOG-only merge", async () => {
+    const add = (entry) => CHANGELOG_BASE.replace("- shared earlier entry (#1)", `- shared earlier entry (#1)\n- ${entry}`);
+    const { tempDir, workDir } = await setupMulti([
+      { file: "CHANGELOG.md", base: CHANGELOG_BASE, ours: add("ours (#100)"), theirs: add("theirs (#101)") },
+      { file: "notes.txt", base: "x\n", ours: "x\n", theirs: "x\n" },
+    ]);
+    try {
+      await writeFile(path.join(workDir, "notes.txt"), "mine\n", "utf8");
+      const result = await resolveWith(workDir, recorder().fn);
+      assert.equal(result.action, "resolved");
+      assert.equal(await readFile(path.join(workDir, "notes.txt"), "utf8"), "mine\n");
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
+
   test("refuses a lockfile conflict next to another conflicted path, naming all, with no commit", async () => {
     const { tempDir, workDir } = await setupMulti([lock("package-lock.json"), lock("package.json")]);
     try {
