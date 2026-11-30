@@ -505,6 +505,23 @@ test("a startup reconcile reports the requested executionMode and the passed loo
   assert.equal(bundle.loopState, "unresolved_feedback_present");
 });
 
+test("an early startup reconcile on an invalid targetPreference reports the passed loopState", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT,
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
+      ownership: DEV_LOOP_ACTOR.COPILOT,
+      nextActor: DEV_LOOP_ACTOR.USER,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+    },
+    targetPreference: "bogus",
+    loopState: "unresolved_feedback_present",
+  });
+  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
+  assert.equal(bundle.loopState, "unresolved_feedback_present");
+});
+
 test("authoritative startup/resume bundle fails closed on target identity conflicts", () => {
   const input = resolvableBundleInput();
   assert.equal(resolveAuthoritativeStartupResumeBundle(input).bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);

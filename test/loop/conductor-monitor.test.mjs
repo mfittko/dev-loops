@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -284,6 +285,32 @@ test("conductor-monitor interprets each PR with the refinement config loaded fro
     // maxCopilotRounds 0 means the cap does not apply, so the one completed round never caps the PR.
     await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 0\n", "utf8");
     assert.equal(await stateFor(), defaultState);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("conductor-monitor loads .devloops from the repo root when run from a checkout subdirectory", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-conductor-monitor-subdir-"));
+
+  try {
+    const { repoRoot, sessionsRoot, asyncRunsRoot, asyncResultsRoot } = await createAutoResumeRoots(tempDir);
+    execFileSync("git", ["init", "-q"], { cwd: repoRoot });
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 1\n", "utf8");
+    const prs = [{
+      number: 17,
+      reviews: [{
+        id: "r-1",
+        author: { login: "copilot-pull-request-reviewer[bot]" },
+        state: "COMMENTED",
+        submittedAt: "2026-06-02T08:00:00Z",
+        commit: { oid: "oldsha-1" },
+      }],
+      statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
+    }];
+    const { runChild } = makeGhMock(buildGhEntries({ prs }));
+    const result = await runAutoResumeMonitor({ repo: "owner/repo", repoRoot: path.join(repoRoot, "tmp"), sessionsRoot, asyncRunsRoot, asyncResultsRoot, runChild });
+    assert.equal(result.prs[0].state, "round_cap_clean_fallback");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

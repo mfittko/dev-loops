@@ -1,5 +1,7 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
 import { parseArgs } from "node:util";
 import { parsePositiveInteger, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
@@ -10,6 +12,7 @@ import {
 } from "@dev-loops/core/loop/refinement-grill-state";
 import { buildGrillFactsSnapshot } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const HELP = `Usage: detect-refinement-grill-state.mjs [--input <path> | --body-file <path> [--surface issue|pr|plan] [--comments-file <path>] [--repo <owner/name> --number <n>]]
 Detect refinement/grill sub-loop state.
@@ -135,7 +138,7 @@ export function parseDetectGrillCliArgs(argv) {
 
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, runChild: run = runChild, env = process.env } = {},
+  { stdout = process.stdout, stderr = process.stderr, runChild: run = runChild, env = process.env, cwd = process.cwd() } = {},
 ) {
   const options = parseDetectGrillCliArgs(argv);
   if (options.help) { stdout.write(HELP); return; }
@@ -171,7 +174,16 @@ export async function runCli(
     // at await_answers. This body-file mode computes ONLY the deterministic AC-presence signal
     // via the single is-it-refined source of truth, detectIssueRefinementArtifact, plus the
     // recorded-provenance signal from the comments (ADR 0084); startup reads the same facts through the same function.
-    snapshot = buildGrillFactsSnapshot({ body, comments, bodyLastEditedAt, commentsTruncated: facts?.commentsTruncated, surface });
+    // Same repo-anchored resolver as startup, so both agree on a linked-doc-only issue.
+    const repoRoot = resolveRepoRoot(cwd);
+    snapshot = buildGrillFactsSnapshot({
+      body,
+      comments,
+      bodyLastEditedAt,
+      commentsTruncated: facts?.commentsTruncated,
+      surface,
+      resolveLinkedDoc: (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(repoRoot, p)),
+    });
   }
 
   const interpretation = interpretRefinementGrillState(snapshot);

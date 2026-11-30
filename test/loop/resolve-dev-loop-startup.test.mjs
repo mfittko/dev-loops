@@ -1654,7 +1654,7 @@ function grilledFacts({ section = true, review = true, matrix = true, body: over
 
 const GRILL_STOP_CASES = [
   ["never grilled", { comments: [] }, "provenance_missing"],
-  // Issue 3472: startup passes no resolveLinkedDoc callback, so a linked doc alone is no refinement artifact.
+  // Issue 3472: the fixture repo has no tmp/refinement/735-plan.md, so the linked doc does not resolve and is no refinement artifact.
   ["never grilled, prose-only body", { body: PROSE_BODY, comments: [] }, "await_answers"],
   ["no Simplest design section", { section: false }, "simplest_design_missing"],
   ["no simplicity-review line", { review: false }, "simplicity_review_missing"],
@@ -1689,6 +1689,21 @@ for (const preference of ["prefer_local", "prefer_github_first"]) {
     });
   }
 }
+
+test("3472: a linked-doc-only body is ready when the linked doc exists in the repo", async () => {
+  const input = await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await mkdir(path.join(tempDir, "tmp", "refinement"), { recursive: true });
+    await writeFile(path.join(tempDir, "tmp", "refinement", "735-plan.md"), "# plan\n", "utf8");
+    const stub = await writeGhStubHelper(tempDir, [
+      noLinkedPrGraphqlEntry(),
+      grillGraphqlEntry({ body: PROSE_BODY }),
+      { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+    ], { matchMode: "claims" });
+    return buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: false, targetPreference: "prefer_local", env: { ...stub.env, ...resolverTestEnv() } });
+  }, { prefix: "resolve-dev-loop-linked-doc-" });
+  assert.equal(input.issueReadiness, "ready");
+});
 
 test("3462: a clean grill proceeds on prefer_local, with and without --lightweight", async () => {
   const run = (extra) => withTempDir(async (tempDir) => {

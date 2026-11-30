@@ -1028,6 +1028,7 @@ function synthesizeCanonicalStateFromShorthand(input, intent) {
 export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   let canonicalState = normalizeState(input.currentState);
   const intent = normalizeIntent(input.intent);
+  const loopState = normalizeOptionalLoopState(input.loopState);
   if (!canonicalState) {
     canonicalState = synthesizeCanonicalStateFromShorthand(input, intent);
   }
@@ -1040,6 +1041,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   if (!canonicalState) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing requires a valid canonical current state.",
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1048,6 +1050,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing received an invalid public dev-loop intent.",
       canonicalState,
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1056,6 +1059,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: `Authoritative startup/resume routing received an invalid execution mode value; allowed values: ${ALLOWED_MODE_VALUES_TEXT}.`,
       canonicalState,
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1067,6 +1071,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: "`mode=bounded_handoff` conflicts with the `auto_continue_current` intent; `auto_continue_current` always uses durable auto execution mode.",
       canonicalState,
+      loopState,
       executionMode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
     });
   }
@@ -1083,6 +1088,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: `Authoritative startup/resume routing received an invalid targetPreference value; allowed values: ${ALLOWED_TARGET_PREFERENCE_VALUES_TEXT}.`,
       canonicalState,
+      loopState,
       executionMode: effectiveMode,
     });
   }
@@ -1102,7 +1108,6 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   const normalizedIssueLinkageResolution = normalizeIssueLinkageResolutionForBundle(canonicalState, issueLinkageResolution);
   const issueReadinessProvided = input.issueReadiness !== undefined && input.issueReadiness !== null;
   const issueAssignmentStateProvided = input.issueAssignmentState !== undefined && input.issueAssignmentState !== null;
-  const loopState = normalizeOptionalLoopState(input.loopState);
 
   if (asyncRunProvided && asyncRun === null) {
     return buildStartupResumeBundleReconcile({
