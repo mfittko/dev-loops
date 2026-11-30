@@ -195,7 +195,9 @@ test("round_retired: removed plan and a newer retirement record for the gate", a
     await writeJson(record, { gate: "draft_gate", retiredAt: new Date(200000).toISOString() });
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
     await writeJson(record, { gate: GATE, retiredAt: new Date(200000).toISOString() });
-    assert.equal((await run(root, planPath)).outcome, "round_retired");
+    const retiredResult = await run(root, planPath);
+    assert.equal(retiredResult.outcome, "round_retired");
+    assert.equal(retiredResult.remedy, undefined);
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     const beforeRetired = await snapshot(root);
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
