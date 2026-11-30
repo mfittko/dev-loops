@@ -517,7 +517,7 @@ test("emitted and pulled THREAD full binds missing output without an execution d
     const head = await initPristineGitFixture(root);
     const tmpRoot = path.join(root, "tmp"), threadsFile = path.join(tmpRoot, "threads.json");
     await mkdir(tmpRoot, { recursive: true });
-    await writeFile(threadsFile, JSON.stringify({ ok: true, repo: REPO, pr: PR, threads: [{ threadId: "PRRT_T1", isResolved: false, trusted: true }] }));
+    await writeFile(threadsFile, JSON.stringify({ ok: true, source: { type: "github", repo: REPO, pr: PR }, threads: [{ threadId: "PRRT_T1", bodies: ["fix"] }] }));
     const plan = await emitFixerWorkOrder({ repo: REPO, pr: PR, headSha: head, phase: "full", threadsFile, cwd: root,
       fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
     const pulled = await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity,
@@ -547,7 +547,7 @@ async function threadFixture(root, { site = false, commitCandidate = false, oper
   const candidate = commitCandidate ? execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(), encoding: "utf8" }).trim() : head;
   const tmpRoot = path.join(root, "tmp"), threadsFile = path.join(tmpRoot, "threads.json");
   await mkdir(tmpRoot, { recursive: true });
-  await writeFile(threadsFile, JSON.stringify({ ok: true, repo: REPO, pr: PR, threads: [{ threadId: "PRRT_T1", isResolved: false, trusted: true }] }));
+  await writeFile(threadsFile, JSON.stringify({ ok: true, source: { type: "github", repo: REPO, pr: PR }, threads: [{ threadId: "PRRT_T1", bodies: ["fix"] }] }));
   const operatorFocusFile = operatorFocus ? path.join(tmpRoot, "focus.json") : undefined;
   if (operatorFocusFile) await writeFile(operatorFocusFile, JSON.stringify(operatorFocus));
   const plan = await emitFixerWorkOrder({ repo: REPO, pr: PR, headSha: head, phase: "full", threadsFile, operatorFocusFile, cwd: root,

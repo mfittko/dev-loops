@@ -197,7 +197,7 @@ async function emitOverUnfinishedPlan() {
   const src = path.join(root, "tmp", "src");
   await mkdir(src, { recursive: true });
   const threads = path.join(src, "threads.json");
-  await writeFile(threads, JSON.stringify({ ok: true, repo: "o/r", pr: 7, threads: [{ trusted: true, threadId: "T1", commentId: 1, body: "fix", isResolved: false, isOutdated: false, path: "src/a.mjs", line: 3 }] }));
+  await writeFile(threads, JSON.stringify({ ok: true, source: { type: "github", repo: "o/r", pr: 7 }, threads: [{ threadId: "T1", path: "src/a.mjs", line: 3, isOutdated: false, bodies: ["fix"] }] }));
   const reviews = ["draft_gate", "pre_approval_gate"].map((gate, id) => ({ id: id + 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
     body: [`Gate review: ${gate}`, `Reviewed head SHA: ${head}`, "Verdict: clean", "Findings summary: no issues found", "Next action: mark ready for review"].join("\n") }));
   const common = { repo: "o/r", pr: 7, headSha: head, cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchVerdictMarkers: async ({ headSha }) => summarizeGateReviewCommentMarkers(reviews, { headSha }) };
