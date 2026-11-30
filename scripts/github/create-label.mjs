@@ -68,6 +68,7 @@ export function parseCreateLabelCliArgs(argv) {
     force: values.force === true,
     jq: values.jq,
     silent: values.silent === true,
+    fields: values.fields,
   };
 }
 

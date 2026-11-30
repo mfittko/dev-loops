@@ -33,6 +33,8 @@ import {
 } from "@dev-loops/core/claude/headless-entry";
 import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
 
+const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
+
 function parseCliArgs(argv) {
   const opts = { dryRun: false, claudeBin: DEFAULT_CLAUDE_BIN };
   const { tokens } = parseArgs({
@@ -91,7 +93,7 @@ async function main(argv) {
   try {
     opts = parseCliArgs(argv);
   } catch (error) {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n");
+    process.stderr.write(JSON.stringify({ ok: false, error: error.message, hint: `Usage: ${USAGE}` }) + "\n");
     return 1;
   }
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));

@@ -59,10 +59,12 @@ test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
   const missing = runNode("scripts/claude/headless-dev-loop.mjs", ["--issue", "--dry-run"]);
   assert.notEqual(missing.status, 0);
   assert.match(missing.stderr, /Missing value for --issue/);
+  assert.match(missing.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 
   const unknown = runNode("scripts/claude/headless-dev-loop.mjs", ["--dry-run", "--bogus"]);
   assert.notEqual(unknown.status, 0);
   assert.match(unknown.stderr, /unknown argument: --bogus/);
+  assert.match(unknown.stderr, /Usage: node scripts\/claude\/headless-dev-loop\.mjs/);
 });
 
 test("headless entry + smoke scripts do not import the Pi SDK", async () => {

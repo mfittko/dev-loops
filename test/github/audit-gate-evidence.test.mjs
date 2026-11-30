@@ -11,6 +11,11 @@ const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mjs");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, trustGhEntries(entries));
 
+test("parseAuditGateEvidenceCliArgs carries --fields into the returned options", () => {
+  const options = parseAuditGateEvidenceCliArgs(["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fields", "ok"]);
+  assert.equal(options.fields, "ok");
+});
+
 // Build a runChild that routes each gh invocation by its first positional arg
 // after the verb: `pr view` -> head oid; `api ... issues/.../comments` ->
 // issue-comment payload; `api ... pulls/.../reviews` -> review payload.

@@ -322,7 +322,7 @@ export async function runCli(
     const carry = { "--baseline-sha": baselineSha, "--stall-started-at-ms": stallStartedAtMs };
     result = { ...result, ...pendingFields({ remainingMs: pendingRemainingMs, command: scriptCommand(import.meta.url), argv, carry }) };
   }
-  if (options.jq !== undefined || options.silent) {
+  if (options.jq !== undefined || options.silent || options.fields !== undefined) {
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.status === "success" });
   }
   stdout.write(`${JSON.stringify(result)}\n`);

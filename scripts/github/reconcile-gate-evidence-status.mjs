@@ -121,6 +121,7 @@ export function parseReconcileCliArgs(argv) {
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
+  if (values.fields) out.fields = values.fields;
   return out;
 }
 

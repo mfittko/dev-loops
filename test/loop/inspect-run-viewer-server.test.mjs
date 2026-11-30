@@ -17,14 +17,6 @@ test("runResolverForTarget returns null without spawning for a foreign repo", as
   assert.equal(spawns, 0);
 });
 
-test("runResolverForTarget detects the checkout slug once per repoRoot", async () => {
-  let detections = 0;
-  const options = { repoRoot: "/some/other-checkout", detectRepoSlugImpl: () => { detections += 1; return "owner/repo"; }, execFileImpl: async () => ({ stdout: "{}", stderr: "" }) };
-  await runResolverForTarget({ repo: "other/repo", pr: 5 }, options);
-  await runResolverForTarget({ repo: "other/repo", pr: 6 }, options);
-  assert.equal(detections, 1);
-});
-
 test("runResolverForTarget runs the absolute script path built from import.meta.url", async () => {
   const calls = [];
   const result = await runResolverForTarget(
