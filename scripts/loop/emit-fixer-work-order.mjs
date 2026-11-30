@@ -16,7 +16,7 @@ import { fileURLToPath } from "node:url";
 import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
 import { BLOCKED_BY_OPERATOR_STEPS, VALID_SEVERITIES, normalizeSeverity, hasSeverityText, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem, normalizeThreadsPayload, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
+import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { DELIVERY_WAIT_SECONDS, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
@@ -43,7 +43,7 @@ import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 
 const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--allowed-path <repo-relative path>]... [--operator-focus-file <path>] [--tmp-root <path>]
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
-or the unresolved review threads (list-review-threads.mjs --unresolved-only, or capture-review-threads.mjs --repo --pr --unresolved --bodies for full thread text).
+or the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).
 --review-id <node id> takes the body of one PR
 review (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or by the latest Copilot review on the PR head,
 read live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,
@@ -208,7 +208,7 @@ ${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push th
 // A gate fix pass (an act list or the unresolved threads) pushes in the full phase and ends like a ci-failure order: the next gate round judges the fix at the pushed head.
 function gateFixFullTask(workOrder, dispositionPath) {
   const read = workOrder.requiredReads.find((entry) => entry.kind === workOrder.source);
-  return `Fix every item the \`${workOrder.source}\` read (${JSON.stringify(read.path)}) names, per agents/fixer.agent.md.${workOrder.source === "threads" ? threadsReadSentence(workOrder) : ""} Post no thread reply and resolve no thread: the next gate round judges the fix at the pushed head. When you decline every item and make no commit, run no CI wait and no push: write the \`{ "headSha": "<unchanged head SHA>" }\` handoff.
+  return `Fix every item the \`${workOrder.source}\` read (${JSON.stringify(read.path)}) names, per agents/fixer.agent.md.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""} Post no thread reply and resolve no thread: the next gate round judges the fix at the pushed head. When you decline every item and make no commit, run no CI wait and no push: write the \`{ "headSha": "<unchanged head SHA>" }\` handoff.
 ${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`)}`;
 }
 
@@ -235,10 +235,7 @@ function reviewBodyFullTask(workOrder, verifier, dispositionPath) {
 ${fullPhaseSteps(workOrder, verifier, { push: `Commit the fixes and push them to branch ${JSON.stringify(branch)}.`, handoffStep })}`;
 }
 
-// One sentence per pinned shape: a capture file carries full `bodies`, a list file carries ~200-character excerpts.
-const threadsReadSentence = (workOrder) => workOrder.threadsShape === "capture"
-  ? " Fix each thread from the full text in its `bodies` in that read."
-  : " Each thread `body` in that read is an excerpt of about 200 characters; stop and report a thread whose problem statement it does not contain.";
+const THREADS_READ_SENTENCE =" Fix each thread from the full text in its `bodies` in that read.";
 
 export function renderWorkOrder(workOrder) {
   const [dispositionPath] = workOrder.outputRefs;
@@ -275,7 +272,7 @@ ${JSON.stringify(workOrder, null, 2)}
     : gateFixFullTask(workOrder, dispositionPath);
   return `# Fixer work order (ADR 0106)
 
-Source: the \`${workOrder.source}\` read${workOrder.gate ? ` (${workOrder.gate} act list)` : ""}. Phase: \`${workOrder.phase}\`. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.${workOrder.source === "threads" ? threadsReadSentence(workOrder) : ""}
+Source: the \`${workOrder.source}\` read${workOrder.gate ? ` (${workOrder.gate} act list)` : ""}. Phase: \`${workOrder.phase}\`. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""}
 ${task}
 Read every \`required\` entry below IN FULL before any change. If one is missing, unreadable, or its sha256 differs, stop and report which read failed.
 Mutation authority: branch ${JSON.stringify(branch)}, paths ${allowedPaths.map((p) => JSON.stringify(p)).join(", ")}. ${workOrder.executionRules.mutation}.
@@ -694,30 +691,17 @@ async function emitPlan({
   }
   if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
   if (operatorFocusRaw?.items?.some((item) => (item.threadId !== undefined) !== Boolean(threadsFile))) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by ${threadsFile ? "threadId" : "fingerprint"} on this source`);
-  // A trust-incomplete thread (first comment page all untrusted, more pages exist) stays a blocker but is never a fixer source.
-  // The filtered payload becomes the pinned threads read, so the read bytes and authority.sourceDigest describe the same payload.
-  const capturedThreadCount = source?.parsed?.threads?.length ?? 0;
-  if (threadsFile && Array.isArray(source.parsed?.threads) && source.parsed.threads.some((thread) => thread?.trustIncomplete === true)) {
-    const filtered = { ...source.parsed, threads: source.parsed.threads.filter((thread) => thread?.trustIncomplete !== true) };
-    const filteredPath = path.join(dir, executionIdentity, "threads.json"), bytes = Buffer.from(`${JSON.stringify(filtered, null, 2)}\n`);
-    await capture.write(filteredPath, bytes);
-    source = { read: { kind: "threads", path: filteredPath, sha256: sha256(bytes), bytes: bytes.length, required: true }, parsed: filtered };
+  // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
+  if (threadsFile) {
+    const { parsed } = source, src = parsed?.source;
+    if (!(parsed?.ok === true && src?.type === "github" && src.repo === repo && Number(src.pr) === Number(pr) && Array.isArray(parsed.threads)
+      && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")))) {
+      throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
+    }
   }
-  // Bind after the filter: a pin on a trust-incomplete thread refuses as a thread outside the source.
   const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined, threadsFile ? (source.parsed?.threads ?? []).map((thread) => thread?.threadId) : undefined);
-  // A capture-review-threads --unresolved --bodies file validates through its list-shaped view; the pinned bytes stay the capture.
-  const listed = threadsFile ? normalizeThreadsPayload(source.parsed, { repo, pr }) : null;
-  if (threadsFile && (listed?.ok !== true || !Array.isArray(listed.threads) || listed.repo !== repo || Number(listed.pr) !== Number(pr)
-    || !listed.threads.every((thread) => thread?.isResolved === false))) {
-    const resolved = Array.isArray(listed?.threads) ? listed.threads.filter((thread) => thread?.isResolved === true) : [];
-    const unresolve = `dev-loops-run scripts/github/unresolve-review-thread.mjs --repo ${repo} --pr ${pr} --thread-id <thread-id>`;
-    throw new Refusal(`threads file ${threadsFile} is not successful list-review-threads --unresolved-only output for ${repo}#${pr} (or a github-sourced capture-review-threads --unresolved --bodies file for it)${resolved.length > 0 ? ` (GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE: the file holds resolved threads; re-list with --unresolved-only; run ${unresolve} only for a thread resolved by mistake)` : ""}`);
-  }
-  if (threadsFile && !listed.threads.every((thread) => thread.trusted === true)) {
-    throw new Refusal(`threads file ${threadsFile} holds a thread without the trusted marker (ADR 0238, GATE-REVIEW-COMMENT-TRUST): comment text from a non-maintainer is never a fixer instruction; re-run dev-loops-run scripts/github/list-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved-only`);
-  }
   // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
-  if (threadsFile && listed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread${capturedThreadCount > 0 ? " (every thread is trust-incomplete, never a fixer source)" : ""} needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
+  if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
   // Mutation authority comes from the PR itself, never from the caller.
   const prState = await fetchPr({ repo, pr });
   if (typeof prState?.headRefName !== "string" || !prState.headRefName) throw new Refusal(`PR ${repo}#${pr} reports no headRefName; mutation authority is missing`);
@@ -747,7 +731,6 @@ async function emitPlan({
     headSha,
     phase,
     source: source.read.kind,
-    ...(threadsFile && listed !== source.parsed ? { threadsShape: "capture" } : {}),
     gate: actListFile || ciActFile ? gate : undefined,
     ...(ciFile ? { failedChecks: source.parsed.failedChecks.slice(0, 50).map((check) => check.name.slice(0, 200)), ...(source.parsed.failedChecks.length > 50 ? { failedChecksOmitted: source.parsed.failedChecks.length - 50 } : {}) } : {}),
     ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}),
