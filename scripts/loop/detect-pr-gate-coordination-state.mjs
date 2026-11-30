@@ -13,6 +13,7 @@ import {
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRefinementConfig, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { buildSnapshotFromPrFacts, DISPOSITION, interpretLoopState, isCopilotRoundCapReached, reopenRoundCapCycle, STATE, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { evaluateEarlySurface } from "./early-surface-checks.mjs";
@@ -446,7 +447,8 @@ export function deriveUiDesignerReviewExempt({
 
 // Ordered, de-duplicated list of ALL closing-referenced issue numbers for a PR.
 // Umbrella PRs legitimately close multiple issues, so the refinement guard
-// resolves against every one of them, not just a unique single ref.
+// resolves against every one of them, not just a unique single ref. Falls back to
+// the Closes/Fixes/Resolves body keywords, then to a `Refs #N [slice: <id>]` line.
 export function resolveLinkedIssuesFromPr(prData) {
   if (!prData || typeof prData !== "object") return [];
   const dedupe = (nums) => {
@@ -467,8 +469,13 @@ export function resolveLinkedIssuesFromPr(prData) {
   }
   const body = typeof prData.body === "string" ? prData.body : "";
   if (body.length === 0) return [];
+  // A Refs slice body with no real closing reference (code-span quotes do not count) resolves its slice issue, like the PR-body checks.
+  const slice = extractSliceRef(body);
+  if (slice?.keyword === "Refs" && extractClosingIssueNumbers(body).length === 0) return dedupe([slice.issue]);
   const matches = body.match(/(?:closes|fixes|resolves)\s+#(\d+)/gi) || [];
-  return dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
+  const closingFromBody = dedupe(matches.map((m) => Number((/(\d+)/.exec(m) || [])[1])));
+  if (closingFromBody.length > 0) return closingFromBody;
+  return slice?.keyword === "Refs" ? dedupe([slice.issue]) : [];
 }
 
 async function fetchIssueBody({ repo, issue }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
@@ -577,7 +584,7 @@ async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
   }
   const reason = Number.isInteger(expectedIssue)
     ? `PR body fails the tracker-backed spec-of-record validation for expected issue #${expectedIssue} (validate-pr-body-spec: ${specResult.errors.map((e) => e.code).join(", ")}).`
-    : `No usable spec: the PR closes no resolvable same-repo issue (no Closes/Fixes/Resolves #n reference) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}).`;
+    : `No usable spec: the PR closes no resolvable same-repo issue (no Closes/Fixes/Resolves #n reference and no \`Refs #<n> [slice: <id>]\` line) and names no promoted plan doc, and the PR body fails the issue-less lightweight spec-of-record validation (validate-pr-body-spec --no-issue: ${specResult.errors.map((e) => e.code).join(", ")}). Recovery: add the slice line \`Refs #<n> [slice: <id>]\`, or use \`Closes #<n>\`.`;
   return {
     status: "missing",
     linkedIssue: null,

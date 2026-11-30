@@ -713,7 +713,7 @@ test("a PR body Non-goals reopen line puts the slice-linkage sentence and issue 
     const sliceBody = "Closes #2883\n\n## Non-goals\n\n- Reopen #2883 on merge: slices 2+ remain.\n";
     await bindEvidenceToPrBody(root, sources, sliceBody);
     const plan = await emitJudgeWorkOrder(sources);
-    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR keeps its closing reference/);
+    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR that closes its issue keeps its closing reference/);
     assert.deepEqual(plan.workOrder.sliceLinkageIssues, [2883]);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Slice linkage\n\nThe `sliceLinkage` and `sliceLinkageIssues` fields in the work order JSON below state the rule\./);
