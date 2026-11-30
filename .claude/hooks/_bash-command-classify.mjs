@@ -1256,7 +1256,7 @@ export function shellWriteTargets(command) {
   return out;
 }
 
-const MERGE_SCRIPT_WORD_RE = /^(?:.*\/)?merge-pr(?:\.mjs)?$/;
+const MERGE_SCRIPT_WORD_RE = /(?:^|[/=])merge-pr(?:\.mjs)?$/;
 const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls", "diff", "jq"]);
 const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
@@ -1275,8 +1275,14 @@ export function commandRunsMergeScript(command) {
     const vals = [];
     const opens = [];
     let open = false;
+    let envNamed = false;
     for (const w of words) {
-      if (w.op || ENV_ASSIGNMENT_WORD_RE.test(w.raw)) continue;
+      if (w.op) continue;
+      // An env-assignment word is never the command word, but it can still name the script (NODE_OPTIONS=--import=merge-pr.mjs).
+      if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) {
+        envNamed ||= MERGE_SCRIPT_WORD_RE.test(w.value);
+        continue;
+      }
       const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text
       const v = (paren ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, "");
       open ||= paren;
@@ -1300,7 +1306,7 @@ export function commandRunsMergeScript(command) {
     return starts.some((s) => {
       let h = s;
       while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
-      return h < vals.length && vals.slice(h).some(named) && !readOnly(h);
+      return h < vals.length && (envNamed || vals.slice(h).some(named)) && !readOnly(h);
     });
   };
   const walk = (segments) => segments.some((seg) => {

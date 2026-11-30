@@ -828,6 +828,10 @@ const MERGE_RUN_FORMS = [
   `git -C /w add ${MERGE_PATH}`,
   `git add ${MERGE_PATH}`,
   `git -c core.pager=node show HEAD:${MERGE_PATH}`,
+  // A name inside an env-assignment word or after an attached flag `=` never hides a run.
+  `NODE_OPTIONS=--import=${MERGE_PATH} node x.mjs`,
+  `node --import=${MERGE_SCRIPT} x.mjs`,
+  `FOO=${MERGE_SCRIPT} node x.mjs`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
