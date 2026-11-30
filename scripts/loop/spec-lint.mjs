@@ -54,7 +54,8 @@ size_band_below_min_loc (wloc < minLoc; merge assessment required in the results
 "checks.sizeForecast.band" is the resolved planning band,
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
 contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
-state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row).
+state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
+merge_condition_row (a matrix row that holds "operator's size approval" or "gate evidence at the final head"; the id is the 1-based row number; move the condition to the "Merge conditions, outside the checklist:" line after the matrix).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -312,6 +313,17 @@ export function lintStateRecoveryRows(body) {
   return missing.map((name) => ({ kind: "state_recovery_rows_missing", id: name, detail: { reason: `the matrix adds persistent state or a fail-closed refusal but no row covers: ${name} (REFINE-STATE-RECOVERY-ROWS)` } }));
 }
 
+const MERGE_CONDITION_RE = /operator's size approval|gate evidence at the final head/i;
+
+/** A row only the operator's merge-time approval or the gate verdict satisfies cannot be ticked before the gate: it belongs on the prose line. */
+export function lintMergeConditionRows(body) {
+  const matrix = detectAcDodMatrix(body);
+  if (!matrix.found || !matrix.valid) return [];
+  return matrix.rows.flatMap((row, i) => MERGE_CONDITION_RE.test(`${row.criterion}\n${row.evidence}`)
+    ? [{ kind: "merge_condition_row", id: String(i + 1), detail: { reason: `matrix row ${i + 1} holds a condition only the operator's merge-time approval or the gate verdict satisfies; move it to the \`Merge conditions, outside the checklist: <conditions>.\` line after the matrix` } }]
+    : []);
+}
+
 /** A rule ID cited in a matrix row whose owner is a contract doc needs that doc named, backticked, in a matrix row. */
 export async function lintRuleOwnerDocsInMatrix(body, repoRoot) {
   const matrix = detectAcDodMatrix(body);
@@ -355,6 +367,7 @@ export async function lintSpec({ body, repoRoot }) {
   findings.push(...lintSimplestDesign(body));
   findings.push(...lintContractDocsInMatrix(body));
   findings.push(...lintStateRecoveryRows(body));
+  findings.push(...lintMergeConditionRows(body));
   const forecastDocs = new Set(findings.filter((f) => f.kind === "contract_doc_not_in_matrix").map((f) => f.id));
   findings.push(...(await lintRuleOwnerDocsInMatrix(body, repoRoot)).filter((f) => !forecastDocs.has(f.id)));
   const decisionsDir = path.join(repoRoot, "docs", "decisions");

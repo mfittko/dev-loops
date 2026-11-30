@@ -343,6 +343,11 @@ test("coordinator.agent.md does NOT exist as a file", async () => {
   );
 });
 
+test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line, not in a matrix row (#3708)", async () => {
+  assert.match(await readRepo("skills/docs/artifact-authority-contract.md"), /Merge conditions, outside the checklist:/);
+  assert.match(await readRepo("skills/loop-grill/SKILL.md"), /merge_condition_row/);
+});
+
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
   assertRuleOwned("REFINE-STATE-RECOVERY-ROWS", "agents/refiner.agent.md");
   const owned = extractOwnedText(await readRepo("agents/refiner.agent.md"), "REFINE-STATE-RECOVERY-ROWS");

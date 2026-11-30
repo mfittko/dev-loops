@@ -11,7 +11,7 @@ import { afterEach, test } from "bun:test";
 import { runCli } from "../../cli/index.mjs";
 import { pathsMissingFromMatrix } from "../../scripts/github/waive-adr-tripwire.mjs";
 import { detectSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
-import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
+import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintMergeConditionRows, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -641,6 +641,22 @@ test("state_recovery_rows_missing: lintSpec and the CLI report the finding", asy
 
 test("state_recovery_rows_missing: an empty row yields no finding", () => {
   assert.deepEqual(lintStateRecoveryRows(recoverySpec(["", "unit test"])), []);
+});
+
+test("merge_condition_row: a row holding a merge-time phrase is flagged by row number with the prose-line recovery", () => {
+  const flagged = lintMergeConditionRows(recoverySpec(
+    ["The parser rejects bad input", "unit test"],
+    ["Size is recorded", "the operator's size approval is recorded on the PR"],
+    ["Gate passes", "Gate Evidence At The Final Head is clean"],
+  ));
+  assert.deepEqual(flagged.map((f) => [f.kind, f.id]), [["merge_condition_row", "2"], ["merge_condition_row", "3"]]);
+  assert.ok(flagged.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
+});
+
+test("merge_condition_row: the prose line after the matrix yields no finding", async () => {
+  const body = `${recoverySpec(["The verdict is blocked while a row is unticked", "test/gate.test.mjs asserts a `blocked` gate verdict"])}\nMerge conditions, outside the checklist: the operator's size approval and gate evidence at the final head.\n${FORECAST}`;
+  assert.deepEqual(lintMergeConditionRows(body), []);
+  assert.deepEqual((await lintSpec({ body, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row"), []);
 });
 
 test("forecastWlocs returns the wloc of every forecast line under Size forecast, in order, and nothing outside it (GATE-EXEC-CAP-BRAKES growth)", () => {
