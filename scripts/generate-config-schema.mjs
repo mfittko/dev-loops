@@ -101,11 +101,24 @@ export function renderConfigJsonSchema() {
   return `${JSON.stringify(generateConfigJsonSchema(), null, 2)}\n`;
 }
 
+const USAGE = "Usage: node scripts/generate-config-schema.mjs [--check] [--help]";
+
 async function main() {
+  const args = process.argv.slice(2);
+  if (args.includes("--help")) {
+    console.log(USAGE);
+    return;
+  }
+  // A mistyped flag must not fall through to the rewrite path.
+  const unknown = args.find((arg) => arg !== "--check");
+  if (unknown !== undefined) {
+    console.error(`Unknown argument: ${unknown}\n${USAGE}`);
+    process.exit(1);
+  }
   const rendered = renderConfigJsonSchema();
   const relative = path.relative(process.cwd(), SCHEMA_PATH);
 
-  if (process.argv.includes("--check")) {
+  if (args.includes("--check")) {
     let existing = null;
     try {
       existing = await readFile(SCHEMA_PATH, "utf8");

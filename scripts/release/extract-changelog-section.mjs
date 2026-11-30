@@ -2,6 +2,7 @@ import { readFile } from "node:fs/promises";
 
 // Shared node:-builtins-only predicate: import-safe in release.yml (no `npm ci`).
 import { isDirectCliRun } from "../lib/direct-run.mjs";
+import { versionHeadingRe } from "./assemble-changelog-fragments.mjs";
 
 const USAGE = `Usage: extract-changelog-section.mjs --version <v> [--changelog <path>]
 
@@ -27,8 +28,7 @@ export function extractChangelogSection(changelog, version) {
   // A heading is "## " followed by the exact version token, then either end of
   // line or a non-version-character (space / "-"). This avoids "0.5.0" matching
   // "0.5.0-rc1" or "0.5.01".
-  const escaped = version.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const headingRe = new RegExp(`^##\\s+v?${escaped}(?=\\s|$)`);
+  const headingRe = versionHeadingRe(version);
 
   let start = -1;
   for (let i = 0; i < lines.length; i += 1) {

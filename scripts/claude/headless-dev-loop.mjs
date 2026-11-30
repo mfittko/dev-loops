@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { ensureRunId } from "@dev-loops/core/loop/run-context";
 import {
@@ -34,14 +35,6 @@ import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
 
 function parseCliArgs(argv) {
   const opts = { dryRun: false, claudeBin: DEFAULT_CLAUDE_BIN };
-  const requireValue = (name, token) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("--")) {
-      throw new Error(`${name} requires a value`);
-    }
-    return v;
-  };
-
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -71,16 +64,16 @@ function parseCliArgs(argv) {
         opts.dryRun = true;
         break;
       case "issue":
-        opts.issue = requireValue("--issue", token);
+        opts.issue = requireTokenValue(token);
         break;
       case "pr":
-        opts.pr = requireValue("--pr", token);
+        opts.pr = requireTokenValue(token);
         break;
       case "claude-bin":
-        opts.claudeBin = requireValue("--claude-bin", token);
+        opts.claudeBin = requireTokenValue(token);
         break;
       case "prompt":
-        opts.prompt = requireValue("--prompt", token);
+        opts.prompt = requireTokenValue(token);
         break;
       default:
         throw new Error(`unknown argument: ${token.rawName}`);

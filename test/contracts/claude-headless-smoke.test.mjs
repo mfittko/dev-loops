@@ -58,7 +58,7 @@ test("headless-dev-loop arg parsing fails fast on bad invocations", () => {
 
   const missing = runNode("scripts/claude/headless-dev-loop.mjs", ["--issue", "--dry-run"]);
   assert.notEqual(missing.status, 0);
-  assert.match(missing.stderr, /--issue requires a value/);
+  assert.match(missing.stderr, /Missing value for --issue/);
 
   const unknown = runNode("scripts/claude/headless-dev-loop.mjs", ["--dry-run", "--bogus"]);
   assert.notEqual(unknown.status, 0);

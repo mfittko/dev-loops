@@ -1,6 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseCliTokens } from "./cli/primitives.mjs";
 
 export const DEFAULT_OUTPUT_LIMIT = 4000;
 
@@ -80,41 +80,9 @@ export async function appendBashExitOneRecord(logPath, record) {
 }
 
 export function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      log: { type: "string" },
-      record: { type: "string" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  let logPath;
-  let recordJson;
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-
-    if (token.kind !== "option") {
-      continue;
-    }
-
-    if (token.name === "log") {
-      logPath = token.value;
-      continue;
-    }
-
-    if (token.name === "record") {
-      recordJson = token.value;
-      continue;
-    }
-
-    throw new Error(`Unknown argument: ${token.rawName}`);
-  }
+  const { values } = parseCliTokens(argv, { log: { type: "string" }, record: { type: "string" } });
+  const logPath = values.get("log");
+  const recordJson = values.get("record");
 
   if (!logPath) {
     throw new Error("Missing required --log <path> argument");
