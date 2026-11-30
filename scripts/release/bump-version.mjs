@@ -429,7 +429,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
     path.join(repoRoot, "bun.lock"),
     path.join(repoRoot, ".claude"),
   ];
-  if (stage) runChild("git", ["add", "--", ...stagedPaths], repoRoot, silent);
+  if (stage) runChild("git", ["add", "-u", "--", ...stagedPaths], repoRoot, silent);
 
   return { ok: true, version, surfaces, staged: stagedPaths };
 }

@@ -175,7 +175,7 @@ test("bumpVersion drives surfaces → guards → staging in order and stages onl
 
     // Staging is an explicit enumerated pathspec — never a broad add.
     const stageCall = calls.find((c) => c.startsWith("git add"));
-    assert.ok(stageCall.startsWith("git add -- "), stageCall);
+    assert.ok(stageCall.startsWith("git add -u -- "), stageCall);
     assert.ok(!/git add (-A|\.)/.test(stageCall), `broad add used: ${stageCall}`);
     for (const p of ["package.json", "packages/core/package.json", "CHANGELOG.md", "bun.lock", ".claude"]) {
       assert.ok(stageCall.includes(path.join(dir, p)), `missing staged path ${p}`);
