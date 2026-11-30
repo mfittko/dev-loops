@@ -113,7 +113,7 @@ export function parseDiffAnchors(diffOutput = "") {
     if (!map.has(m[1])) map.set(m[1], new Set());
   }
   for (const { file, line, added } of parseDiffLines(text)) {
-    if (!added || file === null) continue;
+    if (!added || file === null || line === 0) continue;
     if (!map.has(file)) map.set(file, new Set());
     map.get(file).add(line);
   }

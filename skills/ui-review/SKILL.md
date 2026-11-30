@@ -144,7 +144,8 @@ direction. Non-anchorable findings stay in the review body. The HTML artifact
 embeds one labeled screenshot per named state (also with 0 findings), within the
 existing data-URI size cap. The stage fails
 closed when the diagnosed head is missing or the live head from `loop info` has
-advanced since diagnose.
+advanced since diagnose. It also refuses when the live head is unknown. Re-run
+once `loop info --pr` returns the head.
 
 The review defaults to pending/draft (no `event`); this stage never
 auto-submits. A confirmed user-facing server error (a must-fix error-response /
@@ -192,8 +193,9 @@ The drive tags the rows it creates with its drive-session id and emits a row
 manifest. This stage MUST NOT guess which rows to drop. It drops rows only from
 an explicit manifest, with `--confirm`, through
 `uiReview.run.rowTeardown.deleteCommand`. When the drive walked mutating flows
-and no manifest is supplied, nothing is dropped and the ledger reports rows "may
-remain (untagged)". Row-drop fails CLOSED and the ledger records a drop failure
+and no `--row-manifest` is supplied, teardown drops the drive result's
+`rowManifest`. When neither exists, nothing is dropped and the ledger reports
+rows "may remain (untagged)". Row-drop fails CLOSED and the ledger records a drop failure
 when a manifest row is untagged or the rows carry more than one session, when
 `deleteCommand` is missing, or when the command exits nonzero.
 

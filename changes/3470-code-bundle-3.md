@@ -6,4 +6,5 @@
 - Missing flag values in the queue scripts under `scripts/projects` report `Missing value for --<flag>` and still exit 1 (#3470)
 - `ui-review-report` refuses when the live PR head is unknown, and the error names the recovery: re-run once `loop info --pr` returns the head; before, the head pin passed on an unknown head (#3470)
 - `debt-remediate` without `--repo` targets the repository of the working directory, `run-queue` reads the queue and config of that repository, and the Pi `gh pr ready` guard runs `pre-pr-ready-gate.mjs` from the toolchain path (#3470)
+- A comment body that is exactly `null` is now refused, and the empty comment body error reads `--body is empty` (#3470)
 - UI review teardown drops the rows of the drive result when no `--row-manifest` is given (#3470)

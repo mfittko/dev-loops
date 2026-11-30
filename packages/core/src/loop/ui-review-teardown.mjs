@@ -91,7 +91,8 @@ function driveMayHaveCreatedRows(driveResult) {
  * @param {object|null} [input.driveResult] - Stage-2 result: the rows-created
  *   signal (whether the drive walked mutating steps). Null when no drive ran.
  * @param {Array<object>|null} [input.rowManifest] - Explicit rows to drop, when
- *   a session tag/manifest is available. Absent/empty => untagged fallback.
+ *   a session tag/manifest is available. Absent => the drive result's
+ *   `rowManifest`; untagged fallback only when neither exists.
  * @param {{id?:string|null,url?:string|null}|null} [input.gist] - The Stage-4
  *   GitHub-native hosting artifact (a secret gist) to prune, when one was
  *   published off-Claude. Absent => nothing to prune.

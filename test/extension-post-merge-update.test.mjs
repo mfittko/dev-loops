@@ -16,6 +16,7 @@ import {
   extractRepoFlagFromGhPrReady,
   normalizeGitHubRepoSlug,
 } from "../extension/post-merge-update.ts";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { buildWorktreeCleanupCommand, buildPostMergeActionsCommand } from "../packages/core/src/loop/main-checkout-ff.mjs";
 
 // Mirrors the private `shellQuotePath` in packages/core/src/loop/main-checkout-ff.mjs so
@@ -981,10 +982,10 @@ test("gh pr ready runs the gate script from the toolchain path, not the repo cwd
   await hook.onUserBash({ command: `gh pr ready 42 -R ${TARGET_REPO_SLUG}`, cwd: "/repo-without-scripts" }, ctx);
   const toolchainScript = fileURLToPath(new URL("../scripts/loop/pre-pr-ready-gate.mjs", import.meta.url));
   assert.equal(calls[0].cwd, "/repo-without-scripts");
-  assert.ok(calls[0].command.startsWith(`node ${toolchainScript}`), calls[0].command);
+  assert.ok(calls[0].command.startsWith(`node ${shellQuote(toolchainScript)}`), calls[0].command);
 });
 
-test("gh pr ready blocks when draft-gate script fails",async () => {
+test("gh pr ready blocks when draft-gate script fails", async () => {
   const calls = [];
   const hook = createPostMergeUpdateHook({
     resolveRepoContext: async (cwd) => ({ repoRoot: cwd, repoSlug: TARGET_REPO_SLUG, inManagedContext: true }),

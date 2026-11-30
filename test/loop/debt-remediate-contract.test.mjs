@@ -237,7 +237,7 @@ test("debt-remediate without --repo targets the repository of the working direct
   }
 });
 
-test("debt-remediate unknown flag exits with error",async () => {
+test("debt-remediate unknown flag exits with error", async () => {
   const signals = [buildSignal()];
   await withInputFile(signals, async (inputPath) => {
     const result = runCli(["--input", inputPath, "--unknown-flag"]);

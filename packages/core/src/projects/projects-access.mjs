@@ -9,8 +9,9 @@
 //     query projection, page size, and traversal boundary)
 //   - the identical single-select `Status` field listing
 //   - `Status` option extraction from an item's field values
+//   - resolveBoardProject, resolveStatusColumn and classifyQueueExitCode
 //
-// It deliberately does NOT own selection policy, caching, null handling,
+// It deliberately does NOT own other selection policy, caching, null handling,
 // error presentation, mutation policy, or public result shaping — those stay
 // in each command/domain owner. It composes the already-canonical GitHub
 // transport (`ghGraphql`) and owner resolution (`resolveOwner`). It adds no second transport, client class, query DSL, or
