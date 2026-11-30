@@ -569,7 +569,7 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
@@ -579,7 +579,7 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider 
   const seen = new Set();
   const entries = deferred.map((f) => ({
     // An inherited operator defer lists the decided fingerprint, so a target that already holds it adds no second entry.
-    fingerprint: f.judgeReason?.startsWith("operator_defer ") ? f.resurfaces : f.fingerprint,
+    fingerprint: typeof f.resurfaces === "string" && operatorDeferred.includes(f.resurfaces) ? f.resurfaces : f.fingerprint,
     severity: f.severity,
     angle: f.angle,
     summary: f.summary,
@@ -1079,7 +1079,7 @@ export async function judgePassCli(
   } else {
     await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider },
+      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);

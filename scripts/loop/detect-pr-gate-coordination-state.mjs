@@ -1162,7 +1162,7 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
   // (buildGateCoordinationEvaluatorInput below) is what reconciles this
   // detector with detect-checkpoint-evidence.mjs: neither can report
   // mark_ready_for_review/clean while the other reports unresolved threads.
-  // GATE-EXEC-OPERATOR-FOCUS: the count without the threads of operator-deferred findings; the deferred-clean route reads it. A -1 or malformed count still blocks.
+  // GATE-EXEC-OPERATOR-FOCUS: the count without the threads of operator-deferred or operator-rejected findings; the deferred-clean route reads it. A -1 or malformed count still blocks.
   const deferred = runtime.deferred ?? new Set();
   // The same predicate as resolveDeferredGateThreads: a thread is deferred only when every marker fingerprint on it is deferred.
   const isDeferredGateThread = (body, deferredFps) => {
@@ -1496,7 +1496,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   let log = logs.find((entry) => String(entry.headSha).trim().toLowerCase() === head);
   // The posted verdict is findings_present (the evaluator checks it); a legacy ledger may persist `clean` beside open act items.
   const allOpen = log ? listOpenActItems(log.findings) : [];
-  // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred is closed for routing.
+  // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing.
   // Fingerprinting runs only with a deferral, so a malformed finding never throws on the no-focus path.
   const notDeferred = (items) => (deferred.size === 0 ? items : items.filter((f) => !deferred.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);

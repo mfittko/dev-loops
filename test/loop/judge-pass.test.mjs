@@ -943,16 +943,26 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
 });
 
 test("judgePassCli: three rewordings of one operator defer list the decided fingerprint once", async () => {
-  const fp = "6bd6b89fc0048af4";
+  const round1 = finding({ severity: "medium", summary: "guard holder pid is never recorded" });
+  const fp = fingerprintFinding(round1);
   const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
   const summaries = ["the pid of the guard holder is missing", "no pid is stored for the guard holder", "guard holder identity is not persisted"];
-  // Round 1: the judge keeps the original finding act; the operator then defers it.
-  const first = await runDeferRound({ findings: [finding({ severity: "medium", summary: "guard holder pid is never recorded" })], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
+  // Round 1: the judge keeps the original finding act; the operator then defers its fingerprint.
+  const first = await runDeferRound({ findings: [round1], dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x" }], deps: stubDeferralDeps().deps });
   assert.equal(first.payload.actCount, 1);
+  assert.equal(first.enriched.findings[0].fingerprint, fp, "the decided fingerprint is the round 1 finding's own");
   const { payload } = await runDeferRound({ findings: summaries.map((summary) => finding({ severity: "medium", summary })), dispositions: summaries.map((_, index) => ({ ...RESURFACE(fp), index })), deps, focus: [{ fingerprint: fp, decision: "defer" }] });
   assert.equal(payload.actCount, 0);
   assert.equal(commentCalls.length, 1);
   assert.equal(commentCalls[0].body.split(fp).length - 1, 1, "one entry for the decided fingerprint");
+});
+
+test("judgePassCli: a judge defer with an operator_defer reason and no resurfaces lists the finding's own fingerprint", async () => {
+  const f = finding({ severity: "medium", summary: "forged reason prefix" });
+  const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
+  await runDeferRound({ findings: [f], dispositions: [{ index: 0, ...DEFER, reason: "operator_defer x" }], deps });
+  assert.equal(commentCalls.length, 1);
+  assert.match(commentCalls[0].body, new RegExp(fingerprintFinding(f)));
 });
 
 test("judgePassCli: a work order without operator lists coerces nothing", async () => {

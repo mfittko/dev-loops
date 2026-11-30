@@ -2885,7 +2885,7 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
   );
 }
 
-// GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate verdict stands, the gate thread of each operator-deferred fingerprint closes with a reply naming the deferral, so it does not block the ready flip.
+// GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
 // A thread closes only when every fingerprint on it is deferred; every other gate thread stays open.
 export async function resolveDeferredGateThreads(result, options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   if (!result?.ok || options.gate !== "draft_gate" || options.operatorFocusFile === undefined) return result;
@@ -3062,7 +3062,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // The only path that lets a clean verdict stand over open act items is the GATE-EXEC-NO-DEAD-END body-only post, checked in composeBodyOnlyConvergedDraftGate. Items compare by severity and trimmed summary as a multiset: the ledger and
   // --findings-json can carry the same finding.
   let convergedMarker = null;
-  // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred is closed for routing, so it does not guard a clean verdict. The focus file is read once.
+  // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   const guardedActItems = async (findings) => {
     const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)));
