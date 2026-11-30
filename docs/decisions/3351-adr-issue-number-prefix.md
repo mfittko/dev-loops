@@ -14,6 +14,8 @@ A new ADR takes its issue number as the four-digit filename prefix. When no issu
 
 The merge-time `adr_number_collision` check, `findAdrNumberCollisions`, `isCollisionRepairRename` and `adrCandidateRevalidation` are deleted. `test:docs` still rejects a duplicate prefix inside the tree. This record amends no ADR.
 
+Rejected alternatives: a reservation command or lock file (new state, and it fails across machines), scanning open PR branches in the validator (a network read in a docs validator, and the race stays), and keeping the merge-time check as a backstop (the in-tree check on the base-integrated head already fails a duplicate in CI).
+
 ## Consequences
 
-Record numbers are no longer dense or ordered by creation. Merge-time ADR numbering needs no tip read and no renumbering step. Merge precondition items after the removed item 13 move up by one.
+Record numbers are no longer dense or ordered by creation. Merge-time ADR numbering needs no tip read and no renumbering step.
