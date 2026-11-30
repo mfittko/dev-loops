@@ -26,17 +26,16 @@ describe("composeBodyOnlyConvergedDraftGate", () => {
     assert.throws(() => bodyOnly([bodyItem("medium", 1, { angle: "review-thread" })]), /body_item_locatable: .*is a review-thread item/);
   });
 
-  test("refuses a question, a fail-open item and a security angle, suffixed or prefixed", () => {
-    assert.throws(() => bodyOnly([bodyItem("question", 1)]), /blocked_item/);
+  test("refuses a fail-open item and a security angle, suffixed or prefixed", () => {
     assert.throws(() => bodyOnly([bodyItem("medium", 1, { failOpen: true })]), /blocked_item/);
     for (const angle of ["security", "security-delta-at-abc", "renderer-security", "renderer-security-delta-at-abc"]) {
       assert.throws(() => bodyOnly([bodyItem("medium", 1, { angle })]), /blocked_item/);
     }
   });
 
-  test("accepts medium, low, nit and a capitalized medium, and refuses any other severity as blocked_item", () => {
-    for (const severity of ["medium", "low", "nit", "Medium"]) assert.equal(bodyOnly([bodyItem(severity, 1)]).fixerCommit, A, severity);
-    for (const severity of ["high", "question", "critical", "", "unknown"]) {
+  test("accepts medium, low, nit, question and a capitalized medium, and refuses any other severity as blocked_item", () => {
+    for (const severity of ["medium", "low", "nit", "question", "Medium"]) assert.equal(bodyOnly([bodyItem(severity, 1)]).fixerCommit, A, severity);
+    for (const severity of ["high", "critical", "", "unknown"]) {
       assert.throws(() => bodyOnly([bodyItem(severity, 1)]), /^Error: blocked_item/, JSON.stringify(severity));
     }
     const noSeverity = bodyItem("medium", 1);

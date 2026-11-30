@@ -10,7 +10,7 @@ import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-l
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // GATE-EXEC-ROUND-CAP + GATE-EXEC-SOFT-CAP: the cap reads only the judged ledger and counts completed rounds. Past the cap
-// only a high act item without judgeFix, a question act item, or a closed finding with a named human decision blocks;
+// only a high act item without judgeFix or a closed finding with a named human decision blocks;
 // medium/low/nit act items and medium defer/reject never block.
 
 const HEAD = "abc1234000000000000000000000000000000000";
@@ -523,7 +523,7 @@ test("the closure round line renders a normalized full SHA and refuses a short, 
 
 const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_association: "OWNER", body: `### Gate review: \`draft_gate\`\n\n**Reviewed head SHA:** \`${HEAD}\`\n**Verdict:** clean\n\n**Findings summary:** clean\n\n**Next action:** follow the verdict`, html_url: "https://github.com/owner/repo/pull/17#issuecomment-98", updated_at: "2026-05-30T17:00:00Z" };
 
-// GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix or a question blocks;
+// GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
 async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup } = {}) {
   const sizePath = path.join(tempDir, "size.json");
@@ -587,7 +587,7 @@ test("pre_approval_gate cap: a round forced by a base merge is the cap round, so
 for (const [name, findings, priorCount, expected] of [
   ["round 1 ignores the cap: a high without a judgeFix stays findings_present", [finding("high", "act")], 0, "findings_present"],
   ["the cap round blocks a high act without a judgeFix", [finding("high", "act")], 1, "blocked"],
-  ["the cap round blocks a question act", [finding("question", "act")], 1, "blocked"],
+  ["the cap round composes findings_present for a question act (issue 3723)", [finding("question", "act")], 1, "findings_present"],
   ["the cap round sends a high act with a judgeFix to the fixer", [finding("high", "act", { judgeFix: "add the guard" })], 1, "findings_present"],
   ["the cap round sends a medium act to the fixer", [finding("medium", "act", { judgeFix: "add the guard" })], 1, "findings_present"],
   ["the scoped final round sends a medium act with a judgeFix to the operator", [finding("medium", "act", { judgeFix: "add the guard" })], 2, "blocked"],

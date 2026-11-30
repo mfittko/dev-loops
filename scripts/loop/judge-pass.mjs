@@ -110,7 +110,9 @@ Inputs:
                                no sibling was withheld) and the stdout result
                                carries it too, plus escalationsSkipped when the round head
                                commit is not in the repository, and overridden ({ index, applied, reason })
-                               when a judge act cluster left the act list, so the durable disposition ledger
+                               when a judge act cluster left the act list, and questions
+                               ([{ fingerprint, summary }] for each question finding the round
+                               disposes defer; omitted when none), so the durable disposition ledger
                                carries what the judge consciously marked act/defer/reject.
                                Every disposed finding also carries a \`fingerprint\`; a
                                \`defer\` finding additionally carries \`followUpIssueNumber\`
@@ -397,6 +399,13 @@ export function validateCliArgs(options) {
   return options;
 }
 
+// Issue 3723: each question the round newly disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
+export function questionsForHandback(enriched) {
+  return [...new Map(enriched
+    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question")
+    .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
+}
+
 /**
  * Apply a valid, current-head judge verdict to a consolidated findings ledger and
  * derive the fixer's ACT list. Pure + fail-closed:
@@ -455,7 +464,7 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
     ? clustersFromStampedIds(applied.findings)
     : clusterFindings(applied.findings, { headSha: validated.headSha }).clusters;
   const enriched = projectClusterDisposition(applied.findings, clusters);
-  // The never-deferred rule also holds after projection: a defer on one member must not reach a high, a question or an all-nit cluster.
+  // The never-deferred rule also holds after projection: a defer on one member must not reach a high or an all-nit cluster.
   assertNoProjectedForbiddenDefer(enriched, clusters);
   return {
     enriched,
@@ -1113,6 +1122,8 @@ export async function judgePassCli(
     if (changed) overridden.push({ index: d.index, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
   }
 
+  const questions = questionsForHandback(result.enriched);
+
   const payload = {
     ok: true,
     gate: options.gate,
@@ -1126,6 +1137,7 @@ export async function judgePassCli(
     ...(escalationRecords.length > 0 ? { escalations: escalationRecords } : {}),
     ...(escalationsSkipped ? { escalationsSkipped } : {}),
     ...(overridden.length > 0 ? { overridden } : {}),
+    ...(questions.length > 0 ? { questions } : {}),
     ledgerOut: options.ledgerOut || undefined,
     out: options.out || undefined,
     specAuthority: specAuthority || undefined,

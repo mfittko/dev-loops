@@ -1500,8 +1500,8 @@ describe("applyJudgeDispositions (#1525)", () => {
     assert.deepEqual(out.map((f) => f.judgeRationale), ["x", "y", "y"]);
   });
 
-  // GATE-EXEC-THREAD-DISPOSITION: a high, a question and an all-nit cluster are never deferred.
-  for (const [severity, others] of [["high", ["low"]], ["question", ["low"]], ["nit", ["nit", "nit"]]]) {
+  // GATE-EXEC-THREAD-DISPOSITION: a high and an all-nit cluster are never deferred; a question is (issue 3723).
+  for (const [severity, others] of [["high", ["low"]], ["nit", ["nit", "nit"]]]) {
     test(`a defer on a cluster whose findings are ${severity} fails closed`, () => {
       const findings = [severity, ...others].map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: 0 }));
       const verdict = judgeVerdict([
@@ -1510,6 +1510,49 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.throws(() => applyJudgeDispositions(findings, verdict), /never deferred/);
     });
   }
+
+  describe("a question never blocks (issue 3723)", () => {
+    const base = { title: "why this shape", detail: "the answer", fix: "f", reason: "r", rationale: "x" };
+    const cluster = (...severities) => severities.map((s, i) => ({ severity: s, angle: `a${i}`, summary: `finding ${i}`, clusterId: 0 }));
+    const run = (severities, over, options) => applyJudgeDispositions(cluster(...severities), judgeVerdict([{ index: 0, ...base, ...over }]), options).findings;
+
+    test("a judge act on an all-question cluster becomes defer with a draft from the judge title and detail, on both gates and every round", () => {
+      for (const options of [{ round: 1 }, { round: 2 }, { round: 5, pastCap: false }, { pastCap: true, round: 0 }, undefined]) {
+        for (const f of run(["question", "question"], { disposition: "act" }, options)) {
+          assert.equal(f.judgeDisposition, "defer", JSON.stringify(options));
+          assert.deepEqual(f.followUpDraft, { title: "why this shape", body: "the answer" });
+        }
+      }
+    });
+
+    test("a mixed cluster keeps the judge disposition, and an operator reject repeat takes reject", () => {
+      assert.equal(run(["question", "medium"], { disposition: "act" }, { round: 1 })[0].judgeDisposition, "act");
+      assert.equal(run(["question"], { disposition: "act", resurfaces: "fp-old" }, { operatorRejected: ["fp-old"] })[0].judgeDisposition, "reject");
+    });
+
+    test("a failOpen act on an all-question cluster stamps no failOpen, so the closed question raises no cap blocker", () => {
+      const out = run(["question", "question"], { disposition: "act", failOpen: true }, { round: 1 });
+      for (const f of out) {
+        assert.equal(f.judgeDisposition, "defer");
+        assert.equal(f.failOpen, undefined);
+      }
+      assert.deepEqual(fanin.pastCapBlockers(out,{ round: 1, cap: 1 }), []);
+    });
+
+    test("a judge defer with failOpen on an all-question cluster stamps no failOpen at the cap round", () => {
+      const out = run(["question", "question"], { disposition: "defer", failOpen: true, followUpDraft: { title: "t", body: "b" } }, { round: 1 });
+      for (const f of out) {
+        assert.equal(f.judgeDisposition, "defer");
+        assert.equal(f.failOpen, undefined);
+      }
+      assert.deepEqual(fanin.pastCapBlockers(out, { round: 1, cap: 1 }), []);
+    });
+
+    test("a judge defer and an operator defer repeat on a question cluster take defer", () => {
+      assert.equal(run(["question"], { disposition: "defer", followUpDraft: { title: "t", body: "b" } })[0].judgeDisposition, "defer");
+      assert.equal(run(["question"], { disposition: "act", resurfaces: "fp-old" }, { operatorDeferred: ["fp-old"] })[0].judgeDisposition, "defer");
+    });
+  });
 
   test("a defer on a medium plus nit cluster is accepted", () => {
     const findings = [{ severity: "medium", angle: "a", summary: "m", clusterId: 0 }, { severity: "nit", angle: "b", summary: "n", clusterId: 0 }];
@@ -1541,8 +1584,8 @@ describe("applyJudgeDispositions (#1525)", () => {
       assert.equal(run(["medium"], { operatorRejected: ["fp-old"] }, { resurfaces: undefined })[0].judgeDisposition, "act");
     });
 
-    test("a high, a question and an all-nit cluster keep act on a prior defer, and a prior reject still rejects", () => {
-      for (const severities of [["high"], ["question"], ["nit"], ["medium", "high"]]) {
+    test("a high and an all-nit cluster keep act on a prior defer, and a prior reject still rejects", () => {
+      for (const severities of [["high"], ["nit"], ["medium", "high"]]) {
         assert.equal(run(severities, { operatorDeferred: ["fp-old"], round: 1 })[0].judgeDisposition, "act", severities.join());
       }
       assert.equal(run(["high"], { operatorRejected: ["fp-old"] })[0].judgeDisposition, "reject");
@@ -2142,7 +2185,7 @@ describe("pastCapBlockers evidence_only act items", () => {
     const medium = item({ severity: "medium", judgeFix: "add the guard" });
     assert.deepEqual(fanin.pastCapBlockers([fixed, medium], { round: 2, cap: 2 }), []);
     assert.equal(fanin.pastCapBlockers([item({})], { round: 2, cap: 2 }).length, 1);
-    assert.equal(fanin.pastCapBlockers([item({ severity: "question" })], { round: 2, cap: 2 }).length, 1);
+    assert.deepEqual(fanin.pastCapBlockers([item({ severity: "question" })], { round: 2, cap: 2 }), []);
     assert.equal(fanin.pastCapBlockers([fixed, medium], { round: 3, cap: 2, scoped: true }).length, 2);
   });
 

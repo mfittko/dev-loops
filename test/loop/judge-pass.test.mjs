@@ -11,6 +11,7 @@ import {
   judgePassCli as judgePassCliRaw,
   parseJudgePassCliArgs,
   runJudgePass,
+  questionsForHandback,
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
@@ -2366,7 +2367,34 @@ test("pre_approval_gate: failOpen low stays a medium act, mixed medium and low k
   }, HEAD, { pastCap: true });
   assert.deepEqual(mixed.enriched.map((f) => [f.severity, f.judgeDisposition]), [["medium", "act"], ["low", "defer"]]);
   const question = runJudgePass([{ ...PR2945_ROUND5_LOW, severity: "question" }], pre2945Verdict(), HEAD, { pastCap: true });
-  assert.equal(question.act.length, 1);
+  assert.equal(question.act.length, 0);
+  assert.equal(question.enriched[0].judgeDisposition, "defer");
+});
+
+test("issue 3723: judgePassCli returns questions[] for a question disposed defer and omits it when there is none", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-questions-"));
+  const act = (index) => ({ index, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "real" });
+  const run = async (findings, dispositions) => {
+    await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings }));
+    await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions })));
+    return judgePassCli(
+      { repo: "mfittko/dev-loops", pr: "3723", gate: "draft_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json" },
+      { repoRoot: tmpDir, ...stubDeferralDeps({ closing: [99] }).deps },
+    );
+  };
+  const withQuestion = await run([finding({ severity: "question", summary: "why this shape", clusterId: 0 }), finding({ severity: "medium", summary: "med one", clusterId: 1 })], [act(0), act(1)]);
+  assert.equal(withQuestion.actCount, 1);
+  assert.equal(withQuestion.questions.length, 1);
+  assert.equal(withQuestion.questions[0].summary, "why this shape");
+  assert.match(withQuestion.questions[0].fingerprint, /^[0-9a-f]{16}$/);
+  const onlyMedium = await run([finding({ severity: "medium", summary: "med one", clusterId: 0 })], [act(0)]);
+  assert.equal("questions" in onlyMedium, false);
+});
+
+test("issue 3723: questionsForHandback lists a judge-deferred question once, including an operator_defer entry", () => {
+  const q = (over) => ({ severity: "question", judgeDisposition: "defer", summary: "why", fingerprint: "aaaaaaaaaaaaaaaa", ...over });
+  assert.deepEqual(questionsForHandback([q({}), q({}), q({ fingerprint: "bbbbbbbbbbbbbbbb", judgeReason: "operator_defer (GATE-EXEC-OPERATOR-FOCUS): fp-old" }), q({ judgeDisposition: "act", fingerprint: "cccccccccccccccc" }), q({ severity: "medium", fingerprint: "dddddddddddddddd" })]),
+    [{ fingerprint: "aaaaaaaaaaaaaaaa", summary: "why" }, { fingerprint: "bbbbbbbbbbbbbbbb", summary: "why" }]);
 });
 
 async function clusterVerdictRun(indexes, overrides = {}) {

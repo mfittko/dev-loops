@@ -333,7 +333,7 @@ function validateFindingsArray(parsed, flagLabel) {
       throw parseError(`${flagLabel}[${i}].clusterId ${e.clusterId} must be less than ${entries.length} and name an entry whose own clusterId is ${e.clusterId}`);
     }
   }
-  // GATE-EXEC-THREAD-DISPOSITION: a high, a question or an all-nit cluster is never deferred, on every input path
+  // GATE-EXEC-THREAD-DISPOSITION: a high or an all-nit cluster is never deferred, on every input path
   // (the --judge-verdict branch re-checks the projected clusters). Unstamped findings are their own cluster.
   const groups = new Map();
   for (const [i, e] of entries.entries()) {
@@ -343,7 +343,7 @@ function validateFindingsArray(parsed, flagLabel) {
   for (const members of groups.values()) {
     const blocked = members.some(({ e }) => e.judgeDisposition === "defer") ? neverDeferredSeverity(members.map(({ e }) => e)) : null;
     if (blocked) {
-      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer").i}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high, a question or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
+      throw parseError(`${flagLabel}[${members.find(({ e }) => e.judgeDisposition === "defer").i}].judgeDisposition "defer" reaches a cluster whose severity is ${blocked}; a high or an all-nit cluster is never deferred (GATE-EXEC-THREAD-DISPOSITION)`);
     }
   }
   return entries;
