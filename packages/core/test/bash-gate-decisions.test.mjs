@@ -780,6 +780,26 @@ const MERGE_RUN_FORMS = [
   // Run forms across a newline (ADR 0331).
   `node\n${MERGE_PATH}`,
   `node \\\n  ${MERGE_PATH}`,
+  // Backtick, subshell, process-substitution, keyword, locale-quote and wrapper forms (issue 3727).
+  `echo \`node ${MERGE_PATH}\``,
+  `echo "\`node ${MERGE_PATH}\`"`,
+  `echo \`${MERGE_PATH}\``,
+  `(node ${MERGE_PATH})`,
+  `(${MERGE_PATH})`,
+  `(cd /w && node ${MERGE_PATH} --check)`,
+  `cat <(node ${MERGE_PATH})`,
+  `if true; then node ${MERGE_PATH}; fi`,
+  `for i in 1; do node ${MERGE_PATH}; done`,
+  `! node ${MERGE_PATH}`,
+  `node $"${MERGE_PATH}"`,
+  `timeout 600 node ${MERGE_PATH} --check`,
+  `timeout 60 node ${MERGE_PATH} --pr 5`,
+  `nohup node ${MERGE_PATH}`,
+  `sudo node ${MERGE_PATH}`,
+  `xargs node ${MERGE_PATH}`,
+  `time node ${MERGE_PATH}`,
+  `nice node ${MERGE_PATH}`,
+  `bash -c "timeout 5 node ${MERGE_PATH}"`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 0347).

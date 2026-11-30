@@ -1256,6 +1256,7 @@ export function shellWriteTargets(command) {
 }
 
 const MERGE_SCRIPT_WORD_RE = /^(?:.*\/)?merge-pr(?:\.mjs)?$/;
+const SHELL_KEYWORD_RE = /^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
  * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 0347): a segment's command word names the script, or a `node`/`bun`/`dev-loops-run` command word is followed by a word that names it.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
@@ -1266,19 +1267,31 @@ const MERGE_SCRIPT_WORD_RE = /^(?:.*\/)?merge-pr(?:\.mjs)?$/;
 export function commandRunsMergeScript(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
+  // One segment rule: a launcher word anywhere before a script word, or a script word as the command word (after env assignments, shell keywords and wrapper launchers with their flags).
   const runs = (words) => {
-    const base = receiverOf(words);
-    return MERGE_SCRIPT_WORD_RE.test(base) || (/^(?:node|bun|dev-loops-run)$/.test(base) && words.some((w) => !w.op && MERGE_SCRIPT_WORD_RE.test(w.value)));
+    const vals = [];
+    const opens = [];
+    let open = false;
+    for (const w of words) {
+      if (w.op || ENV_ASSIGNMENT_WORD_RE.test(w.raw)) continue;
+      const v = w.value.replace(/^(?:[<>]?\(+)+/, "").replace(/\)+$/, "");
+      open ||= /^[<>]?\(/.test(w.value);
+      if (!v) continue;
+      vals.push(v);
+      opens.push(open);
+      open = false;
+    }
+    const named = (v) => MERGE_SCRIPT_WORD_RE.test(v);
+    const launcher = vals.findIndex((v) => /^(?:node|bun|dev-loops-run)$/.test(v.split("/").pop()));
+    if (launcher >= 0 && vals.slice(launcher + 1).some(named)) return true;
+    // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
+    const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
+    return starts.some((s) => { const head = vals.slice(s).find((v) => !SHELL_KEYWORD_RE.test(v) && !LAUNCHER_NAMES.has(v.split("/").pop()) && !/^-|^\d+$/.test(v)); return head !== undefined && named(head); });
   };
   const walk = (segments) => segments.some((seg) => {
     // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 0347, extend the tokenizer when a lane shows it.
     if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
-    const heads = [seg.words, ...seg.words.flatMap((w, k) => {
-      if (w.op || !w.value.startsWith("(")) return [];
-      const value = w.value.replace(/^\(+/, "");
-      return [value ? [{ ...w, value, raw: value }, ...seg.words.slice(k + 1)] : seg.words.slice(k + 1)];
-    })];
-    return heads.some(runs) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(seg.words, k) && commandRunsMergeScript(w.value)) || [...w.value.matchAll(/`([^`]*)`/g)].some((m) => commandRunsMergeScript(m[1])) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
   return walk(tok.segments);
 }
