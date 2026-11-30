@@ -237,6 +237,15 @@ test("authenticateOriginalPlan accepts the full phase and refuses any other phas
   });
 });
 
+test("a retained plan of a retired phase is superseded by a new full-phase emission", async () => {
+  await withFixture(async ({ wt, emit }) => {
+    const old = await emit({ phase: "full" });
+    await writeFile(old.planPath, JSON.stringify({ ...JSON.parse(await readFile(old.planPath)), workOrder: { ...old.workOrder, phase: "bogus" } }));
+    git(wt, "commit", "-q", "--allow-empty", "-m", "next");
+    assert.equal((await emit({ phase: "full" })).workOrder.phase, "full");
+  });
+});
+
 test("unpulled capture and equal archive reentry preserve bytes without inventing a receipt", async () => {
   await withFixture(async ({ root, emit }) => {
     const old = await emit({ phase: "full" });

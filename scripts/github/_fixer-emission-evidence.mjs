@@ -82,6 +82,8 @@ export async function beginFixerEmission(dir) {
       const bytes = await read(canonical);
       if (!bytes) return;
       const plan = JSON.parse(bytes);
+      // A retained plan from a retired phase is superseded by the new emission, never authenticated.
+      if (plan.workOrder?.phase !== "full") return;
       const report = path.join(dir, plan.executionIdentity, "fixer-disposition.json");
       if (plan.promptPath !== path.join(dir, "work-orders", `${plan.executionIdentity}.md`)
         || plan.workOrder?.outputRefs?.length !== 1 || plan.workOrder.outputRefs[0] !== report) refuse("original evidence paths are not execution-derived");
