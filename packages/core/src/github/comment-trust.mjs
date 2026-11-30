@@ -35,14 +35,15 @@ export function isSanctionedCopilotReviewerLogin(login) {
 export function isTrustedCommentAuthor({ login, type, association } = {}, { allowCopilot = false } = {}) {
   const name = typeof login === "string" ? login : "";
   if (name.length === 0) return false;
-  const isBot = (typeof type === "string" && type.toLowerCase() === "bot") || /\[bot\]$/i.test(name);
+  const typeIsBot = typeof type === "string" && type.toLowerCase() === "bot";
+  const isBot = typeIsBot || /\[bot\]$/i.test(name);
   if (allowCopilot && SANCTIONED_COPILOT_REVIEWER.test(name) && isBot) return true;
   // Trusted by default; `trust.githubActionsBot: false` turns it off (ADR 0290).
   if (trustConfig.githubActionsBot && GITHUB_ACTIONS_BOT.test(name) && isBot) return true;
-  if (isConfiguredReviewer(name, typeof type === "string" && type.toLowerCase() === "bot")) return true;
+  if (isConfiguredReviewer(name, typeIsBot)) return true;
   // Exact sanctioned logins with a non-Bot type stay untrusted; a lookalike such as `copilot-fan` or `github-actions-fan` is judged by association.
   if (SANCTIONED_COPILOT_REVIEWER.test(name) || GITHUB_ACTIONS_BOT.test(name) || isBot) return false;
-  return TRUSTED_ASSOCIATIONS.has(typeof association === "string" ? association.toUpperCase() : "");
+  return isTrustedAssociation(association);
 }
 
 /** GraphQL comment node: `author { login __typename }` plus `authorAssociation`. A missing association is untrusted. The viewer's own comments (`viewerDidAuthor`, set by GitHub, never by the commenter) are trusted so a gate posting under a bot identity keeps its own threads. */

@@ -1,13 +1,9 @@
 import { runChild as _runChild } from "../cli/primitives.mjs";
 import { runPickupRefinementGate } from "../loop/issue-refinement-artifact.mjs";
 import { loadStateColumnMap, LOGICAL_COLUMN } from "../loop/queue-board-sync.mjs";
-import { resolveProjectSelector, findProject, parseItemRef } from "./resolve-project.mjs";
-import { ghGraphql, resolveOwner } from "../github/gh.mjs";
-import { validateProjectsRepo, discoverProjects, listProjectFields, extractStatus, resolveProjectItem } from "./projects-access.mjs";
-
-// ── Validation ───────────────────────────────────────────────────────────
-
-const validateRepo = validateProjectsRepo;
+import { resolveProjectSelector, parseItemRef } from "./resolve-project.mjs";
+import { ghGraphql } from "../github/gh.mjs";
+import { validateProjectsRepo, extractStatus, resolveProjectItem, resolveBoardProject, resolveStatusColumn } from "./projects-access.mjs";
 
 // ── GraphQL fragments ────────────────────────────────────────────────────
 
@@ -21,29 +17,11 @@ const UPDATE_ITEM_FIELD = [
   "}"
 ].join("\n");
 
-// ── Paginated project + field listing (shared via projects-access) ────────
-
-const listAllProjects = discoverProjects;
-const listAllFields = listProjectFields;
-
-const statusOf = extractStatus;
-
-// ── Exit code classification ────────────────────────────────────────────
-
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT" || err.code === "INVALID_ITEM" ||
-      err.code === "INVALID_COLUMN" || err.code === "INVALID_ARGS") return 1;
-  if (err.code === "MISSING_REFINEMENT_ARTIFACT") return 4;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "FIELD_NOT_FOUND" || err.code === "COLUMN_NOT_FOUND" ||
-      err.code === "ITEM_NOT_FOUND") return 3;
-  return 2;
-}
-
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild, cwd = null } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
   const itemRef = parseItemRef(args.item);
@@ -52,42 +30,16 @@ async function main(args, { env = process.env, runChild, cwd = null } = {}) {
     throw Object.assign(new Error("--to-column is required"), { code: "INVALID_COLUMN" });
   }
 
-  // 1. Resolve owner.
-  // URI refs encode owner+kind directly; skip the API round-trip for owner resolution.
-  const projectOwner = selector.projectRef?.kind === "uri" ? selector.projectRef.owner : owner;
-  const ownerKind = selector.projectRef?.kind === "uri"
-    ? selector.projectRef.ownerKind
-    : (await resolveOwner(owner, env, child)).kind;
-
-  // 2. Resolve project
-  const projects = await listAllProjects(projectOwner, ownerKind, env, child);
-  const project = findProject(projects, selector, projectOwner);
-
-  // 3. Resolve Status field and target column
-  const fieldNodes = await listAllFields(project.id, env, child);
-  const statusField = fieldNodes.find((f) => f.name === "Status" && f.options);
-  if (!statusField) {
-    throw Object.assign(
-      new Error(`Status field not found in project "${project.title}" (number ${project.number})`),
-      { code: "FIELD_NOT_FOUND" },
-    );
-  }
-
-  const targetOption = statusField.options.find((o) => o.name === toColumn);
-  if (!targetOption) {
-    const available = statusField.options.map((o) => o.name).join(", ");
-    throw Object.assign(
-      new Error(`Column "${toColumn}" not found in Status field. Available: ${available}`),
-      { code: "COLUMN_NOT_FOUND" },
-    );
-  }
+  // 1. Resolve the project, its Status field and the target column
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const { statusField, option: targetOption } = await resolveStatusColumn({ project, column: toColumn, env, runChild: child });
 
   // 4. Find the item from the issue side or by node, never from the board
   // listing: `ProjectV2.items` can lag behind GitHub and omit new items.
   const match = await resolveProjectItem({ projectId: project.id, projectTitle: project.title, repo, itemRef, env, runChild: child });
 
   const itemId = match.id;
-  const previousColumn = statusOf(match);
+  const previousColumn = extractStatus(match);
   let issueNumber = null;
   let prNumber = null;
   if (match.content) {
@@ -172,4 +124,4 @@ async function main(args, { env = process.env, runChild, cwd = null } = {}) {
   };
 }
 
-export { main, classifyExitCode };
+export { main };

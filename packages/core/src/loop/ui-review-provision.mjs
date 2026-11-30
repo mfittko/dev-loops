@@ -23,8 +23,7 @@
  */
 
 import path from "node:path";
-
-const MUST_FIX = "must-fix";
+import { MUST_FIX } from "./ui-review-drive.mjs";
 
 /**
  * Run the provision+boot sequence.

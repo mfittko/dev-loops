@@ -184,8 +184,8 @@ test("detectAcDodMatrix accepts a 3-column matrix with a leading index column, r
   assert.equal(m.rowCount, 2);
   // criterion/evidence read from the NAMED columns, never the index cell.
   assert.deepEqual(m.rows, [
-    { criterion: "The schema accepts the documented config.", evidence: "QueueConfig accepts statusColumns and stateColumnMap." },
-    { criterion: "A consumer config loads.", evidence: "Config load reports no validation error." },
+    { criterion: "The schema accepts the documented config.", evidence: "QueueConfig accepts statusColumns and stateColumnMap.", rowNumber: 1 },
+    { criterion: "A consumer config loads.", evidence: "Config load reports no validation error.", rowNumber: 2 },
   ]);
 });
 
@@ -202,7 +202,7 @@ test("detectAcDodMatrix accepts a 3-column matrix with an empty leading header c
   assert.equal(m.valid, true);
   assert.equal(m.rowCount, 1);
   assert.deepEqual(m.rows, [
-    { criterion: "The parser accepts indexed rows.", evidence: "A unit test covers the indexed shape." },
+    { criterion: "The parser accepts indexed rows.", evidence: "A unit test covers the indexed shape.", rowNumber: 1 },
   ]);
 });
 

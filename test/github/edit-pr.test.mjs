@@ -191,6 +191,7 @@ test("editPr: --enforce-grill does not refuse a clean body containing no grill e
 test("parseEditPrCliArgs: --enforce-grill flag is wired", () => {
   const opts = parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--title", "x", "--enforce-grill"]);
   assert.equal(opts.enforceGrill, true);
+  assert.equal(parseEditPrCliArgs(["--repo", "o/n", "--pr", "5", "--title", "x", "--enforce-grill=false"]).enforceGrill, false);
 });
 
 test("editPr: --base retargets the PR (gh pr edit ... --base <branch>) and reports base in the edited set (#2062)", async () => {

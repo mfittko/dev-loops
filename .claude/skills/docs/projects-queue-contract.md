@@ -129,8 +129,8 @@ the board and Status field already exist, it exits clean with the existing proje
 When tooling fails closed, it emits a structured JSON error on stderr in one of two shapes:
 
 - **Domain error** (any error thrown from the command's `main`, including argument
-  *validation* such as `INVALID_REPO`): `{ ok, error, code }`, and each helper's
-  `classifyExitCode` maps the `code` to the exit status per [Error format](#error-format).
+  *validation* such as `INVALID_REPO`): `{ ok, error, code }`, and the shared
+  `classifyQueueExitCode` maps the `code` to the exit status per [Error format](#error-format).
 - **Argument-parse error** (exit 1, the `parseCliArgs` path): the standard
   `formatCliError` shape `{ ok, error }` with an optional one-line `hint` (e.g.
   `"run with --help for usage"`) and no `code`. An `INVALID_*` validation error from `main`
@@ -576,7 +576,7 @@ On failure, helpers emit structured JSON on stderr:
 {"ok": false, "error": "Item #999 not found in project \"<title>\" for repo \"owner/name\"", "code": "ITEM_NOT_FOUND"}
 ```
 
-Exit codes (from each helper's `classifyExitCode`):
+Exit codes (from the shared `classifyQueueExitCode`; `ensure-queue-board` keeps its own mapping):
 - `1` — usage or argument error (`INVALID_*`)
 - `2` — GitHub API error (the default for an unmapped `code`)
 - `3` — project, field, column, or item not found (`*_NOT_FOUND`)

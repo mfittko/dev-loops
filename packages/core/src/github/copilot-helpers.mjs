@@ -607,25 +607,21 @@ export function normalizeVerdictSurface(value) {
   return value === "review" ? "review" : "issue_comment";
 }
 
-export function summarizeGateReviewComments(comments) {
-  const summary = {
-    draft_gate: null,
-    pre_approval_gate: null,
-  };
-
+// One candidate builder and one newest-wins comparison for both summarizers.
+// `extend(parsed)` returns null to skip a comment, else the fields the caller adds or overrides.
+function newestGateCandidates(comments, parseBody, extend) {
+  const summary = { draft_gate: null, pre_approval_gate: null };
   const entries = Array.isArray(comments) ? comments : [];
-
   for (let index = 0; index < entries.length; index += 1) {
     const comment = entries[index];
     if (isGateMachineArtifactBody(comment?.body)) {
       continue;
     }
-    const parsed = parseGateReviewCommentBody(comment?.body);
-    if (!parsed) {
+    const parsed = parseBody(comment?.body);
+    const extra = parsed ? extend(parsed) : null;
+    if (!extra) {
       continue;
     }
-
-    const updatedAtMs = normalizeTimestamp(comment?.updated_at ?? comment?.updatedAt ?? comment?.created_at ?? comment?.createdAt);
     const candidate = {
       visible: true,
       gate: parsed.gate,
@@ -648,8 +644,9 @@ export function summarizeGateReviewComments(comments) {
         : typeof (comment?.created_at ?? comment?.createdAt) === "string"
           ? (comment.created_at ?? comment.createdAt).trim()
           : null,
-      updatedAtMs,
+      updatedAtMs: normalizeTimestamp(comment?.updated_at ?? comment?.updatedAt ?? comment?.created_at ?? comment?.createdAt),
       arrayIndex: index,
+      ...extra,
     };
 
     const current = summary[parsed.gate];
@@ -657,74 +654,29 @@ export function summarizeGateReviewComments(comments) {
       summary[parsed.gate] = candidate;
     }
   }
-
   return summary;
 }
 
+export function summarizeGateReviewComments(comments) {
+  return newestGateCandidates(comments, parseGateReviewCommentBody, () => ({}));
+}
+
 export function summarizeGateReviewCommentMarkers(comments, { headSha } = {}) {
-  const summary = {
-    draft_gate: null,
-    pre_approval_gate: null,
-  };
-
-  const entries = Array.isArray(comments) ? comments : [];
   const normalizedHeadSha = normalizeGateReviewHeadSha(headSha);
-
-  for (let index = 0; index < entries.length; index += 1) {
-    const comment = entries[index];
-    if (isGateMachineArtifactBody(comment?.body)) {
-      continue;
-    }
-    const parsed = parseGateReviewCommentMarkerBody(comment?.body);
-    if (!parsed) {
-      continue;
-    }
-
+  return newestGateCandidates(comments, parseGateReviewCommentMarkerBody, (parsed) => {
     // Body-only converged post: a clean, contract-complete draft_gate comment at head A whose valid
     // converged marker names the requested head as its fixer commit is the draft_gate marker for that head.
     const convergedFor = normalizedHeadSha !== null && parsed.gate === "draft_gate" && parsed.verdict === "clean"
       && parsed.contractComplete && parsed.converged?.fixerCommit === normalizedHeadSha;
     if (normalizedHeadSha && parsed.headSha !== normalizedHeadSha && !convergedFor) {
-      continue;
+      return null;
     }
-
-    const updatedAtMs = normalizeTimestamp(comment?.updated_at ?? comment?.updatedAt ?? comment?.created_at ?? comment?.createdAt);
-    const candidate = {
-      visible: true,
-      gate: parsed.gate,
-      headSha: convergedFor ? normalizedHeadSha : parsed.headSha,
-      ...(convergedFor ? { convergedFromHeadSha: parsed.headSha } : {}),
-      ...(parsed.converged ? { converged: parsed.converged } : {}),
+    return {
+      ...(convergedFor ? { headSha: normalizedHeadSha, convergedFromHeadSha: parsed.headSha } : {}),
       ...(parsed.blockedBy ? { blockedBy: parsed.blockedBy } : {}),
-      verdict: parsed.verdict,
-      findingsSummary: parsed.findingsSummary,
-      nextAction: parsed.nextAction,
-      executionMode: parsed.executionMode ?? null,
-      inlineReason: parsed.inlineReason ?? null,
-      sizeOutcome: parsed.sizeOutcome ?? null,
-      sizeTouchesT1: parsed.sizeTouchesT1 ?? null,
-      sizeWaiverGranted: parsed.sizeWaiverGranted ?? null,
-      sizeWaiverApprovedBy: parsed.sizeWaiverApprovedBy ?? null,
       contractComplete: parsed.contractComplete,
-      surface: normalizeVerdictSurface(comment?.surface),
-      commentId: Number.isInteger(comment?.id) ? comment.id : null,
-      commentUrl: trimmedOrNull(comment?.html_url),
-      updatedAt: typeof (comment?.updated_at ?? comment?.updatedAt) === "string"
-        ? (comment.updated_at ?? comment.updatedAt).trim()
-        : typeof (comment?.created_at ?? comment?.createdAt) === "string"
-          ? (comment.created_at ?? comment.createdAt).trim()
-          : null,
-      updatedAtMs,
-      arrayIndex: index,
     };
-
-    const current = summary[parsed.gate];
-    if (!current || (candidate.updatedAtMs ?? -1) > (current.updatedAtMs ?? -1) || ((candidate.updatedAtMs ?? -1) === (current.updatedAtMs ?? -1) && candidate.arrayIndex > current.arrayIndex)) {
-      summary[parsed.gate] = candidate;
-    }
-  }
-
-  return summary;
+  });
 }
 
 /**

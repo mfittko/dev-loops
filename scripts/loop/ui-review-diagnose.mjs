@@ -26,8 +26,32 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 /** The `loop info` script is a same-dir sibling (both live in scripts/loop/). */
 export const LOOP_INFO_SCRIPT = path.join(path.dirname(fileURLToPath(import.meta.url)), "info.mjs");
 
-/** Bound the drive-result read, matching the PR diff fetch's maxBuffer. */
-const MAX_DRIVE_RESULT_BYTES = 16 * 1024 * 1024;
+/** Bound a prior-stage result read, matching the PR diff fetch's maxBuffer. */
+const MAX_RESULT_BYTES = 16 * 1024 * 1024;
+
+/** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
+ * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
+ * stat/read/parsed FAILS CLOSED (throws `parseError`). A supplied-but-unreadable
+ * path silently nulled would let a stage proceed on an incomplete ledger. */
+export function readResultJson(file, parseError) {
+  if (file === undefined) return null;
+  let size;
+  try {
+    size = statSync(file).size;
+  } catch (err) {
+    throw parseError(`cannot read ${file}: ${(err.message ?? err).toString()}`);
+  }
+  if (size > MAX_RESULT_BYTES) throw parseError(`${file} is too large (${size} bytes > ${MAX_RESULT_BYTES} cap)`);
+  return JSON.parse(readFileSync(file, "utf8"));
+}
+
+/** Reuse PR state from `loop info --pr --json` rather than re-fetching ad hoc. */
+export function loadLoopInfo(pr, repo, cwd) {
+  const raw = execFileSync(process.execPath, [LOOP_INFO_SCRIPT, "--pr", String(pr), "--repo", repo, "--json"], {
+    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
+  });
+  return JSON.parse(raw);
+}
 
 const USAGE = `Usage:
   ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>]
@@ -110,12 +134,8 @@ export function normalizePrInfo(info, pr) {
   };
 }
 
-/** Reuse PR state from `loop info --pr --json` rather than re-fetching ad hoc. */
 function loadPrInfo(pr, repo, cwd) {
-  const raw = execFileSync(process.execPath, [LOOP_INFO_SCRIPT, "--pr", String(pr), "--repo", repo, "--json"], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  return normalizePrInfo(JSON.parse(raw), pr);
+  return normalizePrInfo(loadLoopInfo(pr, repo, cwd), pr);
 }
 
 /** Fetch the PR's unified diff. A bounded read: the diff is the head-vs-base
@@ -138,11 +158,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
   const repo = normalizeRepoSlug(rawRepo, { errorMessage: "--repo must match <owner/name>" });
 
-  const driveSize = statSync(options.driveResult).size;
-  if (driveSize > MAX_DRIVE_RESULT_BYTES) {
-    throw parseError(`--drive-result is too large (${driveSize} bytes > ${MAX_DRIVE_RESULT_BYTES} cap)`);
-  }
-  const drive = JSON.parse(readFileSync(options.driveResult, "utf8"));
+  const drive = readResultJson(options.driveResult, parseError);
   const pr = loadPrInfo(options.pr, repo, cwd);
   const diffOutput = loadPrDiff(options.pr, repo, cwd);
 

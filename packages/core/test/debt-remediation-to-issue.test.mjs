@@ -68,29 +68,28 @@ describe("remediationToIssuePayload", () => {
 describe("createRemediationIssue URL parsing", () => {
   const repo = { owner: "test", name: "test" };
 
-  test("returns the gh stderr when the gh call fails", () => {
-    const exec = () => {
-      throw Object.assign(new Error("boom"), { stderr: Buffer.from("gh: not authenticated\n") });
-    };
-    const result = createRemediationIssue(buildValidItem(), repo, exec);
-    assert.deepEqual(result, { ok: false, error: "gh: not authenticated" });
+  test("returns the gh stderr when the gh call fails", async () => {
+    const run = async () => ({ code: 1, stdout: "", stderr: "gh: not authenticated\n" });
+    const result = await createRemediationIssue(buildValidItem(), repo, run);
+    assert.deepEqual(result, { ok: false, error: "gh issue create failed: gh: not authenticated" });
   });
 
-  test("rejects gh output that lacks an issue number", () => {
-    const result = createRemediationIssue(buildValidItem(), repo, () => "created\n");
+  test("rejects gh output that lacks an issue number", async () => {
+    const result = await createRemediationIssue(buildValidItem(), repo, async () => ({ code: 0, stdout: "created\n", stderr: "" }));
     assert.equal(result.ok, false);
-    assert.match(result.error, /Could not parse issue number/);
+    assert.match(result.error, /no parseable issue URL/);
   });
 
-  test("parses the issue number and passes the issue create args to gh", () => {
+  test("parses the issue number and passes the issue create args to gh with --assignee @me", async () => {
     const calls = [];
-    const exec = (args) => {
+    const run = async (_cmd, args) => {
       calls.push(args);
-      return "https://github.com/test/test/issues/42\n";
+      return { code: 0, stdout: "https://github.com/test/test/issues/42\n", stderr: "" };
     };
-    const result = createRemediationIssue(buildValidItem(), repo, exec);
+    const result = await createRemediationIssue(buildValidItem(), repo, run);
     assert.deepEqual(result, { ok: true, issueNumber: 42, issueUrl: "https://github.com/test/test/issues/42" });
     assert.deepEqual(calls[0].slice(0, 2), ["issue", "create"]);
-    assert.ok(calls[0].includes("--assignee"));
+    const assignee = calls[0].indexOf("--assignee");
+    assert.equal(calls[0][assignee + 1], "@me");
   });
 });

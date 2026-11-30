@@ -346,11 +346,11 @@ export async function readInput({ inputPath, stdin = process.stdin } = {}) {
   return input;
 }
 
-export function parseJsonText(text) {
+export function parseJsonText(text, { label } = {}) {
   try {
     return JSON.parse(text);
   } catch {
-    throw new Error("Invalid JSON input");
+    throw new Error(label ? `Invalid JSON from ${label}` : "Invalid JSON input");
   }
 }
 

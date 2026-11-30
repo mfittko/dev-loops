@@ -1,9 +1,7 @@
-import { readFileSync } from "node:fs";
-import path from "node:path";
-import { parse as parseYaml } from "yaml";
 import { main as moveQueueItemMain } from "../projects/move-queue-item.mjs";
 import { resolveOwner } from "../github/gh.mjs";
 import { discoverProjects } from "../projects/projects-access.mjs";
+import { readDevloopsSettings, boardSelector } from "../projects/resolve-project.mjs";
 
 const DEFAULT_NON_SUCCESS_COLUMN = "Backlog";
 
@@ -169,44 +167,6 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
 
 // ── Local config loader ─────────────────────────────────────────────────
 
-function readDevloopsSettings(repoRoot) {
-  const base = path.join(repoRoot, ".devloops");
-  const extensions = ["", ".yaml", ".yml", ".json"];
-  let foundError = null;
-  for (const ext of extensions) {
-    try {
-      const raw = readFileSync(base + ext, "utf8");
-      const settings = ext === ".json" ? JSON.parse(raw) : parseYaml(raw);
-      // `tracker` (the tracker-agnostic seam) is surfaced so
-      // loadBoardConfig can read tracker.board directly.
-      return { settings: settings?.queue ?? null, tracker: settings?.tracker ?? null };
-    } catch (err) {
-      if (err?.code === "ENOENT") {
-        // try next extension
-      } else if (!foundError) {
-        foundError = err;
-      }
-    }
-  }
-  if (foundError) {
-    return { error: foundError.message };
-  }
-  return { settings: null, tracker: null };
-}
-
-/** Read a board selector ({number} or {title}) into the loadBoardConfig
- * result shape, or null when neither is set. */
-function boardSelector(board) {
-  if (!board || typeof board !== "object") return null;
-  if (typeof board.number === "number" && board.number > 0) {
-    return { enabled: true, projectNumber: board.number };
-  }
-  if (typeof board.title === "string" && board.title.trim().length > 0) {
-    return { enabled: true, boardTitle: board.title.trim() };
-  }
-  return null;
-}
-
 export function loadBoardConfig(repoRoot) {
   const { tracker, error } = readDevloopsSettings(repoRoot);
   if (error) {
@@ -215,8 +175,9 @@ export function loadBoardConfig(repoRoot) {
   // tracker.board (canonical board key) — see resolveTrackerBoard
   // in ../config/config.mjs for the equivalent resolution against the
   // validated, loaded config.
-  const trackerBoard = boardSelector(tracker?.board);
-  if (trackerBoard) return trackerBoard;
+  const selector = boardSelector(tracker?.board);
+  if (selector?.project) return { enabled: true, projectNumber: selector.project };
+  if (selector?.title) return { enabled: true, boardTitle: selector.title };
   return { enabled: false };
 }
 

@@ -70,6 +70,10 @@ for (const { script, base, valueless, equals } of CASES) {
       assert.notEqual(bare.code, 0, bare.stdout);
       assert.match(bare.stderr, new RegExp(`Missing value for ${valueless}`));
 
+      const short = await run([...resolve(base, tmp), valueless, "-s"]);
+      assert.notEqual(short.code, 0, short.stdout);
+      assert.match(short.stderr, new RegExp(`Missing value for ${valueless}`));
+
       if (equals !== null) {
         const eq = await run(resolve(equals, tmp));
         assert.doesNotMatch(eq.stderr, PARSE_FAILURE);

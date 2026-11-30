@@ -118,6 +118,20 @@ test("untagged rows: confirmed drive with no manifest reports 'rows may remain (
   assert.equal(res.ok, true);
 });
 
+test("teardown drops the rows of driveResult.rowManifest when no explicit manifest is given", async () => {
+  const rows = [{ table: "users", id: 7 }];
+  let droppedRows = null;
+  const { seams } = makeSeams({
+    dropRows: async (a) => { droppedRows = a.rows; return { ok: true, dropped: a.rows.length, detail: "dropped" }; },
+  });
+  const res = await teardown(
+    { provisionResult: PROVISION, driveResult: { ...DRIVE_WITH_STEPS, rowManifest: rows }, confirm: true },
+    seams,
+  );
+  assert.deepEqual(droppedRows, rows);
+  assert.equal(res.ledger.rows.status, ROW_STATUS.DROPPED);
+});
+
 test("no rows created: a drive that stopped before driving reports 'none'", async () => {
   const { seams } = makeSeams();
   const res = await teardown(

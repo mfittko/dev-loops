@@ -5,7 +5,7 @@
 // so the debt pipeline can feed into the existing dev-loop execution path.
 // ============================================================================
 
-import { ghSync } from "../github/gh-call-log.mjs";
+import { createIssue } from "../github/issue-ops.mjs";
 import { RemediationItemSchema } from "./debt-finding.mjs";
 
 // ============================================================================
@@ -50,73 +50,28 @@ export function remediationToIssuePayload(remediationItem) {
 }
 
 // ============================================================================
-// Error message extraction
-// ============================================================================
-
-/**
- * Coerce an error's stderr into a string.
- * gh may write a Buffer or Uint8Array when execFileSync throws.
- */
-function errorMessage(err) {
-  if (typeof err.stderr === "string" && err.stderr.length > 0) {
-    return err.stderr.trim();
-  }
-  if (err.stderr && typeof err.stderr.toString === "function") {
-    const s = err.stderr.toString("utf-8").trim();
-    if (s.length > 0) return s;
-  }
-  if (err.message) return err.message;
-  return "gh issue create failed";
-}
-
-// ============================================================================
 // GitHub issue creation
 // ============================================================================
 
 /**
  * Create a GitHub issue from a remediation_item artifact.
  *
- * Calls `gh issue create` with the generated payload. The issue is assigned
- * to @me via --assignee.
+ * Creates the issue through core `createIssue`, assigned to @me.
  *
  * @param {object} remediationItem — RemediationItemSchema-valid artifact
  * @param {{ owner: string, name: string }} repo — parsed repository identifier
- * @param {(args: string[], options: object) => string} [exec] — `gh` runner; defaults to the recorded `ghSync`
- * @returns {{ ok: true, issueNumber: number, issueUrl: string } | { ok: false, error: string }}
+ * @param {Function} [run] — `runChild`-shaped `gh` runner; defaults to the live runner
+ * @returns {Promise<{ ok: true, issueNumber: number, issueUrl: string } | { ok: false, error: string }>}
  */
-export function createRemediationIssue(remediationItem, repo, exec = ghSync) {
+export async function createRemediationIssue(remediationItem, repo, run) {
   const { title, body, labels } = remediationToIssuePayload(remediationItem);
-
   try {
-    const args = [
-      "issue", "create",
-      "--title", title,
-      "--body", body,
-      "--assignee", "@me",
-      "--repo", `${repo.owner}/${repo.name}`,
-    ];
-
-    for (const label of labels) {
-      args.push("--label", label);
-    }
-
-    const result = exec(args, {
-      encoding: "utf-8",
-      stdio: ["pipe", "pipe", "pipe"],
-    }).trim();
-
-    // gh issue create output is typically the issue URL, e.g.
-    // https://github.com/owner/name/issues/123
-    const url = result;
-    const match = url.match(/\/issues\/(\d+)/);
-    const issueNumber = match ? parseInt(match[1], 10) : null;
-
-    if (!issueNumber) {
-      return { ok: false, error: `Could not parse issue number from gh output: ${url}` };
-    }
-
+    const { issueNumber, url } = await createIssue(
+      { repo: `${repo.owner}/${repo.name}`, title, body, labels, assignees: ["@me"] },
+      run ? { run } : {},
+    );
     return { ok: true, issueNumber, issueUrl: url };
   } catch (err) {
-    return { ok: false, error: errorMessage(err) };
+    return { ok: false, error: err.message };
   }
 }
