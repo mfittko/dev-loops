@@ -184,6 +184,7 @@ test("timeout reports the pending unit with a sentinel as running", async () => 
     assert.equal(result.missing[0].state, "running");
     assert.equal(result.remedy, DEAD_UNIT_REMEDY);
     assert.match(result.remedy, /re-dispatch/);
+    assert.match(result.remedy, /--retry-crashed/);
   });
 });
 
