@@ -1301,11 +1301,11 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     // GATE-EXEC-OPERATOR-FOCUS: a repeat of an act item the operator rejected or deferred takes that decision, whatever the wording. Before the low floor.
     const repeatOf = typeof d.resurfaces === "string" ? d.resurfaces.trim() : "";
     if (disposition === "act" && repeatOf) {
-      if (operatorRejected.includes(repeatOf)) {
+      if (Array.isArray(operatorRejected) && operatorRejected.includes(repeatOf)) {
         disposition = "reject";
         reason = `operator_reject (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
         followUpDraft = undefined;
-      } else if (operatorDeferred.includes(repeatOf) && !neverDeferredSeverity(memberIndices.map((i) => enriched[i]))) {
+      } else if (Array.isArray(operatorDeferred) && operatorDeferred.includes(repeatOf) && !neverDeferredSeverity(memberIndices.map((i) => enriched[i]))) {
         disposition = "defer";
         reason = `operator_defer (GATE-EXEC-OPERATOR-FOCUS): ${repeatOf}`;
         followUpDraft = { title: d.title.trim(), body: d.detail.trim() };

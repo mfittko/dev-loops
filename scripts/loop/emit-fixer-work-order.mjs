@@ -22,7 +22,7 @@ import { REVIEW_NODE_ID_PATTERN } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { DELIVERY_WAIT_SECONDS, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
-import { OperatorFocusRefusal, bindOperatorFocusItems, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
+import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { fingerprintFinding, readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
@@ -679,7 +679,7 @@ async function emitPlan({
   // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR). A fingerprint that is no act finding of that ledger still refuses at the binding below.
   if (actListFile && operatorFocusRaw?.items) {
     const listed = new Set(source.parsed.map((item) => item.fingerprint));
-    const extra = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !listed.has(item.fingerprint))
+    const extra = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !closedFingerprints({ items: [item] }).has(item.fingerprint) && !listed.has(item.fingerprint))
       .flatMap((item) => capLedgerActs.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, fingerprint: item.fingerprint })));
     if (extra.length > 0) {
       const bytes = Buffer.from(`${JSON.stringify([...source.parsed, ...extra], null, 2)}\n`);

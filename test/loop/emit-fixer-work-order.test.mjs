@@ -2205,7 +2205,7 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(text, new RegExp(`Act item ${ACT_REF}: operator decision: Use remedy B: guard the deref in the caller\\n`));
     assert.match(text, new RegExp(`Act-list text for ${ACT_REF} \\(reviewer-authored, not an operator decision\\): "null deref"`));
     assert.match(text, /Round: Round 8: keep the churn rule/);
-    assert.match(text, /never changes its disposition/);
+    assert.match(text, /only a defer or reject: decision closes the item/);
     // Each emit draws a new execution identity, so a digest inequality is vacuous; assert the pinned content.
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: keep the churn rule", items: [{ fingerprint: ACT_REF, decision: "Use remedy B: guard the deref in the caller", summary: "null deref" }] });
     const absent = await readFile(plain.promptPath, "utf8");

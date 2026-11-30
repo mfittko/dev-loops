@@ -41,6 +41,7 @@ test("3577: binding drops a closed fingerprint item that the act list lacks and 
   const focus = normalizeOperatorFocus({ items: [{ fingerprint: "old1", decision: "defer" }, { fingerprint: "old2", decision: "reject: keep" }, { fingerprint: "f1", decision: "pick B" }] });
   const bound = bindOperatorFocusItems(focus, [{ fingerprint: "f1", summary: "s" }]);
   assert.deepEqual(bound.items.map((item) => item.fingerprint), ["f1"]);
+  assert.equal(bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ fingerprint: "gone", decision: "defer" }] }), [{ fingerprint: "f1", summary: "s" }]), null, "only dropped closed items and no round: absent focus");
   assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ fingerprint: "x", decision: "pick B" }] }), [{ fingerprint: "f1", summary: "s" }]), OperatorFocusRefusal);
   assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ threadId: "PRRT_9", replyDisposition: "tackled" }] }), [], ["PRRT_2"]), OperatorFocusRefusal);
 });

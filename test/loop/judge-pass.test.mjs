@@ -942,6 +942,16 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
   assert.equal(roundThree.commentCalls.length, 0);
 });
 
+test("judgePassCli: three rewordings of one operator defer list the decided fingerprint once", async () => {
+  const fp = fingerprintFinding(finding({ severity: "medium", summary: "guard holder pid is never recorded" }));
+  const { deps, commentCalls } = stubDeferralDeps({ closing: [2425] });
+  const summaries = ["the pid of the guard holder is missing", "no pid is stored for the guard holder", "guard holder identity is not persisted"];
+  const { payload } = await runDeferRound({ findings: summaries.map((summary) => finding({ severity: "medium", summary })), dispositions: summaries.map((_, index) => ({ ...RESURFACE(fp), index })), deps, focus: [{ fingerprint: fp, decision: "defer" }] });
+  assert.equal(payload.actCount, 0);
+  assert.equal(commentCalls.length, 1);
+  assert.equal(commentCalls[0].body.split(fp).length - 1, 1, "one entry for the decided fingerprint");
+});
+
 test("judgePassCli: a work order without operator lists coerces nothing", async () => {
   const { payload } = await runDeferRound({ findings: [finding({ severity: "medium", summary: "x" })], dispositions: [RESURFACE("0123456789abcdef")], deps: stubDeferralDeps().deps });
   assert.equal(payload.actCount, 1);

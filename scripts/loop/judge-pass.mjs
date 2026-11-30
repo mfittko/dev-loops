@@ -576,13 +576,14 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider 
   // A nit member of a deferred mixed cluster is never filed (matches selectFoldedFileableEntries).
   const deferred = enriched.filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) !== "nit");
   if (deferred.length === 0) return;
+  const seen = new Set();
   const entries = deferred.map((f) => ({
     // An inherited operator defer lists the decided fingerprint, so a target that already holds it adds no second entry.
     fingerprint: f.judgeReason?.startsWith("operator_defer ") ? f.resurfaces : f.fingerprint,
     severity: f.severity,
     angle: f.angle,
     summary: f.summary,
-  }));
+  })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
   // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.

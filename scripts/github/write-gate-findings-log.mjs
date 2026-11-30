@@ -1084,7 +1084,8 @@ export async function writeGateFindingsLog(options, { repoRoot = process.cwd() }
   if (findings.some((f) => f.resurfaces !== undefined)) {
     const priorFiles = new Map((await listPriorActItems(priorOptions, { repoRoot })).map((item) => [item.fingerprint, item.file]));
     for (const f of findings) {
-      if (f.resurfaces !== undefined && !(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
+      // An operator-decided repeat keeps its binding whatever file the rewording cites (GATE-EXEC-OPERATOR-FOCUS).
+      if (f.resurfaces !== undefined && !/^operator_(defer|reject) /.test(f.judgeReason ?? "") && !(priorFiles.has(f.resurfaces) && priorFiles.get(f.resurfaces) === (resolveFindingFile(f) ?? null))) delete f.resurfaces;
     }
   }
   // One completed rule for the cap count and the ledger stamp, so a repeated judged write is not counted as an extra round.
