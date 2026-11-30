@@ -151,6 +151,8 @@ async function checkUnit(unit, { role, receiptTmpRoot, tmpRoot, headSha }) {
 
 export const ARTIFACT_TIMEOUT_REMEDY = "Full-phase fixer: after one timeout, end your turn once to receive the fixer's completion notification (COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK; an interim or not-reported-yet notification is not the join, so end your turn again), then, only after the final notification, run the same command once with --timeout 0; if it returns all_done, act on the published report, otherwise act on the typed exit code or hand-back text the notification carries, and do not repeat the wait.";
 
+export const DEAD_UNIT_REMEDY = "A unit whose agent has sent its final completion notification and whose --timeout 0 run of this same command still lists it in missing is dead: re-dispatch that unit once with its canonical envelope and wait again; a second dead result stops the round with units_stalled and the missing list. An interim or not-reported-yet notification is not a final completion notification.";
+
 export const ARTIFACT_STALE_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef; if they do, follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.";
 
 // A capped stale join is pending and runs reissue unchanged, so its remedy carries only the stale-detection checks.
@@ -221,7 +223,7 @@ export async function waitForUnits({ artifact, after, emitPlan, judgePlan, units
     const done = units.filter((_, index) => checks[index] === null).map((unit) => unit.scope);
     if (missing.length === 0) return result("all_done", [], done);
     const remaining = timeoutMs - (now() - started);
-    if (remaining <= 0) return result("timeout", missing, done);
+    if (remaining <= 0) return { ...result("timeout", missing, done), remedy: DEAD_UNIT_REMEDY };
     await heartbeat();
     await delay(Math.min(RECHECK_INTERVAL_MS, remaining));
   }
