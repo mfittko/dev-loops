@@ -778,7 +778,10 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   // duplicate. A matching --allow-replacement-pr <prior> records the intent and
   // lets the replacement through.
   const closingIssue = issue ?? extractClosingIssueNumber(body);
-  if (closingIssue !== null) {
+  // A Refs slice body carries no closing reference; its slice issue is the linked issue for the body check.
+  const refsSlice = extractSliceRef(body);
+  const linkedIssue = closingIssue ?? (refsSlice?.keyword === "Refs" ? refsSlice.issue : null);
+  if (linkedIssue !== null) {
     // PR-description spec contract at CREATE time: a tracker-backed PR (a
     // closing issue is present via --issue or a `Closes #N` keyword) must
     // independently carry the spec-of-record sections the ready boundary
@@ -787,10 +790,12 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
     // error codes, instead of being discovered only at ready-for-review. One
     // validator, run at both ends, never drifting. Issue-less --lightweight PRs
     // carry no closing reference (closingIssue === null) and are exempt.
-    const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [closingIssue] });
+    const prBodySpec = validateTrackerBackedPrBodySpec({ body: body ?? "", closingIssues: [linkedIssue] });
     if (!prBodySpec.ok) {
-      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${closingIssue}/Fixes #${closingIssue} reference. See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
+      throw parseError(`tracker-backed PR body fails the PR-description contract (validate-pr-body-spec: ${prBodySpec.errors.map((e) => e.code).join(", ")}); the body must independently carry Objective, In scope, Acceptance criteria + Definition of done checklists, an explicit Non-goals section, and a Closes #${linkedIssue}/Fixes #${linkedIssue} reference. See the canonical PR-body skeleton at skills/dev-loop/templates/pr-body.md`);
     }
+  }
+  if (closingIssue !== null) {
     const guard = await resolveLinkedPrGuard({
       repo: getFlagValue(forwardedArgv, REPO_FLAG_PATTERN),
       issue: closingIssue,

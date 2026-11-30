@@ -14,7 +14,7 @@ import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "./check-size-b
 import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "./check-adr-tripwire.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval, policyChangeApprovalRefusal } from "../github/_policy-change-approval.mjs";
 import { evaluateCommentDiscipline as realEvaluateCommentDiscipline } from "./check-comment-discipline.mjs";
-import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSliceRef, validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 
@@ -301,8 +301,10 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
   // Closes #N/Fixes #N reference (skills/docs/copilot-loop-operations.md "PR
   // description contract"). `null` (not run) for an issue-less PR — that path
   // stays validate-pr-body-spec's existing --no-issue job, unchanged.
-  const prBodySpec = prState.closingIssues.length > 0
-    ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: prState.closingIssues })
+  const sliceRef = extractSliceRef(prState.body);
+  const specIssues = prState.closingIssues.length > 0 ? prState.closingIssues : (sliceRef ? [sliceRef.issue] : []);
+  const prBodySpec = specIssues.length > 0
+    ? validateTrackerBackedPrBodySpec({ body: prState.body, closingIssues: specIssues })
     : null;
   if (prBodySpec && !prBodySpec.ok) {
     return {

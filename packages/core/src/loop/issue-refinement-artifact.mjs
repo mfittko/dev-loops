@@ -1008,6 +1008,18 @@ export function stripFencesAndCodeSpans(body) {
   return unfenced.join("\n").replace(/(`+)[\s\S]*?\1/gu, " ");
 }
 
+const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\n]+?)[ \t]*\]/gimu;
+
+// The single `Refs|Closes #<n> [slice: <id>]` line of a slice PR body, or null
+// when the body has none or more than one. The slice id is not verified here.
+export function extractSliceRef(body) {
+  if (!body || typeof body !== "string") return null;
+  const matches = [...stripFencesAndCodeSpans(body).matchAll(SLICE_REF_LINE)];
+  if (matches.length !== 1) return null;
+  const [, keyword, issue, sliceId] = matches[0];
+  return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
+}
+
 function sectionHasBody(section) {
   // A real body needs >=1 non-whitespace line OUTSIDE any fenced code span —
   // a section whose only content is a ```fenced``` block is treated as empty so
@@ -1236,6 +1248,9 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   }
 
   const closesIssues = extractClosingIssueNumbers(bodyText);
+  // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body.
+  const sliceIssue = extractSliceRef(bodyText)?.issue;
+  if (!issueLess && sliceIssue !== undefined && !closesIssues.includes(sliceIssue)) closesIssues.push(sliceIssue);
   if (issueLess) {
     if (closesIssues.length > 0) {
       errors.push({

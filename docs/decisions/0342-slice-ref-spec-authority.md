@@ -16,6 +16,8 @@ A slice PR may link its issue with one line `Refs #<n> [slice: <id>]`. The gate 
 
 A body whose single `Closes #<n> [slice: <id>]` line names the target issue skips the sibling-PR check of `FACADE-LINKED-PR-SINGLE-ARTIFACT`. `pr create` still refuses a sibling PR when the line is absent. The slice id is not verified.
 
+The tracker-backed PR-body check treats the Refs slice issue as the linked issue at create and ready, so a Refs slice body must carry Objective, In scope, AC and DoD checklists and Non-goals.
+
 The `Closes #<n>` plus Non-goals reopen line shape from ADR 0228 stays valid, and the judge coercion for it is unchanged.
 
 ## Consequences

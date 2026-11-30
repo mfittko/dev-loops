@@ -5,19 +5,9 @@
 // would then close the wrong issue — this is the fail-closed backstop against
 // that data-integrity hole.
 
-import { extractClosingIssueNumbers as extractCanonicalClosingRefs, stripFencesAndCodeSpans } from "../loop/issue-refinement-artifact.mjs";
+import { extractClosingIssueNumbers as extractCanonicalClosingRefs, extractSliceRef } from "../loop/issue-refinement-artifact.mjs";
 
-const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\n]+?)[ \t]*\]/gimu;
-
-// The single `Refs|Closes #<n> [slice: <id>]` line of a slice PR body, or null
-// when the body has none or more than one. The slice id is not verified here.
-export function extractSliceRef(body) {
-  if (!body || typeof body !== "string") return null;
-  const matches = [...stripFencesAndCodeSpans(body).matchAll(SLICE_REF_LINE)];
-  if (matches.length !== 1) return null;
-  const [, keyword, issue, sliceId] = matches[0];
-  return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
-}
+export { extractSliceRef };
 
 // Every issue number the body's closing references name. Delegates to the ONE
 // canonical body-spec parser so the closing-keyword vocabulary (close/closes/
