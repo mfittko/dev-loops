@@ -603,7 +603,7 @@ describe("withdraw-copilot-review-request", () => {
       assert.equal(process.exitCode, 1);
       const error = JSON.parse(stderr.text());
       assert.match(error.error, /no users array/);
-      assert.match(error.recovery, /withdraw-copilot-review-request\.mjs after `gh api repos\/o\/n\/pulls\/10\/requested_reviewers` returns a `users` array/);
+      assert.match(error.recovery, /^re-run withdraw-copilot-review-request\.mjs after `gh api repos\/o\/n\/pulls\/10\/requested_reviewers` returns a `users` array/);
       process.exitCode = prevExitCode;
     });
 

@@ -166,7 +166,7 @@ test("fetchCopilotRequested throws with a recovery when the users field is not a
   for (const requestedReviewersPayload of [{}, { users: null }]) {
     await assert.rejects(
       fetchCopilotRequested(CTX, { runChild: makeRunChild({ requestedReviewersPayload }) }),
-      (error) => /no users array/.test(error.message) && /withdraw-copilot-review-request\.mjs after `gh api repos\/owner\/name\/pulls\/42\/requested_reviewers` returns a `users` array/.test(error.recovery),
+      (error) => /no users array/.test(error.message) && /^re-run this command after `gh api repos\/owner\/name\/pulls\/42\/requested_reviewers` returns a `users` array/.test(error.recovery),
     );
   }
 });

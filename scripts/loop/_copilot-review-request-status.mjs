@@ -36,7 +36,7 @@ export async function fetchCopilotRequested({ repo, pr }, { env = process.env, g
   const users = payload?.users;
   if (!Array.isArray(users)) {
     throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
-      recovery: `re-run request-copilot-review.mjs or withdraw-copilot-review-request.mjs after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
+      recovery: `re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
     });
   }
   return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));

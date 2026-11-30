@@ -191,8 +191,20 @@ function parseCliArgs(argv) {
   return args;
 }
 
+// The shared helper's recovery names no caller; name this script here.
+async function fetchRequestedWithRecovery(args, opts) {
+  try {
+    return await fetchCopilotRequested(args, opts);
+  } catch (error) {
+    if (typeof error?.recovery === "string") {
+      error.recovery = error.recovery.replace(/^re-run this command/, "re-run withdraw-copilot-review-request.mjs");
+    }
+    throw error;
+  }
+}
+
 async function collectState(args, { env, runChild }) {
-  const copilotRequested = await fetchCopilotRequested(args, { env, runChild });
+  const copilotRequested = await fetchRequestedWithRecovery(args, { env, runChild });
 
   const pr = await ghJson([
     "pr", "view", String(args.pr), "--repo", args.repo, "--json", "headRefOid,reviews",
@@ -341,14 +353,14 @@ async function main(args, { env = process.env, runChild = defaultRunChild, check
   let stillRequested = true;
   let lastReadError = null;
   try {
-    stillRequested = await fetchCopilotRequested(args, { env, runChild });
+    stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
   } catch (error) {
     lastReadError = error;
   }
   for (let attempt = 0; stillRequested && attempt < VERIFICATION_RETRY_DELAYS_MS.length; attempt += 1) {
     await delayImpl(VERIFICATION_RETRY_DELAYS_MS[attempt]);
     try {
-      stillRequested = await fetchCopilotRequested(args, { env, runChild });
+      stillRequested = await fetchRequestedWithRecovery(args, { env, runChild });
       lastReadError = null;
     } catch (error) {
       lastReadError = error;
