@@ -136,7 +136,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
   if (options.base !== undefined) {
     const p = await checkBaseFreshness({ base: options.base, cwd, env, gitCommand });
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout: p.ok ? stdout : stderr, stderr });
+    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: p.ok ? stdout : stderr, stderr });
     if (!p.ok) process.exitCode = process.exitCode || 1;
     return p;
   }
@@ -145,11 +145,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const newCommits = logOutput.split(/\r?\n/u).map(l => l.trim()).filter(l => l.length > 0);
   if (newCommits.length === 0) {
     const p = { ok: true, status: "up_to_date" };
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return p;
   }
   const p = { ok: false, error: "remote_ahead", newCommits };
-  process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+  process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
   return p;
 }
 

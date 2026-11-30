@@ -8,11 +8,14 @@
 // their markdown twin (edit the .md, then `npm run articles:render`); the rest
 // are hand-maintained sources.
 // Usage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]
+import { isDirectCliRun } from '../lib/direct-run.mjs';
+import { parseCliTokens } from '../_cli-primitives.mjs';
 import { lstat, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, posix, relative, resolve, sep, parse as parsePath } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { buildStateAtlasHtml } from './build-state-atlas.mjs';
 
+const USAGE = 'Usage: node scripts/pages/build-site.mjs [--out <dir>] [--repo-root <dir>]';
 const REPO_ROOT_DEFAULT = resolve(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const OUTPUT_MARKER = '.dev-loops-pages-output';
 const OUTPUT_MARKER_CONTENT = 'owned by scripts/pages/build-site.mjs\n';
@@ -314,16 +317,17 @@ export async function buildSite({ repoRoot = REPO_ROOT_DEFAULT, outDir } = {}) {
   };
 }
 
-const invokedDirectly = process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (invokedDirectly) {
-  const args = process.argv.slice(2);
-  const getArg = (name) => {
-    const i = args.indexOf(name);
-    return i >= 0 ? args[i + 1] : undefined;
-  };
+if (isDirectCliRun(import.meta.url)) {
+  let values;
+  try {
+    ({ values } = parseCliTokens(process.argv.slice(2), { 'repo-root': { type: 'string' }, out: { type: 'string' } }));
+  } catch (error) {
+    console.error(`${error.message}\n${USAGE}`);
+    process.exit(1);
+  }
   const result = await buildSite({
-    repoRoot: getArg('--repo-root') ? resolve(getArg('--repo-root')) : undefined,
-    outDir: getArg('--out'),
+    repoRoot: values.has('repo-root') ? resolve(values.get('repo-root')) : undefined,
+    outDir: values.get('out'),
   });
   console.log(`Built site at ${result.out}: ${result.files.join(', ')}`);
 }

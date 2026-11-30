@@ -3,7 +3,8 @@ import { readdir, readFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_RE } from "../lib/head-sha.mjs";
 import { GATE_NAMES, gateScopePrefix } from "./_gate-names.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX as SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
@@ -70,15 +71,11 @@ const SHA256_RE = /^[0-9a-f]{64}$/;
 
 const parseError = buildParseError(USAGE);
 
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) {
-    return ""; // provided but missing/empty/flag-like
-  }
-  return val;
-}
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  "head-sha": { type: "string" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
 
 /**
  * Read every sentinel for the given round (head SHA) from `<tmpRoot>/`, extracting
@@ -385,25 +382,25 @@ export async function main(argv = process.argv.slice(2), { tmpRoot = path.join(p
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const headShaArg = resolveFlagValue(argv, "--head-sha");
-  if (headShaArg === null || headShaArg === "" || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError));
+  } catch (err) {
+    process.stderr.write(`${formatCliError(err)}\n`);
+    return 2;
+  }
+  const headShaArg = values.get("head-sha") ?? null;
+  if (headShaArg === null || !FULL_HEAD_SHA_RE.test(headShaArg.toLowerCase())) {
     process.stderr.write(`${formatCliError(
       parseError(`--head-sha is required and must be the FULL 40- or 64-character hex head SHA (short prefixes would match zero sentinels and pass vacuously)${headShaArg ? ` (got ${JSON.stringify(headShaArg)})` : ""}.`)
     )}\n`);
     return 2;
   }
   const headSha = headShaArg.toLowerCase();
-  const jqArg = resolveFlagValue(argv, "--jq");
-  if (jqArg === "") {
-    process.stderr.write(`${formatCliError(parseError("Invalid --jq value: must be non-empty."))}\n`);
-    return 2;
-  }
-  const jq = jqArg === null ? undefined : jqArg;
-  const silent = argv.includes("--silent") || argv.includes("-s");
 
   const verdict = await verifyBriefingPrefixesForHead(tmpRoot, headSha);
   const payload = { ok: true, ...verdict };
-  return emitResult(payload, { jq, silent, ok: verdict.verified });
+  return emitResult(payload, { jq: values.get("jq"), silent: values.get("silent") === true, fields: values.get("fields"), ok: verdict.verified });
 }
 
 if (isDirectCliRun(import.meta.url)) {

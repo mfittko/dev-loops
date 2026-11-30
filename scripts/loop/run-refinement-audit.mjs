@@ -527,7 +527,7 @@ export async function runCli(
     await mkdir(path.dirname(outputPath), { recursive: true });
     await writeFile(outputPath, `${JSON.stringify(payload)}\n`, "utf8");
   }
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 if (isDirectCliRun(import.meta.url)) {

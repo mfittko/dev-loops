@@ -228,7 +228,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const result = await evaluateCommentDiscipline({ base: options.base, head: options.head, repoRoot, env });
   const payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "comment_discipline_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 

@@ -102,6 +102,7 @@ export function parseAuditGateEvidenceCliArgs(argv) {
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
+  if (values.fields) out.fields = values.fields;
   return out;
 }
 
@@ -169,7 +170,7 @@ async function main() {
   } catch (err) {
     console.error(err.usage ? err.message : formatCliError(err));
     if (err.usage) console.error(err.usage);
-    process.exit(err.usage ? 1 : 2);
+    process.exit(1);
   }
   if (options.help) {
     console.log(USAGE);
@@ -182,7 +183,7 @@ async function main() {
     // outcome rather than always exiting 0. Verbose mode always exits 0 (the
     // audit completed and printed its report).
     const ok = options.silent ? result.allVerdictsPosted : result.ok !== false;
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

@@ -257,12 +257,12 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     // as a skip and keep exit 0 (ok:true) so it never blocks the PR/merge caller,
     // unless --jq/--silent turns a filter/predicate into a non-zero exit — same
     // shared contract as the normal result path below.
-    process.exitCode = emitResult({ ok: true, skipped: true, reason: err.message ?? "board sync failed" }, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult({ ok: true, skipped: true, reason: err.message ?? "board sync failed" }, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
     return;
   }
   // Best-effort contract: result.ok is always true, so without --jq/--silent this
   // always exits 0. An invalid --jq filter still fails closed (exit 2).
-  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

@@ -280,16 +280,23 @@ test("validateCliArgs fails closed on bad gate / head-sha / missing required", (
   );
 });
 
+test("judge-pass.mjs --help prints usage and exits 0 without the required arguments", () => {
+  const stdout = execFileSync(process.execPath, [path.resolve("scripts/loop/judge-pass.mjs"), "--help"], { encoding: "utf8" });
+  assert.match(stdout, /^Usage: judge-pass\.mjs/);
+  assert.equal(parseJudgePassCliArgs(["-h"]).help, true);
+});
+
 test("validateCliArgs rejects empty-string path flags and pairwise collisions", () => {
   const base = ["--repo", "mfittko/dev-loops", "--pr", "1", "--gate", "draft_gate", "--head-sha", HEAD];
   assert.throws(
     () => parseJudgePassCliArgs([...base, "--findings-file", "", "--judge-verdict", "b"]),
-    /--findings-file requires a non-empty value/,
+    /Missing value for --findings-file/,
   );
   assert.throws(
     () => parseJudgePassCliArgs([...base, "--findings-file", "a", "--judge-verdict", ""]),
-    /--judge-verdict requires a non-empty value/,
+    /Missing value for --judge-verdict/,
   );
+  assert.throws(() => parseJudgePassCliArgs([...base, "--bogus"]), /Unknown argument: --bogus/);
   assert.throws(
     () => parseJudgePassCliArgs([...base, "--findings-file", "a", "--judge-verdict", "b", "--out", "x", "--ledger-out", "x"]),
     /--out and --ledger-out must be different paths/,

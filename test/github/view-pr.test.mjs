@@ -19,8 +19,8 @@ test("parseViewPrCliArgs: defaults include the loop field set", () => {
   const out = parseViewPrCliArgs(["--repo", "o/n", "--pr", "88"]);
   assert.equal(out.repo, "o/n");
   assert.equal(out.pr, 88);
-  assert.match(out.fields, /mergeStateStatus/);
-  assert.match(out.fields, /headRefOid/);
+  assert.match(out.ghFields, /mergeStateStatus/);
+  assert.match(out.ghFields, /headRefOid/);
 });
 
 test("parseViewPrCliArgs: requires --repo and --pr", () => {
@@ -30,7 +30,7 @@ test("parseViewPrCliArgs: requires --repo and --pr", () => {
 
 test("parseViewPrCliArgs: --json overrides fields and rejects junk", () => {
   const out = parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", "state, mergeable"]);
-  assert.equal(out.fields, "state,mergeable");
+  assert.equal(out.ghFields, "state,mergeable");
   assert.throws(() => parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", "state;drop"]), /field names/);
   assert.throws(() => parseViewPrCliArgs(["--repo", "o/n", "--pr", "1", "--json", " "]), /at least one field/);
 });

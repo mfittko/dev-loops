@@ -158,7 +158,7 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
         { repo: options.repo, pr: options.pr, assign: options.assign, requestReview: options.requestReview },
         { run, ghCommand },
       );
-      return emitResult(applied, { jq: options.jq, silent: options.silent });
+      return emitResult(applied, { jq: options.jq, silent: options.silent, fields: options.fields });
     } catch (error) {
       process.stderr.write(`${formatCliError(error)}\n`);
       return 1;
@@ -166,13 +166,19 @@ export async function main(argv = process.argv.slice(2), deps = {}) {
   }
 
   // Offer mode: resolve + print candidates, assign nobody.
-  const repoRoot = deps.repoRoot ?? process.cwd();
-  const config = deps.config !== undefined ? deps.config : (await loadDevLoopConfig({ repoRoot })).config;
-  const offer = await resolveHandoffCandidates(
-    { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
-    { ...deps, config, repoRoot, run, ghCommand },
-  );
-  return emitResult({ ...offer, mode: "offer" }, { jq: options.jq, silent: options.silent });
+  let offer;
+  try {
+    const repoRoot = deps.repoRoot ?? process.cwd();
+    const config = deps.config !== undefined ? deps.config : (await loadDevLoopConfig({ repoRoot })).config;
+    offer = await resolveHandoffCandidates(
+      { repo: options.repo, pr: options.pr, changedFiles: options.changedFiles, prAuthor: options.prAuthor ?? null },
+      { ...deps, config, repoRoot, run, ghCommand },
+    );
+  } catch (error) {
+    process.stderr.write(`${formatCliError(error)}\n`);
+    return 1;
+  }
+  return emitResult({ ...offer, mode: "offer" }, { jq: options.jq, silent: options.silent, fields: options.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

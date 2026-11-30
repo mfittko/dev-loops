@@ -48,6 +48,18 @@ for (const article of RENDERED_ARTICLES) {
   });
 }
 
+test("bold and emphasis markers inside a code span stay literal", async () => {
+  const shell = await readFile(shellUrl, "utf8");
+  const original = await readFile(new URL(RENDERED_ARTICLES[0].md, articlesUrl), "utf8");
+  const body = original.slice(original.match(/^---\n([\s\S]*?)\n---\n/)[0].length);
+  const title = body.match(/^# (.+)$/m)[1];
+  const md = `---\ntitle: ${JSON.stringify(title)}\nheroLede: "A \`**x**\` and \`*y*\` and **z**."\n---\n${body}`;
+  const html = renderArticleHtml(md, shell, RENDERED_ARTICLES[0].md);
+  assert.ok(html.includes("<code>**x**</code>"));
+  assert.ok(html.includes("<code>*y*</code>"));
+  assert.ok(html.includes("<strong>z</strong>"));
+});
+
 test("in-page anchors written in the markdown resolve in the rendered HTML", async () => {
   for (const article of RENDERED_ARTICLES) {
     const mdSource = await readFile(new URL(article.md, articlesUrl), "utf8");

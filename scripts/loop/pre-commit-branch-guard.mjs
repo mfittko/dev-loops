@@ -54,7 +54,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
 
   const emit = (payload, target) => {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: target, stderr });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: target, stderr });
     return payload;
   };
 

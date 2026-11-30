@@ -2,8 +2,6 @@
 import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mjs";
 import { randomUUID } from "node:crypto";
 import process from "node:process";
-import path from "node:path";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import {
   STEERING_KIND,
@@ -32,7 +30,7 @@ import {
   validateSteeringStateTarget,
   withStateFileLock,
 } from "./_steering-state-file.mjs";
-import { formatCliError } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue as readSharedTokenValue } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -146,6 +144,49 @@ function parsePositiveIntegerOption(raw, flag, usage) {
   }
   return Number(raw);
 }
+function readOneOf(value, allowed, flag, usage) {
+  if (!allowed.has(value)) {
+    throw usageError(`${flag} must be one of: ${[...allowed].join(", ")}`, usage);
+  }
+  return value;
+}
+// Each handler receives (options, read, usage); read() returns the flag's required value.
+const TARGET_HANDLERS = {
+  "run-id": (o, read, usage) => { o.runId = read().trim(); validateSafeRunId(o.runId, usage); },
+  repo: (o, read, usage) => { o.repo = read().trim(); parseRepoSlugOption(o.repo, usage); },
+  pr: (o, read, usage) => { o.pr = parsePositiveIntegerOption(read(), "--pr", usage); },
+  "state-file": (o, read) => { o.stateFile = read(); },
+};
+// One token loop for the submit, status and promote subcommands; sets options.help and stops on --help.
+function parseSteerTokens(argv, usage, options, handlers) {
+  const { tokens } = parseArgs({
+    args: [...argv],
+    options: {
+      help: { type: "boolean", short: "h" },
+      ...Object.fromEntries(Object.keys(handlers).map((name) => [name, { type: "string" }])),
+      ...JQ_OUTPUT_PARSE_OPTIONS,
+    },
+    allowPositionals: true,
+    strict: false,
+    tokens: true,
+  });
+  for (const token of tokens) {
+    if (token.kind === "positional") throw usageError(`Unknown argument: ${token.value}`, usage);
+    if (token.kind !== "option") continue;
+    if (token.name === "help") {
+      options.help = true;
+      return;
+    }
+    const read = (config) => readRequiredOptionValue(token, usage, config);
+    const handler = handlers[token.name];
+    if (handler) {
+      handler(options, read, usage);
+      continue;
+    }
+    if (matchJqOutputToken(token, options, (t) => readRequiredOptionValue(t, usage))) continue;
+    throw usageError(`Unknown argument: ${token.rawName}`, usage);
+  }
+}
 export function parseSubmitCliArgs(argv) {
   const options = {
     help: false,
@@ -163,105 +204,20 @@ export function parseSubmitCliArgs(argv) {
     copilotInputPath: undefined,
     reviewerInputPath: undefined,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "run-id": { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      kind: { type: "string" },
-      directive: { type: "string" },
-      seq: { type: "string" },
-      "state-file": { type: "string" },
-      "loop-state": { type: "string" },
-      "apply-mode": { type: "string" },
-      "event-id": { type: "string" },
-      "copilot-input": { type: "string" },
-      "reviewer-input": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
+  parseSteerTokens(argv, SUBMIT_USAGE, options, {
+    ...TARGET_HANDLERS,
+    kind: (o, read, usage) => { o.kind = readOneOf(read(), VALID_KINDS, "--kind", usage); },
+    directive: (o, read) => { o.directive = read({ allowFlagLike: true }).trim(); },
+    seq: (o, read, usage) => { o.seq = parsePositiveIntegerOption(read(), "--seq", usage); },
+    "loop-state": (o, read, usage) => {
+      o.loopState = readOneOf(read(), VALID_LOOP_STATES, "--loop-state", usage);
+      o.loopStateExplicit = true;
     },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
+    "apply-mode": (o, read, usage) => { o.applyMode = readOneOf(read(), VALID_APPLY_MODES, "--apply-mode", usage); },
+    "event-id": (o, read) => { o.eventId = read(); },
+    "copilot-input": (o, read) => { o.copilotInputPath = read(); },
+    "reviewer-input": (o, read) => { o.reviewerInputPath = read(); },
   });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw usageError(`Unknown argument: ${token.value}`, SUBMIT_USAGE);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "run-id") {
-      options.runId = readRequiredOptionValue(token, SUBMIT_USAGE).trim();
-      validateSafeRunId(options.runId, SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = readRequiredOptionValue(token, SUBMIT_USAGE).trim();
-      parseRepoSlugOption(options.repo, SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveIntegerOption(readRequiredOptionValue(token, SUBMIT_USAGE), "--pr", SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "kind") {
-      const val = readRequiredOptionValue(token, SUBMIT_USAGE);
-      if (!VALID_KINDS.has(val)) {
-        throw usageError(`--kind must be one of: ${[...VALID_KINDS].join(", ")}`, SUBMIT_USAGE);
-      }
-      options.kind = val;
-      continue;
-    }
-    if (token.name === "directive") {
-      options.directive = readRequiredOptionValue(token, SUBMIT_USAGE, { allowFlagLike: true }).trim();
-      continue;
-    }
-    if (token.name === "seq") {
-      options.seq = parsePositiveIntegerOption(readRequiredOptionValue(token, SUBMIT_USAGE), "--seq", SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "state-file") {
-      options.stateFile = readRequiredOptionValue(token, SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "loop-state") {
-      const val = readRequiredOptionValue(token, SUBMIT_USAGE);
-      if (!VALID_LOOP_STATES.has(val)) {
-        throw usageError(`--loop-state must be one of: ${[...VALID_LOOP_STATES].join(", ")}`, SUBMIT_USAGE);
-      }
-      options.loopState = val;
-      options.loopStateExplicit = true;
-      continue;
-    }
-    if (token.name === "apply-mode") {
-      const val = readRequiredOptionValue(token, SUBMIT_USAGE);
-      if (!VALID_APPLY_MODES.has(val)) {
-        throw usageError(`--apply-mode must be one of: ${[...VALID_APPLY_MODES].join(", ")}`, SUBMIT_USAGE);
-      }
-      options.applyMode = val;
-      continue;
-    }
-    if (token.name === "event-id") {
-      options.eventId = readRequiredOptionValue(token, SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "copilot-input") {
-      options.copilotInputPath = readRequiredOptionValue(token, SUBMIT_USAGE);
-      continue;
-    }
-    if (token.name === "reviewer-input") {
-      options.reviewerInputPath = readRequiredOptionValue(token, SUBMIT_USAGE);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => readRequiredOptionValue(t, SUBMIT_USAGE))) continue;
-    throw usageError(`Unknown argument: ${token.rawName}`, SUBMIT_USAGE);
-  }
   if (!options.help) {
     if ((options.repo === undefined) !== (options.pr === undefined)) {
       throw usageError("--repo and --pr must be provided together", SUBMIT_USAGE);
@@ -292,52 +248,7 @@ export function parseStatusCliArgs(argv) {
     runId: undefined,
     stateFile: undefined,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "run-id": { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "state-file": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw usageError(`Unknown argument: ${token.value}`, STATUS_USAGE);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "run-id") {
-      options.runId = readRequiredOptionValue(token, STATUS_USAGE).trim();
-      validateSafeRunId(options.runId, STATUS_USAGE);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = readRequiredOptionValue(token, STATUS_USAGE).trim();
-      parseRepoSlugOption(options.repo, STATUS_USAGE);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveIntegerOption(readRequiredOptionValue(token, STATUS_USAGE), "--pr", STATUS_USAGE);
-      continue;
-    }
-    if (token.name === "state-file") {
-      options.stateFile = readRequiredOptionValue(token, STATUS_USAGE);
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => readRequiredOptionValue(t, STATUS_USAGE))) continue;
-    throw usageError(`Unknown argument: ${token.rawName}`, STATUS_USAGE);
-  }
+  parseSteerTokens(argv, STATUS_USAGE, options, TARGET_HANDLERS);
   if (!options.help) {
     if ((options.repo === undefined) !== (options.pr === undefined)) {
       throw usageError("--repo and --pr must be provided together", STATUS_USAGE);
@@ -360,61 +271,10 @@ export function parsePromoteCliArgs(argv) {
     stateFile: undefined,
     loopState: undefined,
   };
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "run-id": { type: "string" },
-      repo: { type: "string" },
-      pr: { type: "string" },
-      "state-file": { type: "string" },
-      "loop-state": { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
+  parseSteerTokens(argv, PROMOTE_USAGE, options, {
+    ...TARGET_HANDLERS,
+    "loop-state": (o, read, usage) => { o.loopState = readOneOf(read(), VALID_LOOP_STATES, "--loop-state", usage); },
   });
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw usageError(`Unknown argument: ${token.value}`, PROMOTE_USAGE);
-    }
-    if (token.kind !== "option") {
-      continue;
-    }
-    if (token.name === "help") {
-      options.help = true;
-      return options;
-    }
-    if (token.name === "run-id") {
-      options.runId = readRequiredOptionValue(token, PROMOTE_USAGE).trim();
-      validateSafeRunId(options.runId, PROMOTE_USAGE);
-      continue;
-    }
-    if (token.name === "repo") {
-      options.repo = readRequiredOptionValue(token, PROMOTE_USAGE).trim();
-      parseRepoSlugOption(options.repo, PROMOTE_USAGE);
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = parsePositiveIntegerOption(readRequiredOptionValue(token, PROMOTE_USAGE), "--pr", PROMOTE_USAGE);
-      continue;
-    }
-    if (token.name === "state-file") {
-      options.stateFile = readRequiredOptionValue(token, PROMOTE_USAGE);
-      continue;
-    }
-    if (token.name === "loop-state") {
-      const val = readRequiredOptionValue(token, PROMOTE_USAGE);
-      if (!VALID_LOOP_STATES.has(val)) {
-        throw usageError(`--loop-state must be one of: ${[...VALID_LOOP_STATES].join(", ")}`, PROMOTE_USAGE);
-      }
-      options.loopState = val;
-      continue;
-    }
-    if (matchJqOutputToken(token, options, (t) => readRequiredOptionValue(t, PROMOTE_USAGE))) continue;
-    throw usageError(`Unknown argument: ${token.rawName}`, PROMOTE_USAGE);
-  }
   if (!options.help) {
     if ((options.repo === undefined) !== (options.pr === undefined)) {
       throw usageError("--repo and --pr must be provided together", PROMOTE_USAGE);
@@ -812,7 +672,7 @@ export async function runSubmit(
       acknowledgement: validationRejection.acknowledgement,
       result: validationRejection.result,
       steeringState,
-    }, { jq: options.jq, silent: options.silent, stdout, stderr });
+    }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return;
   }
   const { steeringState: newState, result } = await withStateFileLock(stateFilePath, async () => {
@@ -842,7 +702,7 @@ export async function runSubmit(
     safePointCategory,
     readbackPath,
   });
-  process.exitCode = emitResult({ ok: true, acknowledgement, result, steeringState: newState }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, acknowledgement, result, steeringState: newState }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runStatus(argv = [], { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   const options = parseStatusCliArgs(argv);
@@ -857,7 +717,7 @@ export async function runStatus(argv = [], { stdout = process.stdout, stderr = p
   const stateFilePath = options.stateFile ?? (target ? defaultStateFilePathForTarget(target, cwd) : defaultStateFilePath(runId, cwd));
   const steeringState = await loadOrCreateSteeringState(stateFilePath, runId, target);
   const status = getSteeringStatus(steeringState);
-  process.exitCode = emitResult({ ok: true, status }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult({ ok: true, status }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runPromote(argv = [], { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   const options = parsePromoteCliArgs(argv);
@@ -883,7 +743,7 @@ export async function runPromote(argv = [], { stdout = process.stdout, stderr = 
     promotedCount: promotedState.promoted.length,
     promoted: promotedState.promoted,
     steeringState: promotedState.steeringState,
-  }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 export async function runCli(
   argv = process.argv.slice(2),
@@ -906,9 +766,14 @@ export async function runCli(
   const error = usageError(`Unknown subcommand: ${subcommand}`, TOP_USAGE);
   throw error;
 }
-const isDirectRun = process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url);
-if (isDirectRun) {
-  loadCommentTrustConfigOrExit(undefined, () => parseSubmitCliArgs(process.argv.slice(2)).help);
+const SUBCOMMAND_PARSERS = { submit: parseSubmitCliArgs, status: parseStatusCliArgs, promote: parsePromoteCliArgs };
+// A help run: no subcommand, a top-level help flag, or the subcommand's own parse reports help.
+function isHelpRun(argv) {
+  const [subcommand, ...rest] = argv;
+  return !subcommand || subcommand === "--help" || subcommand === "-h" || SUBCOMMAND_PARSERS[subcommand]?.(rest).help === true;
+}
+if (isDirectCliRun(import.meta.url)) {
+  loadCommentTrustConfigOrExit(undefined, () => isHelpRun(process.argv.slice(2)));
   runCli().catch((error) => {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;

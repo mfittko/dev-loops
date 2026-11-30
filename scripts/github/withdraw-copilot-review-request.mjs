@@ -424,7 +424,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = 1;
     return;
   }
-  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

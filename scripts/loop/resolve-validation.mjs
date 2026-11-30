@@ -51,11 +51,12 @@ async function removeParseFailedArtifact(argv) {
 export function parseResolveValidationArgs(argv) {
   const args = [...argv];
   if (args.includes("--help") || args.includes("-h")) return { help: true };
-  const indices = args.flatMap((arg, index) => arg === "--profile" ? [index] : []);
-  if (indices.length !== 1 || !args[indices[0] + 1]) throw new Error("exactly one --profile is required");
-  const profile = args[indices[0] + 1];
+  const indices = args.flatMap((arg, index) => arg === "--profile" || arg.startsWith("--profile=") ? [index] : []);
+  const inline = indices.length === 1 && args[indices[0]].startsWith("--profile=");
+  const profile = inline ? args[indices[0]].slice("--profile=".length) : args[indices[0] + 1];
+  if (indices.length !== 1 || !profile) throw new Error("exactly one --profile is required");
   if (!["targeted", "full-repository"].includes(profile)) throw new Error("--profile must be targeted or full-repository");
-  args.splice(indices[0], 2);
+  args.splice(indices[0], inline ? 1 : 2);
   const hasSuite = args.some((arg) => arg === "--suite" || arg.startsWith("--suite="));
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
   if (profile === "full-repository" && !hasSuite) args.push("--suite", "verify");

@@ -3,6 +3,8 @@ import { execFileSync } from "node:child_process";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
 import { isScopeCountExcluded } from "@dev-loops/core/config";
 
@@ -24,6 +26,8 @@ Exit codes:
   2   Invalid --jq filter
 `;
 
+const parseError = buildParseError(USAGE);
+
 function parseCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
@@ -40,24 +44,21 @@ function parseCliArgs(argv) {
 
   const opts = { base: null, head: null };
   for (const token of tokens) {
-    if (token.kind === "option") {
-      if (token.name === "help") {
-        if (token.value !== undefined) {
-          throw new Error(`unknown argument: ${token.rawName}=${token.value}`);
-        }
-        process.stdout.write(USAGE);
-        process.exit(0);
+    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind !== "option") continue;
+    if (token.name === "help") {
+      if (token.value !== undefined) {
+        throw parseError(`unknown argument: ${token.rawName}=${token.value}`);
       }
-      if (token.name === "base") {
-        opts.base = token.value ?? null;
-        continue;
-      }
-      if (token.name === "head") {
-        opts.head = token.value ?? null;
-        continue;
-      }
-      if (matchJqOutputToken(token, opts)) continue;
+      process.stdout.write(USAGE);
+      process.exit(0);
     }
+    if (token.name === "base" || token.name === "head") {
+      opts[token.name] = requireTokenValue(token, parseError);
+      continue;
+    }
+    if (matchJqOutputToken(token, opts, (t) => requireTokenValue(t, parseError))) continue;
+    throw parseError(`Unknown argument: ${token.rawName}`);
   }
   return opts;
 }
@@ -165,14 +166,12 @@ async function main() {
   // as emitResult's default so --jq/--silent compose without changing that.
   process.exitCode = emitResult(
     { ...scope, eligibleForLightMode: eligible, threshold },
-    { jq: opts.jq, silent: opts.silent, ok: true },
+    { jq: opts.jq, silent: opts.silent, fields: opts.fields, ok: true },
   );
 }
-const isDirectRun =
-  process.argv[1] && process.argv[1].includes("detect-change-scope.mjs");
-if (isDirectRun) {
+if (isDirectCliRun(import.meta.url)) {
   main().catch((err) => {
-    process.stderr.write(`${err.message}\n`);
+    process.stderr.write(`${formatCliError(err, { usage: USAGE })}\n`);
     process.exitCode = 1;
   });
 }

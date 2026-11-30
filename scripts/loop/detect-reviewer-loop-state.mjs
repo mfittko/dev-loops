@@ -239,7 +239,7 @@ export async function runCli(
   const interpretation = interpretReviewerLoopState(snapshot);
   process.exitCode = emitResult(
     { ok: true, snapshot, state: interpretation.state, allowedTransitions: interpretation.allowedTransitions, nextAction: interpretation.nextAction },
-    { jq: options.jq, silent: options.silent, stdout, stderr },
+    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
   );
 }
 if (isDirectCliRun(import.meta.url)) {

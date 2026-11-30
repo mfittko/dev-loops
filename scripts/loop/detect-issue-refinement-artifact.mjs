@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile } from "node:fs/promises";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import {
@@ -72,11 +72,7 @@ export function parseDetectIssueRefinementArtifactCliArgs(argv) {
       continue;
     }
     if (token.name === "issue") {
-      const value = requireTokenValue(token, parseError);
-      if (!/^\d+$/.test(value) || Number(value) === 0) {
-        throw parseError("--issue must be a positive integer");
-      }
-      options.issue = Number(value);
+      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
     if (token.name === "input") {
@@ -88,9 +84,6 @@ export function parseDetectIssueRefinementArtifactCliArgs(argv) {
   }
   const hasInput = typeof options.input === "string" && options.input.length > 0;
   const hasRemote = typeof options.repo === "string" && options.repo.length > 0 && Number.isInteger(options.issue);
-  if (options.help) {
-    return options;
-  }
   if (hasInput === hasRemote) {
     throw parseError("Provide exactly one of --input <path> or --repo <owner/name> --issue <number>");
   }
@@ -173,7 +166,7 @@ export async function runCli(
   }
   try {
     const result = await detectIssueRefinementArtifactFromOptions(options, { env, ghCommand });
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

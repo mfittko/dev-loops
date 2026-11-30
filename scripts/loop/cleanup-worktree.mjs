@@ -25,7 +25,7 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/handoff-envelope";
 import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
@@ -63,12 +63,6 @@ ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = buildParseError(USAGE);
 
-function parsePositiveInt(value, flag) {
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) throw parseError(`${flag} must be a positive integer`);
-  return n;
-}
-
 export function parseCleanupWorktreeCliArgs(argv) {
   const options = { help: false, repoRoot: undefined, issue: undefined, pr: undefined, path: undefined, branch: undefined, headSha: undefined };
   const { tokens } = parseArgs({
@@ -99,11 +93,11 @@ export function parseCleanupWorktreeCliArgs(argv) {
       continue;
     }
     if (token.name === "issue") {
-      options.issue = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue");
+      options.issue = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue", parseError);
       continue;
     }
     if (token.name === "pr") {
-      options.pr = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr");
+      options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
       continue;
     }
     if (token.name === "path") {
@@ -320,7 +314,7 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
   // non-jq path, even when `ok:false` (path refused) — it must never break a
   // merge-completion caller. Force ok:true here so the default path keeps that
   // contract; --jq/--silent can still read the real `ok` field explicitly.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: true });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: true });
 }
 
 if (isDirectCliRun(import.meta.url)) {

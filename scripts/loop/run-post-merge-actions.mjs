@@ -169,7 +169,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     { actions, changedPaths, changedPathsUnavailableReason: reason ?? "unknown reason", cwd: mainCheckout },
     { exec, log: (msg) => stderr.write(`[run-post-merge-actions] ${msg}\n`) },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

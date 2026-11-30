@@ -17,8 +17,8 @@ test("parseViewIssueCliArgs: defaults include the loop field set", () => {
   const out = parseViewIssueCliArgs(["--repo", "o/n", "--issue", "1354"]);
   assert.equal(out.repo, "o/n");
   assert.equal(out.issue, 1354);
-  assert.match(out.fields, /body/);
-  assert.match(out.fields, /state/);
+  assert.match(out.ghFields, /body/);
+  assert.match(out.ghFields, /state/);
 });
 
 test("parseViewIssueCliArgs: requires --repo and --issue", () => {
@@ -28,7 +28,7 @@ test("parseViewIssueCliArgs: requires --repo and --issue", () => {
 
 test("parseViewIssueCliArgs: --json overrides fields and rejects junk", () => {
   const out = parseViewIssueCliArgs(["--repo", "o/n", "--issue", "1", "--json", "state, body"]);
-  assert.equal(out.fields, "state,body");
+  assert.equal(out.ghFields, "state,body");
   assert.throws(() => parseViewIssueCliArgs(["--repo", "o/n", "--issue", "1", "--json", "state;drop"]), /field names/);
   assert.throws(() => parseViewIssueCliArgs(["--repo", "o/n", "--issue", "1", "--json", " "]), /at least one field/);
 });

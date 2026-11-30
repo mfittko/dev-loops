@@ -555,7 +555,7 @@ export async function runBunTest(args, {
 } = {}) {
   const core = checkCoreResolutionBeforeImport(repoRoot);
   if (!core.ok) throw Object.assign(new Error(core.message), { code: core.code });
-  const files = await resolveBunTestFiles(args);
+  const files = await resolveBunTestFiles(args, { repoRoot });
   if (args.includes("--referencing") && files.length === 0) {
     stdout.write(`No tests reference ${args[args.indexOf("--referencing") + 1]}\n`);
     return 0;
@@ -579,7 +579,7 @@ export async function runBunTest(args, {
     // The re-exec marker covers one hop only: bun test descendants must not inherit it.
     for (const marker of [...ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, "DEV_LOOPS_BUN_TEST_REEXEC"]) delete childEnv[marker];
     const child = spawnImpl(command, buildBunTestArgs(files, env), {
-      env: childEnv, stdio: ["ignore", capture.fd, capture.fd],
+      env: childEnv, cwd: repoRoot, stdio: ["ignore", capture.fd, capture.fd],
     });
     result = await childResult(child);
   } catch (error) {

@@ -397,7 +397,7 @@ export async function runCli(
 
   try {
     const envelope = await buildHandoffEnvelopeCli(options, { adapter });
-    process.exitCode = emitResult(envelope, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(envelope, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (err) {
     const msg = err?.refusal
       ? JSON.stringify({ ok: false, refusal: err.refusal, error: err.message })

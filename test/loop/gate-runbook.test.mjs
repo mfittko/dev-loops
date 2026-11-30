@@ -27,8 +27,6 @@ test("Codex retains a final tool recheck after the pre-claim capability check", 
 });
 const RULE_ID = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
-// judge-pass prints its usage on --help but exits 1 (it reports the missing required arguments first).
-const HELP_EXITS_ONE = new Set(["scripts/loop/judge-pass.mjs"]);
 
 function run(args, options = {}) {
   return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", ...options });
@@ -250,7 +248,7 @@ test("AC4: every runbook command and prose flag appears in its CLI usage, every 
   for (const { script, flags } of commands) {
     if (!usage.has(script)) {
       const { status, text } = usageOf(script);
-      if (!HELP_EXITS_ONE.has(script)) assert.equal(status, 0, `${script} --help exited ${status}`);
+      assert.equal(status, 0, `${script} --help exited ${status}`);
       assert.match(text, /Usage:/, `${script} printed no usage`);
       usage.set(script, text);
     }

@@ -447,7 +447,7 @@ export async function runCli(
     stdout.write(`${formatProbeConcise(result)}\n`);
     return result.ok === false ? 1 : 0;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseWatchCliArgs(process.argv.slice(2)).help);

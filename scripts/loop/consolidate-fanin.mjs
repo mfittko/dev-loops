@@ -1768,7 +1768,7 @@ async function main() {
   loadCommentTrustConfigOrExit({ repoRoot: options.repoRoot });
   try {
     const result = await consolidateGateFanin(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     process.exitCode = 1;

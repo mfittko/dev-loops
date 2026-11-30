@@ -392,7 +392,7 @@ export async function runCli(argv = process.argv.slice(2), {
       rowManifest: [],
       logs: [],
     };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, out: options.out });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
     return;
   }
 
@@ -429,7 +429,7 @@ export async function runCli(argv = process.argv.slice(2), {
       rowManifest: [],
       logs: [],
     };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, out: options.out });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
     return;
   }
   try {
@@ -456,7 +456,7 @@ export async function runCli(argv = process.argv.slice(2), {
         log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`),
       },
     );
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, out: options.out });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   } finally {
     await browser.close();
   }

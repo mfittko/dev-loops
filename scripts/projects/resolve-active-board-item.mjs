@@ -491,6 +491,7 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
     process.exitCode = emitResult(result, {
       jq: args.jq,
       silent: args.silent,
+      fields: args.fields,
       stdout,
       stderr,
       ok: result.ok,

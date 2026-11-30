@@ -1,6 +1,6 @@
 import { appendFile, mkdir } from "node:fs/promises";
 import path from "node:path";
-import { parseArgs } from "node:util";
+import { parseCliTokens } from "./cli/primitives.mjs";
 
 export const DEFAULT_OUTPUT_LIMIT = 4000;
 
@@ -79,45 +79,20 @@ export async function appendBashExitOneRecord(logPath, record) {
   return normalized;
 }
 
+const USAGE = "Usage: log-bash-exit-1 --log <path> [--record <json>] (reads the JSON record from stdin when --record is absent)";
+
 export function parseCliArgs(argv) {
-  const { tokens } = parseArgs({
-    args: [...argv],
-    options: {
-      log: { type: "string" },
-      record: { type: "string" },
-    },
-    allowPositionals: true,
-    strict: false,
-    tokens: true,
-  });
-
-  let logPath;
-  let recordJson;
-
-  for (const token of tokens) {
-    if (token.kind === "positional") {
-      throw new Error(`Unknown argument: ${token.value}`);
-    }
-
-    if (token.kind !== "option") {
-      continue;
-    }
-
-    if (token.name === "log") {
-      logPath = token.value;
-      continue;
-    }
-
-    if (token.name === "record") {
-      recordJson = token.value;
-      continue;
-    }
-
-    throw new Error(`Unknown argument: ${token.rawName}`);
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, { log: { type: "string" }, record: { type: "string" } }));
+  } catch (error) {
+    throw new Error(`${error.message}\n${USAGE}`, { cause: error });
   }
+  const logPath = values.get("log");
+  const recordJson = values.get("record");
 
   if (!logPath) {
-    throw new Error("Missing required --log <path> argument");
+    throw new Error(`Missing required --log <path> argument\n${USAGE}`);
   }
 
   return { logPath, recordJson };
