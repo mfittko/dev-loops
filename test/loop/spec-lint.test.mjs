@@ -643,14 +643,25 @@ test("state_recovery_rows_missing: an empty row yields no finding", () => {
   assert.deepEqual(lintStateRecoveryRows(recoverySpec(["", "unit test"])), []);
 });
 
-test("merge_condition_row: a row holding a merge-time phrase is flagged by row number with the prose-line recovery", () => {
-  const flagged = lintMergeConditionRows(recoverySpec(
+test("merge_condition_row: a row holding a merge-time phrase is flagged by row number with the prose-line recovery", async () => {
+  const body = recoverySpec(
     ["The parser rejects bad input", "unit test"],
     ["Size is recorded", "the operator's size approval is recorded on the PR"],
     ["Gate passes", "Gate Evidence At The Final Head is clean"],
-  ));
+  );
+  const flagged = lintMergeConditionRows(body);
   assert.deepEqual(flagged.map((f) => [f.kind, f.id]), [["merge_condition_row", "2"], ["merge_condition_row", "3"]]);
   assert.ok(flagged.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
+  const linted = (await lintSpec({ body: `${body}\n${FORECAST}`, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row");
+  assert.deepEqual(linted.map((f) => f.id), ["2", "3"]);
+  assert.ok(linted.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
+});
+
+test("merge_condition_row: the phrase matcher accepts the typographic apostrophe and rejects near-misses", () => {
+  const accepted = ["the operator's size approval", "the operator’s size approval", "Operator's Size Approval", "gate evidence at the final head"];
+  const rejected = ["", "operators size approval", "operator size approval"];
+  for (const evidence of accepted) assert.equal(lintMergeConditionRows(recoverySpec(["Row", evidence])).length, 1, evidence);
+  for (const evidence of rejected) assert.deepEqual(lintMergeConditionRows(recoverySpec(["Row", evidence])), [], evidence);
 });
 
 test("merge_condition_row: the prose line after the matrix yields no finding", async () => {

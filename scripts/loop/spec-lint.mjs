@@ -313,7 +313,7 @@ export function lintStateRecoveryRows(body) {
   return missing.map((name) => ({ kind: "state_recovery_rows_missing", id: name, detail: { reason: `the matrix adds persistent state or a fail-closed refusal but no row covers: ${name} (REFINE-STATE-RECOVERY-ROWS)` } }));
 }
 
-const MERGE_CONDITION_RE = /operator's size approval|gate evidence at the final head/i;
+const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the final head/i;
 
 /** A row only the operator's merge-time approval or the gate verdict satisfies cannot be ticked before the gate: it belongs on the prose line. */
 export function lintMergeConditionRows(body) {
