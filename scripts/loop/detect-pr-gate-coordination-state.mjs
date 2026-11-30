@@ -1597,7 +1597,8 @@ export async function resolveCapBrakes(context, { repoRoot, config, operatorFocu
     items: [...new Map([...capRoundActList(last.findings, last.headSha), ...(effectiveLatest && effectiveLatest !== last ? capRoundActList(effectiveLatest.findings, effectiveLatest.headSha) : [])].map((a) => [a.fingerprint, a])).values()].map((a) => `${a.fingerprint} [${normalizeSeverity(a.severity)}] ${String(a.summary ?? "").trim()}`),
   };
   // A set that already had its one re-open is not clearable by any focus file: the reason names the operator-only step (GATE-EXEC-NO-DEAD-END).
-  if (cap > 0 && round > cap + 1 && actSetHeld({ logs, effective, cap }) && lastHead === head) return { ...facts, notClearable: true };
+  // At a merges-only head a held set gets no facts (the forced round runs): it never reaches operatorClearsCapStop.
+  if (cap > 0 && round > cap + 1 && actSetHeld({ logs, effective, cap })) return lastHead === head ? { ...facts, notClearable: true } : null;
   // Fail closed: a focus file that fails to read here clears nothing, and the cap stop stays.
   const cleared = await operatorClearsCapStop({ repo: context.repo, pr: context.pr, gate, operatorFocusFile }, { repoRoot, logs, effective }).catch(() => false);
   // A merges-only head carries the round's facts only with the operator's decision; an undecided head keeps the forced round.
