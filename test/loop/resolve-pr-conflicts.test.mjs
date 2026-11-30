@@ -932,6 +932,22 @@ describe("resolvePrConflicts lockfile conflicts (real git)", () => {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
+
+  test("a later lockfile failure after a successful bun.lock regenerate still removes the deps stamp", async () => {
+    const { tempDir, workDir } = await setupMulti([lock("bun.lock"), lock("package-lock.json")]);
+    try {
+      const stamp = path.join(workDir, "node_modules", ".dev-loops-deps-stamp");
+      await mkdir(path.dirname(stamp), { recursive: true });
+      await writeFile(stamp, "stale", "utf8");
+      const head = git(workDir, ["rev-parse", "HEAD"]);
+      const regen = async (file) => ({ code: file === "bun.lock" ? 0 : 1, stdout: "", stderr: "install exploded" });
+      await assert.rejects(() => resolveWith(workDir, regen), /install exploded/);
+      await assert.rejects(() => readFile(stamp, "utf8"), { code: "ENOENT" });
+      assert.equal(git(workDir, ["rev-parse", "HEAD"]), head);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
+  });
 });
 
 describe("merge commit identity (#2832)", () => {

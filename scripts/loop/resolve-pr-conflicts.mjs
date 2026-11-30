@@ -437,19 +437,23 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     const checkout = await run("git", ["checkout", "--theirs", file], { cwd, env });
     if (checkout.code !== 0) await failMerge(`git checkout --theirs ${file} failed: ${checkout.stderr.trim() || `exit ${checkout.code}`}`);
     const cmdText = LOCKFILE_COMMANDS[file].join(" ");
-    // A failed full bun install can leave node_modules changed behind a still-matching deps stamp.
-    const failRegen = async (message) => {
-      if (file === "bun.lock") rmSync(path.join(cwd, DEPS_STAMP), { force: true });
-      await failMerge(message);
-    };
+    // A bun install changes node_modules and any later abort restores the old bun.lock, so drop the stamp
+    // before the install: only a completed install writes it again.
+    if (file === "bun.lock") {
+      try {
+        rmSync(path.join(cwd, DEPS_STAMP), { force: true });
+      } catch (error) {
+        await failMerge(`Removing the deps stamp failed: ${error?.message ?? error}; merge aborted, branch unchanged.`);
+      }
+    }
     let regen;
     try {
       regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
     } catch (error) {
-      await failRegen(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
     }
     if (regen.code !== 0) {
-      await failRegen(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
+      await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
     }
     const addLock = await run("git", ["add", file], { cwd, env });
     if (addLock.code !== 0) await failMerge(`git add ${file} failed: ${addLock.stderr.trim() || `exit ${addLock.code}`}`);
