@@ -44,7 +44,7 @@ run id equals the file's `runId` refreshes `lastHeartbeatAt`. When no activity i
 `laneThresholdMinutes`, `loop info` also prints `Stale lane: ... Resume: loop startup --issue <n>` (or `--pr <n>`).
 A lane with no timestamp prints `Last activity: unknown` and is never stale. `enabled: false` prints no lane line.
 The lane check reports only: it never refreshes the heartbeat, dispatches or resumes a lane, and dev-loops ships no watchdog.
-`/loop-queue-status` runs it for each In Progress item.
+`/dev-loops:loop-queue-status` (or `/loop-queue-status` in the dev-loops repo itself) runs it for each In Progress item.
 
 ## Detector
 
