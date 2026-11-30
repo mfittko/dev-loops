@@ -310,7 +310,7 @@ export function buildDeltaInput({ sequence, candidateHead, runId, specIdentity =
         skipReason: "<non-empty string, optional>",
       }],
       widenedReads: [{ path: "<widened path>", reason: "<why the read was needed>" }],
-      // The seal command refuses a result that breaks the constraint, before it seals.
+      // A result that breaks this constraint fails validation.
       outcome: `${DELTA_OUTCOMES.join("|")} (locally_clear only when every actionableItems status is resolved: never with a cannot_verify or not_resolved item, and never with a medium-or-higher or open residue newFinding)`,
     },
   };
