@@ -421,7 +421,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
   }
 
   // Stage only the enumerated release paths — never `git add -A` / `git add .`.
-  // Consumed fragment paths are included so `git add --` stages their deletion.
+  // Consumed fragment paths are included so `git add -u --` stages their deletion.
   const stagedPaths = [
     ...manifestPaths,
     changelogPath,
@@ -429,7 +429,7 @@ export function bumpVersion({ repoRoot, version, stage = true, silent = false, r
     path.join(repoRoot, "bun.lock"),
     path.join(repoRoot, ".claude"),
   ];
-  if (stage) runChild("git", ["add", "--", ...stagedPaths], repoRoot, silent);
+  if (stage) runChild("git", ["add", "-u", "--", ...stagedPaths], repoRoot, silent);
 
   return { ok: true, version, surfaces, staged: stagedPaths };
 }
