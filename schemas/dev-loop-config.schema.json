@@ -1577,7 +1577,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Queue mode: parallelism, auto-filing caps, and Projects board opt-in."
+      "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
     },
     "tracker": {
       "type": "object",

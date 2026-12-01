@@ -251,7 +251,7 @@ The shipped defaults activate the angles below. Every angle is listed once; `hol
 
 ### Workflow defaults
 
-The optional `workflow` family carries repo-level workflow posture. The shipped values below come from `packages/core/src/config/extension-defaults.yaml`:
+The optional `workflow` family carries repo-level workflow posture. The shipped values below come from [`packages/core/src/config/extension-defaults.yaml`](../packages/core/src/config/extension-defaults.yaml):
 
 ```yaml
 workflow:
