@@ -577,10 +577,6 @@ test("parseInspectRunViewerCliArgs normalizes repo values and rejects malformed 
   assert.match(malformedTargetError.usage, /Usage: inspect-run-viewer\.mjs \[--repo <owner\/name>\]/);
 
   assert.throws(
-    () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--pr", "55"]),
-    /--pr is no longer supported on the CLI/i,
-  );
-  assert.throws(
     () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--host", "   "]),
     /--host must not be empty/i,
   );

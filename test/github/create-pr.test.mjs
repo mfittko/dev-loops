@@ -940,7 +940,7 @@ test("buildCreatePrArgs avoids adding a duplicate --draft", () => {
 test("buildCreatePrArgs rejects --ready before gh is invoked", () => {
   assert.throws(
     () => buildCreatePrArgs(["--repo", "owner/repo", "--ready"]),
-    /rejects --ready/i,
+    /rejects --ready.*scripts\/github\/ready-for-review\.mjs/i,
   );
 });
 
@@ -1201,6 +1201,7 @@ test("create-pr --help documents draft-only behavior, default self-assign, and -
   // default, but an explicit --assignee/-a is honored). (#894 / Copilot review)
   assert.doesNotMatch(result.stdout, /ALWAYS self-assigned/i);
   assert.match(result.stdout, /rejects `--ready` before invoking `gh`/i);
+  assert.match(result.stdout, /Run `scripts\/github\/ready-for-review\.mjs` later to leave draft state/);
   assert.match(result.stdout, /preserves the underlying `gh pr create` stdout, stderr, and exit code/i);
 });
 

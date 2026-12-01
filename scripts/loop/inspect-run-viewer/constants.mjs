@@ -21,11 +21,8 @@ Optional:
                                         (requires lsof/POSIX; sends
                                         SIGTERM to all listeners)
   --steering-state-file <path>          Pass-through to inspect-run
-
   --copilot-input <path>                Pass-through to inspect-run
-  --reviewer-input <path>               Pass-through to inspect-run
-                                                                                  (pass-through to inspect-run)
-)`.trim();
+  --reviewer-input <path>               Pass-through to inspect-run`.trim();
 
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_PORT = 4311;

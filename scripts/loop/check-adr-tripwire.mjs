@@ -3,7 +3,7 @@
  * check-adr-tripwire
  *
  * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects the three
+ * tripwire, not an ADR-worthiness classifier: it detects the six
  * highest-signal mechanical surfaces and requires an ADR (or an explicit
  * waiver) alongside them, converting the advisory-first remainder of
  * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
@@ -69,14 +69,17 @@ import { renderCliText } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
-touching a decision-shaped surface — skills/docs/*-contract.md, the shared
-gate config extension-defaults.yaml, a rule-modality (MUST/SHOULD/MAY)
-reversal on an existing <!-- rule: ID -->, or a changed devloops config
-source (.devloops or its .yaml/.yml/.json variant)
-GATE-EXEC-PROPORTIONALITY field (localImplementation.lightMode.maxFiles/
-maxLines/riskPaths) — must also add or update a docs/decisions/NNNN-*.md
-record, or the PR body must carry the one-line waiver marker
-'adr-tripwire:allow <reason>'. Emits pass | block.
+touching one of six decision-shaped surfaces must also add or update a
+docs/decisions/NNNN-*.md record. The surfaces are skills/docs/*-contract.md,
+the shared gate config extension-defaults.yaml, a rule-modality
+(MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
+devloops config source (.devloops or its .yaml/.yml/.json variant) whose
+GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
+maxLines/riskPaths, gates.fanout.sizeTiers), a loosened
+worktree.commitMsgGuard.requireClaudeSession (commit-msg-guard-loosening),
+and a changed standingAuthorizations block. Instead of the record, the PR body
+may carry the one-line waiver marker 'adr-tripwire:allow <reason>'
+(not for standingAuthorizations). Emits pass | block.
 
 Required:
   --base <ref>          Git ref to diff against (git diff <ref>...<head>)

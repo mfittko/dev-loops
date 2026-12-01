@@ -66,7 +66,7 @@ import { enforceCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-teleme
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
 
-const USAGE = `Usage: consolidate-fanin.mjs --findings-dir <dir> [--head-sha <sha>] [--gate <draft_gate|pre_approval_gate|review>] [--out <path>] [--ledger-out <path>] [--pr-checklist clean] [--carried-angles <json> (--carry-forward-plan <json> | --carry-forward-plan-file <path>)] [--repo-root <path>] [--expected-dispatch-units <n>] [--tmp-root <path>] [--emit-plan <path>]
+const USAGE = `Usage: consolidate-fanin.mjs --findings-dir <dir> [options]
 Consolidate the per-angle *.json findings artifacts a gate-review fan-out wrote into
 --findings-dir into the JSON shapes write-gate-findings-log.mjs, post-gate-findings.mjs
 (--findings / --findings-file), and upsert-checkpoint-verdict.mjs (--findings-json) accept.
@@ -328,51 +328,50 @@ Output (stdout, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error, a malformed --head-sha (not a 7-64 char hex SHA string), a
-     mismatched/missing/malformed artifact "headSha" stamp for a non-blocked,
-     non-carried angle when --head-sha is given,
-     missing/empty --findings-dir, unparseable artifact, a per-angle
-     artifact that self-declares "carriedFromHead", schema violation, duplicate angle
-     name across artifacts, blocked fan-in (a malformed or blocked per-angle artifact),
-     (with --gate) an unloadable/invalid worktree config, a --carried-angles entry whose
-     angleReviewSurface(...).kind !== "kinds" (a configured mandatory angle, a hardcoded
-     ALWAYS_INCLUDE angle, or an unmapped/unknown angle) or is absent from
-     the carry-forward plan's "carried" list, --carried-angles given without
-     the carry-forward plan flag or --gate (or vice versa), a carry-forward plan entry (either flag) with a
-     malformed "carriedFromHead" (not a 7-64 char hex SHA), a malformed "prevVerdict"
-     (not "clean"/"findings_present"), a "findings_present" entry with no non-empty
-     well-formed "findings" array, or a "clean" entry carrying non-empty "findings"
-     (issue #2017), a round still over the
-     render budget at minimum summary length with neither --ledger-out nor --emit-plan given, or a
-     GATE-EXEC-BRIEFING-PREFIX verification failure when --head-sha is given
-     (a sentinel records a divergent/missing prefix hash, the sentinel count
-     is short of --expected-dispatch-units, a recorded reviewer prompt does
-     not lead with the round's byte-identical prefix/pointer line, or the
-     round's persisted request-plan artifact records pending angles but the
-     round recorded zero reviewer sentinels — the #1868 records-floor) — #1618,
-     #1841, #1868, or (with --resolved-angles
-     and a "clean" verdict) a resolved angle with neither a per-angle artifact
-     nor a proven carried-forward entry, or (with --emit-plan) a plan whose
-     embedded (gate, headSha) key does not match the round being consolidated,
-     an --emit-plan given without --gate/--head-sha, or an
-     unreadable/non-JSON/missing-key --emit-plan artifact
-     (the rejected invocation writes no new output and preserves pre-existing
-     caller-owned files; callers must honor exit 1)
+  1  Failure. The rejected invocation writes no new output and preserves pre-existing
+     caller-owned files; callers must honor exit 1. Categories:
+     - Arguments: a malformed --head-sha (not a 7-64 char hex SHA string), a missing or
+       empty --findings-dir, --carried-angles given without the carry-forward plan flag
+       or --gate (or vice versa), an --emit-plan given without --gate/--head-sha, and
+       (with --gate) an unloadable or invalid worktree config.
+     - Artifacts: an unparseable artifact, a schema violation, a duplicate angle name
+       across artifacts, a blocked fan-in (a malformed or blocked per-angle artifact), a
+       per-angle artifact that self-declares "carriedFromHead", and (when --head-sha is
+       given) a mismatched, missing or malformed "headSha" stamp on a non-blocked,
+       non-carried angle.
+     - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
+       (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
+       unknown angle) or that is absent from the plan's "carried" list; a plan entry
+       (either flag) with a malformed "carriedFromHead" (not a 7-64 char hex SHA), a
+       malformed "prevVerdict" (not "clean"/"findings_present"), a "findings_present"
+       entry with no non-empty well-formed "findings" array, or a "clean" entry carrying
+       non-empty "findings" (issue #2017); (with --resolved-angles and a "clean" verdict)
+       a resolved angle with neither a per-angle artifact nor a proven carried-forward entry.
+     - Render budget: a round still over the render budget at minimum summary length with
+       neither --ledger-out nor --emit-plan given.
+     - GATE-EXEC-BRIEFING-PREFIX (when --head-sha is given): a sentinel records a
+       divergent or missing prefix hash, the sentinel count is short of
+       --expected-dispatch-units, a recorded reviewer prompt does not lead with the
+       round's byte-identical prefix/pointer line, or the round's persisted request-plan
+       artifact records pending angles but the round recorded zero reviewer sentinels
+       (the #1868 records-floor; #1618, #1841).
+     - Emit plan: a plan whose embedded (gate, headSha) key does not match the round, or
+       an unreadable, non-JSON or missing-key --emit-plan artifact.
   2  Invalid --jq filter
   3  Comment trust config refused (stderr JSON with a state field)`.trim();
 
 const parseError = buildParseError(USAGE);
 
 const VALID_GATES = new Set(GATE_NAMES);
-// Truncated with a plain " …" suffix (never the "[truncated N chars]" marker,
-// reserved for a posted comment being shortened). This per-field cap is not
-// the whole story — see fitsRenderBudget below for the block-level bound.
+// Per-field cap for summary/recommendation text; see fitsRenderBudget below for the block-level bound.
 const MAX_FINDING_TEXT_LENGTH = 2000;
 // A path reference, not prose. Bounded separately from summary/recommendation
 // so an oversized "file" (gate-fanin only .trim()s it) can't force a real,
 // short finding into the withheld tier via fitFindingsToRenderBudget, which
 // only shrinks summary.
 const MAX_FINDING_FILE_LENGTH = 300;
+// Truncates with a plain " …" suffix (never the "[truncated N chars]" marker,
+// reserved for a posted comment being shortened).
 function truncateFindingText(value, limit = MAX_FINDING_TEXT_LENGTH) {
   if (typeof value !== "string" || value.length <= limit) return value;
   return `${value.slice(0, Math.max(0, limit - 2))} …`;

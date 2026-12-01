@@ -34,7 +34,6 @@ Exit codes:
   0 — board exists or was created successfully (idempotent)
   1 — usage or argument error
   2 — GitHub API error / invalid --jq filter
-  3 — board schema/config mismatch (manual reconciliation needed)
 `;
 
 function parseCliArgs(argv) {
