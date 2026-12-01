@@ -13,21 +13,23 @@ import { captureNamedUiState, startFixtureServer, stopFixtureServer } from "./we
 
 export const MOBILE = { width: 390, height: 844 };
 
-// Serve the page and, for the original simulators, its one native model asset.
+// Serve the page and, for the simulators, the model and shared-script assets.
 // Keep all other routes closed so fixture requests stay deterministic.
 export function makeDeckServer(deckPath) {
   return createServer(async (req, res) => {
     const route = (req.url ?? "/").split("?")[0];
     const modelFile = path.basename(deckPath) === "simulator.html" ? "simulator-model.mjs"
       : path.basename(deckPath) === "simulator-overview.html" ? "simulator-overview-model.mjs" : null;
-    const isModel = modelFile !== null && route === `/assets/${modelFile}`;
+    const assetFile = modelFile === null ? null
+      : [modelFile, "simulator-shared.mjs"].find((file) => route === `/assets/${file}`) ?? null;
+    const isModel = assetFile !== null;
     if (route !== "/" && route !== "/index.html" && !isModel) {
       res.writeHead(404, { "content-type": "text/plain" });
       res.end("Not found");
       return;
     }
     try {
-      const bytes = await readFile(isModel ? path.join(path.dirname(deckPath), "assets", modelFile) : deckPath);
+      const bytes = await readFile(isModel ? path.join(path.dirname(deckPath), "assets", assetFile) : deckPath);
       res.writeHead(200, { "content-type": isModel ? "text/javascript; charset=utf-8" : "text/html; charset=utf-8" });
       res.end(bytes);
     } catch (error) {
