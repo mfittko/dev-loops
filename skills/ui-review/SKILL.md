@@ -95,20 +95,7 @@ screenshots plus a structured captured-failures list that feeds the next stage.
 A captured step-scoped error fails the drive closed. Every bounded cap (max
 screenshots, screens skipped, the fixed no-retry policy) is logged.
 
-Flow selection is a bounded heuristic over an explicit allowlist, never an
-unbounded crawl. Each `uiReview.flows` entry declares `pathPatterns` matched
-against the PR's changed file paths. An entry with none is always driven, and an
-unknown diff drives every allowlisted flow. The selection is capped and the
-overflow logged.
-
-A project declares the drive recipe as `uiReview.login` (a `loginUrl`, optional
-username/password field selectors with their dev-only values, a `submitSelector`,
-and a `successSelector` proving the session), optional `interstitials` (dismiss
-selectors), the `flows` allowlist, optional `caps` (clamped to the shipped
-ceilings; a project may only tighten them), and an optional `serverLogPath`. The
-default `serverLogExceptionPattern` is a heuristic that a project MUST override
-when its log format differs. The login form is branch-controlled trusted input,
-same threat boundary as the run recipe.
+Flow selection is a bounded heuristic over an explicit allowlist, never an unbounded crawl. The project declares the drive recipe (`uiReview.login`, `interstitials`, `flows`, `caps`, `serverLogPath`) as described in the [UI-Review Run/Auth Recipe Contract](../docs/ui-review-recipe-contract.md#uireviewlogin--dev-login-recipe).
 
 ## Diagnose + anchor
 
@@ -153,17 +140,7 @@ server-log-exception) maps to `REQUEST_CHANGES` only when submit is authorized;
 otherwise the review stays pending with the severity recorded. Submitting via the
 events endpoint is a separate authorized action outside this stage.
 
-The stage always produces a CSP-safe, fully inlined HTML artifact. On the Claude
-Code harness it emits a publishable directive (`{ hosting: "claude-artifact", htmlPath,
-publishable: true }`); the orchestrating agent publishes it via Claude
-Artifacts, and the module never calls an Artifacts tool itself. On any other
-harness it returns `{ hosting: "github-gist", publishable: true, htmlPath }`, and
-the CLI publishes the HTML as a secret GitHub Gist. An explicit `--hosted-url`
-or `--dry-run` skips the gist publish. When the gist publish yields no URL, the
-stage fails closed with a stated reason (`{ hosting: "unavailable", reason }`).
-The review body links a hosted artifact when one exists and
-otherwise states the artifact is unhosted with the reason, so the review never
-blocks on hosting. Every bounded cap is logged.
+The stage always produces a CSP-safe, fully inlined HTML artifact. The hosting path per harness and its fail-closed case are in [Artifact hosting (Stage 4)](../docs/ui-review-recipe-contract.md#artifact-hosting-stage-4). The review body links a hosted artifact when one exists and otherwise states the artifact is unhosted with the reason, so the review never blocks on hosting.
 
 ## Teardown + side-effect ledger
 
@@ -189,15 +166,7 @@ hosting gist and whether it was deleted, and the process status. A failed
 kill/drop/removal/gist deletion is reported in the ledger and the
 result's `errors` list.
 
-The drive tags the rows it creates with its drive-session id and emits a row
-manifest. This stage MUST NOT guess which rows to drop. It drops rows only from
-an explicit manifest, with `--confirm`, through
-`uiReview.run.rowTeardown.deleteCommand`. When the drive walked mutating flows
-and no `--row-manifest` is supplied, teardown drops the drive result's
-`rowManifest`. When neither exists, nothing is dropped and the ledger reports
-rows "may remain (untagged)". Row-drop fails CLOSED and the ledger records a drop failure
-when a manifest row is untagged or the rows carry more than one session, when
-`deleteCommand` is missing, or when the command exits nonzero.
+Row drops follow the drive-session tagging and fail-closed rules in [The loop, in one pass](../docs/ui-review-recipe-contract.md#the-loop-in-one-pass). This stage MUST NOT guess which rows to drop.
 
 ## Non-goals
 
