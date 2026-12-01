@@ -454,8 +454,9 @@ dev-loops-run cli/index.mjs queue reorder move-after 630 625 --repo mfittko/dev-
 dev-loops-run cli/index.mjs queue reorder order 103 101 102 --repo mfittko/dev-loops --project 1
 ```
 
-The subcommand forms emit JSON with the resolved `item`, `after_ref`, and the column order
-`before` and `after` the change. Each snapshot entry carries `itemId`, `issueNumber`,
+Every form, the flag form included, emits JSON with the resolved `item`, `after_ref`, and the column order
+`before` and `after` the change. A form that names items in different Status columns fails with
+`INVALID_MIXED_STATUS` (exit 1) before any mutation. Each snapshot entry carries `itemId`, `issueNumber`,
 `prNumber` (one of the latter two is `null`), and `status`. `order` returns a `moves` array
 (one entry per chained position mutation) plus the same `before`/`after` snapshots.
 

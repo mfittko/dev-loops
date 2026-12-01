@@ -233,7 +233,7 @@ describe("reorder-queue-item — move after another item", () => {
     assert.strictEqual(capturedInput.afterId, "PVTI_item_625");
   });
 
-  it("flag form fails closed with MIXED_STATUS (exit 1) when the items sit in different Status columns", async () => {
+  it("flag form fails closed with INVALID_MIXED_STATUS (exit 1) when the items sit in different Status columns", async () => {
     const responses = [
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
@@ -242,7 +242,7 @@ describe("reorder-queue-item — move after another item", () => {
     ];
     await assert.rejects(
       () => main({ repo: "mfittko/dev-loops", project: "1", item: "630", after: "625" }, { runChild: mockRunChild(responses) }),
-      (err) => /MIXED_STATUS/.test(err.code) && classifyQueueExitCode(err) === 1,
+      (err) => err.code === "INVALID_MIXED_STATUS" && classifyQueueExitCode(err) === 1,
     );
   });
 

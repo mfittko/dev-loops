@@ -2,7 +2,11 @@
 
 ## Status
 
-Accepted — 2026-12-01 ([issue 3479](https://github.com/mfittko/dev-loops/issues/3479)). Amends [0017](0017-devloops-root-config-layered-precedence.md) for its parity clause. Amends [0026](0026-light-mode-inline-micro-prs.md) for the shipped `lightMode` default.
+Accepted — 2026-12-01 ([issue 3479](https://github.com/mfittko/dev-loops/issues/3479))
+
+Amends [0017](0017-devloops-root-config-layered-precedence.md) for its parity clause
+
+Amends [0026](0026-light-mode-inline-micro-prs.md) for the shipped `lightMode` default
 
 ## Context
 
