@@ -434,7 +434,7 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   const grill = await read("skills/loop-grill/SKILL.md");
   const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
   assert.ok(grillCite >= 0 && grillCite < grill.indexOf("## State machine"));
-  assert.match(grill, /`DESIGN-SIMPLEST-FIRST` binds the grill[\s\S]{0,300}results comment[\s\S]{0,60}does not write it into the body/);
+  assert.match(grill, /`DESIGN-SIMPLEST-FIRST` binds the grill[\s\S]{0,300}Under `--auto`, the grill fills a gap only inside the approach the target already states[\s\S]{0,100}results comment[\s\S]{0,60}does not write it into the body/);
 });
 
 // GRILL-SUBLOOP-SIMPLICITY-REVIEW: the skill places the review, names the prompt source and documents the line the detector accepts.
