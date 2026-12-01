@@ -24,7 +24,7 @@ test("no reason names raw gh pr ready in the draft-ready, draft-gate-next and re
   for (const [name, result] of Object.entries(states)) {
     assert.doesNotMatch(result.reason, /gh pr ready/, name);
   }
-  assert.match(states.draftReady.reason, /dev-loops pr ready-for-review/);
-  assert.match(states.draftGateNext.reason, /dev-loops pr ready-for-review/);
-  assert.match(states.refusedReady.reason, /dev-loops pr ready-for-review. is refused/);
+  assert.match(states.draftReady.reason, /cli\/index\.mjs pr ready-for-review/);
+  assert.match(states.draftGateNext.reason, /cli\/index\.mjs pr ready-for-review/);
+  assert.match(states.refusedReady.reason, /cli\/index\.mjs pr ready-for-review. is refused/);
 });

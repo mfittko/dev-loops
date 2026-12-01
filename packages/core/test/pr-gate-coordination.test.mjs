@@ -4583,7 +4583,7 @@ test("failing-CI block names the CI-fix route (issue 3414)", () => {
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(result.blockedOn, undefined);
-  assert.match(result.agentRemedy.command, /loop watch-ci --repo o\/r --pr 266 --timeout 0/);
+  assert.match(result.agentRemedy.command, /wait-pr-checks.mjs --repo o\/r --pr 266 --timeout 0/);
 });
 
 test("draft round-cap refusal without a failure condition names the operator (ADR 0255)", () => {
@@ -4776,7 +4776,7 @@ test("unconfirmed-CI block carries the exact wait-pr-checks agentRemedy", () => 
     preApprovalGateMarker: gate({ visible: false }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/cli/index.mjs loop watch-ci --repo o/r --pr 266 --timeout 600");
+  assert.equal(result.agentRemedy.command, "node scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
 });
 
 test("a draft PR with a missing refinement artifact is blocked on the operator decision (#3105)", () => {
@@ -4879,7 +4879,7 @@ test("copilot_unavailable with failing CI blocks on the operator, and with credi
   assert.equal(failing.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   const green = evaluatePrGateCoordination({ ...unavailableInput, repo: "owner/repo", ciStatus: "crediblyGreen" });
   assert.equal(green.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.match(green.agentRemedy.command, /loop watch-ci --repo owner\/repo --pr 10/);
+  assert.match(green.agentRemedy.command, /wait-pr-checks.mjs --repo owner\/repo --pr 10/);
 });
 
 test("the raw copilotRequestNotObservable flag never bypasses an observable Copilot request or review", () => {
@@ -4949,7 +4949,7 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
     assert.equal(result.nextAction, nextAction);
     assert.equal(result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE), ciStatus === "success");
     if (ciStatus === "failure") {
-      assert.match(result.agentRemedy.command, /loop watch-ci --repo owner\/repo --pr 3414/);
+      assert.match(result.agentRemedy.command, /wait-pr-checks.mjs --repo owner\/repo --pr 3414/);
       assert.match(result.agentRemedy.summary, /--ci-file/);
       // The recovery names the CI-fix route, not only the read-only wait command (RECOVERY-COMMAND-REQUIRED).
       assert.match(result.recovery, /^route fix_ci_failure: /);
