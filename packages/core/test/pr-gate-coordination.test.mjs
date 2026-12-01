@@ -5116,6 +5116,18 @@ test("ready PR whose only open threads are judge-act threads from an older ances
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
 });
 
+test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: { visible: true, headSha: head, verdict: "clean", contractComplete: true }, preApprovalGate: verdict, preApprovalGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] } };
+  const declined = evaluatePrGateCoordination(base);
+  assert.equal(declined.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, declined.reason);
+  assert.match(declined.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--gate pre_approval_gate --verdict clean /);
+  assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
+  assert.notEqual(evaluatePrGateCoordination({ ...base, unresolvedUndeferredGateThreadCount: 1 }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.notEqual(evaluatePrGateCoordination({ ...base, draftOpenActList: null }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+});
+
 test("3652: a draft PR whose every open act item is deferred names the clean-verdict poster; a clean marker offers mark_ready; open items still route the fixer", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };

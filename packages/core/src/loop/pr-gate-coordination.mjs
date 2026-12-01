@@ -1568,6 +1568,28 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
 
+  // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
+  // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
+  const preApprovalDeferredClean = !prDraft && actList?.deferredAll === true && actListHeadBound
+    && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
+    && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
+    && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");
+  if (preApprovalDeferredClean) {
+    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+    pushUnique(forbiddenActions, postDraftForbidden);
+    return result({
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      loopDisposition: DISPOSITION.BLOCKED,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+      ...remedyOrOperator(input, (r, n) => ({
+        command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate pre_approval_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<pre_approval_gate ledger of this round>' --findings-summary '<text>' --next-action "await final human approval"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+        summary: "Post the clean pre_approval_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION).",
+      })),
+      reason: `The PR is ready for review and every open \`pre_approval_gate\` act item of the current head is closed, by an operator decision to defer or reject it or by a coordinator decline reply that resolved its gate thread. Post the clean pre_approval_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further pre_approval_gate round runs for it.`,
+    });
+  }
+
   // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
   function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }) {
     if (!preApprovalRequireCi) {

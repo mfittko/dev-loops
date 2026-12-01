@@ -4611,14 +4611,14 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
 const STALE = { ok: false, error: "base_stale_integrate_first", base: "main", newerCommits: ["abc1 newer"], remedy: "REMEDY-TEXT" };
 
 // Issue 3105 AC15: a fixture with a posted findings_present verdict at a stale draft head; `ledgers` maps a ledger file suffix to its findings and loggedAt.
-async function actListFixture(ledgers, { nextAction = "fix" } = {}) {
+async function actListFixture(ledgers, { nextAction = "fix", ledgerGate = "draft_gate" } = {}) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-act-list-"));
   initGitFixture(tempDir, { branch: "main" });
   const headSha = "abc1234567".repeat(4);
   const findingsDir = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-10");
   await mkdir(findingsDir, { recursive: true });
   for (const [suffix, { findings, verdict = "findings_present", loggedAt = "2026-11-16T00:00:00.000Z" }] of Object.entries(ledgers)) {
-    await writeSealed(path.join(findingsDir, `draft_gate-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha, verdict, loggedAt, findings }));
+    await writeSealed(path.join(findingsDir, `${ledgerGate}-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: ledgerGate, headSha, verdict, loggedAt, findings }));
   }
   const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction });
   const detect = async (extra = {}, envExtra = {}) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, ...extra }, buildMockRuntime(await capFixedDetectorEnv(tempDir, { isDraft: true, headSha, draftGateBody: body, ...envExtra }), { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE }));
@@ -4652,6 +4652,15 @@ test("3651: an act item whose gate thread the coordinator declined for this head
   try {
     const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
     assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 0 }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
+test("3651: a ready PR's pre_approval_gate list is only the all-declined list", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } }, { ledgerGate: "pre_approval_gate" });
+  try {
+    const declined = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
+    assert.deepEqual(await resolveDraftOpenActList(declined, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, blockers: [] });
+    assert.equal(await resolveDraftOpenActList({ ...declined, resolvedGateThreads: [] }, { repoRoot: fixture.tempDir, cap: 0, gate: "pre_approval_gate" }), null);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
