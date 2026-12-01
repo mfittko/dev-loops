@@ -187,7 +187,9 @@ dispatch order without mutating the board.
 
 - Estimated logic LOC: 90
 - Tier: default
+- Source files: packages/core/src/loop/queue-driver.mjs
 - Oversize: n/a (within default tier's softLoc budget of 400)
+- Merge candidate: under minLoc 150; merge assessment: no sibling shares a forecast source file
 
 ## Coverage matrix
 
