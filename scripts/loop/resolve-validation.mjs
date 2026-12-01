@@ -111,7 +111,7 @@ export function readCheckoutValidation(repoRoot) {
   return { validation: resolveValidationConfig({ validation: parsed.data }) };
 }
 
-// ADR 0192 (ADR0192-PATHS-ONLY-ADMIT): `paths` is never executed by the gate, so a difference in `paths`
+// GATE-EXEC-VALIDATION-RESOLUTION: `paths` is never executed by the gate, so a difference in `paths`
 // alone is admitted. Any other difference refuses. Execution reads only the base block, and a targeted
 // request's suites are replaced by the suites the base paths select in `resolveValidation`.
 export function validationDifferenceRefusal(checkout, base) {
@@ -200,12 +200,12 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     // A PR that edits its own validation block never runs what it declared.
     const refusal = validationDifferenceRefusal(checkout.validation, base.validation);
     if (refusal) {
-      // A stale draft_gate head can differ from the base block because the base moved on or because the PR edited it; the reason names both.
+      // GATE-EXEC-BASE-REFRESH: a stale draft_gate head can differ from the base block because the base moved on or because the PR edited it; the reason names both.
       const staleDraft = options.gate === "draft_gate" ? await staleBaseReason({ head: options.headSha, cwd: repoRoot, env }) : null;
       return incomplete(staleDraft ? `${refusal} The head is also stale: ${staleDraft}` : refusal);
     }
     const { mode, fullCommand } = base.validation;
-    // ADR 0192: an admitted paths-only difference must not let checkout `paths` choose the suites.
+    // GATE-EXEC-VALIDATION-RESOLUTION: an admitted paths-only difference must not let checkout `paths` choose the suites.
     // The base paths select the suites for the PR's changed paths. When they select full-repository validation or no gate suite,
     // the full-repository profile runs, as it does with no difference; a PR cannot narrow it.
     let runOptions = options;
