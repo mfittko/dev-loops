@@ -15,7 +15,7 @@ Implementation: `@dev-loops/core/loop/copilot-ci-status` (`packages/core/src/loo
 
 ## Loop-derived check exclusion
 
-Exclude all FOUR `.github/workflows/gate-evidence.yml` surfaces before deriving loop CI: the `gate-evidence` commit `StatusContext` (`.context`), the `gate-evidence-runner` detector check run, the `gate-evidence-reporter` reporter check run, and the `head-declared-keys` check run. `LOOP_DERIVED_CI_CHECK_NAME` names the first; `LOOP_DERIVED_CI_CHECK_NAMES` contains all four. Workflow tests require every job id to belong to the full set.
+Exclude all FOUR `.github/workflows/gate-evidence.yml` surfaces before deriving loop CI: the `gate-evidence` commit `StatusContext` (`.context`) and the check runs `gate-evidence-runner`, `gate-evidence-reporter` and `head-declared-keys`. `LOOP_DERIVED_CI_CHECK_NAME` names the first; `LOOP_DERIVED_CI_CHECK_NAMES` holds all four, and workflow tests require every job id in it.
 
 These are derived from loop progress, not independent build/test signals. Missing current-head evidence fails closed to definitive `failure`; that evidence, unresolved threads, stale runners and genuine gate violations remain independently tracked in the loop snapshot. Exclusion applies regardless of conclusion, including historical pending entries and definitive failures; the workflow never posts pending. It also excludes cancelled superseded runner checks without treating cancellation of real CI as green.
 
