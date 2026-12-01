@@ -1394,6 +1394,12 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
 // An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
+// Render the launcher form before the quoted `--title` value so quoted PR title data keeps its bytes.
+export function renderRemedyText(text, env) {
+  const at = text.indexOf(" --title '");
+  return at < 0 ? renderCliText(text, { env }) : renderCliText(text.slice(0, at), { env }) + text.slice(at);
+}
+
 const coordinationSnapshotPath = (options, runtime) => {
   const root = runtime.coordinationSnapshotRoot
     ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
@@ -1956,7 +1962,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   for (const holder of [result, result.agentRemedy]) {
     if (!holder) continue;
     for (const key of ["command", "summary", "recovery", "reason"]) {
-      if (typeof holder[key] === "string") holder[key] = renderCliText(holder[key], { env: renderEnv });
+      if (typeof holder[key] === "string") holder[key] = renderRemedyText(holder[key], renderEnv);
     }
   }
   return result;
