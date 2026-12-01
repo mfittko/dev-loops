@@ -194,7 +194,7 @@ async function withLedgerFile(fn, { findings = [REJECTED_FINDING] } = {}) {
   }
 }
 
-test("#2381 shared fixture: an answered, judge-rejected question — close-gate-findings closes it, and ready-for-review (reading the now-resolved thread) then succeeds", async () => {
+test("#2381 shared fixture: a judge-rejected question — close-gate-findings closes it, and ready-for-review (reading the now-resolved thread) then succeeds", async () => {
   const threadState = {
     threadId: QUESTION_THREAD_ID,
     isResolved: false,
@@ -229,46 +229,6 @@ test("#2381 shared fixture: an answered, judge-rejected question — close-gate-
     assert.equal(readyResult.ok, true);
     assert.equal(readyResult.action, "marked_ready");
     assert.equal(readyResult.unresolvedGateThreadCount, 0);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("#2381 shared fixture: an UNANSWERED, judge-rejected question — close-gate-findings and ready-for-review agree it stays unresolved (count 1, refused)", async () => {
-  const threadState = {
-    threadId: QUESTION_THREAD_ID,
-    isResolved: false,
-    comments: [
-      { databaseId: QUESTION_COMMENT_ID, body: QUESTION_MARKER_BODY, author: LOGIN },
-      // No reply — hasAnswerReply must be false on the close-gate-findings side.
-    ],
-  };
-  const mock = buildSharedMock(threadState);
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "agreement-repo-root-unanswered-"));
-  try {
-    const closeResult = await withLedgerFile((ledgerPath) =>
-      closeGateFindings({ ledgerPath }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: mock.runChild, repoRoot }),
-    );
-    assert.equal(closeResult.rejectClosed, 0);
-    assert.equal(closeResult.unresolvedGateThreadCount, 1);
-    assert.equal(threadState.isResolved, false);
-
-    await assert.rejects(
-      () => readyForReview(
-        { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
-        {
-          env: runIdFreeEnv(),
-          ghCommand: "gh",
-          repoRoot,
-          runChild: mock.runChild,
-          syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }),
-          evaluatePrSizeBudget: async () => passingSizeBudget(),
-          evaluateAdrTripwire: async () => passingAdrTripwire(),
-          evaluateCommentDiscipline: async () => passingCommentDiscipline(),
-        },
-      ),
-      /1 unresolved gate-authored review thread/,
-    );
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -319,7 +279,7 @@ test("#2381 shared fixture: a defect (high) thread — close-gate-findings never
   }
 });
 
-// Mixed case: an answered, judge-rejected question (reject-closed) PLUS an
+// Mixed case: a judge-rejected question (reject-closed) PLUS an
 // open defect thread (never auto-resolved) on the same PR — the reported
 // count/refusal must reflect ONLY the still-open defect thread, and the
 // refusal text must name the defect remedy, not the (already-cleared)
@@ -428,8 +388,8 @@ test("#2381 shared fixture: an unreadable thread state (-1) refuses ready-for-re
 });
 
 // An answer authored by THE GATE'S OWN LOGIN (single-account setup, #2381
-// item 1) must still count as a resolving answer reply — identity is never
-// the criterion.
+// item 1) must not change the reject-close: a judge-rejected question closes
+// without an answer reply, and identity is never the criterion.
 test("#2381 shared fixture: an answer authored by the gate's own login still reject-closes the question (single-account setup)", async () => {
   const threadState = {
     threadId: QUESTION_THREAD_ID,

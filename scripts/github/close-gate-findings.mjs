@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { parseAllowedRefsCsv, requireTokenValue } from "../_cli-primitives.mjs";
-import { containsBareCopilotSummon, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec, preflightJqFilter } from "../lib/jq-output.mjs";
 import { listIssueComments, resolveAuthenticatedLogin, escapeProse } from "./post-gate-findings.mjs";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
@@ -55,17 +55,8 @@ severity or round. Severity and round never defer a thread: the medium fix windo
 (default 3, set per gate via gates.<gate>.mediumFixWindow) is an
 input to the judge, and an unjudged or ambiguous thread stays open. A question act
 stands as defer (issue 3723) and closes through the deferral close; a question thread is also
-closed here by the reject-close (ADR 0088) when BOTH
-hold: (a) it carries a resolving ANSWER REPLY — a non-empty, non-automation, non-bot
-comment on the thread other than its own finding/marker comment (identity is never
-"author != this gate's login": a single-account setup can post the finding AND every
-reply under the same login, so the reply is recognized by what it is — not gate
-automation output, not a bot/System comment, and containing no unescaped @copilot or
-/copilot* summon anywhere in its body (post the answer and any re-review summon as
-separate replies) — never by who posted it; an unanswered question carries no such
-comment and keeps blocking);
-and (b) the judge's own disposition for that finding was
-\`reject\` (resolved current-ledger-first, then a prior local findings-log
+closed here by the reject-close (ADR 0088) when the judge's own
+disposition for that finding was \`reject\`, answered or not (resolved current-ledger-first, then a prior local findings-log
 ledger for the same PR/gate, then the \` — judge: reject\` suffix already
 rendered on the thread's own posted comment as a last resort — see
 resolveJudgeRejection). The closing reply cites the judge's rejection
@@ -121,7 +112,7 @@ Output (stdout, JSON):
     "deferredResolved": <threads the judge deferred, plus nit members of a judge-deferred cluster, reply+resolved this pass; 0 when none qualify>,
     "evidenceOnlyClosed": <threads whose every marker is a judge act with remedyKind evidence_only, reply+resolved with no stamp and no filing; 0 when none qualify>,
     "prBodyActClosed": <threads whose every marker is a judge act with remedyKind pr_body, reply+resolved with no stamp and no filing because the live PR body digest differs from the digest recorded at the verdict head; 0 when none qualify>,
-    "rejectClosed": <answered, judge-rejected question threads and judge-rejected medium/low/nit defect threads reply+resolved this pass (ADR 0088, 0144); 0 when none qualify>,
+    "rejectClosed": <judge-rejected question threads and judge-rejected medium/low/nit defect threads reply+resolved this pass (ADR 0088, 0144); 0 when none qualify>,
     "unresolvedGateThreadCount": <gate-authored threads still unresolved after the defer, reject-close, evidence-only and PR-body act passes; the gate-close assertion (fetchDraftGateEvidence / ready-for-review) refuses ready-for-review while non-zero (#1585); folded findings (#2263) never create a thread, so they never enter this count>,
     "foldedFiled": <#2263: folded (below gates.<gate>.inlineSeverityFloor) non-nit findings the judge disposed defer, newly listed in the deferral comment this pass, from the ledger directly (they carry no thread of their own); on a PR target no comment is posted and it counts the folded entries recorded in the verdict body's Details block under any group (Deferred, Rejected or Not judged; only a Deferred-group marker carries issue=<pr>); a nit is never filed>,
     "followUpIssueNumber"?: <the deferral target number (the linked spec issue the comment goes to, or the PR itself, which gets no comment); present when the round had a fileable thread target OR a fileable folded finding>,
@@ -188,24 +179,8 @@ async function detectContractViolatingDeferredStamps(threads, login, findings, l
   }
 }
 
-// The reply-body prefixes this file posts are two (dispositionMessage and
-// rejectCloseMessage below); the third ("Resolved at gate close (") is kept only
-// to recognize historical unfiled-resolution replies. This is the single source
-// hasAnswerReply's automation-reply exclusion (ADR 0088) reads, so that
-// exclusion can never drift from what these builders actually emit.
 const GATE_DEFERRED_REPLY_PREFIX = "Deferred at gate close (";
-const GATE_UNFILED_RESOLUTION_REPLY_PREFIX = "Resolved at gate close (";
 const GATE_REJECT_CLOSE_REPLY_PREFIX = "Closed at gate close (";
-const GATE_AUTOMATION_REPLY_PREFIXES = Object.freeze([
-  GATE_DEFERRED_REPLY_PREFIX,
-  GATE_UNFILED_RESOLUTION_REPLY_PREFIX,
-  GATE_REJECT_CLOSE_REPLY_PREFIX,
-]);
-
-function isGateAutomationReply(body) {
-  const trimmed = body.trim();
-  return GATE_AUTOMATION_REPLY_PREFIXES.some((prefix) => trimmed.startsWith(prefix));
-}
 
 // Only ever called for a deferred target. Each
 // reply is distinct by construction (fingerprint/severity/angle plus the
@@ -463,7 +438,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
 }
 
 // ---------------------------------------------------------------------------
-// Reject-close pass: an answered judge-rejected `question` (ADR 0088) or a
+// Reject-close pass: a judge-rejected `question` (ADR 0088 as amended) or a
 // judge-rejected medium, low or nit defect thread (ADR 0144)
 // ---------------------------------------------------------------------------
 //
@@ -471,57 +446,17 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
 // selectDispositionTargets above and closes through the deferral close. A question the judge
 // REJECTED (so it never entered the fixer's act list — GATE-EXEC-ACT-LIST-SCOPE,
 // out of scope to change) has no deferral to close through: without this pass
-// unresolvedGateThreadCount could never reach 0 once someone answered it. This
-// pass closes that case and, per ADR 0144, a medium, low or nit defect thread whose
-// every marker resolves to reject (a high is never reject-closed). An
-// unanswered question, or an answered question the judge did NOT reject, is
-// untouched and keeps blocking.
-
-// A resolving ANSWER REPLY: a non-empty comment on the thread OTHER than its
-// own finding/marker comment (thread.commentId). `comments` is the FULL
-// per-thread comment list (fetchThreadsWithFullBodies' underlying
-// snapshot.comments) — every comment past the thread's own first (marker)
-// comment is structurally a reply (GitHub review threads have exactly one
-// top-level comment). An unanswered question carries no such comment.
-//
-// Identity is NEVER "author != this gate's login" (a single-account setup —
-// the gate, the fixer, and the operator all posting as the same authenticated
-// login — makes that check untrue for every reply on the reproducing PR: the
-// finding AND every reply share one login, so the pass could never fire).
-// Instead this asks "is this reply itself gate automation output, or a
-// genuine reply": c.isActionable (packages/core/src/github/review-threads.mjs)
-// already excludes a bot author (isBot/`[bot]` login/Bot typename) and a
-// System/ghost author (empty login) and an empty-or-whitespace-only body —
-// reused here rather than re-implementing the same three checks. On top of
-// that: a comment carrying the gate's own finding-marker shape
-// (parseFindingMarker) or starting with one of this file's own automation
-// reply prefixes (GATE_AUTOMATION_REPLY_PREFIXES — the disposition, reject-
-// close, or nit/low resolution replies this file itself posts) is the gate
-// talking to itself, not an answer; and a reply that CONTAINS a bare
-// `@copilot`/`/copilot*` summon ANYWHERE in its body (containsBareCopilotSummon
-// scans the whole comment, not just a summon-only body) is a re-review
-// trigger, not an answer — fail-safe by design: a reply that mixes a real
-// answer with a summon is still excluded, erring toward "unanswered" rather
-// than risking a false-positive reject-close.
-function hasAnswerReply(thread, comments) {
-  const markerCommentId = String(thread.commentId);
-  return comments.some((c) => {
-    if (c.threadId !== thread.threadId) return false;
-    if (c.databaseId === null || c.databaseId === markerCommentId) return false;
-    if (!c.isActionable) return false;
-    if (parseFindingMarker(c.body)) return false;
-    if (isGateAutomationReply(c.body)) return false;
-    if (containsBareCopilotSummon(c.body)) return false;
-    return true;
-  });
-}
+// unresolvedGateThreadCount could never reach 0. This pass closes that case,
+// answered or not, and, per ADR 0144, a medium, low or nit defect thread whose
+// every marker resolves to reject (a high is never reject-closed). A question
+// the judge did NOT reject is untouched and keeps blocking.
 
 function isRejectClosableSeverity(severity) {
   return severity === "medium" || severity === "low" || severity === "nit";
 }
 
 // Every unresolved, gate-authored question, medium, low or nit thread (ADR 0144; a high is never
-// reject-closed). Narrowing to "answered" (questions only, hasAnswerReply) and "judge-rejected"
+// reject-closed). Narrowing to "judge-rejected"
 // (resolveJudgeRejection) happens in the caller; this step only checks identity and marker shape,
 // mirroring selectDispositionTargets above.
 function selectRejectCloseCandidates(threads, login) {
@@ -710,7 +645,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // Fixed act close (GATE-EXEC-THREAD-DISPOSITION): the full-phase fix pass posts no reply and resolves no thread, so a
 // later round that judged the fix closes the thread of a judge-act code finding it does not raise again. Only a settled round
 // (verdict clean or findings_present) that freshly reviewed the thread's angle counts, and only prior-ledger act evidence whose
-// head is a strict ancestor of the current head (a fix commit landed after the act round). A marker the current ledger still
+// head differs from the current head (a push or a rebase moved it after the act round). A marker the current ledger still
 // carries stays with the fixer, and the two remedy kinds above keep their own passes.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs = [] }, gh) {
   if (verdict !== "clean" && verdict !== "findings_present") return { fixedActClosed: 0, dispositionFailures: [] };
@@ -728,7 +663,7 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
       }
       return true;
     },
-    (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge in an earlier round, a fix pass pushed, and the round at head ${headSha} did not raise it again.`,
+    (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge in an earlier round, the head moved, and the round at head ${headSha} did not raise it again.`,
   );
   return { fixedActClosed: closed, dispositionFailures };
 }
@@ -814,13 +749,13 @@ const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; 
 function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
   const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT)).replace(/[.\s]+$/u, "");
   const head = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): `;
-  if (severity === "question") return `${head}this question was answered, and the judge rejected the finding — ${rationaleText}.`;
+  if (severity === "question") return `${head}the judge rejected this question — ${rationaleText}.`;
   const summary = escapeProse(extractFindingSummary(body)).replace(/"/g, "'");
   return `${head}Examined on merits: "${summary}" was reviewed against current scope and acceptance criteria; the judge rejected the finding — ${rationaleText}.`;
 }
 
-// Reply + resolve every answered judge-rejected question and every judge-rejected medium or low
-// defect thread (ADR 0144; a question needs an answer reply, a defect does not). Never stamps
+// Reply + resolve every judge-rejected question and every judge-rejected medium or low
+// defect thread (ADR 0144; neither needs an answer reply). Never stamps
 // disposition=deferred (this is not a deferral) and never files a deferral comment (a
 // rejected finding is never fileable). A
 // per-candidate failure is recorded in dispositionFailures rather than
@@ -830,7 +765,6 @@ async function runRejectClosePass({ repo, pr, gate, headSha, round, threads, sna
   let rejectClosed = 0;
   const dispositionFailures = [];
   for (const candidate of candidates) {
-    if (candidate.severity === "question" && !hasAnswerReply(candidate, snapshot.comments)) continue;
     let judgement;
     try {
       judgement = await resolveThreadRejection({ fp: candidate.fp, threadBody: candidate.body, findings, repo, pr, gate, headSha, tmpRoot, repoRoot });
@@ -1002,7 +936,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
     gh,
   );
 
-  // 4b. Reject-close pass (ADR 0088, widened by ADR 0144): an answered,
+  // 4b. Reject-close pass (ADR 0088, widened by ADR 0144): a
   // judge-rejected `question` thread or a judge-rejected medium/low defect
   // thread has no other sanctioned resolution path. Runs against the SAME
   // pre-defer `threads` snapshot as the disposition pass above —

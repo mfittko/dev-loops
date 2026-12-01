@@ -6,6 +6,10 @@ import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { judgePassCli } from "../../scripts/loop/judge-pass.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { deliverJudge, seedJudgeSources, writeVerdictAfterPull } from "../loop/_judge-delivery-fixture.mjs";
@@ -59,7 +63,7 @@ async function writeLedger(tempDir, { overallVerdict, verdict = overallVerdict, 
 }
 
 // Answers every gh call the draft_gate ledger path makes and records posted review bodies.
-function makeRunChild(posted) {
+function makeRunChild(posted, threadNodes = []) {
   const prJson = JSON.stringify({
     number: 17, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -73,7 +77,7 @@ function makeRunChild(posted) {
     }
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threadNodes } } } } }) + "\n", stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: "[]\n", stderr: "" };
@@ -617,6 +621,50 @@ test("3297: the writer drops a non-re-derivable bridge rejection and keeps the C
     assert.equal(log.findings[2].followUpIssueNumber, 99);
     assert.equal(log.findings.length, 3);
   }, { prefix: "dev-loops-act-list-coerce-" });
+});
+
+// 3651: the detector names the clean post for an all-declined act list; the poster must accept it, and only for a decline of this head's round.
+async function postCleanOverDeclinedAct(tempDir, { root = "gate-bot", repliedAt = "2026-09-24T00:00:00.000Z", resolved = true } = {}) {
+  const act = finding("medium", "act");
+  const ledgerPath = await writeLedger(tempDir, { overallVerdict: "findings_present", findings: [act] });
+  const logPath = buildLogPath({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: HEAD, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) });
+  await mkdir(path.dirname(logPath), { recursive: true });
+  await writeSealed(logPath, JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: HEAD, verdict: "findings_present", loggedAt: "2026-09-23T00:00:00.000Z", findings: [act] }));
+  const node = {
+    id: "PRRT_1", isResolved: resolved, isOutdated: false, path: "src/db.mjs", line: 1,
+    comments: { nodes: [
+      { id: "C1", databaseId: 1, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "User" } },
+      { id: "C2", databaseId: 2, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: "gate-bot", __typename: "User" } },
+    ] },
+  };
+  const args = [
+    "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", HEAD, "--verdict", "clean",
+    "--findings-summary", "all declined", "--findings-ledger", ledgerPath, "--next-action", "mark ready for review", "--inline-reason", "all declined",
+    "--findings-severity-counts", JSON.stringify({ high: 0, medium: 1, low: 0, question: 0, nit: 0 }),
+  ];
+  const posted = [];
+  try {
+    await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot, runChild: makeRunChild(posted, [node]) });
+    return { body: posted.join("\n") };
+  } catch (error) {
+    return { error: error instanceof Error ? error.message : String(error) };
+  }
+}
+
+test("3651: the clean post accepts an act item the coordinator declined for this head's round", async () => {
+  await withTempDir(async (tempDir) => {
+    const accepted = await postCleanOverDeclinedAct(tempDir);
+    assert.equal(accepted.error, undefined);
+    assert.match(accepted.body, /\*\*Verdict:\*\* clean/);
+  }, { prefix: "dev-loops-act-list-declined-" });
+});
+
+test("3651: the clean post refuses a thread closed before the round was logged, a foreign root author and an unresolved thread", async () => {
+  await withTempDir(async (tempDir) => {
+    for (const over of [{ repliedAt: "2026-09-22T00:00:00.000Z" }, { root: "someone-else" }, { root: null }, { resolved: false }]) {
+      assert.match((await postCleanOverDeclinedAct(tempDir, over)).error, /--verdict "clean".*contradicts/s, JSON.stringify(over));
+    }
+  }, { prefix: "dev-loops-act-list-declined-refused-" });
 });
 
 test("3297: the writer keeps the re-derived reject when a hand-edited ledger-out flips it to act", async () => {

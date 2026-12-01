@@ -412,7 +412,7 @@ test("#2381: the raw `gh pr ready` path names the question-specific remedy for a
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
   assert.equal(stderrParsed.unresolvedGateThreadCount, 1);
-  assert.match(stderrParsed.error, /1 question thread\(s\).*post a resolving answer reply.*rerun close-gate-findings.*reject-closes/i);
+  assert.match(stderrParsed.error, /1 question thread\(s\).*rerun close-gate-findings.*reject-closes/i);
   assert.doesNotMatch(stderrParsed.error, /open defect thread\(s\)/i);
 });
 

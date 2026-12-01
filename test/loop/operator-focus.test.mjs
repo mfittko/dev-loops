@@ -13,8 +13,6 @@ test("3652: deferredFingerprints closes only an exact defer decision on fingerpr
     { fingerprint: "b", decision: "defer" },
     { fingerprint: "c", decision: "Defer" },
     { fingerprint: "g", decision: " DEFER " },
-    { threadId: "T1", replyDisposition: "deferred", replyNote: "later" },
-    { fingerprint: "d", replyDisposition: "deferred", replyNote: "later" },
     { fingerprint: "e", decision: "Deferring is wrong here; apply remedy 2" },
     { fingerprint: "f", decision: "deferred until later" },
     { fingerprint: "h", decision: "deferring" },
@@ -30,7 +28,6 @@ test("3577: rejectedFingerprints reads a reject: prefix and closedFingerprints i
     { fingerprint: "c", decision: "reject" },
     { fingerprint: "d", decision: "we should reject: this later" },
     { fingerprint: "e", decision: "defer" },
-    { threadId: "T1", replyDisposition: "rejected", replyNote: "no" },
     { fingerprint: "f", decision: "rejected: x" },
   ];
   assert.deepEqual([...rejectedFingerprints({ items })].sort(), ["a", "b"]);
@@ -43,7 +40,6 @@ test("3577: binding drops a closed fingerprint item that the act list lacks and 
   assert.deepEqual(bound.items.map((item) => item.fingerprint), ["f1"]);
   assert.equal(bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ fingerprint: "gone", decision: "defer" }] }), [{ fingerprint: "f1", summary: "s" }]), null, "only dropped closed items and no round: absent focus");
   assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ fingerprint: "x", decision: "pick B" }] }), [{ fingerprint: "f1", summary: "s" }]), OperatorFocusRefusal);
-  assert.throws(() => bindOperatorFocusItems(normalizeOperatorFocus({ items: [{ threadId: "PRRT_9", replyDisposition: "tackled" }] }), [], ["PRRT_2"]), OperatorFocusRefusal);
 });
 
 test("absent focus yields null and renders nothing", () => {
@@ -61,6 +57,8 @@ test("refusals: over-length, empty, unknown field, duplicate fingerprint, too ma
   bad({ round: "x".repeat(501) });
   bad({ round: "<>`" });
   bad({ other: "x" });
+  bad({ items: [{ fingerprint: "f" }] });
+  bad({ items: [{ decision: "d" }] });
   bad({ items: [{ fingerprint: "f", decision: "d" }, { fingerprint: "f", decision: "e" }] });
   bad({ items: Array.from({ length: 21 }, (_, i) => ({ fingerprint: `f${i}`, decision: "d" })) });
 });
@@ -126,39 +124,9 @@ test("path-leading focus text changes the work-order digest (shared canonicalize
   assert.deepEqual(operatorFocusDigestEntry(null), {});
 });
 
-test("a replyNote change changes the operator focus digest", () => {
-  const digest = (replyNote) => operatorFocusDigestEntry(normalizeOperatorFocus({ items: [{ threadId: "PRRT_1", replyDisposition: "deferred", replyNote }] }));
-  assert.notDeepEqual(digest("a"), digest("b"));
-});
-
-test("reply fields: parse on both bindings, sanitize, cap at 500 characters and bind by threadId", () => {
-  const focus = normalizeOperatorFocus({ items: [
-    { fingerprint: "f1", replyDisposition: "partially_fixed", replyNote: "a\n<b>" },
-    { threadId: "PRRT_1", replyDisposition: "tackled" },
-  ] });
-  assert.deepEqual(focus.items, [{ fingerprint: "f1", replyDisposition: "partially_fixed", replyNote: "a b" }, { threadId: "PRRT_1", replyDisposition: "tackled" }]);
-  const bound = bindOperatorFocusItems(focus, [{ fingerprint: "f1", summary: "s" }], ["PRRT_1"]);
-  assert.match(renderOperatorFocusSection(bound), /Thread PRRT_1: operator reply disposition: tackled\n/);
-  assert.match(renderOperatorFocusSection(bound), /A reply disposition of deferred or rejected means make no code change for that thread/);
-  assert.match(renderOperatorFocusSection(bound), /Act item f1: operator reply disposition: partially_fixed; reply note: a b\n/);
-});
-
-test("reply fields refuse: missing note, bad value, long note, decision on a threadId item, unknown thread, mixed binding", () => {
-  const bad = (items) => assert.throws(() => normalizeOperatorFocus({ items }), OperatorFocusRefusal);
-  for (const replyDisposition of ["partially_fixed", "deferred", "rejected"]) bad([{ threadId: "PRRT_1", replyDisposition }]);
-  bad([{ threadId: "PRRT_1", replyDisposition: "fixed", replyNote: "x" }]);
-  bad([{ threadId: "PRRT_1", replyDisposition: "deferred", replyNote: "x".repeat(501) }]);
-  bad([{ threadId: "PRRT_1", decision: "d", replyDisposition: "tackled" }]);
-  bad([{ threadId: "PRRT_1", fingerprint: "f", replyDisposition: "tackled" }]);
-  bad([{ fingerprint: "f", replyNote: "x" }]);
-  assert.throws(() => normalizeOperatorFocus({ items: [{ fingerprint: "f", decision: "d", replyNote: "x" }] }), /has a replyNote and no replyDisposition/);
-  const focus = normalizeOperatorFocus({ items: [{ threadId: "PRRT_1", replyDisposition: "tackled" }] });
-  assert.throws(() => bindOperatorFocusItems(focus, [], ["PRRT_2"]), OperatorFocusRefusal);
-  assert.throws(() => bindOperatorFocusItems(focus, [{ fingerprint: "f" }]), OperatorFocusRefusal);
-});
-
-test("a reply note the reply writer would refuse or alter refuses at normalization", () => {
-  for (const replyNote of ["tracked in #123", "ask @copilot to retry", "ask /copilot to retry"]) {
-    assert.throws(() => normalizeOperatorFocus({ items: [{ threadId: "PRRT_1", replyDisposition: "deferred", replyNote }] }), OperatorFocusRefusal);
-  }
+test("an item that carries replyDisposition, replyNote or threadId refuses as an unknown field", () => {
+  const bad = (item, pattern) => assert.throws(() => normalizeOperatorFocus({ items: [item] }), (error) => error instanceof OperatorFocusRefusal && pattern.test(error.message));
+  bad({ fingerprint: "f", decision: "d", replyDisposition: "tackled" }, /unknown field\(s\) replyDisposition/);
+  bad({ fingerprint: "f", decision: "d", replyNote: "x" }, /unknown field\(s\) replyNote/);
+  bad({ threadId: "PRRT_1", decision: "d" }, /unknown field\(s\) threadId/);
 });

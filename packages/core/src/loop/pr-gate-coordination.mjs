@@ -1389,7 +1389,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
 
     // ADR 0088: the round's draft_gate marker verdict is ALREADY clean — CI
     // pending/failing or re-running draft_gate can never clear a dangling
-    // gate-authored thread (e.g. an answered, judge-rejected `question`
+    // gate-authored thread (e.g. a judge-rejected `question`
     // close-gate-findings has not yet reject-closed), so this must run BEFORE
     // the CI-status checks below: neither a CI-blocked nor a run_draft_gate
     // result would name the real blocker, and a loop that followed
@@ -1417,7 +1417,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.FEEDBACK_RESOLUTION,
         nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS,
         reason: "The PR is still draft and this round's draft_gate verdict is clean, but"
-          + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by a close-gate-findings rerun once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a code remedy that the current round does not raise again after the fix pass; an open judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit is applied (the live PR body digest differs from the one recorded at the verdict head); a judge-rejected medium, low or nit defect thread is reject-closed by a close-gate-findings rerun (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: unanswered — post an answer reply, then rerun close-gate-findings, which reject-closes it if the judge disposed it reject; answered and judge-disposed reject — rerun close-gate-findings to reject-close it; answered and judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path.",
+          + " a gate-authored review thread is still unresolved (ADR 0088) — reply/resolve it rather than re-running the draft gate. An open defect thread is resolved by a close-gate-findings rerun once the judge has deferred it, disposed it act with an evidence-only remedy (ADR 0144), or disposed it act with a code remedy that the current round does not raise again after the fix pass; an open judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit is applied (the live PR body digest differs from the one recorded at the verdict head); a judge-rejected medium, low or nit defect thread is reject-closed by a close-gate-findings rerun (ADR 0144), and a judge-rejected high needs an operator decision. A question thread's remedy depends on the judge's disposition: judge-disposed reject — rerun close-gate-findings, it reject-closes a question the judge rejected, answered or not; judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun; any other judge-disposed act question — stays open until a judge rerun at the current head changes its disposition; ambiguous/unrecorded disposition — needs an operator decision, no automated path.",
       });
     }
 
@@ -1504,10 +1504,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...remedyOrOperator(input, (r, n) => ({
-          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review" --operator-focus-file '<operator focus file>' --execution-mode fanout_fanin`,
-          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected (GATE-EXEC-OPERATOR-FOCUS); once it exists, the ready flip is legal.",
+          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+          summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION); once it exists, the ready flip is legal.",
         })),
-        reason: "The PR is still draft and every open `draft_gate` act item of the current head is closed by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs --operator-focus-file; no further draft_gate round or fixer runs for it.",
+        reason: `The PR is still draft and every open \`draft_gate\` act item of the current head is closed, by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS) or by a coordinator decline reply that resolved its gate thread (GATE-EXEC-THREAD-DISPOSITION). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further draft_gate round or fixer runs for it.`,
       });
     }
 
@@ -1567,6 +1567,28 @@ function evaluatePrGateCoordinationCore(input = {}) {
     PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW,
     PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY,
   ];
+
+  // GATE-EXEC-THREAD-DISPOSITION: a ready PR whose posted pre_approval_gate round at the current head has every open act item closed by a coordinator decline reply
+  // takes the clean post, as the draft_gate route does; the detector supplies the list only for a ready PR (`gate: "pre_approval_gate"`).
+  const preApprovalDeferredClean = !prDraft && actList?.deferredAll === true && actListHeadBound
+    && preApprovalGate.currentHead && preApprovalGate.contractComplete && !preApprovalGate.currentHeadClean
+    && (nonDeferredGateThreads === null || nonDeferredGateThreads === undefined || nonDeferredGateThreads === 0)
+    && (preApprovalGate.verdict === "findings_present" || preApprovalGate.verdict === "blocked");
+  if (preApprovalDeferredClean) {
+    pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+    pushUnique(forbiddenActions, postDraftForbidden);
+    return result({
+      lifecycleState: STATE.BLOCKED_NEEDS_USER_DECISION,
+      loopDisposition: DISPOSITION.BLOCKED,
+      gateBoundary: PR_CHECKPOINT.BLOCKED,
+      nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
+      ...remedyOrOperator(input, (r, n) => ({
+        command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate pre_approval_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<pre_approval_gate ledger of this round>' --findings-summary '<text>' --next-action "await final human approval"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+        summary: "Post the clean pre_approval_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION).",
+      })),
+      reason: `The PR is ready for review and every open \`pre_approval_gate\` act item of the current head is closed, by an operator decision to defer or reject it or by a coordinator decline reply that resolved its gate thread. Post the clean pre_approval_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further pre_approval_gate round runs for it.`,
+    });
+  }
 
   // Required-CI hold shared by the pre-approval branches: failing or credibly-green CI blocks, pending or missing CI waits, anything else (or CI not required) falls through.
   function ciHold({ blockedReason, waitReason, remedy = {}, forbidden = postDraftForbidden }) {
@@ -1669,7 +1691,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     });
   }
 
-  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a strict ancestor of this head, so the fix pass already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
+  // GATE-EXEC-THREAD-DISPOSITION: every open thread is a judge-act gate thread from a round at a head other than this one, so a fix pass or a rebase already ran; the fixed-act close needs a newer round's ledger, so the round itself is next.
   if (effectiveLifecycleState === STATE.UNRESOLVED_FEEDBACK_PRESENT && input.staleGateRoundThreadsOnly === true) {
     pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
     pushUnique(forbiddenActions, [

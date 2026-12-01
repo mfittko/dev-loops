@@ -531,7 +531,7 @@ test("a list-shaped threads file with a threadId focus pin is refused with the c
   await withFixture(async ({ root, files, emit }) => {
     await writeFile(files.threads, JSON.stringify(LIST_SHAPE));
     const focus = path.join(root, "tmp", "focus-list-shape.json");
-    await writeFile(focus, JSON.stringify({ items: [{ threadId: "T-absent", replyDisposition: "deferred", replyNote: "later" }] }));
+    await writeFile(focus, JSON.stringify({ round: "later" }));
     await assert.rejects(emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focus }), (error) => {
       assert.match(error.message, /is not a github-sourced capture-review-threads --unresolved --bodies file/);
       assert.match(error.recovery, /capture-review-threads\.mjs/);
@@ -630,11 +630,13 @@ test("an act-list source and a threads source emit a full-phase order with no de
       const text = await readFile(unit.promptPath, "utf8");
       assert.doesNotMatch(text, /delta review|delta record|--construct/);
       assert.match(text, /write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
+      assert.match(text, /plus the `declined` array when you declined any item to /);
       assert.match(text, /the next gate round judges the fix at the pushed head/);
       assert.match(text, /decline every item and make no commit, run no CI wait and no push:/);
       assert.match(text, /write the `\{ "headSha": "<unchanged head SHA>" \}` handoff/);
       assert.doesNotMatch(text, /run no step below except step 4/);
       assert.match(text, /Post no thread reply and resolve no thread/);
+      assert.match(text, new RegExp(`add a \`declined\` array to the handoff, one \`\\{ "id": "<${source === "threads" ? "thread id" : "fingerprint"}>", "reason": "<text>" \\}\` per declined item`));
       assert.match(text, /4\. Only when CI is green, write the handoff/);
       assert.doesNotMatch(text, /reply-resolve-review-thread/);
     }
@@ -2233,24 +2235,27 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
   });
 });
 
-test("operator focus: reply dispositions bind by fingerprint on an act list and by threadId on a threads source", async () => {
+test("operator focus: an item binds by fingerprint on an act list; a threads source carries only a round", async () => {
   await withFixture(async ({ root, files, emit }) => {
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, replyDisposition: "partially_fixed", replyNote: "the null guard is done; the retry is not" }] }));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, decision: "pick B" }] }));
     const act = await emit({ operatorFocusFile: focusFile });
-    assert.deepEqual(act.workOrder.operatorFocus.items, [{ fingerprint: ACT_REF, replyDisposition: "partially_fixed", replyNote: "the null guard is done; the retry is not", summary: "null deref" }]);
-    assert.match(await readFile(act.promptPath, "utf8"), new RegExp(`Act item ${ACT_REF}: operator reply disposition: partially_fixed; reply note: the null guard is done; the retry is not\\n`));
-    await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }] }));
+    assert.deepEqual(act.workOrder.operatorFocus.items, [{ fingerprint: ACT_REF, decision: "pick B", summary: "null deref" }]);
+    await writeFile(focusFile, JSON.stringify({ round: "check the null guard" }));
     const threads = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
-    assert.deepEqual(threads.workOrder.operatorFocus.items, [{ threadId: "T1", replyDisposition: "deferred", replyNote: "tracked as a follow-up" }]);
+    assert.equal(threads.workOrder.operatorFocus.round, "check the null guard");
     assert.ok(typeof threads.workOrder.operatorFocusDigest === "string");
-    assert.match(await readFile(threads.promptPath, "utf8"), /Thread T1: operator reply disposition: deferred; reply note: tracked as a follow-up\n/);
-    await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T9", replyDisposition: "deferred", replyNote: "x" }] }));
-    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /not a thread of the --threads-file source/);
-    for (const replyNote of ["tracked in #123", "ask @copilot to retry"]) {
-      await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", replyDisposition: "deferred", replyNote }] }));
-      await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS/);
-    }
+    // Accepted form: an empty items array is absent, as normalizeOperatorFocus reads it.
+    await writeFile(focusFile, JSON.stringify({ round: "x", items: [] }));
+    const emptyItems = await emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile });
+    assert.equal(emptyItems.workOrder.operatorFocus.round, "x");
+    // Rejected form: a bound item on a threads source.
+    await writeFile(focusFile, JSON.stringify({ round: "x", items: [{ fingerprint: ACT_REF, decision: "defer" }] }));
+    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /bind by fingerprint on an --act-list-file source/);
+    await writeFile(focusFile, JSON.stringify({ items: [{ threadId: "T1", decision: "x" }] }));
+    await assert.rejects(() => emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: files.threads, operatorFocusFile: focusFile }), /unknown field\(s\) threadId/);
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: ACT_REF, replyDisposition: "deferred", replyNote: "x" }] }));
+    await assert.rejects(() => emit({ operatorFocusFile: focusFile }), /unknown field\(s\) replyDisposition, replyNote/);
   });
 });
 
@@ -2903,8 +2908,6 @@ test("a pre_approval_gate act list of round cap+1 is refused unless an operator 
     const focusFile = path.join(root, "tmp", "focus.json");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0".repeat(16), decision: "Fix it in this PR" }] }));
     await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, replyDisposition: "deferred", replyNote: "later" }] }));
-    await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached", "an item without a decision does not clear the stop");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
     assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
   });
@@ -2989,8 +2992,6 @@ test("a draft_gate act list past the cap round is refused unless an operator foc
     await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [{ ...act, judgeDisposition: "act" }] }));
     await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /operator-focus-file/.test(e.message) && e.message.includes(act.fingerprint) && /draft_gate round past the cap/.test(e.message));
     const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, replyDisposition: "deferred", replyNote: "later" }] }));
-    await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached", "an item without a decision does not clear the stop");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
     assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
   });

@@ -427,6 +427,15 @@ describe("dedupeActListByCluster — context-size before/after evidence", () => 
     assert.deepEqual(k2.siblingRemediations, [{ fingerprint: "fp2", siteQuery: "q2" }]);
   });
 
+  test("the kept member lists every merged member fingerprint", () => {
+    const mk = (fingerprint) => ({ ...disposedFinding(locatedFinding({ angle: "x" }), "act"), fingerprint });
+    const all = [mk("fp1"), mk("fp2"), mk("fp3")];
+    const { clusters } = clusterFindings(all, { headSha: HEAD });
+    const [kept, ...rest] = dedupeActListByCluster(all, clusters, all);
+    assert.equal(rest.length, 0);
+    assert.deepEqual(kept.clusterFingerprints, ["fp1", "fp2", "fp3"]);
+  });
+
   test("prefers the representative when it is itself an act member", () => {
     const allFindings = [
       disposedFinding(locatedFinding(), "act"), // representative, index 0
