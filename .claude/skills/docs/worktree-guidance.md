@@ -141,7 +141,7 @@ branch (git's advertised `origin/HEAD`, resolved fresh on every install from
 (an operator's flag, or the `.devloops` `workflow.baseBranch` the resolver
 injects as one) when it differs. Linked worktrees run the same hooks, but a
 worktree's own branch is normally neither guarded name. Override for a
-sanctioned release or reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`.
+sanctioned reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`.
 
 This is **not an unconditional guarantee**. The `guard` result reports each
 path that leaves a hook unable to fire. Refused entirely (`guard.ok: false`,

@@ -140,7 +140,7 @@ Unlike the Copilot/reviewer loop snapshots, `prClosed` is the raw GitHub closed 
 
 ## 6. Scope Boundaries
 
-§1 and §3.2 fix the artifact and reference scope. This contract also excludes any specific tracker adapter (Jira, Shortcut and others), tracker comment mirroring, full bidirectional field sync, and ownership of the umbrella artifact model (#17, #19).
+§1 and §3 fix the artifact and reference scope. This contract also excludes any specific tracker adapter (Jira, Shortcut and others), tracker comment mirroring, full bidirectional field sync, and ownership of the umbrella artifact model (#17, #19).
 
 ## 7. Related
 

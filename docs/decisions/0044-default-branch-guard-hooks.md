@@ -4,6 +4,8 @@
 
 Accepted — 2026-07-30 ([PR 1506](https://github.com/mfittko/dev-loops/pull/1506))
 
+The release runbook change of [issue 3479](https://github.com/mfittko/dev-loops/issues/3479) narrows the sanctioned main-branch override to reconcile commits: no step of a release pushes to `main`.
+
 ## Context
 
 A shell's working directory can reset to the primary checkout silently — after a subprocess run, or when a `cd` inside a compound command does not persist into the next one. A relative-path `git add && git commit && git push` that runs after such a reset executes in the primary checkout on the repo's default branch, landing the change straight on the remote and skipping the PR flow entirely. `WORKTREE-DEFAULT-USE` and the pre-flight gate already mandate addressing the tree explicitly, but that mandate is prose and a fail-closed *isolation* check (worktree path, branch identity) — neither actually stops the dangerous git operation itself when the cwd assumption silently breaks. [0014](./0014-managed-worktree-isolation.md) rejected doc-only mandates for worktree usage generally for the same reason: prose demonstrably failed to prevent violations. See [issue 1452](https://github.com/mfittko/dev-loops/issues/1452) for the source report.

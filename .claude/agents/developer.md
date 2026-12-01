@@ -29,7 +29,7 @@ Under Codex, read and apply [Codex runtime setup](../skills/docs/copilot-loop-op
 - Self-check: read `selfCheck` from the implementation brief before writing code. Apply its angle constraint lines, `classes`, `copilotClasses` and the checklist `items` as constraints while you write each change, then record per-constraint evidence with `--self-check-file` per `PRE-PR-DEVELOPER-SELF-CHECK` in the same contract.
 - Tooling internals: use a tool's CLI, `--help`, and `skills/docs/` rather than reading its source. See [Anti-patterns](../skills/docs/anti-patterns.md#core-anti-patterns).
 - Never `git stash` (`WORKTREE-NO-STASH` in worktree-guidance.md).
-- The pre-commit hook prints secret-scan candidates to stderr and lets the commit proceed. Judge each candidate before you hand back, and follow the secret-scan rule in [Codex runtime setup](../skills/docs/copilot-loop-operations.md#codex-runtime-setup) (`OPS-CODEX-RUNTIME-SETUP`) for the blockers and exits.
+- The pre-commit hook prints secret-scan candidates to stderr and lets the commit proceed. Judge each candidate before you hand back, and follow the secret-scan rule in [Codex runtime setup](../skills/docs/copilot-loop-operations.md#codex-runtime-setup) (`OPS-CODEX-RUNTIME-SETUP`) for the blockers and exits; its secret-scan hand-back clauses (`secret_scan_hit`, `secret_scan_error`) apply under every harness.
 
 ## Engineering Principles
 - Prefer KISS: choose the simplest implementation that fully satisfies the task.
