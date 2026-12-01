@@ -416,13 +416,11 @@ test("a repeated act set past the scoped final round refuses with the notClearab
   }, { prefix: "dev-loops-round-cap-not-clearable-" });
 });
 
-for (const gate of ["pre_approval_gate", "review"]) {
-  test(`--operator-focus-file is refused on --gate ${gate}`, () => {
-    assert.throws(() => parseUpsertCheckpointVerdictCliArgs([
-      "--repo", "owner/repo", "--pr", "17", "--gate", gate, "--head-sha", HEAD, "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--operator-focus-file", "focus.json",
-    ]), /--operator-focus-file applies only to a draft_gate post/);
-  });
-}
+const focusArgs = (gate) => ["--repo", "owner/repo", "--pr", "17", "--gate", gate, "--head-sha", HEAD, "--verdict", "clean", "--findings-summary", "s", "--next-action", "n", "--inline-reason", "r", "--operator-focus-file", "focus.json"];
+test("--operator-focus-file is accepted on --gate pre_approval_gate and refused on --gate review", () => {
+  assert.equal(parseUpsertCheckpointVerdictCliArgs(focusArgs("pre_approval_gate")).operatorFocusFile, "focus.json");
+  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(focusArgs("review")), /--operator-focus-file applies only to a draft_gate or pre_approval_gate post/);
+});
 
 // ADR 0191 (#2937 S4a): the cap round fixes judge-specified remedies, the next round is the one closure round, a later round is refused.
 const withFix = { judgeFix: "the remedy and the test to add" };
@@ -525,7 +523,7 @@ const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_associat
 
 // GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
-async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup } = {}) {
+async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [] } = {}) {
   const sizePath = path.join(tempDir, "size.json");
   await writeFile(sizePath, JSON.stringify({ ok: true, outcome: "pass", wholeLogicLoc: 10, t1SliceLoc: 0, waiver: { requested: false, t1Valid: false, defaultValid: false } }), "utf8");
   const root = path.join(tempDir, "pre-cap-root");
@@ -541,7 +539,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup }
   const ledger = await writeLedger(tempDir, { findings, overallVerdict: findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", gate: "pre_approval_gate", head });
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", head, "--findings-ledger", ledger,
-    "--findings-severity-counts", JSON.stringify({ high: 0, medium: 0, low: 0, question: 0, nit: 0 }), "--findings-summary", "pre cap", "--next-action", "follow the verdict", "--inline-reason", "pre cap", "--size-budget-json", sizePath,
+    "--findings-severity-counts", JSON.stringify({ high: 0, medium: 0, low: 0, question: 0, nit: 0 }), "--findings-summary", "pre cap", "--next-action", "follow the verdict", "--inline-reason", "pre cap", "--size-budget-json", sizePath, ...extraArgs,
   ];
   const posted = [];
   try {
@@ -582,6 +580,18 @@ test("pre_approval_gate cap: a round forced by a base merge is the cap round, so
   } finally {
     process.env.PATH = stubbedPath;
   }
+});
+
+test("an operator-deferred act item on a ready PR posts clean on pre_approval_gate with the focus file", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    const [fingerprint] = actFingerprintSet({ findings: [act] });
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint, decision: "defer" }] }), "utf8");
+    const out = await postPreApprovalRound(tempDir, [act], 0, { extraArgs: ["--operator-focus-file", focus] });
+    assert.equal(out.error, undefined);
+    assert.equal(verdictOf(out), "clean");
+  }, { prefix: "dev-loops-pre-defer-clean-" });
 });
 
 for (const [name, findings, priorCount, expected] of [

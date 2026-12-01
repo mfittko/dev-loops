@@ -374,7 +374,7 @@ Required:
                                             without --findings-ledger still requires the flag, ignores its
                                             value and derives "mark ready for review".)
 Optional:
-  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES). An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
+  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
@@ -1111,7 +1111,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // Default execution mode to inline_single_agent when omitted. inlineReason is
   // only meaningful for inline mode; drop it for fanout_fanin to avoid recording
   // a misleading reason.
-  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate") throw parseError("--operator-focus-file applies only to a draft_gate post");
+  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw parseError("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
   options.executionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   if (options.executionMode !== "inline_single_agent") {
     options.inlineReason = undefined;
@@ -2888,14 +2888,14 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
 // GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
 // A thread closes only when every fingerprint on it is deferred; every other gate thread stays open.
 export async function resolveDeferredGateThreads(result, options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  if (!result?.ok || options.gate !== "draft_gate" || options.operatorFocusFile === undefined) return result;
+  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || options.operatorFocusFile === undefined) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   if (deferred.size === 0) return result;
   const gh = { env, ghCommand, runChild };
   const login = await resolveAuthenticatedLogin(gh);
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
-  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean draft_gate verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
     const marker = thread.isResolved || thread.author !== login ? null : parseFindingMarker(thread.body);
@@ -3215,7 +3215,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${coordination.reason})`);
       }
     }
-    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate") throw new Error("--operator-focus-file applies only to a draft_gate post");
+    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
     const requestedGateAction = resolveGateAction(options.gate);
     const prIsDraft = Boolean(coordinationContext.prData?.isDraft);
     if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied) {
