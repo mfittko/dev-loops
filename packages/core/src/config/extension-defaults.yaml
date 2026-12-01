@@ -155,7 +155,8 @@ gates:
           - Comments from the repository owner or collaborators that point out
             implementation bugs, logic errors, contract violations, or security
             issues
-          - Unresolved review threads that raise implementation concerns Flag any unresolved comment that identifies a concrete implementation problem as a blocking finding (severity: high or medium). Do not flag:
+          - Unresolved review threads that raise implementation concerns
+          Flag any unresolved comment that identifies a concrete implementation problem as a blocking finding (severity: high or medium). Do not flag:
           - Resolved threads
           - Style nits, formatting suggestions, or cosmetic feedback
           - Comments from non-collaborators or bots

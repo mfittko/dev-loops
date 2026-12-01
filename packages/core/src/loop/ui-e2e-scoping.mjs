@@ -52,7 +52,7 @@ export const REGISTERED_ARTIFACT_SUITES = Object.freeze({
   "docs/articles/assets/simulator-model.mjs": "simulator-article",
   "docs/articles/assets/simulator-overview-model.mjs": "simulator-overview-article",
   // The shared module feeds both simulator pages; the .devloops rule runs both suites.
-  "docs/articles/assets/simulator-shared.mjs": "simulator-article+simulator-overview-article",
+  "docs/articles/assets/simulator-shared.mjs": "simulator-article",
 });
 export const REGISTERED_ARTIFACT_PATHS = Object.freeze(Object.keys(REGISTERED_ARTIFACT_SUITES));
 

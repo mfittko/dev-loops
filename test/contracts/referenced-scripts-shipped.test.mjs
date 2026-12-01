@@ -102,7 +102,8 @@ function collectReferences(repoRoot) {
     if (!fs.existsSync(surfaceFile)) continue;
     const content = fs.readFileSync(surfaceFile, "utf8");
     for (const match of content.matchAll(SCRIPT_REFERENCE_RE)) {
-      references.push({ ref: match[0], surfaceFile });
+      // `<dev-loops-package-root>/scripts/x.mjs` matches with a leading slash; it names the root-relative script.
+      references.push({ ref: match[0].replace(/^\/(?=scripts\/)/, ""), surfaceFile });
     }
   }
   return references;

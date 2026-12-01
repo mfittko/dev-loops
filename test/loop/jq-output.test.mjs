@@ -457,7 +457,8 @@ test("strict: a missing value that passes select stays missing for later path st
 });
 
 test("JQ_OUTPUT_ERROR_ENVELOPE names the keys of a real formatCliError result", () => {
-  const real = Object.keys(JSON.parse(formatCliError(new Error("boom"), { usage: "Usage: x" })));
+  const withRecovery = Object.assign(new Error("boom"), { recovery: "run x" });
+  const real = Object.keys(JSON.parse(formatCliError(withRecovery, { usage: "Usage: x" })));
   const documented = [...JQ_OUTPUT_ERROR_ENVELOPE.matchAll(/"(\w+)"\??:/g)].map((m) => m[1]);
   assert.deepEqual(documented, real);
 });

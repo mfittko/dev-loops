@@ -192,6 +192,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
   const bad = [
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <repo> --pr <n> --timeout 600",
     "dev-loops loop startup --pr <n>",
+    "node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --head-sha <sha>",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr 7",
     "dev-loops gate resolve-validation --head <40-hex>",
     "",

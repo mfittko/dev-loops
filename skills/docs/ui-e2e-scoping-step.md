@@ -52,7 +52,7 @@ Each rendered-artifact family has a satisfiable CI job in `.github/workflows/ci.
 
 - `viewer-smoke` → inspect-run viewer spec (triggered by the viewer source set).
 - `deck-smoke` → every registered deck/article fit spec (triggered by `docs/presentations/**` and the deck specs/harness/configs).
-- `article-smoke` → both article fit specs (triggered by `docs/articles/**` and the article specs/harness/configs).
+- `article-smoke` → every registered article fit spec (triggered by `docs/articles/**` and the article specs/harness/configs).
 
 ## Verifying a UI change: render and look, but don't persist ad-hoc checks
 

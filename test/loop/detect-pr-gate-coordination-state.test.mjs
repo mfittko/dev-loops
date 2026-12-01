@@ -4770,7 +4770,7 @@ test("agentRemedy renders for the harness: bare under Pi, dev-loops-run under Cl
   try {
     const pi = await fixture.detect({}, {}, { CLAUDECODE: "" });
     const claude = await fixture.detect({}, {}, { CLAUDECODE: "1" });
-    assert.match(pi.agentRemedy.command, /^node scripts\/loop\/emit-fixer-work-order\.mjs /);
+    assert.match(pi.agentRemedy.command, /^node <dev-loops-package-root>\/scripts\/loop\/emit-fixer-work-order\.mjs /);
     assert.match(claude.agentRemedy.command, /^dev-loops-run --repo-root <checkout> scripts\/loop\/emit-fixer-work-order\.mjs /);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
@@ -4782,7 +4782,7 @@ test("3105 AC15: the detector derives the open act list from the current-head le
     const result = await fixture.detect();
     assert.equal(result.ok, true);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
-    assert.equal(result.agentRemedy.command, `node scripts/loop/emit-fixer-work-order.mjs --repo owner/repo --pr 10 --head-sha ${fixture.headSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`);
+    assert.equal(result.agentRemedy.command, `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo owner/repo --pr 10 --head-sha ${fixture.headSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`);
   } finally {
     await rm(fixture.tempDir, { recursive: true, force: true });
   }

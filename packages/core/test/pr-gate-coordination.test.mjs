@@ -12,6 +12,7 @@ import {
   buildSizeBudgetField,
   isCleanDraftVerdict,
 } from "../src/loop/pr-gate-coordination.mjs";
+import { renderCliText } from "../src/loop/cli-command.mjs";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
 import { REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
 
@@ -4583,7 +4584,9 @@ test("failing-CI block names the CI-fix route (issue 3414)", () => {
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(result.blockedOn, undefined);
-  assert.match(result.agentRemedy.command, /wait-pr-checks.mjs --repo o\/r --pr 266 --timeout 0/);
+  assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 0/);
+  assert.match(renderCliText(result.agentRemedy.command, { env: { CLAUDECODE: "1" } }), /^dev-loops-run --repo-root <checkout> scripts\/github\/wait-pr-checks\.mjs /);
+  assert.match(renderCliText(result.agentRemedy.command, { env: {} }), /^node <dev-loops-package-root>\/scripts\/github\/wait-pr-checks\.mjs /);
 });
 
 test("draft round-cap refusal without a failure condition names the operator (ADR 0255)", () => {
@@ -4605,7 +4608,7 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
-  const fixer = `node scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
+  const fixer = `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
   // PR 3221 (round 2, 5 act items) and PR 3239 (cap round, no high, no fixer pass); the PR 3234 stale-base shape is the detector case.
   // A round up to the cap (PR 3221) routes to the fixer; a round past the scoped final round never does (GATE-EXEC-CAP-BRAKES, ADR 0324).
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
@@ -4776,7 +4779,7 @@ test("unconfirmed-CI block carries the exact wait-pr-checks agentRemedy", () => 
     preApprovalGateMarker: gate({ visible: false }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.agentRemedy.command, "node scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
+  assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
 });
 
 test("a draft PR with a missing refinement artifact is blocked on the operator decision (#3105)", () => {
@@ -4879,7 +4882,7 @@ test("copilot_unavailable with failing CI blocks on the operator, and with credi
   assert.equal(failing.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   const green = evaluatePrGateCoordination({ ...unavailableInput, repo: "owner/repo", ciStatus: "crediblyGreen" });
   assert.equal(green.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.match(green.agentRemedy.command, /wait-pr-checks.mjs --repo owner\/repo --pr 10/);
+  assert.match(green.agentRemedy.command, /wait-pr-checks\.mjs --repo owner\/repo --pr 10/);
 });
 
 test("the raw copilotRequestNotObservable flag never bypasses an observable Copilot request or review", () => {
@@ -4949,12 +4952,12 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
     assert.equal(result.nextAction, nextAction);
     assert.equal(result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE), ciStatus === "success");
     if (ciStatus === "failure") {
-      assert.match(result.agentRemedy.command, /wait-pr-checks.mjs --repo owner\/repo --pr 3414/);
+      assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo owner\/repo --pr 3414/);
       assert.match(result.agentRemedy.summary, /--ci-file/);
       // The recovery names the CI-fix route, not only the read-only wait command (RECOVERY-COMMAND-REQUIRED).
       assert.match(result.recovery, /^route fix_ci_failure: /);
       assert.ok(result.recovery.includes(result.agentRemedy.command));
-      assert.match(result.recovery, /node scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
+      assert.match(result.recovery, /node <dev-loops-package-root>\/scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
       assert.ok(result.agentRemedy.summary.includes("--repo owner/repo --pr 3414 --head-sha abc123456789"));
       assert.match(result.agentRemedy.summary, /--gate <the round's gate>/);
       assert.doesNotMatch(result.agentRemedy.summary, /--gate draft_gate/);

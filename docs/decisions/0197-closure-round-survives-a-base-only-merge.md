@@ -10,7 +10,7 @@ Amends [ADR 0191](./0191-past-cap-judge-disposition-of-a-medium-is-final.md) for
 
 Amended by [ADR 0298](./0298-clean-overlapping-merge-is-not-base-only.md): `isBaseOnlyMergeSince` carries a merge that resolves a PR-own file to the merged base version when the head holds that file byte-identical to `fromHead` (an identical change on both parents). The refusal for a PR-own file resolved to the base version otherwise stays in force.
 
-Note, [issue 3668](https://github.com/mfittko/dev-loops/issues/3668) ([PR 3675](https://github.com/mfittko/dev-loops/pull/3675)): the closure round diff starts at the tree of `fromHead` merged with the base, not at `fromHead` itself, so a base merge since `fromHead` adds no hunk to the PR-own files. A conflicted or failed merge-tree keeps `fromHead` as the start.
+Note, [issue 3668](https://github.com/mfittko/dev-loops/issues/3668) ([PR 3675](https://github.com/mfittko/dev-loops/pull/3675)): the closure round diff starts at the tree of `fromHead` merged with the base, so a base merge since `fromHead` adds no hunk to the PR-own files. A conflicted or failed merge-tree keeps `fromHead` as the start.
 
 ## Context
 

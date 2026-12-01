@@ -131,16 +131,16 @@ function ciAgentRemedy(input, ciStatus) {
   // Failing CI routes to a ci-failure fixer order (emit-fixer-work-order.mjs --ci-file), fed by the wait-pr-checks result of the red head.
   if (ciStatus === "failure") {
     const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
-    const emit = (repo, pr) => `node scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
+    const emit = (repo, pr) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
     const remedy = remedyOrOperator(input, (repo, pr) => ({
-      command: `node scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
+      command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
       summary: `Read the red head's checks, save that JSON to a file, then emit the CI fixer order: ${emit(repo, pr)} (add --act-list-file <act list> --gate <the round's gate> when a round's act list is unposted). Re-run gate coordination once CI is green.`,
     }));
     // The recovery advances the loop: the wait command only saves the red head's checks, and the CI fixer order clears the block.
     return remedy.agentRemedy ? { ...remedy, recovery: `route fix_ci_failure: run ${remedy.agentRemedy.command}, save that JSON to a file, then run ${emit(input.repo, input.pr)}` } : remedy;
   }
   return remedyOrOperator(input, (repo, pr) => ({
-    command: `node scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
+    command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
     summary: "Wait for the head checks to confirm CI, then re-run gate coordination.",
   }));
 }
@@ -1488,7 +1488,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
         nextAction: PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
         ...remedyOrOperator(input, (r, n) => ({
-          command: `node scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
+          command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
           summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it.",
         })),
         reason: `The PR is still draft and the current head carries a posted \`draft_gate\` \`findings_present\` verdict with ${actList.openActCount} open act item(s) and no round-cap blocker, so the fixer runs before any further round or base integration.`,
@@ -1550,7 +1550,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
         : (draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."
-          :"The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
+          : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
     });
   }
 
