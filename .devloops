@@ -297,6 +297,7 @@ validation:
     - { match: ["docs/articles/how-dev-loops-decided-itself.html", "test/playwright/how-decided-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:how-decided-article"] }
     - { match: ["docs/articles/simulator.html", "docs/articles/assets/simulator-model.mjs", "test/playwright/simulator-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article"] }
     - { match: ["docs/articles/simulator-overview.html", "docs/articles/assets/simulator-overview-model.mjs", "test/playwright/simulator-overview-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-overview-article"] }
+    - { match: ["docs/articles/assets/simulator-shared.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article", "bun run test:playwright:simulator-overview-article"] }
     - { match: ["scripts/loop/inspect-run-viewer.mjs", "scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
     - { match: ["docs/presentations/*.html", "docs/articles/*.html", "test/playwright/*.spec.mjs"], surface: unregistered-ui, commands: [] }
     - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun run test:scripts"] }

@@ -147,7 +147,7 @@ export function createModel() {
       ["gates_passing","gates_passing","gates clean",0,5,{a:"code"}],
       ["merging","merging","merge authorized",0,6,{a:"code"}],
       ["qdone","done","board Done",0,7,{k:"term"}],
-      ["blocked","blocked","auto-files a bug, max 10",1,5,{k:"exit aside"}],
+      ["blocked","blocked","entry pauses, run continues",1,5,{k:"exit aside"}],
       ["failed","failed","retry: back to queued",1,6,{k:"exit aside"}],
     ],
     edges:[
@@ -516,7 +516,7 @@ export function createModel() {
   }
   // Row ids keep their original numbers; rule numbers follow the contract (the linked-PR row is rule 7).
   const rowOf = rule => "r" + (rule > 7 ? rule - 1 : rule);
-  const CHAIN =["r0","r0b","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12","r13"];
+  const CHAIN = ["r0","r0b","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12","r13"];
 
   function roundFindings(s, w, f){
     const g = s.gate, rd = f.g[g].round;

@@ -230,7 +230,7 @@ test('Both models share the same PLANNED stage-to-issue map', () => {
   assert.deepEqual(overviewModel().PLANNED, detailedModel().PLANNED);
 });
 
-test('Detailed keeps every pre-existing scenario trace unchanged apart from the size forecast line', () => {
+test('Detailed pins each scenario trace apart from the size forecast line', () => {
   // Pins: sha256 prefix of the JSON trace; regenerated when the route rule numbers followed the contract (issue 3479).
   const pins = { 1: '85aee0253410', 2: '93dbc2d53f13', 3: '1b95787d8cb5', 4: '3fcf01e419f2', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: '445a6a46e73c', 10: '9603dd74bd66', 11: '88940a0defd8', 12: '363807658eb2', 13: '326129892046', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '47be8ecb9b14', 17: '2b490c7f40f0', 18: '9b5a81e02520', 19: 'b84481a0dec1', 20: '3bee8997ca3f', 21: 'fc901dbe0847', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: 'c406640e0863', 25: '420e0b607acc' };
   for (const sc of detailedModel().SC.filter((x) => x.id in pins)) {
