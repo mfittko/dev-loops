@@ -1658,6 +1658,7 @@ test("tokenizeShellCommand: quoting forms (#2442)", () => {
   assert.equal(t("echo $'a'").segments[0].words[1].ansi, true);
   assert.deepEqual(words("echo it\\'s"), ["echo", "it's"]);
   assert.deepEqual(words("echo x\\ y"), ["echo", "x y"]);
+  assert.deepEqual(words('echo a$"b"'), ["echo", "ab"]);
   assert.deepEqual(words("echo a # don't\necho b", 0), ["echo", "a"]);
   assert.equal(t("echo a # don't\necho b").incomplete, false);
   assert.equal(t("echo a # don't\necho b").segments.length, 2);

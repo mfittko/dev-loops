@@ -1256,6 +1256,71 @@ export function shellWriteTargets(command) {
   return out;
 }
 
+const MERGE_SCRIPT_WORD_RE = /(?:^|[/=])merge-pr(?:\.mjs)?$/;
+const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls", "diff", "jq"]);
+const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
+const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
+/**
+ * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
+ * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
+ * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
+ * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
+ * @param {string} command @returns {boolean}
+ */
+export function commandRunsMergeScript(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
+  // One segment rule: the command word is the first word after env assignments and shell keywords.
+  const runs = (words) => {
+    const vals = [];
+    const opens = [];
+    let open = false;
+    let envNamed = false;
+    for (const w of words) {
+      if (w.op) continue;
+      // An env-assignment word is never the command word, but it can still name the script (NODE_OPTIONS=--import=merge-pr.mjs).
+      if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) {
+        // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
+        envNamed ||= w.value.includes("merge-pr");
+        continue;
+      }
+      const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text
+      const v = (paren ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, "");
+      open ||= paren;
+      if (!v) continue;
+      vals.push(v);
+      opens.push(open);
+      open = false;
+    }
+    const named = (v) => MERGE_SCRIPT_WORD_RE.test(v);
+    // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
+    const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
+    // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
+    const readOnly = (h) => {
+      const tool = vals[h].split("/").pop();
+      if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
+      // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
+      let g = h + 1;
+      while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
+      return READ_ONLY_GIT_SUBCOMMANDS.has(vals[g]);
+    };
+    return starts.some((s) => {
+      let h = s;
+      while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
+      return h < vals.length && (envNamed || vals.slice(h).some(named)) && !readOnly(h);
+    });
+  };
+  const walk = (segments) => segments.some((seg) => {
+    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727, extend the tokenizer when a lane shows it.
+    if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
+    // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
+    const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
+    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+  });
+  // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
+  return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
+}
+
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;
 const TEXT_FLAG_ATTACHED_RE = /^--(?:message|body|title|notes)=/;
 /** A `git commit` segment whose head is the bare name: the only host whose text flag value is inert. `gh` hosts are excluded. */
@@ -1465,7 +1530,8 @@ export function tokenizeShellCommand(command) {
         word.value += decodeAnsiC(command.slice(i + 2, j));
         spans.push({ start: i + 1, end: j + 1, kind: "ansi" });
         i = j + 1;
-      } else if (c === '"') word.value += readDouble(word);
+      } else if (c === "$" && next === '"') i++; // locale quoting `$"..."`: bash drops the `$`
+      else if (c === '"') word.value += readDouble(word);
       else if (c === "$" && next === "(") word.value += readSub(word);
       else if (c === "`") word.value += readTicks();
       else { word.value += c; i++; }
