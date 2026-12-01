@@ -22,7 +22,6 @@ import {
   nextReadyEntry,
   allDone,
   pendingEntries,
-  appendBugIssue,
   queueFilePath,
   reconcileEntriesFromBoard,
 } from "../src/loop/queue-state.mjs";
@@ -352,22 +351,6 @@ test("pendingEntries returns non-done, non-blocked entries", () => {
   const pending = pendingEntries(queue);
   assert.equal(pending.length, 2);
   assert.deepEqual(pending.map((e) => e.target), [2, 3]);
-});
-
-// ── appendBugIssue ──────────────────────────────────────────────────
-
-test("appendBugIssue adds entry to end of queue", () => {
-  const queue = { version: 1, entries: [createEntry(1, "issue")] };
-  const entry = appendBugIssue(queue, 999);
-  assert.equal(queue.entries.length, 2);
-  assert.equal(queue.entries[1].target, 999);
-  assert.equal(entry.status, "queued");
-});
-
-test("appendBugIssue with dependency", () => {
-  const queue = { version: 1, entries: [createEntry(1, "issue")] };
-  appendBugIssue(queue, 999, 1);
-  assert.deepEqual(queue.entries[1].dependsOn, [1]);
 });
 
 // ── reconcileEntriesFromBoard ───────────────────────────────────────

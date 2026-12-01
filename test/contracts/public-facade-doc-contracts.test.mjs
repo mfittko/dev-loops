@@ -151,9 +151,7 @@ test("workflow-surface taxonomy stays explicit and guards the entrypoint asset s
   assert.match(publicContract, /Public workflow entrypoint/i);
   assert.match(publicContract, /Internal routed strategy modules/i);
   assert.match(publicContract, /Reusable role agents/i);
-  assertRuleOwned("FACADE-COPILOT-INTERNAL-ONLY", PUBLIC_CONTRACT_PATH);
-  // Owned-text check — marker survival alone must not mask dropping the internal-only clause.
-  assert.match(extractOwnedText(publicContract, "FACADE-COPILOT-INTERNAL-ONLY"), /internal-only behind `dev-loop`/i);
+  assert.match(publicContract, /specialized Copilot behavior stays internal-only behind `dev-loop`/i);
   assertRuleOwned("FACADE-TAXONOMY-DRIFT-TEST", PUBLIC_CONTRACT_PATH);
 
   assert.match(devLoopAgent, /single public workflow entrypoint/i);

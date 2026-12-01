@@ -143,8 +143,8 @@ rejects `--ready`. Agents MUST NOT create ready PRs. The two sanctioned draft ex
 `ready-for-review.mjs` (`gh pr ready`) for a normal ready flip, and `restore-ready.mjs`
 only to restore a PR that `convert-to-draft.mjs` made a transient draft while CI is
 blocking. Both run through `readyForReview()` and require clean current-head `draft_gate` evidence (`GATE-EXEC-ROUND-CAP`, ADR 0324).
-[TRACKER-PROJECTION-REQUIRED-METADATA](./tracker-first-loop-state.md#31-required-pr-metadata)
-owns the corresponding tracker metadata requirement.
+`LOCAL-PR-CREATE-CANONICAL` in [Local implementation](../local-implementation/SKILL.md)
+owns the PR body skeleton.
 
 Use `create-pr.mjs` only after authoritative issue↔PR resolution finds no open linked
 PR; otherwise reuse/update that PR. The wrapper preserves `gh pr create`'s stdout

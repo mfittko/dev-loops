@@ -24,8 +24,6 @@ export const REPO_WIKI_LOCAL_MIN_NODE_MAJOR = 24;
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
-export const REPO_WIKI_LOCAL_CONFIG_PATH = resolveRepoWikiConfigPath();
-
 export function resolveRepoWikiConfigPath(projectRoot = PROJECT_ROOT) {
   return path.join(projectRoot, ".llmwiki", "config.json");
 }

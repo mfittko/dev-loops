@@ -22,8 +22,6 @@ const RULES_BY_OWNER = {
   ],
   "skills/docs/tracker-first-loop-state.md": [
     "TRACKER-ONE-ACTIVE-PR",
-    "TRACKER-PROJECTION-REQUIRED-METADATA",
-    "TRACKER-PROJECTION-IDEMPOTENT",
     "TRACKER-BLOCKED-FAIL-CLOSED",
   ],
   "docs/steering-contract.md": [

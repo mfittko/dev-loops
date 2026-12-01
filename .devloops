@@ -252,7 +252,6 @@ tracker:
 
 queue:
   maxParallel: 3
-  maxAutoFiledIssues: 10
   reDispatchMaxRetries: 1
   archiveOlderThanDays: 7
 

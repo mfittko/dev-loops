@@ -212,10 +212,9 @@ The shipped extension layer pairs local-first with a low-noise posture, in `pack
 |---|---|---|
 | `strategy` | `local-first` | The shipped default posture (decision #7) |
 | `autonomy.humanMergeOnly` | `true` | Local-first never auto-merges; a human always merges |
-| `queue.maxAutoFiledIssues` | `1` | Local-first is PR-first, so auto-filing issues is near-zero; a low cap keeps tracker noise minimal |
 | `gates.postFindingsComments` | `false` | Gate findings already live on the PR as the round's verdict review; a second consolidated comment would only duplicate them |
 
-`BUILT_IN_DEFAULTS` keeps the tracker-first values (`humanMergeOnly: false`, `maxAutoFiledIssues: 10`); the extension layer sets the local-first values above. A repo `.devloops` can override any of them.
+`BUILT_IN_DEFAULTS` keeps the tracker-first value (`humanMergeOnly: false`); the extension layer sets the local-first values above. A repo `.devloops` can override any of them.
 
 <!-- rule: SPEC-SLICE-PR-KEEPS-CLOSING-REF -->
 `SPEC-SLICE-PR-KEEPS-CLOSING-REF`: A slice PR links its issue with the line `Refs #<n> [slice: <id>]` and has spec authority through the linked issue (the gate resolves `specSource: linked_issue`), or it keeps its closing reference (`Closes #N`) and carries a Non-goals line that reopens the issue after the merge. A `Refs #<n>` line without the slice line has no spec authority. See ADR 0342 (`docs/decisions/0342-slice-ref-spec-authority.md`). The spec context states this rule (`sliceLinkage`) when the extracted spec Non-goals hold a reopen line. The judge work order reads the PR body from the pinned gate-context `pr-body` read. It carries `sliceLinkage` and `sliceLinkageIssues` in its pinned work order only when that PR body holds exactly one closing reference, to an issue in this repository, and its number is named by a reopen line in the body or `--spec-file` Non-goals. `judge-pass.mjs` arms its coercion from the pinned `sliceLinkageIssues` alone: it coerces an `act` disposition whose `judgeFix` removes the PR's only closing reference to the issue a Non-goals reopen line names (a removal naming another issue number stays act) to `reject` and names this rule ID in `judgeReason`.

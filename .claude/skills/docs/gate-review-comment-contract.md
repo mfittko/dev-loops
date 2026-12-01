@@ -39,6 +39,7 @@ the batched deferral comment (`<!-- dev-loops:deferred-summary -->`) that `judge
 linked spec issue (ADR 0092, `GATE-EXEC-DEFERRAL-RECORD`) on lifecycle gates; the standalone `review` gate posts no deferral comment on any target (`REVIEW-GATE-JUDGE-PHASE`). When the target is the PR itself no
 deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a stamped thread by its thread marker plus resolving reply.
 
+<!-- rule: GATE-COMMENT-SUPERSEDE-OUTDATED -->
 `GATE-COMMENT-SUPERSEDE-OUTDATED`: When a new `draft_gate` (resp. `pre_approval_gate`) verdict
 is created, `upsert-checkpoint-verdict.mjs` folds the SAME gate's prior verdict reviews recorded
 at EARLIER heads via GitHub's `minimizeComment(classifier: OUTDATED)`. It runs only when the
@@ -183,8 +184,7 @@ variant matches) as a non-candidate UNLESS it also carries the producer-owned ve
 heading. Within its OWN claim key each tool keys identity as it needs (the findings comment's
 marker is deliberately gate-only).
 
-<!-- rule: GATE-COMMENT-SCOPE-ONLY -->
-`GATE-COMMENT-SCOPE-ONLY`: This document owns the visible checkpoint verdict evidence contract only.
+This document owns the visible checkpoint verdict evidence contract only.
 The relevant workflow skill owns the full PR follow-up procedure, and
 [PR Lifecycle Contract](./pr-lifecycle-contract.md) owns the lifecycle that consumes this evidence.
 
@@ -192,12 +192,8 @@ The relevant workflow skill owns the full PR follow-up procedure, and
 
 This contract covers exactly two gates with distinct lifecycle semantics:
 
-- `draft_gate` — **one-time transition boundary.** Runs right before `gh pr ready`
-  (draft → ready-for-review boundary). Once a clean comment exists and the PR leaves
-  draft, the gate is permanently satisfied; later head changes must not re-trigger it.
-- `pre_approval_gate` — **recurring per-head gate.** Runs right before final approval /
-  merge readiness on the current head SHA. A new pass is required for each new head
-  after post-draft changes.
+- `draft_gate` — one-time transition boundary, right before `gh pr ready`, per `GATE-COMMENT-DRAFT-REQUIREMENTS`.
+- `pre_approval_gate` — recurring per-head gate, right before final approval / merge readiness; each new head after post-draft changes needs a new pass.
 
 A THIRD gate, `review` (`GATE_NAMES`, `scripts/github/_gate-names.mjs`), is a standalone,
 on-demand review pass with no lifecycle obligation ([Review skill](../review/SKILL.md)). It posts
@@ -510,7 +506,7 @@ comment is the required auditable evidence, per the rules below.
 
 <!-- rule: GATE-COMMENT-RERUN-RULES -->
 `GATE-COMMENT-RERUN-RULES`: A gate rerun MUST follow the same-head vs. new-head handling
-defined below, scoped per gate recurrence (`GATE-COMMENT-SCOPE-ONLY` above): this table
+defined below, scoped per gate recurrence: this table
 governs the **recurring** `pre_approval_gate`; the **one-time** `draft_gate` is exempt from
 the new-head row once its one-time transition record exists (`GATE-COMMENT-DRAFT-REQUIREMENTS`)
 so the two rules do not conflict.

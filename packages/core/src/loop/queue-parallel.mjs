@@ -5,7 +5,7 @@
  *   1. Compute file-touch overlap matrix for all queued items
  *   2. Items with no overlap → dispatch in parallel (up to concurrency cap)
  *   3. Items with overlapping files → serialize within overlap groups
- *   4. Dependency chains (--after) → always serialize within chain
+ *   4. Dependency chains (dependsOn) → always serialize within chain
  */
 
 import { topologicalOrder } from "./queue-state.mjs";

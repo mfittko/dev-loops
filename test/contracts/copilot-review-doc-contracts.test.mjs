@@ -84,7 +84,7 @@ test("copilot review gates keep phase-specific angle ownership in one canonical 
   const devLoopDraftGate = extractGate(devLoopStep7, "draft_gate");
   const devLoopPreApproval = extractGate(devLoopStep7, "pre_approval_gate");
   assert.match(copilotPrFollowupSkill, /^name: copilot-pr-followup$/m);
-  assertRuleOwned("GATE-COMMENT-SCOPE-ONLY", "skills/docs/gate-review-comment-contract.md");
+  assert.match(await readRepo("skills/docs/gate-review-comment-contract.md"), /owns the visible checkpoint verdict evidence contract only/);
   const expectedDevLoopShape = [/Gate name:/i, /Trigger \/ boundary:/i, /Review angles:/i, /Pass criteria:/i, /Next step after passing:/i];
   for (const [label, section] of [
     ["copilot-pr-followup draft gate", devLoopDraftGate],
@@ -349,7 +349,6 @@ test("docs index separates active docs and presentations", async () => {
 test("checkpoint verdict comment contract owns its comment-field rules by ID (single owner)", () => {
   const ownerPath = "skills/docs/gate-review-comment-contract.md";
   for (const id of [
-    "GATE-COMMENT-SCOPE-ONLY",
     "GATE-COMMENT-REQUIRED-FIELDS",
     "GATE-COMMENT-VERDICT-VALUES",
     "GATE-COMMENT-RERUN-RULES",

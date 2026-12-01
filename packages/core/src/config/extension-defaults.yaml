@@ -456,9 +456,6 @@ localImplementation:
 # Queue defaults (repo-specific tracker.board omitted by design).
 queue:
   maxParallel: 3
-  # Local-first is PR-first (issues are skipped, #952), so auto-filing issues is
-  # near-zero; a low cap keeps tracker noise minimal, especially early.
-  maxAutoFiledIssues: 1
   reDispatchMaxRetries: 1
   ghMinIntervalMs: 500
 
