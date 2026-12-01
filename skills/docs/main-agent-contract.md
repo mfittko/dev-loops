@@ -45,7 +45,7 @@ subagent routes them to the orchestrator:
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
 - ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`node <dev-loops-package-root>/cli/index.mjs pr waive-adr-tripwire`).
 
-Review-thread unresolve, through `scripts/github/unresolve-review-thread.mjs`, is shared with the `dev-loop` coordinator and listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type, including fixer, review and judge. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
+Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
 Known gaps outside this contract's current scope still create issues directly. They include the
 issue-creation guidance in `AGENTS.md`, which names raw `gh issue create`.
@@ -81,16 +81,15 @@ Generic `collaboration.spawn_agent` does not automatically load repository role 
 
 For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
 pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
-from the target repository. Only exit 0 permits dispatch; exit 1 config refusal
-and exit 2 argument/runtime errors stop it. Pass returned `nativeOverrides`
+from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
+and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and
 `fork_turns: "none"`; omit absent fields. Native rejection stops this dispatch:
 report harness, role, config path and requested values; never retry with dropped
 fields or an inherited replacement. Do not add model instructions to pointers.
-Judge/fixer names can be resolved, but their immutable emitters do not yet bind
-these settings; keep their emitted payloads unchanged. Use the selected source
-worktree's CLI for this slice; an older main-checkout/installed consumer lacks
-`--role` and must not be treated as qualified by tests of the PR-head source.
+Judge and fixer names resolve, but their immutable emitters do not bind these
+settings; keep their emitted payloads unchanged. Use the selected source
+worktree's CLI: an older main-checkout or installed consumer lacks `--role` and must not be treated as qualified by tests of the PR-head source.
 
 Codex `models.harnesses.codex.roles.<name>` and `.tiers.<alias>` use the same
 strict nullable model/effort object as conductor. Fields merge across layers;
@@ -98,7 +97,7 @@ null clears a field. Shared `models.roleTiers` aliases validate against final
 merged tier definitions. An explicit role object wins as a whole, even when its
 tier is `inherit`; otherwise select the shared/built-in role tier. Missing Codex
 mappings inherit. Never borrow omitted effort or legacy Claude/Pi concrete
-values. Gate-angle settings remain unsupported. Requested/emitted values are
+values. Gate-angle settings remain unsupported. Requested and emitted values stay
 separate from observed runtime telemetry; missing telemetry is unknown.
 
 ## Codex coordinator dispatch
@@ -127,10 +126,9 @@ models:
 
 Fields merge across config layers; omission preserves a field and explicit null
 clears it. The selected conductor object is the only source: legacy Claude/Pi
-concrete settings cannot supply Codex model or effort. Codex angle overrides
-remain unsupported schema fields. Requested/emitted settings
-are distinct from observed runtime telemetry; unavailable telemetry is unknown,
-and child self-report is not proof of an effective model.
+concrete settings cannot supply Codex model or effort. Observed telemetry stays
+separate from requested settings (see Generic Codex dispatch); child self-report is
+not proof of an effective model.
 
 For resumed direct/queue entries, emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
@@ -203,7 +201,7 @@ records status through existing evidence (PR comment or gate ledger), re-resolve
 state with `unitBoundaries.resume` and **continues**. At `gate_verdict_posted` it re-runs `loop gate-coordination` and continues at a routine `nextAction`, or hands back at a stop, under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`. Re-resolving is a read of current state through
 the resume identity. A pull-dispatched coordinator keeps the pulled work order as its digest-pinned
 authority and builds no new envelope. After draft PR creation, it adopts the new PR
-identity for state reads and gate calls under the same assigned task. The `draft_pr_opened` report point never forces a successor. The end of a gate round and the end of a fix pass are boundaries under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`: they end the run only when `nextAction` is not routine or the routine-boundary cap is reached.
+identity for state reads and gate calls under the same assigned task. The `draft_pr_opened` report point never forces a successor.
 
 The following is the one canonical list of run-ending cases (the "run-ending cases"). The coordinator hands
 back only at `final_approval_ready`, the end of a gate round, the end of a fix pass, a stop that needs a decision, the route's own terminal

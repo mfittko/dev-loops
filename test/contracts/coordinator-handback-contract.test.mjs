@@ -45,7 +45,7 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.match(text, /the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`/);
   assert.match(text, /runs its fix pass before that `nextAction`/);
   const agent = await readRepo("agents/dev-loop.agent.md");
-  assert.match(agent, /never the report point name `gate_verdict_posted`/);
+  assert.match(agent, /packet `status` and fields, and the order before a hand-back follow `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
   assert.match(agent, /is a new step, not a recurrence/);
   assert.doesNotMatch(agent, /hands? back at `gate_verdict_posted`/);
   assert.doesNotMatch(agent, /At `gate_verdict_posted`, hand back/);
@@ -53,7 +53,7 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.doesNotMatch(agent, /You run one step/);
   const handoff = await readRepo("skills/docs/workflow-handoff-contract.md");
   assert.doesNotMatch(handoff, /hands back at the verdict boundary|and hands back, in order/);
-  assert.match(handoff, /continues at a routine `nextAction` and hands back at a stop under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
+  assert.match(handoff, /Gate-round and fix-pass ends follow\s+`COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
 });
 
 test("AC1 the rule is registered and ADR 0181 carries the amendment note", async () => {
