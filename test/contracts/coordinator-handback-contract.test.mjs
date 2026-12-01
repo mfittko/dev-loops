@@ -91,6 +91,7 @@ test("AC1 the Unit coordinator boundaries paragraph scopes continue to draft_pr_
   assert.match(content, /The `draft_pr_opened` report point never forces a successor/);
   assert.doesNotMatch(content, /draft PR creation or a verdict/);
   assert.match(await rule(), /run `validate-coordinator-handback\.mjs`, release the runner claim[^\n]*only after exit 0, then hand back/);
+  assert.match(await rule(), /`gate_round_end` or `fix_pass_end` at a round boundary/);
 });
 
 test("AC4 the hand-back releases the runner claim so a fresh coordinator can claim", async () => {
