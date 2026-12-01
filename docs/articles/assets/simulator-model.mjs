@@ -111,20 +111,20 @@ export function createModel() {
   rules:{name:"route rules", desc:"routeForState checks the rows in order and takes the first match. Each row shows the rule, then the result when it matches. Source: public-dev-loop-routing.mjs routeForState.", vb:[900,560], w:210, cw:1, rh:1, x0:0, y0:0,
     nodes:[
       ["r0","rule 0","review on non-PR target",20,30,{a:"code"}],["o0","reconcile","needs_reconcile",242,30,{k:"ret exit",w:200}],
-      ["r0b","rule 0b","issue + linkedPr: PR",20,92,{a:"code"}],
+      ["r0b","rule 7","issue + linkedPr: PR",20,92,{a:"code"}],
       ["r1","rule 1","blocked or not_authorized",20,154,{a:"code"}],["o1","STOP","stop_blocked_or_not_authorized",242,154,{k:"ret exit",w:200}],
       ["r2","rule 2","status done",20,216,{a:"code"}],["o2","STOP","stop_done_terminal",242,216,{k:"ret exit",w:200}],
       ["r3","rule 3","merge_ready, needs_confirmation",20,278,{a:"code"}],["o3","STOP","waiting_for_merge_authorization",242,278,{k:"ret exit",w:200}],
       ["r4","rule 4","approval_ready or merge_ready",20,340,{a:"code"}],["o4","final_approval","needs clean pre_approval",242,340,{k:"ret",w:200}],
       ["r5","rule 5","status waiting",20,402,{a:"code"}],["o5","WAIT","wait_watch",242,402,{k:"ret",w:200}],
       ["r6","rule 6","local_branch or local_phase",20,464,{a:"code"}],["o6","ROUTE","local_implementation",242,464,{k:"ret",w:200}],
-      ["r7","rule 7","issue target",470,30,{a:"code"}],["o7","ROUTE","issue_intake",692,30,{k:"ret",w:190}],
-      ["r8","rule 8","PR + reviewRequested",470,92,{a:"code"}],["o8","ROUTE","review",692,92,{k:"ret",w:190}],
-      ["r9","rule 9","PR + uiReviewRequested",470,154,{a:"code"}],["o9","ROUTE","ui_review",692,154,{k:"ret",w:190}],
-      ["r10","rule 10","PR, external_human",470,216,{a:"code"}],["o10","ROUTE","external_pr_followup",692,216,{k:"ret",w:190}],
-      ["r11","rule 11","PR, reviewer",470,278,{a:"code"}],["o11","ROUTE","reviewer_fixer",692,278,{k:"ret",w:190}],
-      ["r12","rule 12","PR, ownership copilot",470,340,{a:"code"}],["o12","ROUTE","copilot_pr_followup",692,340,{k:"ret",w:190}],
-      ["r13","rule 13","anything else",470,402,{a:"code"}],["o13","reconcile","needs_reconcile",692,402,{k:"ret exit",w:190}],
+      ["r7","rule 8","issue target",470,30,{a:"code"}],["o7","ROUTE","issue_intake",692,30,{k:"ret",w:190}],
+      ["r8","rule 9","PR + reviewRequested",470,92,{a:"code"}],["o8","ROUTE","review",692,92,{k:"ret",w:190}],
+      ["r9","rule 10","PR + uiReviewRequested",470,154,{a:"code"}],["o9","ROUTE","ui_review",692,154,{k:"ret",w:190}],
+      ["r10","rule 11","PR, external_human",470,216,{a:"code"}],["o10","ROUTE","external_pr_followup",692,216,{k:"ret",w:190}],
+      ["r11","rule 12","PR, reviewer",470,278,{a:"code"}],["o11","ROUTE","reviewer_fixer",692,278,{k:"ret",w:190}],
+      ["r12","rule 13","PR, ownership copilot",470,340,{a:"code"}],["o12","ROUTE","copilot_pr_followup",692,340,{k:"ret",w:190}],
+      ["r13","rule 14","anything else",470,402,{a:"code"}],["o13","reconcile","needs_reconcile",692,402,{k:"ret exit",w:190}],
     ],
     edges:[
       ["r0","r0b",""],["r0b","r1",""],["r1","r2",""],["r2","r3",""],["r3","r4",""],["r4","r5",""],["r5","r6",""],
@@ -218,14 +218,14 @@ export function createModel() {
       ["G20","exit_clean","no push",{c:1,lx:684,ly:384,anc:"middle"}],["G20","exit_new_head","pushed",{c:1,h:1,ox:4,oy:16}],
     ]},
 
-  ready:{name:"ready checks", desc:"ready-for-review runs 13 checks in order; any failure refuses. Size and the ADR tripwire branch. Source: scripts/github/ready-for-review.mjs readyForReview.", vb:[910,540], w:170, cw:200, rh:70, x0:20, y0:30,
+  ready:{name:"ready checks", desc:"ready-for-review runs its checks in order; any failure refuses. Size and the ADR tripwire branch. Source: scripts/github/ready-for-review.mjs readyForReview.", vb:[910,540], w:170, cw:200, rh:70, x0:20, y0:30,
     nodes:[
-      ["c1","1 head","head resolvable",0,0,{a:"code"}],["c2","2 isDraft","PR is a draft",1,0,{a:"code"}],["c3","3 title markers","none on the title",2,0,{a:"code"}],["c4","4 CI","gates.draft.requireCi",3,0,{a:"code"}],
+      ["c1","1 head","head resolvable",0,0,{a:"code"}],["c2","2 isDraft","draft, no spike marker",1,0,{a:"code"}],["c3","3 title markers","none on the title",2,0,{a:"code"}],["c4","4 CI","gates.draft.requireCi",3,0,{a:"code"}],
       ["c5","5 draft evidence","clean, current head",3,1,{a:"code"}],["c6","6 gate threads","unresolved 0, -1 fails",2,1,{a:"code"}],
       ["c7","7 size budget","check-size-budget",1,1,{k:"gate",a:"code",src:"scripts/loop/check-size-budget.mjs computeSizeBudget",L:["budget","Size is measured, not guessed: logicLoc = (code - commentOnly) + 0.25 * test, for JS and TS files."]}],
       ["size_block","block","over 1500 or 2000",0,1,{k:"exit"}],["ret_refuse_size","refused","PR stays draft",0,2,{k:"ret exit"}],
       ["size_pass","pass","at most 400 logic LOC",1,2,{a:"code"}],["size_escalate","escalate","over softLoc 400",2,2,{a:"code"}],
-      ["c8","8 ADR tripwire","check-adr-tripwire",1.5,3,{k:"gate",a:"code",src:"scripts/loop/check-adr-tripwire.mjs computeAdrTripwire; decision-record-contract.md",L:["people","Changing a contract doc needs a decision record or an operator's reasoned marker."]}],
+      ["c8","8 ADR tripwire","tripwire, policy approval",1.5,3,{k:"gate",a:"code",src:"scripts/loop/check-adr-tripwire.mjs computeAdrTripwire; decision-record-contract.md",L:["people","Changing a contract doc needs a decision record or an operator's reasoned marker. A change to the standingAuthorizations block also needs a fresh head-pinned human approval."]}],
       ["adr_block","block","trigger, no valid marker",3,3,{k:"exit"}],["ret_refuse_adr","refused","PR stays draft",3,4,{k:"ret exit"}],
       ["adr_pass","pass","no trigger or ADR added",1,4,{a:"code"}],["adr_waived","allow marker","adr-tripwire:allow <reason>",2,4,{a:"human"}],
       ["c9","9 comments","comment discipline",1.5,5,{a:"code"}],["c10","10 waiver","waiver comment",2.5,5,{a:"code"}],["c11","11 body spec","tracker-backed PR body",3.5,5,{a:"code"}],
@@ -283,7 +283,7 @@ export function createModel() {
     nodes:[
       ["M3","config check","M3 humanMergeOnly?",0,0,{k:"gate",a:"code",src:"scripts/github/merge-pr.mjs; resolveHumanMergeOnly",L:["failclosed","A config that does not load cannot answer \"is humanMergeOnly set?\". The wrapper refuses."]}],
       ["p1","human_approver","M4 1 of 8",0,1,{a:"code"}],["p2","mergeable","M4 2 of 8",0,2,{a:"code"}],["p3","ci_green","M4 3 of 8",0,3,{a:"code"}],["p4","title_markers","M4 4 of 8",0,4,{a:"code"}],
-      ["p5","gate_evidence","M4 5 of 8",1,4,{a:"code"}],["p6","copilot_convergence","M4 6 of 8",1,3,{a:"code"}],["p7","size approval","size_budget_human_approval",1,2,{a:"code"}],["p8","merge_approval","M4 8 of 8",1,1,{k:"gate",a:"code"}],
+      ["p5","gate_evidence","M4 5 of 8",1,4,{a:"code"}],["p6","size approval","size_budget_human_approval",1,3,{a:"code"}],["p7","copilot_convergence","M4 7 of 8",1,2,{a:"code"}],["p8","merge_approval","M4 8 of 8",1,1,{k:"gate",a:"code"}],
       ["M5","merge class","M5 escalated or drain",2,1,{a:"code",src:"merge-approval.mjs resolveMergeClass, resolveMergeApprovalDecision",L:["auth","An escalated merge needs a fresh approval. A drain merge may use a standing authorization."]}],
       ["M6","merge","M6 --match-head-commit",2,2,{a:"code",src:"merge-pr.mjs; MERGE-POSTMERGE-FULL-SHA-REPORT",L:["version","gh pr merge --match-head-commit pins the merge to the checked head. A moved head fails closed."]}],
       ["ret_merged","merged","full 40-hex SHA",2,3,{k:"ret"}],
@@ -507,14 +507,16 @@ export function createModel() {
     return "dev-loops loop startup " + t;
   }
   function routeOf(w){
-    if (w.entry === "--pr --review") return {rule:"8", strat:"review", why:"the target is a PR and a review was requested"};
-    if (w.entry === "--pr --ui-review") return {rule:"9", strat:"ui_review", why:"the target is a PR and a UI review was requested"};
-    if (w.entry === "--pr") return {rule:"12", strat:"copilot_pr_followup", why:"--pr hard-codes ownership copilot"};
-    if (w.entry === "--issue") return {rule:"7", strat: w.pref === "prefer_local" ? "local_implementation" : "issue_intake", why: w.pref === "prefer_local" ? "the target is an issue; prefer_local reroutes to local_implementation with local_phase issue-101" : "the target is an issue"};
-    if (w.entry === "--lightweight --issue") return {rule:"7", strat:"issue_intake", why:"the target is an issue; the spec of record is the PR body"};
+    if (w.entry === "--pr --review") return {rule:"9", strat:"review", why:"the target is a PR and a review was requested"};
+    if (w.entry === "--pr --ui-review") return {rule:"10", strat:"ui_review", why:"the target is a PR and a UI review was requested"};
+    if (w.entry === "--pr") return {rule:"13", strat:"copilot_pr_followup", why:"--pr hard-codes ownership copilot"};
+    if (w.entry === "--issue") return {rule:"8", strat: w.pref === "prefer_local" ? "local_implementation" : "issue_intake", why: w.pref === "prefer_local" ? "the target is an issue; prefer_local reroutes to local_implementation with local_phase issue-101" : "the target is an issue"};
+    if (w.entry === "--lightweight --issue") return {rule:"8", strat:"issue_intake", why:"the target is an issue; the spec of record is the PR body"};
     return {rule:"6", strat:"local_implementation", why:"the target is a local phase"};
   }
-  const CHAIN = ["r0","r0b","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12","r13"];
+  // Row ids keep their original numbers; rule numbers follow the contract (the linked-PR row is rule 7).
+  const rowOf = rule => "r" + (rule > 7 ? rule - 1 : rule);
+  const CHAIN =["r0","r0b","r1","r2","r3","r4","r5","r6","r7","r8","r9","r10","r11","r12","r13"];
 
   function roundFindings(s, w, f){
     const g = s.gate, rd = f.g[g].round;
@@ -593,7 +595,7 @@ export function createModel() {
     draft_gate(s,w,f,ret){ return gateParent(s,w,f,ret,"draft_gate","ready"); },
     pre_approval_gate(s,w,f,ret){ return gateParent(s,w,f,ret,"pre_approval_gate","final_approval"); },
     ready(s,w,f,ret){
-      if (ret === undefined) return {next:{sub:"ready",at:"c1"}, title:"ready for review", note:"ready-for-review.mjs runs its 13 checks in order.", pill:["checks","info"], tr:"ready: enter the checks"};
+      if (ret === undefined) return {next:{sub:"ready",at:"c1"}, title:"ready for review", note:"ready-for-review.mjs runs its checks in order.", pill:["checks","info"], tr:"ready: enter the checks"};
       if (ret === "ready") return {next:"copilot", title:"PR #42 is ready", note:"The PR left draft. The Copilot loop starts from pr_ready_no_feedback.", pill:["ready","yes"], tr:"ready: PR #42 ready → Copilot"};
       return {next:"END", title:"ready refused", note:"The PR stays a draft. " + f.readyWhy, pill:["refused","no"], reply:{cls:"fixed",lbl:"ready-for-review",txt:f.readyWhy}, tr:"ready: refused, run ends", L:["pause","A refusal at the ready boundary parks the PR. Only the operator can waive what is waivable."]};
     },
@@ -696,8 +698,8 @@ export function createModel() {
 
   rules:{
     r0(s,w,f){
-      const rt = routeOf(w), i = CHAIN.indexOf("r" + rt.rule);
-      return {path:CHAIN.slice(0,i+1), next:{up:rt, via:"o"+rt.rule}, title:"routeForState: rule " + rt.rule, note:(i > 0 ? `Rules 0 to ${CHAIN[i-1].slice(1)} do not match. ` : "") + `Rule ${rt.rule} matches: ${rt.why}. Result: ${rt.strat}.`, pill:["match","info"], read:["targetKind","ownership","intent"], tr:`route rules: rule ${rt.rule} matches → ${rt.strat}`, L:["router","The router knows only canonical fields: target kind, status, authorization, ownership and the review flags. The first matching row decides."], src:"public-dev-loop-routing.mjs routeForState; public-dev-loop-contract.md \"Deterministic routing order\""};
+      const rt = routeOf(w), i = CHAIN.indexOf(rowOf(rt.rule));
+      return {path:CHAIN.slice(0,i+1), next:{up:rt, via:"o"+rowOf(rt.rule).slice(1)}, title:"routeForState: rule " + rt.rule, note:(i > 0 ? "The rules above it do not match. " : "") + `Rule ${rt.rule} matches: ${rt.why}. Result: ${rt.strat}.`, pill:["match","info"], read:["targetKind","ownership","intent"], tr:`route rules: rule ${rt.rule} matches → ${rt.strat}`, L:["router","The router knows only canonical fields: target kind, status, authorization, ownership and the review flags. The first matching row decides."], src:"public-dev-loop-routing.mjs routeForState; public-dev-loop-contract.md \"Deterministic routing order\""};
     },
   },
 
@@ -894,7 +896,7 @@ export function createModel() {
   },
 
   ready:{
-    c1(s,w,f){ return {path:["c1","c2","c3","c4","c5","c6"], next:"c7", title:"checks 1 to 6", note:"Head resolvable, PR is a draft, no title markers, CI passed (gates.draft.requireCi), a clean contract-complete draft_gate on head " + s.headSha + ", unresolved gate threads 0.", pill:["pass","yes"], read:["headSha","isDraft","titleMarkers","ciStatus","unresolvedGateThreadCount"], tr:"ready: checks 1-6 pass", L:["evidence","Each check reads the record. A thread count of -1 (unreadable) would fail, not pass."]}; },
+    c1(s,w,f){ return {path:["c1","c2","c3","c4","c5","c6"], next:"c7", title:"checks 1 to 6", note:"Head resolvable, PR is a draft with no spike marker, no title markers, CI passed (gates.draft.requireCi), a clean contract-complete draft_gate on head " + s.headSha + ", unresolved gate threads 0.", pill:["pass","yes"], read:["headSha","isDraft","titleMarkers","ciStatus","unresolvedGateThreadCount"], tr:"ready: checks 1-6 pass", L:["evidence","Each check reads the record. A thread count of -1 (unreadable) would fail, not pass."]}; },
     c7(s,w,f){
       const loc = +w.loc;
       if (loc > 2000){ f.readyWhy = "Size budget: whole diff 2100 logic LOC is over absoluteHardLoc 2000. This block is never waivable."; return {path:["c7","size_block"], next:{up:"refused",via:"ret_refuse_size"}, title:"size: unwaivable block", note:f.readyWhy, pill:["block","no"], set:{sizeOutcome:"block (unwaivable)"}, tr:"size: 2100 > 2000 → unwaivable block"}; }
@@ -955,10 +957,10 @@ export function createModel() {
       const ids = ["p1","p2","p3","p4","p5","p6","p7","p8"];
       const sizeReq = s.sizeOutcome && s.sizeOutcome !== "pass";
       let fail = null;
-      if (sizeReq && w.auth !== "fresh approval on the head") fail = ["p7", "size_budget_human_approval: the size outcome " + s.sizeOutcome + " needs a human approval on the PR."];
+      if (sizeReq && w.auth !== "fresh approval on the head") fail = ["p6", "size_budget_human_approval: the size outcome " + s.sizeOutcome + " needs a human approval on the PR."];
       if (w.auth === "approval on an older head") fail = ["p8", "merge_approval: the approval names an older head, not " + s.headSha + ". verifyFreshHumanApproval fails."];
-      if (fail){ const i = ids.indexOf(fail[0]); f.mergeWhy = fail[1]; return {path:ids.slice(0,i+1), next:{up:"refused",via:"ret_refuse"}, title:"preconditions: " + fail[0].replace("p7","size approval").replace("p8","merge_approval"), note:fail[1], pill:["fail","no"], read:["approvalHeadSha","headSha","sizeOutcome"], tr:"merge preconditions: " + fail[1].split(":")[0] + " fails → refuse", L:["version","An approval counts only for the head it names."], src:"merge-approval.mjs evaluateMergePreconditions, verifyFreshHumanApproval; MERGE-PRECOND-REQUIRED"}; }
-      return {path:ids, next:"M5", title:"8 preconditions", note:"human_approver, mergeable, ci_green, title_markers, gate_evidence, copilot_convergence, size_budget_human_approval and merge_approval all pass for head " + s.headSha + "." + (sizeReq ? " The size approval clears with the fresh approval and 0 CHANGES_REQUESTED." : ""), pill:["pass","yes"], read:["ciStatus","titleMarkers","approvalHeadSha","sizeOutcome"], tr:"merge preconditions: 8 of 8 pass", src:"merge-approval.mjs evaluateMergePreconditions; MERGE-PRECOND-REQUIRED", L:["evidence","Every precondition reads the record at the current head, in a fixed order."]};
+      if (fail){ const i = ids.indexOf(fail[0]); f.mergeWhy = fail[1]; return {path:ids.slice(0,i+1), next:{up:"refused",via:"ret_refuse"}, title:"preconditions: " + fail[0].replace("p6","size approval").replace("p8","merge_approval"), note:fail[1], pill:["fail","no"], read:["approvalHeadSha","headSha","sizeOutcome"], tr:"merge preconditions: " + fail[1].split(":")[0] + " fails → refuse", L:["version","An approval counts only for the head it names."], src:"merge-approval.mjs evaluateMergePreconditions, verifyFreshHumanApproval; MERGE-PRECOND-REQUIRED"}; }
+      return {path:ids, next:"M5", title:"8 preconditions", note:"human_approver, mergeable, ci_green, title_markers, gate_evidence, size_budget_human_approval, copilot_convergence and merge_approval all pass for head " + s.headSha + "." + (sizeReq ? " The size approval clears with the fresh approval and 0 CHANGES_REQUESTED." : ""), pill:["pass","yes"], read:["ciStatus","titleMarkers","approvalHeadSha","sizeOutcome"], tr:"merge preconditions: 8 of 8 pass", src:"merge-approval.mjs evaluateMergePreconditions; MERGE-PRECOND-REQUIRED", L:["evidence","Every precondition reads the record at the current head, in a fixed order."]};
     },
     M5(s,w,f){
       const esc = s.sizeOutcome && s.sizeOutcome !== "pass";
