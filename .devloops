@@ -124,8 +124,8 @@ gates:
     # round, one where every finding carries a judge disposition, reads it only for the clean-implies-no-blocking-act consistency
     # check, never for the verdict. preApproval's own blockCleanOnFindingSeverities below is
     # high only too. preApproval re-reviews
-    # through its own, mostly disjoint angle pool (draft and preApproval share only
-    # contradiction-lens) and does not re-raise a draft-gate finding as a
+    # through its own, mostly disjoint angle pool (the shipped draft and preApproval pools share only
+    # contradiction-lens and holistic) and does not re-raise a draft-gate finding as a
     # fresh finding of its own: fingerprint suppression across gates keeps a
     # deferred draft-gate thread from being re-raised by preApproval's own
     # fan-out. This also affects light-mode dispatch: resolveGateDispatchMode
