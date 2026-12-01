@@ -4600,7 +4600,9 @@ async function runBaseFreshnessFixture({ checkBaseFreshness, isDraft = true, wit
       { stdout: "[]\n" },
       { stdout: "\n" },
     ]);
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness }));
+    // Issue 3341: pin the Copilot round cap to 0 so the routing here does not depend on the ambient .devloops cap.
+    await writeFile(path.join(tempDir, ".devloops"), (await readFile(path.resolve(".devloops"), "utf8")).replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 0"), "utf8");
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
