@@ -78,7 +78,7 @@ Before merge, ALL of the following MUST hold:
 15. ✅ Spike PR (`spike_pr`), on every merge class. `merge-pr` refuses a PR whose body carries the `dev-loops:spike-pr no-merge` marker line (ADR 0293). This check runs first and alone, under `--check` too: it short-circuits before every other precondition, including the config load and the `humanMergeOnly` refusal, so the refusal lists only `spike_pr`. There is no waiver surface.
 16. ✅ Gate evidence run (`gate_evidence_run`), on every merge class. `merge-pr` waits for a queued or in-progress Gate evidence run of the head and refuses a failed newest non-cancelled run (unless the `gate-evidence` status is `success`), a timed-out wait or run read, and a head that changed during a wait or after a failed-run read. The wrapper bullet below owns the wait, the deadline and the recovery of each refusal.
 
-> Runner-coordination lock: the pre-merge evidence check fails closed on a stale/foreign runner claim for the PR. A completing run releases its claim best-effort at every terminal stop: Copilot-loop terminal states (`loop handoff`, #1128) and gate-coordination terminal stops (`loop gate-coordination`: the actions in `TERMINAL_RUNNER_RELEASE_ACTIONS` in `scripts/loop/detect-pr-gate-coordination-state.mjs`, #1632). At a terminal stop the automatic release resolves the lane's run id (env, Pi, or the worktree run-context file that `loop startup --claim` writes), and a coordinator that claimed the PR runs the explicit handoff when the result reports `runnerRelease.status: skipped_no_async_run_id` (it writes nothing when it holds no claim: `handoff_noop` with no owner, `ownership_lost` with exit 1 for a foreign owner). A coordinator that hands its unit back before any terminal stop runs the owner-only `node <dev-loops-package-root>/cli/index.mjs loop runner-coordination handoff --repo <owner/name> --pr <number>` (add `--run-id <the id used at claim>` only when no run id resolves) once its required children are joined, and records the status in the handback. The recovery path is evidence-gated: `copilot-pr-handoff` takes over only a confirmed-dead or max-age-expired claim and reports `recovery: { evidence: "exit_signal" | "stale_max_age", displacedRunId, maxAgeMs }`; a takeover that displaced nobody carries no `recovery` field. If a lock held by a completed/dead run still blocks the merge, take it over explicitly with `node <dev-loops-package-root>/cli/index.mjs loop runner-coordination takeover --repo <owner/name> --pr <number> --run-id <the merge run's id>`. The takeover refusal policy lives in `RUNNER-HANDOFF-TEARDOWN` ([Copilot loop operations](copilot-loop-operations.md#runner-handoff-teardown)). Never take over a genuinely active (non-stale) run.
+> Runner-coordination lock: the pre-merge evidence check fails closed on a stale/foreign runner claim for the PR. A completing run releases its claim best-effort at every terminal stop: Copilot-loop terminal states (`loop handoff`, #1128) and gate-coordination terminal stops (`loop gate-coordination`: the actions in `TERMINAL_RUNNER_RELEASE_ACTIONS` in `scripts/loop/detect-pr-gate-coordination-state.mjs`, #1632). The explicit handoff, the evidence-gated recovery and the takeover refusal policy live in `RUNNER-HANDOFF-TEARDOWN`. The typed `recovery` report and recording the status in the hand-back live in the "Releasing the PR claim at a terminal stop" and "Releasing the PR claim before the hand-back" sections of `agents/dev-loop.agent.md`. If a lock held by a completed/dead run still blocks the merge, take it over explicitly with `node <dev-loops-package-root>/cli/index.mjs loop runner-coordination takeover --repo <owner/name> --pr <number> --run-id <the merge run's id>`. See [Copilot loop operations](copilot-loop-operations.md#runner-handoff-teardown). Never take over a genuinely active (non-stale) run.
 
 > Stranded Copilot review request (human-only): Copilot never delivers a review requested on a head that already carries its own clean submitted review, so below the round cap the loop waits indefinitely and `pre_approval_gate` cannot post. At the cap the loop already routes to `round_cap_clean_fallback`. Withdraw the request explicitly with `node <resolved-skill-scripts>/github/withdraw-copilot-review-request.mjs --repo <owner/name> --pr <number> --reason <why>`. It is an exit-0 no-op when no request is pending, refuses unless Copilot has already submitted a review and no unresolved threads remain, and verifies the withdrawal; prefer it over a raw `gh pr edit --remove-reviewer`. It is deliberately NOT in the sanctioned-command set, and an agent must not invoke it.
 >
@@ -215,16 +215,14 @@ practice:
 required status is the `gate-evidence` commit status and MUST NEVER be a
 Gate-evidence job (any of `gate-evidence-runner`, `gate-evidence-reporter` or `head-declared-keys`). Superseded
 runs of the runner and the reporter leave `cancelled` check-runs that drive `mergeStateStatus` to
-`UNSTABLE`; requiring the always-settling status keeps those cancellations from
-blocking a merge. Only `gate-evidence-runner` and `gate-evidence-reporter` have concurrency
-groups, so only they leave superseded `cancelled` check-runs; `head-declared-keys` is never
+`UNSTABLE`; the always-settling status keeps those cancellations from blocking a merge.
+Only those two jobs have concurrency groups; `head-declared-keys` is never
 superseded and a failed or cancelled run of it stays non-benign. An `UNSTABLE` whose only
-non-success entries are superseded `gate-evidence-runner` or `gate-evidence-reporter` cancellations,
-with the `gate-evidence` status `success`, is benign:
-`classifyBenignGateEvidenceUnstable` (`@dev-loops/core/loop/copilot-ci-status`) labels
-it for `loop info`. No committed branch-ruleset/config-audit surface exists yet; when
-one is added, it MUST assert the required contexts include `gate-evidence` and exclude
-all of `gate-evidence-runner`, `gate-evidence-reporter` and `head-declared-keys`.
+non-success entries are superseded runner or reporter cancellations, with the `gate-evidence`
+status `success`, is benign: `classifyBenignGateEvidenceUnstable`
+(`@dev-loops/core/loop/copilot-ci-status`) labels it for `loop info`. No committed
+branch-ruleset/config-audit surface exists yet; when one is added, it MUST assert the
+required contexts include `gate-evidence` and exclude all three jobs.
 
 The server-side check verifies the same visible verdict fields as the client-side
 tooling, including the light-mode inline exception

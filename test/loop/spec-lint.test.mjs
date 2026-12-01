@@ -419,7 +419,7 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /The synthesized body and every slice also carry a `## Simplest design` section/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,400}needs one more grill before its zero-iteration exit/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
-  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_malformed`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
+  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
   for (const file of ["developer", "fixer", "review", "judge"]) {
     assert.match(await read(`agents/${file}.agent.md`), /DESIGN-SIMPLEST-FIRST/, file);
   }

@@ -43,7 +43,7 @@ node scripts/loop/audit-pi-session.mjs --harness claude path/to/claude-transcrip
 
 ## Granularity and output limit
 
-Audit one transcript at a time. The `dev-loops` wrapper buffers a routed subcommand's output up to 64 MiB. When output exceeds that buffer, the wrapper reports `child_output_too_large` (exit 1, no partial stdout, message naming the limit). Narrow the output with `--jq` or `--fields`, or audit each transcript file separately. Any other spawn failure reports `subcommand_spawn_failed` with the error code.
+Audit one transcript at a time. The `dev-loops` wrapper buffers a routed subcommand's output up to 64 MiB. Beyond that the wrapper reports `child_output_too_large` (exit 1, no partial stdout, message naming the limit). Narrow the output with `--jq` or `--fields`, or audit each file separately. Any other spawn failure reports `subcommand_spawn_failed` with the error code.
 
 ## Pi vs Claude Code
 
