@@ -24,8 +24,8 @@ afterEach(async () => {
 const FORECAST = "\n\n## Simplest design\n\nMinimal.\n\n## Size forecast\n\n- forecast: slice=1 wloc=200 files=a.mjs\n";
 const lint = ({ body, repoRoot }) => lintSpec({ body: `${body}${FORECAST}`, repoRoot });
 
-function record(status) {
-  return `# Title\n\n## Status\n\n${status}\n\n## Context\n\nText.\n`;
+function record(status, context = "Text.") {
+  return `# Title\n\n## Status\n\n${status}\n\n## Context\n\n${context}\n`;
 }
 
 async function fixtureRepo({ rules = { requiredRules: [{ id: "KNOWN-RULE-ID" }], optOutRules: [] }, decisions = {} } = {}) {
@@ -38,7 +38,7 @@ async function fixtureRepo({ rules = { requiredRules: [{ id: "KNOWN-RULE-ID" }],
   if (decisions !== null) {
     await mkdir(path.join(root, "docs", "decisions"), { recursive: true });
     for (const [name, status] of Object.entries(decisions)) {
-      await writeFile(path.join(root, "docs", "decisions", name), record(status));
+      await writeFile(path.join(root, "docs", "decisions", name), Array.isArray(status) ? record(...status) : record(status));
     }
   }
   return root;
@@ -136,6 +136,32 @@ test("records numbered 1000 or higher create amendment edges", async () => {
     "adr_amended:0999:1000",
     "adr_amended:1000:1001",
   ]);
+});
+
+test("an Amends sentence that opens the Context section creates the edge", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0001-base.md": "Accepted — 2026-01-01",
+      "0002-amender.md": ["Accepted — 2026-01-02", "Amends [0001](./0001-base.md): it changes the clause."],
+      "0003-other.md": ["Accepted — 2026-01-03", "The background first. Amends [0001](./0001-base.md) later in the paragraph."],
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
+  assert.deepEqual([...records.get("0002").amends], ["0001"]);
+  assert.deepEqual([...records.get("0001").amendedBy], ["0002"]);
+  assert.equal(records.get("0003").amends.size, 0);
+});
+
+test("the Amends: NNNN colon form in the Status section creates the edge", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0001-base.md": "Accepted — 2026-01-01",
+      "0002-amender.md": "Accepted — 2026-01-02\n\nAmends: 0001 ([record](./0001-base.md)): it keeps the rest of that decision.",
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
+  assert.deepEqual([...records.get("0002").amends], ["0001"]);
+  assert.deepEqual([...records.get("0001").amendedBy], ["0002"]);
 });
 
 test("a year in a Status section creates no edge without a matching record", async () => {

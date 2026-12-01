@@ -132,7 +132,8 @@ function adrNumbersIn(text, records) {
 
 /**
  * Index docs/decisions/*.md by record number (four or more digits). Amendment edges come from
- * Status sections only: "M amends N" in M, or "Amended by M" in N.
+ * the Status section and an Amends sentence that opens the Context section: "M amends N" or
+ * "Amends: N" in M, or "Amended by M" in N.
  * Returns null when the directory is missing.
  */
 export async function indexDecisionRecords(decisionsDir) {
@@ -154,10 +155,12 @@ export async function indexDecisionRecords(decisionsDir) {
     } catch (error) {
       throw Object.assign(new Error(`Cannot read decision record ${file}: ${error.message}`, { cause: error }), { exitCode: 2 });
     }
-    const { status } = splitStatus(text);
+    const { status, rest } = splitStatus(text);
     const root = firstMeaningfulLine(status);
     const state = /^Proposed\b/.test(root) ? "proposed" : /^Superseded by\b/.test(root) ? "superseded" : isAcceptedOrSuperseded(status) ? "accepted" : "unknown";
-    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status });
+    // An Amends sentence may also open the Context section, so it joins the sentences the edge scan reads.
+    const contextOpener = /^Amends\b[^\n]*/.exec(extractSection(rest, "Context") ?? "")?.[0] ?? "";
+    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status, contextOpener });
   }
   const addEdge = (amender, target) => {
     if (amender === target || !records.has(amender) || !records.has(target)) return;
@@ -166,11 +169,13 @@ export async function indexDecisionRecords(decisionsDir) {
   };
   for (const record of records.values()) {
     if (record.state === "superseded") record.supersededBy = adrNumbersIn(statusSentences(record.statusLine).join(" "), records)[0] ?? null;
-    for (const sentence of statusSentences(record.status)) {
+    for (const sentence of [...statusSentences(record.status), ...statusSentences(record.contextOpener).slice(0, 1)]) {
       if (/\bamends no\b/i.test(sentence)) continue;
       const amends = /\b(?:partially\s+)?amends\b/i.exec(sentence);
       if (amends) {
-        let targets = adrNumbersIn(clauseAfter(sentence, amends.index), records);
+        // "Amends: NNNN" names its target after the colon the clause scan would otherwise stop at.
+        const colon = /^(?:partially\s+)?amends\s*:/i.exec(sentence.slice(amends.index));
+        let targets = adrNumbersIn(clauseAfter(sentence, amends.index + (colon ? colon[0].length : 0)), records);
         // "ADR N (amends its ...)" names the target before the verb.
         if (targets.length === 0 && /^amends\s+(?:its|their)\b/i.test(sentence.slice(amends.index))) targets = adrNumbersIn(sentence.slice(0, amends.index), records);
         for (const target of targets) addEdge(record.id, target);
@@ -181,6 +186,7 @@ export async function indexDecisionRecords(decisionsDir) {
       }
     }
     delete record.status;
+    delete record.contextOpener;
   }
   return records;
 }
