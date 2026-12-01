@@ -1856,7 +1856,7 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     data = { ...data, gates: gatesRest };
   }
 
-  // queue.maxAutoFiledIssues is removed (#3479): strip the stale key with a warning.
+  // queue.maxAutoFiledIssues is no longer a config key: strip a stale value with a warning.
   if (data?.queue && Object.prototype.hasOwnProperty.call(data.queue, "maxAutoFiledIssues")) {
     warnings.push(
       `queue.maxAutoFiledIssues is removed (#3479): the queue no longer auto-files issues. ` +
