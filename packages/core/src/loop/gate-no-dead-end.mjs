@@ -17,9 +17,10 @@ export const KNOWN_GAPS = [
 
 // A placeholder is any unfilled `<...>` token outside single-quoted text (`<n>`, `<owner/name>`, `<40-hex>`); quoted user text (a PR title) is inert.
 // The strip consumes the `'\''` escape that shellQuote emits for an apostrophe.
+// `<dev-loops-package-root>` is the canonical package-root token the contracts and renderCliText resolve, so it is not a placeholder.
 export const hasRunnableCommand = (command) => typeof command === "string"
   && command.trim().length > 0
-  && !/<[^<>\s]+>/.test(command.replace(/'(?:[^']|'\\'')*'/g, ""));
+  && !/<[^<>\s]+>/.test(command.replace(/<dev-loops-package-root>/g, "").replace(/'(?:[^']|'\\'')*'/g, ""));
 
 // The single definition of a typed blocked result; the walker test and the safety rule share it.
 export const isTyped = (result) => Object.values(BLOCKED_ON).includes(result.blockedOn)
