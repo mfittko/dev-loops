@@ -8,7 +8,7 @@ Everything after the tag is hands-off.
 
 ## Procedure
 
-1. On `main` (merged, green), bump every release surface with the sanctioned,
+1. On a release branch cut from the current `main` (merged, green), bump every release surface with the sanctioned,
    atomic bump script — the **only supported bump path**:
 
    ```bash
@@ -50,33 +50,31 @@ Everything after the tag is hands-off.
    content, no pending fragment and no prerelease section to fold. `release.yml`'s lockstep guard
    (`scripts/release/assert-core-dependency-version.mjs`) also fails the release
    workflow before the GitHub Release is created if the lockfile is out of
-   lockstep. The release commit lands directly on `main`, which the
-   default-branch guard hooks (see
-   [Default-branch guard](worktree-guidance.md#default-branch-guard)) refuse
-   by default. A sanctioned release commits and pushes with
-   `DEVLOOPS_ALLOW_MAIN=1`:
-
-   ```bash
-   DEVLOOPS_ALLOW_MAIN=1 git commit -m "chore(release): v<version>"
-   DEVLOOPS_ALLOW_MAIN=1 git push origin main
-   ```
+   lockstep. The bump lands on `main` through a release PR, because the
+   ruleset of `main` requires a pull request and passing checks. Commit the
+   bump on a release branch in a worktree (see
+   [Worktree guidance](worktree-guidance.md)) and open the PR with
+   `node <dev-loops-package-root>/cli/index.mjs pr create`. The release PR
+   runs the pre-PR review and both gates (`draft_gate` and
+   `pre_approval_gate`) like any other PR, and it lands as a squash merge.
+   No step of a release pushes to `main`.
 
    <!-- rule: RELEASE-COMMIT-EXPLICIT-STAGING -->
    **Staging the release commit** (`RELEASE-COMMIT-EXPLICIT-STAGING`). Stage the exact release files explicitly
    (the version bump, `CHANGELOG.md`, `bun.lock`, and any regenerated
    assets) — never
-   `git add -A` or `git add .`, because `DEVLOOPS_ALLOW_MAIN=1` turns the
-   default-branch guard off. Before committing, run `git status --porcelain` and verify every
+   `git add -A` or `git add .`, so the release PR holds only release files.
+   Before committing, run `git status --porcelain` and verify every
    staged path is an intended release file; abort the commit if anything
    unexpected is staged.
-2. Tag the release commit and push the tag:
+2. After the release PR merges, tag the squash commit on `main` and push the tag:
 
    ```bash
    git tag -a v<version> -m v<version> <sha>
    git push origin v<version>
    ```
 
-   `<sha>` is the release commit: `git rev-parse HEAD` after the release commit.
+   `<sha>` is the squash commit of the release PR on `main`: `git fetch origin && git rev-parse origin/main` right after the merge.
 
    For a **stable** version, post the operator `approve release v<version>`
    comment **before** pushing the tag — the gate refuses a stable tag with no
@@ -96,7 +94,7 @@ instructions never satisfy this gate.
 **Sanctioned division:**
 
 - **Agents may** stage, verify, and prepare everything up to and including the
-  release commit on a branch or `main` per the staging rules above.
+  release commit on the release branch per the staging rules above.
 - **The operator** owns the tag-push + `npm publish`/dist-tag decision, per
   release. The accepted approval record is an issue comment authored by the
   repo owner (operator) on a repo issue (typically the release tracking issue)
@@ -196,38 +194,38 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 - <!-- rule: RELEASE-CANCEL-PUBLISH-FIRST -->
   `RELEASE-CANCEL-PUBLISH-FIRST`: release commit contains unintended content: cancel the publish run
   **first** (the run is the irreversible step — it publishes from the tag),
-  then clean up `main`, then delete and re-cut the tag:
+  then land a fix through a new release PR, then delete and re-cut the tag:
 
   ```bash
   gh run cancel <publish-run-id>          # 1. stop the publish run first
-  # 2. fix/remove the unintended commit on main (guard override as above)
+  # 2. fix the content through a release PR (pre-PR review and both gates), squash merge it
   git tag -d v<version> && git push origin :refs/tags/v<version>
   git tag -a v<version> -m v<version> <sha> && git push origin v<version>   # 3. re-cut the tag
   ```
 
-  Here `<sha>` is the corrected release commit.
+  Here `<sha>` is the squash commit of the fix PR on `main`.
 - Tag not on `main`: the release workflow fails the on-main guard — re-tag the
-  correct commit.
+  squash commit on `main`.
 - Missing CHANGELOG section: the extraction step exits non-zero and no Release is
   created. The workflow checks out the tagged commit, so editing `CHANGELOG.md`
-  alone is not enough — commit the `## <version>` section (a main-landing
-  commit/push needs the guard override), then move the tag to the new commit
-  and re-push:
+  alone is not enough — land the `## <version>` section through a release PR
+  (a branch, the pre-PR review, both gates, a squash merge), then move the tag
+  to the new squash commit and re-push:
 
   ```bash
-  DEVLOOPS_ALLOW_MAIN=1 git add CHANGELOG.md
-  DEVLOOPS_ALLOW_MAIN=1 git commit -m "docs: add v<version> CHANGELOG section"
-  DEVLOOPS_ALLOW_MAIN=1 git push origin main
   git tag -f -a v<version> -m v<version> <sha>
   git push --force origin v<version>
   ```
 
-  Here `<sha>` is the new CHANGELOG commit, not the original release commit.
+  Here `<sha>` is the squash commit of the CHANGELOG PR, not the original release commit.
 
 ## Post-release recurring steps
 
+<!-- rule: RELEASE-COMBINED-RETRO -->
+`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps below. Its inputs are the per-merge retros, the round data and the findings logs of the release. It MUST report these metrics: active minutes, gate rounds, parks by cause and size-class approvals. Each per-merge retro checkpoint recorded as `skipped` for that release MUST name the combined retro (issue or PR link) in its `--reason`, so the skip links back to the retro that folded it. The retro also reads the deferral and follow-up comments on the target issues of every PR merged in the release and records one decision for each: file a follow-up issue, fold it into an existing open issue, or drop it with a reason. Each file decision is taken through the operator ask approval required by `AGENTS.md`.
+
 <!-- rule: RELEASE-POST-RELEASE-RECURRING-STEPS -->
-`RELEASE-POST-RELEASE-RECURRING-STEPS`: After every stable release, the orchestrator MUST file and drive these steps in this order before any other work in the next milestone, without waiting for the operator:
+`RELEASE-POST-RELEASE-RECURRING-STEPS`: After the combined retro of every stable release, the orchestrator MUST file and drive these steps in this order before any other work in the next milestone, without waiting for the operator:
 
 1. Prose cleanup.
 2. Contract and codebase audit.
@@ -235,7 +233,4 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 4. Tests audit and cleanup.
 5. Memory cleanup.
 
-Each of the five steps files its own issue in the next milestone. The orchestrator files and drives each issue. This rule is the standing explicit operator instruction for these five issues, so the AGENTS.md explicit-instruction requirement is met. The operator keeps only the tag, publish and approval decisions.
-
-<!-- rule: RELEASE-COMBINED-RETRO -->
-`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps above. Its inputs are the per-merge retros, the round data and the findings logs of the release. It MUST report these metrics: active minutes, gate rounds, parks by cause and size-class approvals. Each per-merge retro checkpoint recorded as `skipped` for that release MUST name the combined retro (issue or PR link) in its `--reason`, so the skip links back to the retro that folded it. The retro also reads the deferral and follow-up comments on the target issues of every PR merged in the release and records one decision for each: file a follow-up issue, fold it into an existing open issue, or drop it with a reason. Each file decision is taken through the operator ask approval required by `AGENTS.md`.
+Each of the five steps files its own issue in the next milestone. The orchestrator files and drives each issue. This rule is the standing explicit operator instruction for these five issues, so the AGENTS.md explicit-instruction requirement is met. The operator keeps only the tag, publish and approval decisions. When a dedicated audit milestone follows the next milestone, the code-changing steps (prose cleanup, outdated and redundant files, tests) run first in that audit milestone. The contract and codebase audit and the memory cleanup still run first in the next milestone.

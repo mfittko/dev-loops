@@ -30,7 +30,23 @@ test("post-release steps run the five steps in order, prose cleanup first", () =
   const lastStep = body.indexOf("5. Memory cleanup.");
   const sentence = body.indexOf("Each of the five steps files its own issue in the next milestone.");
   assert.ok(lastStep > 0 && sentence > lastStep, "the issue-filing sentence follows all five steps and covers each");
-  assert.ok(doc.indexOf("`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps above.") > 0, "combined retro runs before the steps");
+  assert.ok(doc.indexOf("`RELEASE-COMBINED-RETRO`: A combined release retro runs once after a stable release, before the steps below.") > 0, "combined retro runs before the steps");
+});
+
+test("the combined retro sits above the steps rule, and the steps rule runs after the combined retro", () => {
+  const retro = doc.indexOf("<!-- rule: RELEASE-COMBINED-RETRO -->");
+  const steps = doc.indexOf("<!-- rule: RELEASE-POST-RELEASE-RECURRING-STEPS -->");
+  assert.ok(retro > 0 && steps > retro, "retro rule above steps rule");
+  assert.ok(doc.includes("`RELEASE-POST-RELEASE-RECURRING-STEPS`: After the combined retro of every stable release, the orchestrator MUST"));
+});
+
+test("steps rule carries the audit-milestone placement clause", () => {
+  assert.ok(doc.includes("When a dedicated audit milestone follows the next milestone, the code-changing steps (prose cleanup, outdated and redundant files, tests) run first in that audit milestone. The contract and codebase audit and the memory cleanup still run first in the next milestone."));
+});
+
+test("release runbook lands the bump through a release PR and never pushes to main", () => {
+  assert.ok(!doc.includes("DEVLOOPS_ALLOW_MAIN"));
+  assert.ok(doc.includes("release PR"));
 });
 
 test("post-release rule is the standing explicit operator instruction", () => {
