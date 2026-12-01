@@ -18,6 +18,9 @@
  * The converge seam is pure so the mergeable/testable core stays
  * harness-agnostic while model orchestration lives in the route.
  */
+import { readFileSync } from "node:fs";
+import { parseArgs } from "node:util";
+import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,
@@ -414,4 +417,30 @@ export function convergeUiReviewRouteFindings(routeFindings, options = {}) {
   }
   const lensResults = [...byLens.entries()].map(([lens, findings]) => ({ lens, findings }));
   return convergeUiReviewLenses(lensResults, options);
+}
+
+const CONVERGE_USAGE = `Usage:
+  ui-review-lenses.mjs --input <path>
+Converge the vision template's flat findings into { findings, outcome, coverage }.
+Required:
+  --input <path>   JSON file { "findings": [...], "acceptanceCriteria": [...], "checkedCriteria": [...] }.
+                   "checkedCriteria" is optional.
+  -h, --help       Show this help.
+Output (stdout, JSON): { "findings": [...], "outcome": "...", "coverage": {...} }`;
+
+export function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
+  const { values } = parseArgs({ args: [...argv], options: { input: { type: "string" }, help: { type: "boolean", short: "h" } } });
+  if (values.help) { stdout.write(`${CONVERGE_USAGE}\n`); return; }
+  if (!values.input) throw new Error(`--input <path> is required\n${CONVERGE_USAGE}`);
+  const { findings, ...options } = JSON.parse(readFileSync(values.input, "utf8"));
+  stdout.write(`${JSON.stringify(convergeUiReviewRouteFindings(findings, options), null, 2)}\n`);
+}
+
+if (isDirectCliRun(import.meta.url)) {
+  try {
+    runCli();
+  } catch (error) {
+    process.stderr.write(`${formatCliError(error)}\n`);
+    process.exitCode = 1;
+  }
 }

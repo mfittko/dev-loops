@@ -26,7 +26,7 @@ Judge each named state through four **lenses**, each grounded in one artifact, a
 - `visual` — grounded in `screenshotPath` (the pixels)
 - `interaction` — grounded in `consolePath` (`console.json`) and interaction state
 
-The route MUST forward the non-empty `acceptanceCriteria` list and your `checkedCriteria` passes to `convergeUiReviewRouteFindings(findings, { acceptanceCriteria, checkedCriteria })` in `scripts/loop/ui-review-lenses.mjs`. That seam calls `convergeUiReviewLenses`, which dedupes normalized `(stateName, region, category)` triples using the worse severity.
+The route MUST forward the non-empty `acceptanceCriteria` list and your `checkedCriteria` passes to `convergeUiReviewRouteFindings(findings, { acceptanceCriteria, checkedCriteria })` in `scripts/loop/ui-review-lenses.mjs`. Run it as `loop ui-review-converge --input <file>`, where the file is `{ findings, acceptanceCriteria, checkedCriteria }`. That seam calls `convergeUiReviewLenses`, which dedupes normalized `(stateName, region, category)` triples using the worse severity.
 
 1. Fail closed when required inputs are missing, ambiguous, or unreadable.
 2. Ground every finding in **its lens's** artifact (listed above) and cite that artifact in the finding's `evidence`. Use `statePath` (`state.json`) as the shared per-state reference; add a `screenshotPath` reference when the pixels corroborate a non-`visual` finding.
