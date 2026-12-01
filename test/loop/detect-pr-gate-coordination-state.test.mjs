@@ -4621,7 +4621,11 @@ async function actListFixture(ledgers, { nextAction = "fix" } = {}) {
     await writeSealed(path.join(findingsDir, `draft_gate-${headSha}${suffix}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha, verdict, loggedAt, findings }));
   }
   const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction });
-  const detect = async (extra = {}, envExtra = {}) => detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, ...extra }, buildMockRuntime(await capFixedDetectorEnv(tempDir, { isDraft: true, headSha, draftGateBody: body, ...envExtra }), { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE }));
+  const detect = async (extra = {}, envExtra = {}, runtimeEnv = null) => {
+    const runtime = buildMockRuntime(await capFixedDetectorEnv(tempDir, { isDraft: true, headSha, draftGateBody: body, ...envExtra }), { repoRoot: tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE });
+    if (runtimeEnv) runtime.env = { ...runtime.env, ...runtimeEnv };
+    return detectPrGateCoordinationState({ repo: "owner/repo", pr: 10, ...extra }, runtime);
+  };
   return { tempDir, headSha, findingsDir, detect };
 }
 const ACT = { severity: "medium", summary: "fix x", file: "src/x.mjs", line: 3, judgeDisposition: "act" };
@@ -4645,7 +4649,7 @@ test("3652: the detector with a real focus file that defers the only act item na
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "Defer" }] }), "utf8");
     const result = await fixture.detect({ operatorFocusFile: focusFile });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-    assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+    assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -4656,7 +4660,7 @@ test("3577: the detector with a focus file that rejects the only act item names 
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(ACT), decision: "reject: keep Closes" }] }), "utf8");
     const result = await fixture.detect({ operatorFocusFile: focusFile });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-    assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+    assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -4668,7 +4672,7 @@ test("3652: a deferred locatable act item with its own open gate thread still na
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint, decision: "defer" }] }), "utf8");
     const result = await fixture.detect({ operatorFocusFile: focusFile }, { threads: 1, threadFp: fingerprint });
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-    assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+    assert.match(result.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
@@ -4692,6 +4696,16 @@ test("3652 AC2: a focus item decided fix keeps the act item open and routes the 
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+test("agentRemedy renders for the harness: bare under Pi, dev-loops-run under Claude Code", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const pi = await fixture.detect({}, {}, { CLAUDECODE: "" });
+    const claude = await fixture.detect({}, {}, { CLAUDECODE: "1" });
+    assert.match(pi.agentRemedy.command, /^node scripts\/loop\/emit-fixer-work-order\.mjs /);
+    assert.match(claude.agentRemedy.command, /^dev-loops-run --repo-root <checkout> scripts\/loop\/emit-fixer-work-order\.mjs /);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 // The PR 3234 shape: the open act list at a stale head goes to the fixer before base integration.
 test("3105 AC15: the detector derives the open act list from the current-head ledger and routes the fixer before base integration", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
@@ -4699,7 +4713,7 @@ test("3105 AC15: the detector derives the open act list from the current-head le
     const result = await fixture.detect();
     assert.equal(result.ok, true);
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
-    assert.equal(result.agentRemedy.command, `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo owner/repo --pr 10 --head-sha ${fixture.headSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`);
+    assert.equal(result.agentRemedy.command, `node scripts/loop/emit-fixer-work-order.mjs --repo owner/repo --pr 10 --head-sha ${fixture.headSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`);
   } finally {
     await rm(fixture.tempDir, { recursive: true, force: true });
   }
@@ -5047,7 +5061,7 @@ test("3105 AC15: a past-cap current-head round keeps the cap-round refusal", asy
 test("3309: a cap-round act list of PR-body items only names the body-only converged post", async () => {
   const result = await detectCapFixture({ cap: 2, priorRounds: 1, finding: { file: undefined, severity: "low", summary: "PR body lacks non-goals" } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-  assert.match(result.agentRemedy?.command ?? "", /upsert-checkpoint-verdict\.mjs .*--converged-json/);
+  assert.match(result.agentRemedy?.command ?? "", /gate upsert-verdict .*--converged-json/);
   assert.doesNotMatch(result.agentRemedy?.command ?? "", /emit-fixer-work-order/);
 });
 
@@ -5060,7 +5074,7 @@ test("3611: a below-cap and a cap-0 all-PR-body act list routes to the body-only
     assert.equal(second.nextAction, first.nextAction);
     assert.deepEqual(second.agentRemedy, first.agentRemedy);    assert.ok(first.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
     assert.ok(!first.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
-    assert.match(first.agentRemedy?.command ?? "", /upsert-checkpoint-verdict\.mjs .*bodyOnly: true/);
+    assert.match(first.agentRemedy?.command ?? "", /gate upsert-verdict .*bodyOnly: true/);
     assert.match(first.agentRemedy?.summary ?? "", /edit-pr\.mjs/);
     assert.match(first.reason, /at or below the round cap[^]*ADR 0271[^]*ADR 0332/);
   }
@@ -5072,7 +5086,7 @@ test("3611: equal act counts with an all-PR-body act list still return the body-
   const result = await detectCapFixture({ cap: 4, priorRounds: 1, priorActs: 2, finding, extraFindings: [{ severity: "low", judgeDisposition: "act", summary: "PR body lacks a validation section" }] });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
   assert.doesNotMatch(result.reason, /did not shrink|round_cap_reached/);
-  assert.match(result.agentRemedy?.command ?? "", /upsert-checkpoint-verdict\.mjs .*bodyOnly: true/);
+  assert.match(result.agentRemedy?.command ?? "", /gate upsert-verdict .*bodyOnly: true/);
 });
 
 test("3611: a below-cap all-PR-body act list with a high item reports blocked on an operator decision", async () => {

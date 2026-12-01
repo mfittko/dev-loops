@@ -54,6 +54,7 @@ import { evaluateToolchainAuthority, resolveGateArtifactTmpRoot, resolveLedgerCh
 import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -1921,6 +1922,14 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
       if (released?.status === "skipped_no_async_run_id") result.runnerRelease = released;
     } catch {
       // Best-effort: a release failure must never block gate-coordination detection.
+    }
+  }
+  // The evaluator names CLI calls in the package-root form; render them for the active harness.
+  const renderEnv = runtime.env ?? process.env;
+  for (const holder of [result, result.agentRemedy]) {
+    if (!holder) continue;
+    for (const key of ["command", "summary", "recovery", "reason"]) {
+      if (typeof holder[key] === "string") holder[key] = renderCliText(holder[key], { env: renderEnv });
     }
   }
   return result;

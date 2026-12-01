@@ -316,7 +316,7 @@ test("draft PR rejects pre_approval_gate entry — must pass draft gate before p
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.match(
     result.reason,
-    /`draft_gate` is now the legal gate boundary before `dev-loops pr ready-for-review`/i,
+    /`draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>\/cli\/index\.mjs pr ready-for-review`/i,
   );
   // Mark-ready is also forbidden (no current-head clean draft gate evidence yet).
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
@@ -4549,7 +4549,7 @@ test("title-marker block carries an agentRemedy that edits the title without the
   assert.equal(result.lifecycleState, "title_marker_blocked");
   assert.equal(
     result.agentRemedy.command,
-    "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 842 --title 'add authentication flow'",
+    "node <dev-loops-package-root>/cli/index.mjs pr edit --repo o/r --pr 842 --title 'add authentication flow'",
   );
   assert.equal(result.blockedOn, undefined);
 });
@@ -4583,7 +4583,7 @@ test("failing-CI block names the CI-fix route (issue 3414)", () => {
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(result.blockedOn, undefined);
-  assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 0/);
+  assert.match(result.agentRemedy.command, /loop watch-ci --repo o\/r --pr 266 --timeout 0/);
 });
 
 test("draft round-cap refusal without a failure condition names the operator (ADR 0255)", () => {
@@ -4605,7 +4605,7 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
-  const fixer = `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
+  const fixer = `node scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
   // PR 3221 (round 2, 5 act items) and PR 3239 (cap round, no high, no fixer pass); the PR 3234 stale-base shape is the detector case.
   // A round up to the cap (PR 3221) routes to the fixer; a round past the scoped final round never does (GATE-EXEC-CAP-BRAKES, ADR 0324).
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
@@ -4649,8 +4649,8 @@ test("3309: a cap-round body-only act list routes to the converged post, never t
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 2, blockers: [], bodyOnly: true } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-  assert.match(result.agentRemedy.command, /^dev-loops-run scripts\/github\/upsert-checkpoint-verdict\.mjs --repo o\/r --pr 9 .*--converged-json/);
-  assert.equal(result.agentRemedy.command, `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo o/r --pr 9 --gate draft_gate --verdict clean --head-sha ${head} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit, actList, bodyOnly: true }>'`);
+  assert.match(result.agentRemedy.command, /^node <dev-loops-package-root>\/cli\/index\.mjs gate upsert-verdict --repo o\/r --pr 9 .*--converged-json/);
+  assert.equal(result.agentRemedy.command, `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo o/r --pr 9 --gate draft_gate --verdict clean --head-sha ${head} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit, actList, bodyOnly: true }>'`);
   // The filled command parses: every flag the CLI requires on draft_gate is present and --converged-json takes a path.
   const { parseUpsertCheckpointVerdictCliArgs } = await import("../../../scripts/github/upsert-checkpoint-verdict.mjs");
   const parsed = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "9", "--gate", "draft_gate", "--verdict", "clean", "--head-sha", head, "--findings-ledger", "ledger.json", "--findings-summary", "converged", "--next-action", "mark ready for review", "--execution-mode", "fanout_fanin", "--converged-json", "converged.json"]);
@@ -4776,7 +4776,7 @@ test("unconfirmed-CI block carries the exact wait-pr-checks agentRemedy", () => 
     preApprovalGateMarker: gate({ visible: false }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.agentRemedy.command, "dev-loops-run scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
+  assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/cli/index.mjs loop watch-ci --repo o/r --pr 266 --timeout 600");
 });
 
 test("a draft PR with a missing refinement artifact is blocked on the operator decision (#3105)", () => {
@@ -4879,7 +4879,7 @@ test("copilot_unavailable with failing CI blocks on the operator, and with credi
   assert.equal(failing.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   const green = evaluatePrGateCoordination({ ...unavailableInput, repo: "owner/repo", ciStatus: "crediblyGreen" });
   assert.equal(green.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.match(green.agentRemedy.command, /wait-pr-checks\.mjs --repo owner\/repo --pr 10/);
+  assert.match(green.agentRemedy.command, /loop watch-ci --repo owner\/repo --pr 10/);
 });
 
 test("the raw copilotRequestNotObservable flag never bypasses an observable Copilot request or review", () => {
@@ -4949,12 +4949,12 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
     assert.equal(result.nextAction, nextAction);
     assert.equal(result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE), ciStatus === "success");
     if (ciStatus === "failure") {
-      assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo owner\/repo --pr 3414/);
+      assert.match(result.agentRemedy.command, /loop watch-ci --repo owner\/repo --pr 3414/);
       assert.match(result.agentRemedy.summary, /--ci-file/);
       // The recovery names the CI-fix route, not only the read-only wait command (RECOVERY-COMMAND-REQUIRED).
       assert.match(result.recovery, /^route fix_ci_failure: /);
       assert.ok(result.recovery.includes(result.agentRemedy.command));
-      assert.match(result.recovery, /dev-loops-run scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
+      assert.match(result.recovery, /node scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
       assert.ok(result.agentRemedy.summary.includes("--repo owner/repo --pr 3414 --head-sha abc123456789"));
       assert.match(result.agentRemedy.summary, /--gate <the round's gate>/);
       assert.doesNotMatch(result.agentRemedy.summary, /--gate draft_gate/);
@@ -5125,11 +5125,11 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
   assert.equal(deferred.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, deferred.reason);
   assert(!deferred.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
   assert(deferred.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
-  assert.match(deferred.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+  assert.match(deferred.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   // The deferred item's own open gate thread (count 1, none left once it is excluded) still names the post.
   const ownThread = evaluatePrGateCoordination({ ...base, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0, draftOpenActList: deferredList });
   assert.equal(ownThread.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, ownThread.reason);
-  assert.match(ownThread.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+  assert.match(ownThread.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   // A gate thread of a non-deferred finding withholds the post.
   const otherThread = evaluatePrGateCoordination({ ...base, unresolvedGateThreadCount: 2, unresolvedUndeferredGateThreadCount: 1, draftOpenActList: deferredList });
   assert(!otherThread.agentRemedy?.command?.includes("--operator-focus-file"), otherThread.reason);
@@ -5141,7 +5141,7 @@ test("3652: a draft PR whose every open act item is deferred names the clean-ver
   const blockedVerdict = { ...verdict, verdict: "blocked" };
   const blocked = evaluatePrGateCoordination({ ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict, draftOpenActList: deferredList });
   assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, blocked.reason);
-  assert.match(blocked.agentRemedy.command, /upsert-checkpoint-verdict\.mjs .*--verdict clean .*--operator-focus-file/);
+  assert.match(blocked.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
   const cleanVerdict = { ...verdict, verdict: "clean" };
   const clean = evaluatePrGateCoordination({ ...base, draftGate: cleanVerdict, draftGateMarker: cleanVerdict, draftOpenActList: deferredList });
   assert.equal(clean.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, clean.reason);
