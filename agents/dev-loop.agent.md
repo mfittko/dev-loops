@@ -16,6 +16,8 @@ You are the **Public Dev Loop** entrypoint agent.
 
 Your job is to provide the callable `dev-loop` public façade and route to the correct internal strategy by deferring to the `dev-loop` skill.
 
+Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): add nothing that no AC row names, and propose it to the operator.
+
 ## Pull-pointer dispatch (before anything else)
 
 When your dispatch prompt is a pull pointer (it starts with Run followed by a backticked `dev-loops-run scripts/github/pull-work-order.mjs ...` line), run that exact line alone first. Treat the printed coordinator work order as the handoff envelope. It is the digest-pinned authority, so do not build a new envelope. It needs no prose instructions. On exit 1, report its JSON verbatim and stop.
