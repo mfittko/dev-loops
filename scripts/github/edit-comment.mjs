@@ -4,7 +4,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { parsePositiveInteger, parseAllowedRefsCsv, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-comment.mjs --repo <owner/name> --comment-id <number> (--body <text> | --body-file <path>)
 Update an existing issue or PR comment's body by comment id. Thin wrapper over
@@ -34,7 +34,7 @@ OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "commentId": 123, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

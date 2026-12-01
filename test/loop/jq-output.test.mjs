@@ -4,7 +4,9 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 import {
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JqFilterError,
   evaluateJqFilter,
   assertJqFilterSyntax,
@@ -452,4 +454,10 @@ test("strict: a missing value that passes select stays missing for later path st
   assert.throws(() => evaluateJqFilter(data, ".items[] | .a | select(. == null) | .typo", opts), /matches no field/);
   assert.throws(() => evaluateJqFilter(data, ".items[] | .a | select(. == null) | .body", opts), /matches no field/);
   assert.deepEqual(evaluateJqFilter(data, ".items[] | .a | select(. != null) | .body", opts), ["t"]);
+});
+
+test("JQ_OUTPUT_ERROR_ENVELOPE names the keys of a real formatCliError result", () => {
+  const real = Object.keys(JSON.parse(formatCliError(new Error("boom"), { usage: "Usage: x" })));
+  const documented = [...JQ_OUTPUT_ERROR_ENVELOPE.matchAll(/"(\w+)"\??:/g)].map((m) => m[1]);
+  assert.deepEqual(documented, real);
 });

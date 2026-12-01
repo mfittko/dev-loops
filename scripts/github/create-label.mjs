@@ -3,7 +3,7 @@ import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseCliTokens } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force]
 Create (or idempotently reuse) a GitHub label. Thin wrapper over \`gh label create\`
@@ -20,7 +20,7 @@ Output (stdout, JSON):
   { "ok": true, "created": true, "name": "gate:full", "color": "d73a4a", "repo": "owner/repo" }
   { "ok": true, "created": false, "alreadyExists": true, "name": "gate:full" }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (created or already exists)

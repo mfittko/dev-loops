@@ -7,8 +7,9 @@
  * subagent context (completing the CA2→CA4 wiring for the headless path). The repo's
  * `.claude/settings.json` hooks apply automatically to the spawned session.
  *
- * Pure: builds the command/args/env; the actual spawn lives in the entry script
+ * Builds the command/args/env and spawns no process: the actual spawn lives in the entry script
  * (scripts/claude/headless-dev-loop.mjs), which is the only part that needs `claude` on PATH.
+ * It does read files: the agent sources (`agents/<role>.agent.md`) and the MCP config files.
  */
 
 import fs from "node:fs";

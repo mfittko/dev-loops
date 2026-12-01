@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { buildParseError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { runChild } from "../_cli-primitives.mjs";
-import { JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_USAGE, runReadCommandCli } from "../lib/jq-output.mjs";
 import { parseViewCliArgs } from "./view-issue.mjs";
 
 // Default PR facts a follow-up run reads: the fields loop info surfaces plus the
@@ -25,7 +25,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "pr": { <requested fields> } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 --jq resolves against the requested fields (.body and .pr.body both work; the requested fields are also addressable at the top level); a path matching no field exits 2 listing the real paths.
 Exit codes:

@@ -11,6 +11,7 @@ import { assertBodyWriteAllowed } from "./edit-pr.mjs";
 import { parseArgs } from "node:util";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
@@ -54,7 +55,7 @@ ADR tripwire waiver lines: a body that adds, changes or removes an
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "edited": ["title", "body", ..., "state"] }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

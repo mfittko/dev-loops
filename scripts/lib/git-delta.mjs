@@ -96,17 +96,6 @@ const GIT_ISOLATION = [
 // captureChangedFilesBetween keeps the unpinned diff.
 const GIT_DIFF = [...GIT_ISOLATION, "diff", "--no-ext-diff", "--ignore-submodules=none"];
 
-/**
- * Two-dot changed-files delta between `base` and `head`: the direct tree diff,
- * NOT three-dot (`base...head`, which diffs merge-base(base,head)..head and can
- * omit a file that differs between the two but happens to equal their
- * merge-base under a non-fast-forward advance).
- * @param {object} input
- * @param {string} input.base
- * @param {string} [input.head] — default "HEAD"
- * @param {string} input.repoRoot
- * @returns {Promise<{ changedFiles: string[], hasRename: boolean }>}
- */
 export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), spawnImpl = spawn, timeout } = {}) {
   return new Promise((resolve, reject) => {
     const child = spawnImpl("git", args, { cwd: repoRoot, env, stdio: ["ignore", "pipe", "pipe"], ...(timeout ? { timeout } : {}) });
@@ -127,6 +116,17 @@ export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), sp
   });
 }
 
+/**
+ * Two-dot changed-files delta between `base` and `head`: the direct tree diff,
+ * NOT three-dot (`base...head`, which diffs merge-base(base,head)..head and can
+ * omit a file that differs between the two but happens to equal their
+ * merge-base under a non-fast-forward advance).
+ * @param {object} input
+ * @param {string} input.base
+ * @param {string} [input.head] — default "HEAD"
+ * @param {string} input.repoRoot
+ * @returns {Promise<{ changedFiles: string[], hasRename: boolean }>}
+ */
 export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }) {
   // Same ref-shape guard as write-gate-context.mjs's own normalizeBaseRef path
   // (reused, not re-derived): reject a leading "-" (flag-injection shape) and

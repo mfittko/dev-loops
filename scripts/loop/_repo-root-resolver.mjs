@@ -192,9 +192,10 @@ export function isDevLoopsCheckout(dir) {
   }
 }
 
+const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+
 /** True when `dir` is a dev-loops source checkout whose real path differs from `toolchainRoot`'s. */
 export function isOtherDevLoopsCheckout(dir, toolchainRoot = TOOLCHAIN_ROOT) {
-  const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
   return isDevLoopsCheckout(dir) && real(dir) !== real(toolchainRoot);
 }
 
@@ -224,7 +225,6 @@ export function evaluateToolchainAuthority({ repo, pr, prState, prHeadSha, chang
   let headSha = null;
   try {
     // An installed package nested in a consumer repository resolves git to that repository: only a root that is its own git top level is a checkout.
-    const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
     if (real(git(toolchainRoot, ["rev-parse", "--show-toplevel"])) !== real(toolchainRoot)) return none;
     headSha = git(toolchainRoot, ["rev-parse", "HEAD"]);
   } catch { return none; }
