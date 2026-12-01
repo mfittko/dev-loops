@@ -74,7 +74,7 @@ Everything after the tag is hands-off.
    git push origin v<version>
    ```
 
-   `<sha>` is the squash commit of the release PR on `main`: `git fetch origin && git rev-parse origin/main` right after the merge.
+   `<sha>` is the squash commit of the release PR on `main`: the full 40-hex merge commit SHA from the merge report (`MERGE-POSTMERGE-FULL-SHA-REPORT`), or `gh pr view <release-pr> --json mergeCommit`. Never read the `origin/main` tip: a parallel merge moves it.
 
    For a **stable** version, post the operator `approve release v<version>`
    comment **before** pushing the tag — the gate refuses a stable tag with no
@@ -203,7 +203,7 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   git tag -a v<version> -m v<version> <sha> && git push origin v<version>   # 3. re-cut the tag
   ```
 
-  Here `<sha>` is the squash commit of the fix PR on `main`.
+  Here `<sha>` is the squash commit of the fix PR on `main`, taken from its merge report or `gh pr view <fix-pr> --json mergeCommit`.
 - Tag not on `main`: the release workflow fails the on-main guard — re-tag the
   squash commit on `main`.
 - Missing CHANGELOG section: the extraction step exits non-zero and no Release is
@@ -217,7 +217,7 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
   git push --force origin v<version>
   ```
 
-  Here `<sha>` is the squash commit of the CHANGELOG PR, not the original release commit.
+  Here `<sha>` is the squash commit of the CHANGELOG PR, not the original release commit, taken from its merge report or `gh pr view <changelog-pr> --json mergeCommit`.
 
 ## Post-release recurring steps
 
