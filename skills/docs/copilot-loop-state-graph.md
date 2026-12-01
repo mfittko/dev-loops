@@ -116,7 +116,7 @@ The interpreter applies rules in priority order. The first matching rule wins.
 2. `prMerged || prClosed` → `done`
 3. `prDraft` → `pr_draft`
 4. `copilotReviewRequestStatus === "unavailable"` → `review_request_unavailable`
-   *(only reached when no in-progress evidence was found; the request helper returns `already-requested` instead when Copilot review is observably in progress before or after known unavailable/unrequestable failures, including the 422 collaborator case)*
+   *(only reached when no in-progress evidence was found; see [`unavailable` stops the loop only when no in-progress evidence exists](#unavailable-stops-the-loop-only-when-no-in-progress-evidence-exists))*
 5. `copilotReviewRequestStatus === "failed"` → `blocked_needs_user_decision`
    `copilotRequestNotObservable && copilotReviewRequestStatus === "none" && !copilotReviewOnCurrentHead && unresolvedThreadCount === 0 && !copilotBodyFeedbackUnresolved && !copilotPriorHeadBodyFeedbackUnresolved` → `copilot_unavailable` (checked in the same chain, before rule 6)
 6. `(unresolvedThreadCount > 0 || copilotBodyFeedbackUnresolved) && agentFixStatus === "applied"` → `already_fixed_needs_reply_resolve`
@@ -183,7 +183,7 @@ Clean convergence is the behavioral indicator `sameHeadCleanConverged`, emitted 
 
 ### `unavailable` stops the loop only when no in-progress evidence exists
 
-`unavailable` in the snapshot means the request path failed **and** Copilot is observably not in progress. `request-copilot-review.mjs` returns `already-requested` when Copilot is in `requested_reviewers` or has a PENDING current-head review, both before the request and after a known unavailable/unrequestable failure (including the 422 collaborator error). Auto-detect maps a PENDING current-head Copilot review to `requested`. The loop never drops to the approval gate while Copilot review is in progress.
+`unavailable` in the snapshot means the request path failed **and** Copilot is observably not in progress. `request-copilot-review.mjs` returns `already-requested` when Copilot is in `requested_reviewers` or has a PENDING current-head review, both before the request and after a known unavailable/unrequestable failure (including the 422 collaborator error). The loop never drops to the approval gate while Copilot review is in progress.
 
 ### `failed` and plain `unavailable` stop the loop immediately
 
