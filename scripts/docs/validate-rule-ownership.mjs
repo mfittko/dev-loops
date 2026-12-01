@@ -301,10 +301,6 @@ const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
   "The loop requires all of the following inputs before it may run:",
   "If any required part of this bundle is missing, incomplete, or ambiguous, the loop fails closed instead of guessing.",
   "- required acceptance criteria are missing",
-  // agents/developer.agent.md and agents/fixer.agent.md deliberately state the same git-stash
-  // ban verbatim — both are direct implementation agents that touch the same shared-`.git`
-  // worktree layout, so the guardrail belongs in both, not just one.
-  "- Never (or /): is shared across every worktree over this repo's one directory, so a stash can pop into a different worktree.",
   // agents/developer.agent.md and agents/fixer.agent.md state the same Hard limits verbatim
   // (issue 3654): both workers share one hard-limit wording, so the lines repeat by design.
   "Do not use , shell redirection into repository files or any other script that rewrites files.",

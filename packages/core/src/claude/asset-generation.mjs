@@ -94,7 +94,9 @@ export function rewriteCliInvocation(body) {
     .split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run cli/index.mjs")
     // Only `<dir>/<file>` paths map to repo-root `scripts/<dir>/`; a top-level token is a skill-local
     // script (e.g. skills/dev-loop/scripts/post-gate-verdict-fallback.mjs) the launcher cannot resolve.
-    .replace(/node <resolved-skill-scripts>\/(?=[^/\s`]+\/)/g, "dev-loops-run scripts/");
+    .replace(/node <resolved-skill-scripts>\/(?=[^/\s`]+\/)/g, "dev-loops-run scripts/")
+    // A source link `agents/<name>.agent.md` names the generated `.claude/agents/<name>.md` in the mirror.
+    .replace(/(agents\/[a-z0-9-]+)\.agent\.md(?=[)#])/g, "$1.md");
 }
 
 /**
