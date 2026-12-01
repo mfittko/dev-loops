@@ -39,7 +39,7 @@ The first non-empty line of the `Status` section carries the value of `ADR-STATU
 - `Amends [NNNN]` (a markdown link to the record), optionally followed by `for <clause>` or `: <clause>`, names the record whose decision this record changes in part. All other decisions of the amended record stay in force.
 - `Amended by [NNNN]: <clause>` (with the same link) sits in the amended record and names the clause that the later record changed.
 
-An amendment edits only the `Status` section of the earlier record (`ADR-SUPERSEDE-NOT-REWRITE`). A record that changes a decision in full uses `Superseded by`.
+An amendment adds its `Amended by` line inside the earlier record's `Status` section; the `ADR-SUPERSEDE-NOT-REWRITE` check of `scripts/docs/validate-decision-records.mjs` rejects any edit outside it. A record that changes a decision in full uses `Superseded by`.
 
 ## Standing waiver for contract-doc triggers
 
