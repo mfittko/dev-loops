@@ -408,7 +408,7 @@ test("lintSpec reports simplest_design_missing for a Size forecast body without 
   assert.deepEqual(await kinds(`${forecast}\n\n## Simplest design\n\nMinimal approach.`), []);
 });
 
-test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cited by the grill, refiner and four agents", async () => {
+test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cited by the grill, refiner and nine agents", async () => {
   const read = (rel) => readFile(path.join(repoRoot, rel), "utf8");
   assert.match(await read("skills/docs/structural-quality.md"), /<!-- rule: DESIGN-SIMPLEST-FIRST -->\n`DESIGN-SIMPLEST-FIRST`: before any code[\s\S]{0,400}rejects[\s\S]{0,200}cost/);
   assert.ok(JSON.parse(await read("skills/docs/required-rules.json")).requiredRules.some((r) => r.id === "DESIGN-SIMPLEST-FIRST"));
@@ -420,12 +420,21 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,400}needs one more grill before its zero-iteration exit/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
-  for (const file of ["developer", "fixer", "review", "judge"]) {
-    assert.match(await read(`agents/${file}.agent.md`), /DESIGN-SIMPLEST-FIRST/, file);
+  assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
+  for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
+    const text = await read(`agents/${file}.agent.md`);
+    const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");
+    assert.ok(cite >= 0 && cite < text.search(/^## /m), `${file} cites the rule before its first heading`);
   }
   for (const file of ["review", "judge"]) {
     assert.match(await read(`agents/${file}.agent.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
   }
+  assert.match(await read("agents/judge.agent.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
+  assert.match(await read("agents/fixer.agent.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
+  const grill = await read("skills/loop-grill/SKILL.md");
+  const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
+  assert.ok(grillCite >= 0 && grillCite < grill.indexOf("## State machine"));
+  assert.match(grill, /`DESIGN-SIMPLEST-FIRST` binds the grill[\s\S]{0,300}Under `--auto`, the grill fills a gap only inside the approach the target already states[\s\S]{0,100}results comment[\s\S]{0,60}does not write it into the body/);
 });
 
 // GRILL-SUBLOOP-SIMPLICITY-REVIEW: the skill places the review, names the prompt source and documents the line the detector accepts.

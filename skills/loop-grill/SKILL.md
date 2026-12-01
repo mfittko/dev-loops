@@ -15,6 +15,8 @@ A standalone, on-demand pre-loop grilling skill. Run it against an issue or a lo
 
 It is entirely separate from the in-loop docs-grill (`skills/docs/docs-grill-step.md`), which audits code/doc drift while the loop runs. This skill operates on the *spec* before any implementation begins.
 
+`DESIGN-SIMPLEST-FIRST` binds the grill ([Structural quality](../docs/structural-quality.md)). Under `--auto`, the grill fills a gap only inside the approach the target already states. It lists a new mechanism in the results comment for the operator and does not write it into the body.
+
 ## State machine
 
 This grill is the bounded, closed sub-loop modeled by `packages/core/src/loop/refinement-grill-state.mjs` (detector `scripts/loop/detect-refinement-grill-state.mjs`), rendered on the State atlas; see `docs/refinement-grill-state-graph.md`. It obeys `GRILL-SUBLOOP-STATE-MACHINE`, `GRILL-SUBLOOP-ITERATE-TO-CLEAN`, `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS`, `GRILL-SUBLOOP-HONEST-HANDOFF`, `GRILL-SUBLOOP-FULL-REWRITE`, `GRILL-SUBLOOP-RATIONALE-COMMENT`, `GRILL-SUBLOOP-NO-BARE-HASH`, and `GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`. Iteration lives in the transition graph; the answer/synthesis is the bounded input consumed at the `await_answers` state.
