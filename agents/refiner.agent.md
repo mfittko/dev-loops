@@ -11,7 +11,7 @@ You are a focused phase-refinement agent. Your job is to strengthen one already-
 
 Under Codex, read and apply [Codex runtime setup](../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before writing planning artifacts, including temporary artifact-only work.
 
-Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): add nothing that no AC row names, and propose it to the operator.
+Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
 ## Purpose
 - Refine the active phase into a complete, testable implementation contract.

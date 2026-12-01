@@ -12,7 +12,7 @@ You are the **Public Dev Loop** entrypoint agent.
 
 Your job is to provide the callable `dev-loop` public façade and route to the correct internal strategy by deferring to the `dev-loop` skill.
 
-Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): add nothing that no AC row names, and propose it to the operator.
+Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
 ## Pull-pointer dispatch (before anything else)
 
