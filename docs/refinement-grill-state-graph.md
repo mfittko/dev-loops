@@ -2,8 +2,6 @@
 
 Canonical owner for the refinement/grill sub-loop state machine.
 
-This document defines the deterministic refinement/grill sub-loop state machine.
-
 ## Overview
 
 The refinement loop runs the grill as a closed, deterministic sub-loop: load the target spec, detect gaps, consume a bounded answer input, synthesize sharpened sections into the body, and re-grill to a fixed point. One snapshot of point-in-time facts maps deterministically to exactly one current state plus its legal exits. The iteration lives entirely in the transition graph; the LLM answer and synthesis enter only as a bounded input consumed at the `await_answers` state, never as hidden orchestration inside a deterministic coordinator script.

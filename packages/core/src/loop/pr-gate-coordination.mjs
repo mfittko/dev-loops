@@ -131,16 +131,16 @@ function ciAgentRemedy(input, ciStatus) {
   // Failing CI routes to a ci-failure fixer order (emit-fixer-work-order.mjs --ci-file), fed by the wait-pr-checks result of the red head.
   if (ciStatus === "failure") {
     const head = trimmedOrNull(input.currentHeadSha) ?? "<sha>";
-    const emit = (repo, pr) => `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
+    const emit = (repo, pr) => `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${repo} --pr ${pr} --head-sha ${head} --phase full --harness <claude|pi|codex> --ci-file <that file>`;
     const remedy = remedyOrOperator(input, (repo, pr) => ({
-      command: `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
+      command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 0`,
       summary: `Read the red head's checks, save that JSON to a file, then emit the CI fixer order: ${emit(repo, pr)} (add --act-list-file <act list> --gate <the round's gate> when a round's act list is unposted). Re-run gate coordination once CI is green.`,
     }));
     // The recovery advances the loop: the wait command only saves the red head's checks, and the CI fixer order clears the block.
     return remedy.agentRemedy ? { ...remedy, recovery: `route fix_ci_failure: run ${remedy.agentRemedy.command}, save that JSON to a file, then run ${emit(input.repo, input.pr)}` } : remedy;
   }
   return remedyOrOperator(input, (repo, pr) => ({
-    command: `dev-loops-run scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
+    command: `node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo ${repo} --pr ${pr} --timeout 600`,
     summary: "Wait for the head checks to confirm CI, then re-run gate coordination.",
   }));
 }
@@ -153,7 +153,7 @@ function titleMarkerAgentRemedy(input) {
     return { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
   }
   return remedyOrOperator(input, (repo, pr) => ({
-    command: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --title ${shellQuote(title)}`,
+    command: `node <dev-loops-package-root>/cli/index.mjs pr edit --repo ${repo} --pr ${pr} --title ${shellQuote(title)}`,
     summary: "Remove the merge-blocking marker from the PR title.",
   }));
 }
@@ -163,7 +163,7 @@ function titleMarkerAgentRemedy(input) {
 function stuckTyping(input, fetchable) {
   return fetchable
     ? remedyOrOperator(input, (_repo, pr) => ({
-      command: `git fetch origin && dev-loops loop startup --pr ${pr}`,
+      command: `git fetch origin && node <dev-loops-package-root>/cli/index.mjs loop startup --pr ${pr}`,
       summary: "Fetch the base and head refs, then re-run startup so the size budget and ADR tripwire re-evaluate.",
     }))
     : { blockedOn: BLOCKED_ON.OPERATOR_DECISION };
@@ -1006,7 +1006,7 @@ function applyEarlySurfaceGuard(result, input) {
     allowedNextActions: [nextAction],
     forbiddenActions,
     ...(stuck ? stuckTyping(input, unknownOutcome && !operatorStop) : {}),
-    reason: `Clean current-head draft_gate evidence exists, but \`dev-loops pr ready-for-review\` is refused (ADR-TRIPWIRE-EARLY-SURFACE): ${decisions.join(" ")}`,
+    reason: `Clean current-head draft_gate evidence exists, but \`node <dev-loops-package-root>/cli/index.mjs pr ready-for-review\` is refused (ADR-TRIPWIRE-EARLY-SURFACE): ${decisions.join(" ")}`,
   };
 }
 
@@ -1488,7 +1488,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
         nextAction: PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
         ...remedyOrOperator(input, (r, n) => ({
-          command: `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
+          command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
           summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it.",
         })),
         reason: `The PR is still draft and the current head carries a posted \`draft_gate\` \`findings_present\` verdict with ${actList.openActCount} open act item(s) and no round-cap blocker, so the fixer runs before any further round or base integration.`,
@@ -1504,7 +1504,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...remedyOrOperator(input, (r, n) => ({
-          command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of this round>' --findings-summary '<text>' --next-action "mark ready for review"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
           summary: "Post the clean draft_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION); once it exists, the ready flip is legal.",
         })),
         reason: `The PR is still draft and every open \`draft_gate\` act item of the current head is closed, by an operator decision to defer or reject it (GATE-EXEC-OPERATOR-FOCUS) or by a coordinator decline reply that resolved its gate thread (GATE-EXEC-THREAD-DISPOSITION). Post the clean draft_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further draft_gate round or fixer runs for it.`,
@@ -1522,7 +1522,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
         ...(actBlockers.length > 0 ? { blockedOn: BLOCKED_ON.OPERATOR_DECISION } : bodyOnlyList ? remedyOrOperator(input, (r, n) => ({
-          command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit${actList.carriedToHead ? ` (${actList.headSha})` : ""}, actList, bodyOnly: true }>'`,
+          command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate draft_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit${actList.carriedToHead ? ` (${actList.headSha})` : ""}, actList, bodyOnly: true }>'`,
           summary: "Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged draft_gate verdict (ADR 0271, ADR 0332); that verdict is the proof for ready-for-review and the ADR waiver.",
         })) : { blockedOn: BLOCKED_ON.OPERATOR_DECISION }),
         reason: actBlockers.length > 0
@@ -1547,10 +1547,10 @@ function evaluatePrGateCoordinationCore(input = {}) {
       gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
       reason: draftGate.currentHeadClean
-        ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `dev-loops pr ready-for-review` is now legal."
+        ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
         : (draftGateRequireCi
-          ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `dev-loops pr ready-for-review`."
-          : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `dev-loops pr ready-for-review`."),
+          ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."
+          : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
     });
   }
 
@@ -1583,7 +1583,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       gateBoundary: PR_CHECKPOINT.BLOCKED,
       nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
       ...remedyOrOperator(input, (r, n) => ({
-        command: `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo ${r} --pr ${n} --gate pre_approval_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<pre_approval_gate ledger of this round>' --findings-summary '<text>' --next-action "await final human approval"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
+        command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${r} --pr ${n} --gate pre_approval_gate --verdict clean --head-sha ${actList.headSha} --findings-ledger '<pre_approval_gate ledger of this round>' --findings-summary '<text>' --next-action "await final human approval"${actList.operatorClosed === true ? " --operator-focus-file '<operator focus file>'" : ""} --execution-mode fanout_fanin`,
         summary: "Post the clean pre_approval_gate verdict for the round whose every open act item the operator deferred or rejected, or the coordinator declined (GATE-EXEC-OPERATOR-FOCUS, GATE-EXEC-THREAD-DISPOSITION).",
       })),
       reason: `The PR is ready for review and every open \`pre_approval_gate\` act item of the current head is closed, by an operator decision to defer or reject it or by a coordinator decline reply that resolved its gate thread. Post the clean pre_approval_gate verdict through upsert-checkpoint-verdict.mjs${actList.operatorClosed === true ? " --operator-focus-file" : ""}; no further pre_approval_gate round runs for it.`,

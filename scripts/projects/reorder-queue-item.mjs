@@ -211,53 +211,11 @@ function executePosition(projectId, itemId, afterId) {
 
 // ── Legacy flag form: --item [--after] ────────────────────────────────────
 
-async function mainFlagForm(args, { env, child, repo, project }) {
-  const itemRef = parseItemRef(args.item);
-  let afterRef = null;
-  if (args.after !== undefined) afterRef = parseItemRef(args.after, "--after");
-
-  const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
-  const item = await resolveRef(itemRef, scope);
-
-  let afterItem = null;
-  if (afterRef) {
-    afterItem = await resolveRef(afterRef, scope);
-    if (afterItem.itemId === item.itemId) {
-      throw Object.assign(new Error("Cannot reorder an item after itself"), { code: "INVALID_AFTER" });
-    }
-  }
-
-  const mutation = executePosition(project.id, item.itemId, afterItem ? afterItem.itemId : null);
-
-  if (args.dryRun) {
-    // Include the before snapshot for parity with the subcommand dry-run form.
-    const before = await snapshotOrder(project.id, repo, item.status ?? null, env, child);
-    return {
-      ok: true,
-      dryRun: true,
-      mutations: [mutation],
-      before,
-    };
-  }
-
-  const mutationPayload = await ghGraphql(mutation.query, mutation.variables, env, child);
-  if (!mutationPayload?.data?.updateProjectV2ItemPosition) {
-    throw Object.assign(new Error("Failed to reorder item"), { code: "MUTATION_FAILED" });
-  }
-
-  return {
-    ok: true,
-    item: {
-      itemId: item.itemId,
-      issueNumber: item.issueNumber,
-      prNumber: item.prNumber,
-      status: item.status,
-      position: afterItem ? "after" : "top",
-    },
-    after: afterItem
-      ? { itemId: afterItem.itemId, issueNumber: afterItem.issueNumber, prNumber: afterItem.prNumber }
-      : null,
-  };
+// The flag form is a move-to-top or move-after through the shared executeReorder path.
+function mainFlagForm(args, ctx) {
+  const refs = [parseItemRef(args.item)];
+  if (args.after !== undefined) refs.push(parseItemRef(args.after, "--after"));
+  return executeReorder(refs.length === 1 ? "move-to-top" : "move-after", refs, args, ctx);
 }
 
 // ── Subcommand forms: move-to-top / move-after / order ────────────────────
@@ -278,14 +236,16 @@ function requirePositionals(subcommand, positional) {
   }
 }
 
-async function mainSubcommand(args, { env, child, repo, project }) {
+function mainSubcommand(args, ctx) {
   const subcommand = args._subcommand;
   const positional = args._positional ?? [];
   requirePositionals(subcommand, positional);
+  return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
+}
 
+async function executeReorder(subcommand, refs, args, { env, child, repo, project }) {
   // Resolve all referenced items up-front (fail closed before any mutation).
   // The board listing is read only for the before/after snapshot.
-  const refs = positional.map((p) => parseItemRef(p, "<ref>"));
   const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
   const resolved = [];
   for (const ref of refs) resolved.push(await resolveRef(ref, scope));
@@ -302,7 +262,7 @@ async function mainSubcommand(args, { env, child, repo, project }) {
           `All reordered items must be in the same Status column as the first item (${primaryStatus ?? "(none)"}); ` +
             `${offender.itemId} is in ${offender.status ?? "(none)"}.`,
         ),
-        { code: "MIXED_STATUS" },
+        { code: "INVALID_MIXED_STATUS" },
       );
     }
   }

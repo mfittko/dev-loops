@@ -252,9 +252,6 @@
       "id": "FACADE-CONFLICT-REVALIDATE-NEW-HEAD"
     },
     {
-      "id": "FACADE-COPILOT-INTERNAL-ONLY"
-    },
-    {
       "id": "FACADE-LINKED-PR-SINGLE-ARTIFACT"
     },
     {
@@ -308,7 +305,9 @@
       "id": "GATE-COMMENT-RERUN-RULES"
     },
     {
-      "id": "GATE-COMMENT-SCOPE-ONLY"
+      "id": "GATE-COMMENT-SUPERSEDE-OUTDATED",
+      "enforcement": "runtime",
+      "enforcementNote": "scripts/github/upsert-checkpoint-verdict.mjs folds the same gate's earlier-head verdict reviews as OUTDATED through scripts/github/_minimize-superseded-verdicts.mjs"
     },
     {
       "id": "GATE-COMMENT-SINGLE-SURFACE",
@@ -526,7 +525,7 @@
     {
       "id": "GATE-EXEC-EXECUTION-RECORD",
       "enforcement": "runtime",
-      "enforcementNote": "enforceExecutionUnitRecord (packages/core/src/loop/execution-record.mjs) fails closed on a malformed/dishonest execution-unit record; scripts/loop/run-watch-cycle.mjs buildWatchCycleExecutionRecord is the one live producer today"
+      "enforcementNote": "buildExecutionUnitRecord (packages/core/src/loop/execution-record.mjs) throws on a malformed or dishonest execution-unit record; scripts/loop/run-watch-cycle.mjs buildWatchCycleExecutionRecord is the one live producer. enforceExecutionUnitRecord has no production caller today"
     },
     {
       "id": "GATE-EXEC-RECURRENCE-ESCALATION",
@@ -760,9 +759,6 @@
     },
     {
       "id": "LOCAL-TEST-FIRST-COVERAGE"
-    },
-    {
-      "id": "LOCAL-TMP-EPHEMERAL-STATE"
     },
     {
       "id": "LOCAL-TRACKER-NO-DIRECT-MERGE"
@@ -1125,10 +1121,6 @@
       "id": "STOP-WAIT-001"
     },
     {
-      "id": "STYLE-CANONICAL-OPENER",
-      "enforcement": "doc"
-    },
-    {
       "id": "STYLE-CONTRADICTION-LENS",
       "enforcement": "doc"
     },
@@ -1152,10 +1144,6 @@
     },
     {
       "id": "STYLE-ID-STABILITY",
-      "enforcement": "doc"
-    },
-    {
-      "id": "STYLE-LEXICAL-SCAN-LIMIT",
       "enforcement": "doc"
     },
     {
@@ -1204,12 +1192,6 @@
     },
     {
       "id": "TRACKER-ONE-ACTIVE-PR"
-    },
-    {
-      "id": "TRACKER-PROJECTION-IDEMPOTENT"
-    },
-    {
-      "id": "TRACKER-PROJECTION-REQUIRED-METADATA"
     },
     {
       "id": "VALIDATE-COVERAGE-ADMISSION",

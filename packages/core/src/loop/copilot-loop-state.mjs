@@ -254,6 +254,8 @@ function isAutoRerequestEligible(snapshot, state) {
   return !snapshot.copilotReviewOnCurrentHead;
 }
 
+const VALID_SIGNAL_LEVELS = new Set(["high", "mid", "low"]);
+
 /**
  * Normalize a raw snapshot object into a validated, canonical snapshot.
  * Unknown or invalid field values are replaced with safe defaults. Throws if
@@ -271,8 +273,6 @@ function isAutoRerequestEligible(snapshot, state) {
  * @param {object} raw - raw snapshot input
  * @returns {object} normalized snapshot
  */
-const VALID_SIGNAL_LEVELS = new Set(["high", "mid", "low"]);
-
 export function normalizeSnapshot(raw) {
   if (!raw || typeof raw !== "object") {
     throw new Error("Snapshot must be a non-null object");

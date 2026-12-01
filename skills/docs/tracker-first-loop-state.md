@@ -48,65 +48,7 @@ It provides projection and sync logic only.
 
 ## 3. PR Projection Contract
 
-These rules define how a tracker work item projects into GitHub PR metadata.
-All rules are deterministic: the same inputs always produce the same output.
-Idempotence is `TRACKER-PROJECTION-IDEMPOTENT` (§3.3).
-
-### 3.1 Required PR Metadata
-
-<!-- rule: TRACKER-PROJECTION-REQUIRED-METADATA -->
-Every projected PR MUST carry the following fields:
-
-| Field | Rule |
-|---|---|
-| PR title | `[{TRACKER_ID}] {tracker item title}` — bracketed tracker identifier followed by the item title verbatim |
-| PR body — Tracker section | Required. Must include the tracker item ID and a direct link to the item. |
-| PR body — Objective and In scope sections | Required. The Objective section states the goal of the change. The In scope section lists what this PR changes. |
-| PR body — Acceptance Criteria section | Required. Copied or linked from the tracker item's acceptance criteria. |
-| Labels | Required: `tracker:{TRACKER_ID}`. Optional reference labels: `epic:{EPIC_ID}`, `prd:{PRD_ID}` when references are present. |
-| Draft state | PR MUST start as a draft. It MUST NOT be marked ready-for-review until development work is complete. |
-
-### 3.2 Optional Reference Metadata
-
-Optional parent / decision references may appear in the PR body as links only.
-They are read-only metadata in this slice and do not trigger any automation:
-
-| Reference type | Placement | Effect |
-|---|---|---|
-| Epic | PR body — References section | Link only; no roll-up automation |
-| PRD | PR body — References section | Link only; no roll-up automation |
-| ADR | PR body — References section | Link only; no decision sync |
-| RFC | PR body — References section | Link only; no decision sync |
-
-### 3.3 Deterministic Update Rules
-
-1. **On PR create**: Generate title, body, and labels from tracker item fields.
-   Apply draft state.
-2. **On tracker item field change**: Re-apply projection rules to PR title,
-   body, and labels. Leave any sections not covered by projection rules
-   (e.g. reviewer-added review comments) intact.
-3. <!-- rule: TRACKER-PROJECTION-IDEMPOTENT --> **Idempotent regeneration**: Projection MUST be a no-op when the PR already has the correct
-   title, body sections, and labels — re-applying the rules to an already-correct PR MUST NOT
-   mutate it.
-
-### 3.4 PR Body Template
-
-```
-## Objective
-{brief description of the change}
-
-## In scope
-{what this PR changes and what it leaves out}
-
-## Acceptance Criteria
-{copied or linked from tracker item}
-
-## Tracker
-- Item: [{TRACKER_ID}]({TRACKER_ITEM_URL})
-
-## References
-<!-- optional; add epic/PRD/ADR/RFC links here as plain links only -->
-```
+PR creation and the PR body skeleton are owned by `LOCAL-PR-CREATE-CANONICAL` in [Local implementation](../local-implementation/SKILL.md). Epic, PRD, ADR and RFC references appear in the PR body as links only.
 
 ## 4. Reverse-Sync Contract
 
@@ -198,7 +140,7 @@ Unlike the Copilot/reviewer loop snapshots, `prClosed` is the raw GitHub closed 
 
 ## 6. Scope Boundaries
 
-§1 and §3.2 fix the artifact and reference scope. This contract also excludes any specific tracker adapter (Jira, Shortcut and others), tracker comment mirroring, full bidirectional field sync, and ownership of the umbrella artifact model (#17, #19).
+§1 and §3 fix the artifact and reference scope. This contract also excludes any specific tracker adapter (Jira, Shortcut and others), tracker comment mirroring, full bidirectional field sync, and ownership of the umbrella artifact model (#17, #19).
 
 ## 7. Related
 

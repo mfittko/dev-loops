@@ -65,7 +65,6 @@ export function parseInspectRunViewerCliArgs(argv) {
     options: {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
-      pr: { type: "boolean" },
       host: { type: "string" },
       port: { type: "string" },
       "allow-non-localhost": { type: "boolean" },
@@ -92,9 +91,6 @@ export function parseInspectRunViewerCliArgs(argv) {
     if (token.name === "repo") {
       options.repo = requireTokenValue(token, parseInspectRunViewerCliError);
       continue;
-    }
-    if (token.name === "pr") {
-      throw parseInspectRunViewerCliError("--pr is no longer supported on the CLI; choose a PR with ?pr=<number> in the viewer URL");
     }
     if (token.name === "host") {
       options.host = parseHost(requireTokenValue(token, parseInspectRunViewerCliError));

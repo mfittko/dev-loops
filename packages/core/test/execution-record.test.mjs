@@ -1,7 +1,4 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm } from "node:fs/promises";
-import os from "node:os";
-import path from "node:path";
 import { describe, test } from "bun:test";
 
 import {
@@ -10,9 +7,7 @@ import {
   TELEMETRY_HARNESS_PROFILES,
   buildExecutionUnitRecord,
   enforceExecutionUnitRecord,
-  executionRecordPath,
   validateExecutionUnitRecord,
-  writeExecutionUnitRecord,
 } from "../src/loop/execution-record.mjs";
 import { HARNESS_VALUES } from "../src/loop/reviewer-unit-bound.mjs";
 
@@ -207,43 +202,5 @@ describe("validateExecutionUnitRecord / enforceExecutionUnitRecord", () => {
     const result = validateExecutionUnitRecord({ record: forged });
     assert.equal(result.ok, false);
     assert.ok(result.failures.some((f) => f.check === "availability.providerTokensInput"));
-  });
-});
-
-describe("executionRecordPath / writeExecutionUnitRecord", () => {
-  test("deterministic path", () => {
-    const p = executionRecordPath({ dir: "/tmp/x", role: "watch_cycle", headSha: HEAD_SHA, unitId: "run-1" });
-    assert.equal(p, `/tmp/x/watch_cycle-run-1-${HEAD_SHA}.execution-record.json`);
-  });
-
-  test("rejects a malformed role/headSha/unitId/dir", () => {
-    assert.throws(() => executionRecordPath({ dir: "", role: "watch_cycle", headSha: HEAD_SHA, unitId: "u" }));
-    assert.throws(() => executionRecordPath({ dir: "/tmp/x", role: "nope", headSha: HEAD_SHA, unitId: "u" }));
-    assert.throws(() => executionRecordPath({ dir: "/tmp/x", role: "watch_cycle", headSha: "nope", unitId: "u" }));
-    assert.throws(() => executionRecordPath({ dir: "/tmp/x", role: "watch_cycle", headSha: HEAD_SHA, unitId: "" }));
-  });
-
-  test("FAIL CLOSED: a traversal-shaped unitId is rejected, never joined into the output path", () => {
-    for (const unitId of ["../../outside", "..", "a/../../b", "foo/bar", "foo\\bar"]) {
-      assert.throws(
-        () => executionRecordPath({ dir: "/tmp/x", role: "watch_cycle", headSha: HEAD_SHA, unitId }),
-        /unitId/,
-        `unitId=${JSON.stringify(unitId)} must be rejected`,
-      );
-    }
-  });
-
-  test("writes a pretty-printed record with a trailing newline to its deterministic path", async () => {
-    const dir = await mkdtemp(path.join(os.tmpdir(), "execution-record-"));
-    try {
-      const record = buildExecutionUnitRecord(baseInput());
-      const { path: written } = await writeExecutionUnitRecord({ dir, record });
-      assert.equal(written, executionRecordPath({ dir, role: record.role, headSha: record.headSha, unitId: record.unitId }));
-      const raw = await readFile(written, "utf8");
-      assert.ok(raw.endsWith("\n"));
-      assert.deepEqual(JSON.parse(raw), record);
-    } finally {
-      await rm(dir, { recursive: true, force: true });
-    }
   });
 });

@@ -943,10 +943,6 @@ describe("BUILT_IN_DEFAULTS", () => {
     assert.ok(!FileConfigSchema.safeParse({ version: 1, queue: { ghMinIntervalMs: -1 } }).success);
   });
 
-  test("queue.maxAutoFiledIssues built-in default stays 10 (#953 AC2)", () => {
-    assert.equal(BUILT_IN_DEFAULTS.queue.maxAutoFiledIssues, 10);
-  });
-
   test("gates.postFindingsComments built-in resolves false (opt-in second surface)", () => {
     // Built-in gates is empty; the consolidated findings comment duplicates the
     // round's verdict review, so it is off until a repo asks for it.
@@ -2008,6 +2004,21 @@ describe("tracker config (#1408)", () => {
     }
   });
 
+  test("queue.maxAutoFiledIssues (removed #3479) is stripped with a warning, not a hard fail", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-autofiled-removed-"));
+    try {
+      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  maxAutoFiledIssues: 10\n  maxParallel: 2\n");
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.deepEqual(result.errors, [], "stale key must not drop the queue layer");
+      assert.equal(result.config.queue.maxParallel, 2);
+      assert.equal("maxAutoFiledIssues" in result.config.queue, false);
+      assert.ok(result.warnings.some((w) => /queue\.maxAutoFiledIssues is removed/.test(w)));
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("a .devloops setting only queue.board yields no board and no alias warning", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-tracker-board-only-"));
     try {
@@ -2278,8 +2289,6 @@ describe("extension defaults", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       // Local-first never auto-merges; a human always merges.
       assert.equal(result.config.autonomy.humanMergeOnly, true);
-      // PR-first means auto-filing issues is near-zero; keep the cap minimal.
-      assert.equal(result.config.queue.maxAutoFiledIssues, 1);
       // Gate findings already live on the PR as the round's verdict review, so
       // the consolidated second comment stays off.
       assert.equal(result.config.gates.postFindingsComments, false);

@@ -1,5 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { main } from "../../scripts/projects/reorder-queue-item.mjs";
 import {
   userPayload,
@@ -230,7 +231,7 @@ describe("reorder — order subcommand", () => {
 
     await assert.rejects(
       () => main({ _subcommand: "order", _positional: ["101", "102"], repo: "mfittko/dev-loops", project: "1" }, { runChild }),
-      (err) => err.code === "MIXED_STATUS" && /same Status column/.test(err.message),
+      (err) => err.code === "INVALID_MIXED_STATUS" && classifyQueueExitCode(err) === 1 && /same Status column/.test(err.message),
     );
     assert.strictEqual(countMutations(runChild.calls), 0, "no mutation on a mixed-status plan");
   });
@@ -453,14 +454,14 @@ describe("reorder — items missing from the board listing", () => {
 
   it("flag form --item with --after node ID succeeds", async () => {
     const runChild = mockRunChild([
-      ...base, onIssueSide(newA), { payload: itemNodeResponse(newB) }, { payload: updatePositionResponse() },
+      ...base, onIssueSide(newA), { payload: itemNodeResponse(newB) }, emptyListing, { payload: updatePositionResponse() }, emptyListing,
     ]);
     const result = await main(
       { _positional: [], repo: "mfittko/dev-loops", project: "1", item: "2392", after: "PVTI_newB" },
       { runChild },
     );
     assert.strictEqual(result.item.itemId, "PVTI_newA");
-    assert.strictEqual(result.after.itemId, "PVTI_newB");
+    assert.strictEqual(result.after_ref.itemId, "PVTI_newB");
   });
 });
 

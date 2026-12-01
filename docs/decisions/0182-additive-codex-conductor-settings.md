@@ -4,7 +4,7 @@
 
 Accepted — 2026-10-23 ([issue 2913](https://github.com/mfittko/dev-loops/issues/2913)).
 
-Partially superseded by [ADR 0210](0210-codex-role-settings.md) for Codex role and tier settings and ordinary role dispatch; conductor and immutable emitter behavior remain unchanged.
+Amended by [0210](0210-codex-role-settings.md): Codex role and tier settings and ordinary role dispatch. Conductor and immutable emitter behavior remain unchanged.
 
 ## Context
 

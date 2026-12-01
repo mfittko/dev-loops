@@ -7,8 +7,8 @@
 
 ## Working rules
 - Main agent: read-only for all files tracked by the repository. All mutations flow through `dev-loop` async subagent. `skills/docs/main-agent-contract.md` is a mandatory baseline read alongside AGENTS.md (intentional exception to requiredReads-only loading for routed work; it defines the absolute delegation boundary that applies in all sessions).
-- Use feature branches, worktrees, and PRs; no direct commits to `main` except deliberate release/reconcile commits and pushes under ADR 0044 and [worktree guidance](skills/docs/worktree-guidance.md). Stable tag/publish approval remains operator-owned under the [release runbook](skills/docs/release-runbook.md).
-- Use `tmp/worktrees/<issue-or-branch-slug>/` for mutating local work; keep the main checkout for inspection.
+- Use feature branches, worktrees, and PRs; no direct commits to `main` except deliberate reconcile commits and pushes under ADR 0044 and [worktree guidance](skills/docs/worktree-guidance.md). Stable tag/publish approval remains operator-owned under the [release runbook](skills/docs/release-runbook.md).
+- Use `tmp/worktrees/dev-loops/<kind>-<number>/` (`<kind>` is `issue` or `pr`), created through `scripts/loop/ensure-worktree.mjs`, for mutating local work; keep the main checkout for inspection.
 - Under Claude Code, run CLI calls and repo scripts as `dev-loops-run --repo-root <checkout> cli/index.mjs <ns> ...` or `dev-loops-run --repo-root <checkout> scripts/<path>`: the `Bash(dev-loops-run:*)` allow rule matches it. Do not run the bare `dev-loops <ns>` form or prefix `cd <checkout> &&` (`WORKTREE-SCRIPT-LAUNCHER-CWD`).
 - Always run `git fetch origin` before creating or reusing a worktree — never create from a stale `origin/main`.
 - Canonical guidance lives in `skills/docs/worktree-guidance.md`.

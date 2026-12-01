@@ -7,7 +7,6 @@ import { test } from "bun:test";
 
 import {
   autoDetectSnapshot,
-  parseDetectCliArgs,
 } from "../../scripts/loop/detect-copilot-loop-state.mjs";
 import {
   GH_RUNNER,
@@ -815,42 +814,6 @@ test("detect-copilot-loop-state fails closed when review threads cannot be fetch
       ok: false,
       error: "Could not determine review-thread state: gh command failed: GraphQL error: reviewThreads unavailable",
     });
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// Steering integration — real loop surface changes behavior after steering
-// ---------------------------------------------------------------------------
-
-test("parseDetectCliArgs leaves steeringStateFile undefined when flag is absent", () => {
-  const opts = parseDetectCliArgs(["--input", "/tmp/snap.json"]);
-  assert.equal(opts.steeringStateFile, undefined);
-});
-
-test("detect-copilot-loop-state without steering file omits steeringApplied from output (backward-compatible)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "pi-detect-steer-compat-"));
-
-  try {
-    const snapshotPath = path.join(tempDir, "snapshot.json");
-    await writeJson(snapshotPath, {
-      prExists: true,
-      prNumber: 17,
-      copilotReviewPresent: true,
-      unresolvedThreadCount: 0,
-      ciStatus: "success",
-    });
-
-    const result = await runNode(["--input", snapshotPath]);
-
-    assert.equal(result.code, 0);
-    const output = JSON.parse(result.stdout);
-    assert.equal(output.ok, true);
-    assert.ok(!Object.prototype.hasOwnProperty.call(output, "steeringApplied"),
-      "steeringApplied must not appear when no steering file is provided");
-    assert.ok(!Object.prototype.hasOwnProperty.call(output, "effectiveConstraints"),
-      "effectiveConstraints must not appear when no steering file is provided");
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }

@@ -4,7 +4,7 @@ import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.m
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
 
 const DEFAULT_TAIL_LINES = 200;
 
@@ -28,7 +28,7 @@ Notes:
   Actions-only (gh run is GitHub Actions). CircleCI / external commit-status logs
   are NOT covered — use the provider's UI for those (probe-ci-status names the check).
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

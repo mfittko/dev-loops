@@ -285,6 +285,8 @@ const CANONICAL_MIRROR_DOCS = new Set(["skills/docs/copilot-loop-operations.md",
 // command trigger-phrasing that STYLE/(c) guardrails require to stay verbatim
 // per file). Cross-file duplication of these is not a corpus authoring bug.
 const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
+  // agents/developer.agent.md and agents/fixer.agent.md carry the same one-line stash pointer to WORKTREE-NO-STASH.
+  "- Never ( in worktree-guidance.md).",
   // agents/dev-loop.agent.md mirrors this CLI-fallback safety line from skills/dev-loop/SKILL.md;
   // each doc's surrounding candidate-resolution list differs per install layout.
   "NEVER fall back to or any unbounded filesystem walk to locate the CLI — it stalls and trips the needs-attention timeout.",
@@ -301,10 +303,6 @@ const KNOWN_INTENTIONAL_DUPLICATE_SENTENCES = new Set([
   "The loop requires all of the following inputs before it may run:",
   "If any required part of this bundle is missing, incomplete, or ambiguous, the loop fails closed instead of guessing.",
   "- required acceptance criteria are missing",
-  // agents/developer.agent.md and agents/fixer.agent.md deliberately state the same git-stash
-  // ban verbatim — both are direct implementation agents that touch the same shared-`.git`
-  // worktree layout, so the guardrail belongs in both, not just one.
-  "- Never (or /): is shared across every worktree over this repo's one directory, so a stash can pop into a different worktree.",
   // agents/developer.agent.md and agents/fixer.agent.md state the same Hard limits verbatim
   // (issue 3654): both workers share one hard-limit wording, so the lines repeat by design.
   "Do not use , shell redirection into repository files or any other script that rewrites files.",

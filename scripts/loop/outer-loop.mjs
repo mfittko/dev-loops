@@ -36,6 +36,7 @@ inner loop, decides the outer-loop action, and persists a minimal checkpoint.
 Required:
   --repo <owner/name>                   Repository slug (e.g. owner/repo)
   --pr <number>                         Pull request number
+Optional:
   --checkpoint-dir <dir>                Directory for checkpoint artifact
                                         (default: tmp/copilot-loop/<owner>/<repo>/pr-<n>/)
   --copilot-input <path>                Path to a pre-built copilot snapshot JSON

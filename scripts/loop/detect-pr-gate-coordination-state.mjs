@@ -54,6 +54,7 @@ import { evaluateToolchainAuthority, resolveGateArtifactTmpRoot, resolveLedgerCh
 import { releaseAsyncRunnerOwnership } from "./_pr-runner-coordination.mjs";
 import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "./_copilot-review-request-status.mjs";
 import { readRequestNotObservable } from "./_unobservable-review-request-record.mjs";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { existsSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { mkdir, readdir, readFile, rename, rm, writeFile } from "node:fs/promises";
@@ -156,8 +157,11 @@ Output (stdout, JSON):
     "capBrakesWarning"?: "GATE-EXEC-CAP-BRAKES (advisory): ...",
     "blockedOn"?: "operator_decision",
     "agentRemedy"?: { "command": "...", "summary": "..." },
-    "recovery"?: "..."
+    "recovery"?: "...",
+    "toolchain": { "root": "...", "headSha": "..."|null, "selfHosting": true|false }
   }
+  (toolchain names the checkout that answered, its HEAD, and whether the PR changes the gate toolchain of this repository; headSha is null when selfHosting is false)
+  (a self-hosting PR whose head is neither the toolchain HEAD nor one of its ancestors is refused with toolchain_head_mismatch: run this script from the worktree that holds the PR head)
   (recovery is the fix_ci_failure route string that embeds agentRemedy.command and the emit-fixer-work-order.mjs --phase full --ci-file step, and is present only on a failing-CI report_blocked result that carries an agentRemedy)
   (blockedOn and agentRemedy are present only on report_blocked results; a
   result carries at most one of them. Results listed in KNOWN_GAPS in
@@ -1390,6 +1394,12 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
 // An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
+// Render the launcher form before the quoted `--title` value so quoted PR title data keeps its bytes.
+export function renderRemedyText(text, env) {
+  const at = text.indexOf(" --title '");
+  return at < 0 ? renderCliText(text, { env }) : renderCliText(text.slice(0, at), { env }) + text.slice(at);
+}
+
 const coordinationSnapshotPath = (options, runtime) => {
   const root = runtime.coordinationSnapshotRoot
     ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
@@ -1945,6 +1955,14 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
       if (released?.status === "skipped_no_async_run_id") result.runnerRelease = released;
     } catch {
       // Best-effort: a release failure must never block gate-coordination detection.
+    }
+  }
+  // The evaluator names CLI calls in the package-root form; render them for the active harness.
+  const renderEnv = runtime.env ?? process.env;
+  for (const holder of [result, result.agentRemedy]) {
+    if (!holder) continue;
+    for (const key of ["command", "summary", "recovery", "reason"]) {
+      if (typeof holder[key] === "string") holder[key] = renderRemedyText(holder[key], renderEnv);
     }
   }
   return result;

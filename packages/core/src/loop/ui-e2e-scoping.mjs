@@ -19,6 +19,7 @@ export const RENDERED_ARTIFACT_GLOBS = Object.freeze([
   "docs/presentations/*.html",
   "docs/articles/assets/simulator-model.mjs",
   "docs/articles/assets/simulator-overview-model.mjs",
+  "docs/articles/assets/simulator-shared.mjs",
 ]);
 
 // The inspect-run viewer is served from a component, not a static .html file,
@@ -50,6 +51,8 @@ export const REGISTERED_ARTIFACT_SUITES = Object.freeze({
   // Model assets require the same browser coverage as their owning page.
   "docs/articles/assets/simulator-model.mjs": "simulator-article",
   "docs/articles/assets/simulator-overview-model.mjs": "simulator-overview-article",
+  // The shared module feeds both simulator pages; the .devloops rule runs both suites.
+  "docs/articles/assets/simulator-shared.mjs": "simulator-article",
 });
 export const REGISTERED_ARTIFACT_PATHS = Object.freeze(Object.keys(REGISTERED_ARTIFACT_SUITES));
 

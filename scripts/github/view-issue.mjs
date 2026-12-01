@@ -4,7 +4,7 @@ import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "..
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { viewIssue as coreViewIssue, VIEW_ISSUE_DEFAULT_FIELDS } from "@dev-loops/core/github/issue-ops";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, matchJqOutputToken, runReadCommandCli } from "../lib/jq-output.mjs";
 
 // Default issue facts a follow-up run reads: body + identity/state for AC
 // checkbox sync and gate angles that need the linked issue. Callers needing a
@@ -27,7 +27,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "issue": { <requested fields> } }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 --jq resolves against the requested fields (.body and .issue.body both work; the requested fields are also addressable at the top level); a path matching no field exits 2 listing the real paths.
 Exit codes:

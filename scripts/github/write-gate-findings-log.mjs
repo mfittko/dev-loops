@@ -43,7 +43,7 @@ Required:
                                  A "low" finding may also carry operatorVisible: true — an optional marker annotation
                                  (ov=1). It does not control filing: close-gate-findings.mjs files a deferral only
                                  when the judge disposed the finding "defer".
-                                 operatorVisible on any OTHER severity fails closed (exit 2) — it has no meaning there.
+                                 operatorVisible on any OTHER severity fails closed (exit 1) — it has no meaning there.
   --findings-file <path>         Read the --findings JSON array from a file instead of an inline argument
                                  (mutually exclusive with --findings; identical validation)
 Optional:

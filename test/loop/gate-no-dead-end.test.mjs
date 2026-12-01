@@ -95,7 +95,7 @@ test("every body-only act list block is typed, with and without a blocker", () =
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, JSON.stringify({ blockers, extra }));
     assert.ok(isTypedOrKnownGap(input, result), JSON.stringify({ blockers, extra }));
     if (blockers.length === 0) {
-      assert.match(result.agentRemedy.command, /upsert-checkpoint-verdict\.mjs/);
+      assert.match(result.agentRemedy.command, /cli\/index\.mjs gate upsert-verdict /);
       const { agentRemedy: _drop, ...stripped } = result;
       assert.equal(isTypedOrKnownGap(input, stripped), false);
       removedRemedy += 1;
@@ -144,7 +144,7 @@ test("early-surface stops are typed across sizeBudget and adrTripwire", () => {
         stuckSeen += 1;
         assert.ok(isTypedOrKnownGap(input, result), JSON.stringify({ sizeBudget, adrTripwire, ids }));
         if (sizeBudget?.waivable === false) assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
-        else if (ids.pr) assert.match(result.agentRemedy.command, /^git fetch origin && dev-loops loop startup --pr 7$/);
+        else if (ids.pr) assert.match(result.agentRemedy.command, /^git fetch origin && node <dev-loops-package-root>\/cli\/index\.mjs loop startup --pr 7$/);
       }
     }
   }
@@ -183,6 +183,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
     "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 7 --title 'map a -> b'",
     "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 7 --title 'support Map<K, V>'",
     "dev-loops loop startup --pr 7",
+    "node <dev-loops-package-root>/cli/index.mjs loop startup --pr 7",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 7",
     "git fetch origin && dev-loops loop startup --pr 7",
     "dev-loops-run scripts/github/edit-pr.mjs --repo mfittko/dev-loops --pr 7 --title 'feat: <x> title'",
@@ -191,6 +192,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
   const bad = [
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <repo> --pr <n> --timeout 600",
     "dev-loops loop startup --pr <n>",
+    "node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --head-sha <sha>",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr 7",
     "dev-loops gate resolve-validation --head <40-hex>",
     "",

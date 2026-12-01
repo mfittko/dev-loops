@@ -7,6 +7,7 @@ import { enqueueBoardItem } from "./create-pr.mjs";
 import { parseArgs } from "node:util";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
@@ -33,7 +34,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "issueNumber": 42, "url": "https://github.com/owner/repo/issues/42" }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

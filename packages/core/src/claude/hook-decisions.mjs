@@ -36,6 +36,7 @@ export { BASH_GATE_RULES, DEV_LOOP_AGENT_TYPE, GATE_COORDINATOR_AGENT_TYPE, deci
  *   (exit 2 + plain-text stderr), used by `decideSubagentStopGuard`; `allow`/`deny` are the PreToolUse
  *   vocabulary used by `decideBashGate`/`decideWriteGuard`.
  * @property {string} [reason] - Human-readable reason (shown to the agent on deny/block).
+ * @property {boolean} [advisory] - True on an `allow` that carries a reason for the actor to read (the read-only-role stop exemption).
  */
 
 const ALLOW = Object.freeze({ decision: "allow" });
@@ -523,7 +524,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
   if (typeof porcelain !== "string" || porcelain.trim() === "") {
     return ALLOW;
   }
-  // Read-only role exemption: the worktree is dirty, but a `judge`/`review` subagent's
+  // Read-only role exemption: the worktree is dirty, but a `judge`/`review`/`gate-coordinator` subagent's
   // contract forbids commits, so this pending tracked edit is foreign — it belongs to the
   // orchestrator that dispatched this pass. Do not force a verdict-only role to commit it; allow
   // the stop with an advisory naming the orchestrator as the actor responsible for the edit. The

@@ -2127,7 +2127,7 @@ export async function countCapRounds(options, { repoRoot, prBase, includeLiveCur
   return raw - forced;
 }
 
-/** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is in neither the fix budget nor the closure diff; a failed merge-tree (exit 128 or older git) keeps `fromHead`, an over-count. */
+/** The delta's start tree: `fromHead` merged with the current base, so what a base merge brought is in neither the fix budget nor the closure diff. A conflicted merge-tree, or a failed one (exit 128 or older git), keeps `fromHead`, so the diff then holds base hunks (an over-count). */
 export async function closureDeltaFrom({ fromHead, headSha, prBase, repoRoot, runGit = runGitCommand }) {
   const mergedBase = await runGit(["merge-base", headSha, `origin/${prBase}`], { repoRoot, timeout: 30_000 });
   const virtual = mergedBase.code === 0 ? await runGit(["merge-tree", "--write-tree", "--no-messages", fromHead, mergedBase.stdout.trim()], { repoRoot, timeout: 30_000 }) : { code: 128 };

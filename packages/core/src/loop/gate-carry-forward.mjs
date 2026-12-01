@@ -158,6 +158,12 @@ export function angleReviewSurface(angle, { alwaysRerun } = {}) {
   return { kind: "kinds", kinds: new Set(kinds) };
 }
 
+// The only per-angle prior verdicts eligible to carry forward — matches the
+// two verdict values gate-fanin's VALID_VERDICTS actually produces per angle
+// (packages/core/src/loop/gate-fanin.mjs). Any other value (e.g. "blocked",
+// undefined, a typo) fails closed to must-re-run.
+const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
+
 /**
  * Pure, deterministic, FAIL-CLOSED carry-forward decision for a single angle.
  *
@@ -190,15 +196,10 @@ export function angleReviewSurface(angle, { alwaysRerun } = {}) {
  *   base-move, the main-relative reduction ran). Only then does an EMPTY delta
  *   mean "nothing PR-own changed" and carry forward; without the proof an empty
  *   delta is indistinguishable from an unavailable one and still fails closed.
+ * @param {import("../analysis/diff-analyzer.mjs").ClassifyRules|null} [input.rules] — repository
+ *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
-
-// The only per-angle prior verdicts eligible to carry forward — matches the
-// two verdict values gate-fanin's VALID_VERDICTS actually produces per angle
-// (packages/core/src/loop/gate-fanin.mjs). Any other value (e.g. "blocked",
-// undefined, a typo) fails closed to must-re-run.
-const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
-
 export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, prevVerdict, deltaComplete = false, rules }) {
   if (!CARRY_FORWARD_ELIGIBLE_VERDICTS.has(prevVerdict)) {
     return {
@@ -269,6 +270,8 @@ const COPILOT_REVIEW_SURFACE_KINDS = new Set(["code", "test", "config", "ci"]);
  * @param {string[]} input.changedFiles — delta since the converged head
  * @param {boolean} [input.deltaComplete=false] — proof the empty case is a real
  *   "nothing PR-own changed", not an unavailable delta
+ * @param {import("../analysis/diff-analyzer.mjs").ClassifyRules|null} [input.rules] — repository
+ *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
 export function resolveConvergenceCarryForward({ changedFiles, deltaComplete = false, rules }) {

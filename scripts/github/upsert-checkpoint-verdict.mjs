@@ -2001,8 +2001,8 @@ function resolveGateAction(gate) {
     ? PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE
     : PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE;
 }
-function buildGateEntryRefusalError({ options, coordination }) {
-  const error = new Error(`Cannot enter ${options.gate} on ${options.repo}#${options.pr}: ${coordination.reason}`);
+function buildGateEntryRefusalError({ options, coordination, env }) {
+  const error = new Error(`Cannot enter ${options.gate} on ${options.repo}#${options.pr}: ${renderCliText(coordination.reason, { env })}`);
   error.recovery = `Run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}\` to re-read the boundary; the refused coordination nextAction is ${coordination.nextAction}.`;
   return error;
 }
@@ -3212,7 +3212,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       } else if (coordination.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE)) {
         options.gate = "draft_gate";
       } else {
-        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${coordination.reason})`);
+        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${renderCliText(coordination.reason, { env })})`);
       }
     }
     if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
@@ -3306,7 +3306,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       );
     }
     if (gateActionForbidden) {
-      throw buildGateEntryRefusalError({ options, coordination });
+      throw buildGateEntryRefusalError({ options, coordination, env });
     }
     // Post-time fan-out evidence enforcement: refuse an under-qualified inline
     // verdict here, before it is posted, for every verdict value. No override

@@ -1,7 +1,11 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
+  runCli,
   UI_REVIEW_LENS_NAMES,
   UI_REVIEW_OUTCOMES,
   convergeUiReviewLenses,
@@ -469,4 +473,35 @@ test('converge fails closed on a malformed checked-criteria mark rather than sil
 test('converge fails closed when the acceptance-criteria list is missing', () => {
   assert.throws(() => convergeUiReviewLenses(lensSet({ a11y: [F()] })), /refusing to converge/);
   assert.throws(() => convergeUiReviewRouteFindings([{ lens: 'a11y', ...F() }]), /refusing to converge/);
+});
+
+test('runCli names the --input file when it is malformed JSON or not a plain object', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-bad-'));
+  try {
+    const bad = join(dir, 'bad.json');
+    await writeFile(bad, '{ not json', 'utf8');
+    assert.throws(() => runCli(['--input', bad], { stdout: { write() {} } }), (error) => error.message.includes(`Cannot read --input ${bad}`));
+    const list = join(dir, 'list.json');
+    await writeFile(list, '[]', 'utf8');
+    assert.throws(() => runCli(['--input', list], { stdout: { write() {} } }), (error) => error.message.includes(`--input ${list} must hold a JSON object`));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('runCli converges a fixture file and prints the same JSON as the seam', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-'));
+  try {
+    const input = { findings: [{ lens: 'a11y', ...F() }], acceptanceCriteria: AC };
+    const file = join(dir, 'input.json');
+    await writeFile(file, JSON.stringify(input), 'utf8');
+    let out = '';
+    assert.equal(runCli(['--input', file], { stdout: { write: (chunk) => { out += chunk; } } }), 0);
+    const { findings, ...options } = input;
+    assert.deepEqual(JSON.parse(out), convergeUiReviewRouteFindings(findings, options));
+    assert.equal(JSON.parse(out).outcome, UI_REVIEW_OUTCOMES.SATISFIED);
+    assert.throws(() => runCli([], { stdout: { write() {} } }), /Missing required --input/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

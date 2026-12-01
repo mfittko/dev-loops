@@ -124,8 +124,8 @@ gates:
     # round, one where every finding carries a judge disposition, reads it only for the clean-implies-no-blocking-act consistency
     # check, never for the verdict. preApproval's own blockCleanOnFindingSeverities below is
     # high only too. preApproval re-reviews
-    # through its own, mostly disjoint angle pool (draft and preApproval share only
-    # contradiction-lens) and does not re-raise a draft-gate finding as a
+    # through its own, mostly disjoint angle pool (the shipped draft and preApproval pools share only
+    # contradiction-lens and holistic) and does not re-raise a draft-gate finding as a
     # fresh finding of its own: fingerprint suppression across gates keeps a
     # deferred draft-gate thread from being re-raised by preApproval's own
     # fan-out. This also affects light-mode dispatch: resolveGateDispatchMode
@@ -252,7 +252,6 @@ tracker:
 
 queue:
   maxParallel: 3
-  maxAutoFiledIssues: 10
   reDispatchMaxRetries: 1
   archiveOlderThanDays: 7
 
@@ -298,6 +297,7 @@ validation:
     - { match: ["docs/articles/how-dev-loops-decided-itself.html", "test/playwright/how-decided-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:how-decided-article"] }
     - { match: ["docs/articles/simulator.html", "docs/articles/assets/simulator-model.mjs", "test/playwright/simulator-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article"] }
     - { match: ["docs/articles/simulator-overview.html", "docs/articles/assets/simulator-overview-model.mjs", "test/playwright/simulator-overview-article.spec.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-overview-article"] }
+    - { match: ["docs/articles/assets/simulator-shared.mjs"], surface: ui, commands: ["bun run test:playwright:simulator-article", "bun run test:playwright:simulator-overview-article"] }
     - { match: ["scripts/loop/inspect-run-viewer.mjs", "scripts/loop/inspect-run-viewer/**", "test/playwright/inspect-run-viewer.spec.mjs"], surface: ui, commands: ["bun run test:playwright:viewer"] }
     - { match: ["docs/presentations/*.html", "docs/articles/*.html", "test/playwright/*.spec.mjs"], surface: unregistered-ui, commands: [] }
     - { match: ["scripts/**", "cli/**", "lib/**"], surface: scripts, commands: ["bun run test:scripts"] }

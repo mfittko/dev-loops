@@ -12,7 +12,7 @@ import path from "node:path";
  * These hooks make the dangerous operation itself fail. Linked worktrees DO run
  * them — git resolves hooks from the common directory, which every worktree
  * shares — so what spares the loop's own work is the branch/ref check, not the
- * hook's absence. A sanctioned release or reconcile sets DEVLOOPS_ALLOW_MAIN=1
+ * hook's absence. A sanctioned reconcile sets DEVLOOPS_ALLOW_MAIN=1
  * to proceed deliberately.
  */
 export const GUARD_MARKER = "dev-loops:default-branch-guard";
@@ -26,7 +26,7 @@ const REFUSAL_BODY = (what, branchExpr) => `  echo "dev-loops: WORKTREE-DEFAULT-
   echo "  The dev-loop works in a linked worktree; a cwd that silently reset to the" >&2
   echo "  primary checkout is the usual cause. Re-run from the worktree, addressing it" >&2
   echo "  explicitly (git -C <absolute-worktree-path> ...)." >&2
-  echo "  For a sanctioned release or reconcile: ${GUARD_OVERRIDE_ENV}=1 <command>" >&2`;
+  echo "  For a sanctioned reconcile: ${GUARD_OVERRIDE_ENV}=1 <command>" >&2`;
 
 /**
  * Git's ref rules forbid spaces and control characters but permit `$`, backtick,

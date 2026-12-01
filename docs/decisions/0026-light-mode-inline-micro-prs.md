@@ -4,6 +4,8 @@
 
 Accepted — 2026-07-05 ([PR 1185](https://github.com/mfittko/dev-loops/pull/1185))
 
+Amended by [3479](3479-shipped-defaults-differ-from-code-defaults-for-three-knobs.md): the shipped `lightMode` default is `enabled: true` with `maxFiles: 2` and `maxLines: 100`.
+
 ## Context
 
 The local-implementation loop's multi-reviewer gate fan-out is correct for phase-level work but heavy for a 2-file/20-line fix, and [issue 448](https://github.com/mfittko/dev-loops/issues/448) asked for a light-mode variant for small scoped changes. [Issue 1043](https://github.com/mfittko/dev-loops/issues/1043) wired the already-present `localImplementation.lightMode` config into gate dispatch via [PR 1080](https://github.com/mfittko/dev-loops/pull/1080), which added `resolveGateDispatchMode` and the `gate:full` label override. That left a gap: `gates.requireFanoutEvidence` (on by default) rejected any non-`fanout_fanin` verdict, so a light-dispatched PR's inline verdict was unmergeable — observed live on a 1-file/11-line PR and reported as [issue 1174](https://github.com/mfittko/dev-loops/issues/1174). [PR 1185](https://github.com/mfittko/dev-loops/pull/1185) closed it by making the pre-merge evidence check (`buildPreMergeGateCheck` in `scripts/github/detect-checkpoint-evidence.mjs`) light-mode-aware; the rules are codified in `skills/docs/gate-review-sub-loop-contract.md` and the config surface lives in `packages/core/src/config/config.mjs`.

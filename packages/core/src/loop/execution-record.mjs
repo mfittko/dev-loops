@@ -21,11 +21,8 @@
  * non-negative value is supplied, else `{ available:false, reason }`,
  * never a coerced zero.
  *
- * Pure and offline: no GitHub, no clock, no file reads except the writer.
+ * Pure and offline: no GitHub, no clock, no file access.
  */
-import { mkdir, writeFile } from "node:fs/promises";
-import path from "node:path";
-
 import { HARNESS_VALUES } from "./reviewer-unit-bound.mjs";
 import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
 
@@ -85,10 +82,6 @@ function getHarnessProfile(harness) {
   return typeof harness === "string" && Object.hasOwn(TELEMETRY_HARNESS_PROFILES, harness)
     ? TELEMETRY_HARNESS_PROFILES[harness]
     : undefined;
-}
-/** @param {unknown} value @returns {boolean} rejects an empty string, a path separator, or a ".." traversal segment — a fail-closed guard for any value interpolated into a filesystem path. */
-function isSafePathSegment(value) {
-  return typeof value === "string" && value.trim().length > 0 && !value.includes("/") && !value.includes("\\") && !value.includes("..");
 }
 
 /**
@@ -364,34 +357,4 @@ export function enforceExecutionUnitRecord({ record } = {}) {
     );
   }
   return true;
-}
-
-/**
- * Deterministic artifact path for one execution unit's record.
- * @param {object} input @param {string} input.dir @param {string} input.role
- * @param {string} input.headSha @param {string} input.unitId
- * @returns {string}
- */
-export function executionRecordPath({ dir, role, headSha, unitId } = {}) {
-  if (typeof dir !== "string" || dir.length === 0) throw new Error("executionRecordPath requires a dir");
-  if (!EXECUTION_UNIT_ROLES.includes(role) || !isSafePathSegment(role)) {
-    throw new Error(`executionRecordPath requires role to be one of ${EXECUTION_UNIT_ROLES.join(", ")}`);
-  }
-  if (!isHexHeadSha(headSha) || !isSafePathSegment(headSha)) throw new Error("executionRecordPath requires a hex headSha");
-  if (!isSafePathSegment(unitId)) {
-    throw new Error("executionRecordPath requires a non-empty unitId without path separators or '..' segments");
-  }
-  return path.join(dir, `${role}-${String(unitId).trim()}-${headSha.trim().toLowerCase()}.execution-record.json`);
-}
-
-/**
- * Persist the record to its deterministic path.
- * @param {object} input @param {string} input.dir @param {object} input.record
- * @returns {Promise<{path:string}>}
- */
-export async function writeExecutionUnitRecord({ dir, record } = {}) {
-  const target = executionRecordPath({ dir, role: record.role, headSha: record.headSha, unitId: record.unitId });
-  await mkdir(path.dirname(target), { recursive: true });
-  await writeFile(target, `${JSON.stringify(record, null, 2)}\n`, "utf8");
-  return { path: target };
 }

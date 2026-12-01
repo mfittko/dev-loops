@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-11-12
+Accepted — 2026-11-12 ([issue 3198](https://github.com/mfittko/dev-loops/issues/3198))
 
 ## Context
 

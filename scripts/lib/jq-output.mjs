@@ -511,6 +511,9 @@ export const JQ_OUTPUT_PARSE_OPTIONS = {
   fields: { type: "string" },
 };
 
+// The error envelope line a script's USAGE documents; it mirrors formatCliError's keys (`hint` appears when the error carries usage, `recovery` when it carries a recovery command).
+export const JQ_OUTPUT_ERROR_ENVELOPE = '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }';
+
 // Shared USAGE fragment so every script documents the flags identically.
 export const JQ_OUTPUT_USAGE = `Output filtering:
   --jq <filter>             Apply a jq-subset filter to the result and print it

@@ -13,7 +13,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { parseIssueNumber, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { editPr } from "./edit-pr.mjs";
 import { viewPr } from "./view-pr.mjs";
 import { editIssue } from "./edit-issue.mjs";
@@ -40,7 +40,7 @@ Output (stdout, JSON):
     "pr": 17, "flipped": [...], "unmatched": [...], "edited": true|false,      // when --pr given
     "issue": 42, "issueFlipped": [...], "issueUnmatched": [...], "issueEdited": true|false }  // when --issue given
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success

@@ -213,7 +213,7 @@ The conductor **MUST** perform every board read and column mutation through the 
 ## Queue pickup ordering
 
 <!-- rule: QUEUE-NEXTUP-SOURCE -->
-When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The driver **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance.
+When a queue board is configured, `Next Up` is the **normative, fail-closed pickup source** — not a soft hint. The driver **MUST** pick **only** from the `Next Up` column, by POSITION ascending, and **MUST NOT** auto-pull from Backlog or fall back to non-board local queue order under any circumstance. The pickup layer keys off the literal `Next Up`, `In Progress` and `Done` names, so a `queue.statusColumns` override is not honored there (#1098).
 
 ### Behavior (board configured)
 
@@ -242,10 +242,6 @@ The live path never picks more than one target. It hands `continue dev loop on #
 - **A single-issue/PR run never reaches this gating.** A specific `--issue`/`--pr` target goes through the dev-loop routing path, not the queue driver, so `Next Up` gating does not apply to it. The queue driver has no explicit-target flag; `Next Up` gating is unconditional for every item the driver picks.
 - **No board configured.** The driver keeps its local (topological/insertion) order from `.pi/dev-loop-queue.json`, and the legacy "Queue is empty" message applies when that file has no pending entries.
 
-### Limitation: default `Next Up` display name
-
-The normative `Next Up` rule above currently assumes the **default** `Next Up` display name. Honoring a `queue.statusColumns.next_up` override (and its siblings `in_progress`/`done`) across the pickup-ordering and projects-script layer (`resolveNextUpOrder`, `queue add`, `queue list`, `queue move`) is **not yet implemented** — those layers key off the literal `Next Up`/`In Progress`/`Done` names even though board-sync respects `statusColumns`. Renaming the logical Next Up column via `statusColumns` is therefore not fully supported by this contract yet; that work is tracked in #1098.
-
 ### Example
 
 With a configured board, local queue entries `[#1, #2, #3]`, an entry `#4` that is **not** in `Next Up`, and board `Next Up` order `[#3, #1]`, the driver dispatches `#3` then `#1` and nothing else. If `Next Up` is empty, the driver idles with `"queue empty — prioritize Backlog items into Next Up"` and never touches Backlog.
@@ -266,9 +262,6 @@ tracker:
 queue:
   # Maximum parallel entries the queue may process concurrently.
   maxParallel: 3
-
-  # Maximum bug issues the queue driver may auto-file in one run.
-  maxAutoFiledIssues: 10
 
   # Maximum retry attempts per entry for recoverable failures.
   reDispatchMaxRetries: 1
@@ -439,9 +432,9 @@ queue:
 #### No-op behavior
 
 - **Board not configured / disabled** — sync returns `{ ok: true, skipped: true }`
-  and performs no GitHub calls (AC2/AC6).
+  and performs no GitHub calls.
 - **Item not on the board** — sync is a logged no-op (`{ ok: true, skipped: true }`),
-  never an error, so a missing board item can never break the loop (AC4).
+  never an error, so a missing board item can never break the loop.
 
 ### Reordering board items
 
@@ -461,8 +454,9 @@ node <dev-loops-package-root>/cli/index.mjs queue reorder move-after 630 625 --r
 node <dev-loops-package-root>/cli/index.mjs queue reorder order 103 101 102 --repo mfittko/dev-loops --project 1
 ```
 
-The subcommand forms emit JSON with the resolved `item`, `after_ref`, and the column order
-`before` and `after` the change. Each snapshot entry carries `itemId`, `issueNumber`,
+Every form, the flag form included, emits JSON with the resolved `item`, `after_ref`, and the column order
+`before` and `after` the change. A form that names items in different Status columns fails with
+`INVALID_MIXED_STATUS` (exit 1) before any mutation. Each snapshot entry carries `itemId`, `issueNumber`,
 `prNumber` (one of the latter two is `null`), and `status`. `order` returns a `moves` array
 (one entry per chained position mutation) plus the same `before`/`after` snapshots.
 
@@ -513,7 +507,7 @@ a back-compat alias. Helpers emit machine-readable JSON on stdout and structured
 stderr, and accept `--help`. The board resolves from `.devloops` per
 `QUEUE-BOARD-DEVLOOPS-RESOLUTION`; `--project <number|id>` overrides it.
 
-#### List queue items
+### List queue items
 
 ```sh
 # List all items in a project
@@ -530,7 +524,7 @@ node <dev-loops-package-root>/cli/index.mjs queue list --repo mfittko/dev-loops 
 node <dev-loops-package-root>/cli/index.mjs queue list --repo mfittko/dev-loops --project 1 --table
 ```
 
-#### Add an item to the queue
+### Add an item to the queue
 
 ```sh
 # Add issue #42 to the Backlog column (default = unprioritized intake).
@@ -545,7 +539,7 @@ node <dev-loops-package-root>/cli/index.mjs queue add --repo mfittko/dev-loops -
 node <dev-loops-package-root>/cli/index.mjs queue add --repo mfittko/dev-loops --project 1 --item 42 --column "Next Up"
 ```
 
-#### Move an item between columns
+### Move an item between columns
 
 ```sh
 # Move issue #42 from its current column to In Progress
@@ -555,20 +549,7 @@ node <dev-loops-package-root>/cli/index.mjs queue move --repo mfittko/dev-loops 
 node <dev-loops-package-root>/cli/index.mjs queue move --repo mfittko/dev-loops --project 1 --item "PVTI_..." --to-column "Done"
 ```
 
-#### Reorder items
-
-```sh
-# Move issue #42 to the top of the column
-node <dev-loops-package-root>/cli/index.mjs queue reorder --repo mfittko/dev-loops --project 1 --item 42
-
-# Move issue #42 after issue #17
-node <dev-loops-package-root>/cli/index.mjs queue reorder --repo mfittko/dev-loops --project 1 --item 42 --after 17
-
-# Reorder by project item node IDs
-node <dev-loops-package-root>/cli/index.mjs queue reorder --repo mfittko/dev-loops --project 1 --item "PVTI_abc" --after "PVTI_xyz"
-```
-
-#### Error format
+### Error format
 
 On failure, helpers emit structured JSON on stderr:
 
@@ -583,7 +564,7 @@ Exit codes (from the shared `classifyQueueExitCode`; `ensure-queue-board` keeps 
 - `4` — refinement gate: an enqueue into the pickup column with no AC/DoD matrix
   (`MISSING_REFINEMENT_ARTIFACT`, `add`/`move` only — see [QUEUE-ENQUEUE-REFINEMENT-GATE](#queue-pickup-ordering))
 
-#### Issue-less lightweight PRs on the board
+### Issue-less lightweight PRs on the board
 
 An issue-less lightweight PR (`resolve-dev-loop-startup.mjs --lightweight` alone, per
 [ARTIFACT-LIGHTWEIGHT-PLAN-FILE-EXCLUSIVE](./artifact-authority-contract.md#lightweight-pr-body-as-spec))
@@ -591,7 +572,7 @@ has no tracker issue, so it appears on the board as a **PR item only**.
 `scripts/github/create-pr.mjs --lightweight` owns enqueuing that PR item on creation
 (In Progress, on a board-configured repo); a tracker-backed PR never triggers this call.
 
-#### Completion is reflected, never fabricated
+### Completion is reflected, never fabricated
 
 The queue runner is a **deterministic adapter** over the board, not the orchestration
 harness. It moves an item to **Done** (and marks the entry `done`) only as a reflection of a

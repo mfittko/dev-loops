@@ -23,6 +23,11 @@ test("rewriteCliInvocation renders the package-local CLI as the launcher form", 
   assert.equal(out.includes("npx"), false);
 });
 
+test("rewriteCliInvocation maps an agent source link to the generated agent file and leaves code spans alone", () => {
+  const out = rewriteCliInvocation("See [agent](../../agents/dev-loop.agent.md#subagent-delegation), [refiner](../../agents/refiner.agent.md) and `agents/review.agent.md`.");
+  assert.equal(out, "See [agent](../../agents/dev-loop.md#subagent-delegation), [refiner](../../agents/refiner.md) and `agents/review.agent.md`.");
+});
+
 test("rewriteCliInvocation renders node <resolved-skill-scripts>/ as the dev-loops-run scripts/ launcher form", () => {
   const out = rewriteCliInvocation("Run `node <resolved-skill-scripts>/github/manage-sub-issues.mjs add --repo r` then `node <resolved-skill-scripts>/loop/x.mjs`.");
   assert.equal(out.includes("<resolved-skill-scripts>"), false);

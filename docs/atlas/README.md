@@ -8,7 +8,7 @@ source_commit: f6619004d3edc2caccc98edd96914a5706c5d59b
 
 Snapshot, not maintained. The code is authoritative.
 
-14 angles, 192 diagrams, 21 diagram types. Derived from the code and checked by a second agent.
+14 angles, 189 diagrams, 21 diagram types. Derived from the code and checked by a second agent.
 
 Every count and diagram reflects the repository on 2026-11-23.
 
@@ -16,11 +16,11 @@ Every count and diagram reflects the repository on 2026-11-23.
 
 - [Data model: state files and records](02-data-model.md) (13)
 
-- [State machines and lifecycles](03-state-machines.md) (18)
+- [State machines and lifecycles](03-state-machines.md) (17)
 
 - [Main flows from issue to merge](04-main-flows.md) (14)
 
-- [Gate sub-loop: fan-out, fan-in, judge, fixer](05-gate-subloop.md) (12)
+- [Gate sub-loop: fan-out, fan-in, judge, fixer](05-gate-subloop.md) (11)
 
 - [External integrations and adapters](06-integrations.md) (16)
 
@@ -38,5 +38,5 @@ Every count and diagram reflects the repository on 2026-11-23.
 
 - [The repo in numbers](13-numbers.md) (12)
 
-- [Ideas and roadmap (not decided)](14-roadmap.md) (11)
+- [Ideas and roadmap (not decided)](14-roadmap.md) (10)
 

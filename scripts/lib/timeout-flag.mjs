@@ -22,8 +22,6 @@ export function resolveTimeoutMs({ timeout }) {
   return undefined;
 }
 
-// Issue 3099: a subagent's foreground Bash call is moved to the background after 180 s,
-// so one invocation waits at most WAIT_CAP_MS and a longer request is split across re-issues.
 /** Validate the internal --baseline-sha value: a full 40-character lowercase hex SHA. */
 export function parseBaselineSha(value, parseError) {
   const sha = value.trim();
@@ -31,6 +29,8 @@ export function parseBaselineSha(value, parseError) {
   return sha;
 }
 
+// A subagent's foreground Bash call is moved to the background after 180 s,
+// so one invocation waits at most WAIT_CAP_MS and a longer request is split across re-issues.
 export const WAIT_CAP_MS = 170_000;
 
 /**

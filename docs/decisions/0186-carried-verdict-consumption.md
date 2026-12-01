@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted — 2026-10-28 ([PR 2838](https://github.com/mfittko/dev-loops/pull/2838))
 
 Amends [0156](./0156-carry-gate-verdict-across-base-only-merge.md).
 

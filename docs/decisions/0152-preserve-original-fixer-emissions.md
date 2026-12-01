@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed — accepted on merge of [issue 2790](https://github.com/mfittko/dev-loops/issues/2790).
+Accepted — 2026-10-15 ([PR 2791](https://github.com/mfittko/dev-loops/pull/2791)).
 
 ## Context
 

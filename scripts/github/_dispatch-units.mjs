@@ -165,6 +165,18 @@ export function expandDispatchUnits(units, configuredGroupNames, unitBound) {
 
 const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
 
+const PACKED_UNIT_PREFIX = "packed:sha256:";
+const PACKED_UNIT_NAME_RE = /^packed:sha256:[0-9a-f]{64}$/;
+
+export function isPackedUnitName(name) {
+  return typeof name === "string" && PACKED_UNIT_NAME_RE.test(name);
+}
+
+export function packedUnitName(memberNames) {
+  const canonicalMembers = JSON.stringify([...memberNames].sort());
+  return `${PACKED_UNIT_PREFIX}${createHash("sha256").update(canonicalMembers, "utf8").digest("hex")}`;
+}
+
 /**
  * Pack whole base units (expandDispatchUnits output) into at most `maxUnits`
  * units of at most the recorded unit bound of angles: first-fit decreasing by
@@ -180,18 +192,6 @@ const byName = (a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0);
  * @param {number} [unitBound] the round's recorded unit bound; absent means 5
  * @returns {{ name: string, angles: string[] }[]|null}
  */
-const PACKED_UNIT_PREFIX = "packed:sha256:";
-const PACKED_UNIT_NAME_RE = /^packed:sha256:[0-9a-f]{64}$/;
-
-export function isPackedUnitName(name) {
-  return typeof name === "string" && PACKED_UNIT_NAME_RE.test(name);
-}
-
-export function packedUnitName(memberNames) {
-  const canonicalMembers = JSON.stringify([...memberNames].sort());
-  return `${PACKED_UNIT_PREFIX}${createHash("sha256").update(canonicalMembers, "utf8").digest("hex")}`;
-}
-
 export function packDispatchUnits(baseUnits, maxUnits, unitBound) {
   const bound = resolveReviewerUnitBound(unitBound);
   const order = baseUnits

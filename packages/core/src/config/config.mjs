@@ -719,7 +719,6 @@ const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review",
 /** Queue mode config */
 const QueueConfig = z.strictObject({
   maxParallel: z.number().int().min(1).max(10).default(3).describe("Maximum queue items worked in parallel."),
-  maxAutoFiledIssues: z.number().int().min(0).max(100).default(10).describe("Cap on auto-filed issues per run."),
   reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Retries when re-dispatching a failed queue item."),
   ghMinIntervalMs: z.number().int().min(0).max(10000).default(500).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
@@ -1089,7 +1088,6 @@ export const BUILT_IN_DEFAULTS = Object.freeze({
   }),
   queue: Object.freeze({
     maxParallel: 3,
-    maxAutoFiledIssues: 10,
     reDispatchMaxRetries: 1,
     ghMinIntervalMs: 500,
   }),
@@ -1128,7 +1126,7 @@ export const FileConfigSchema = z.strictObject({
   approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
   workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
-  queue: QueueConfig.partial().describe("Queue mode: parallelism, auto-filing caps, and Projects board opt-in.").optional(),
+  queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
   tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The github provider's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
@@ -1856,6 +1854,16 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     );
     const { primeSharedPrefix: _removed, ...gatesRest } = data.gates;
     data = { ...data, gates: gatesRest };
+  }
+
+  // queue.maxAutoFiledIssues is no longer a config key: strip a stale value with a warning.
+  if (data?.queue && Object.prototype.hasOwnProperty.call(data.queue, "maxAutoFiledIssues")) {
+    warnings.push(
+      `queue.maxAutoFiledIssues is removed (#3479): the queue no longer auto-files issues. ` +
+      `Remove it from ${path.basename(filePath)}; the key is ignored.`
+    );
+    const { maxAutoFiledIssues: _removedCap, ...queueRest } = data.queue;
+    data = { ...data, queue: queueRest };
   }
 
   // `changelog` is read only from the `.devloops` family layer (a HEAD-pinned

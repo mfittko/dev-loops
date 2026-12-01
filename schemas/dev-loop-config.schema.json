@@ -1516,13 +1516,6 @@
           "minimum": 1,
           "maximum": 10
         },
-        "maxAutoFiledIssues": {
-          "default": 10,
-          "description": "Cap on auto-filed issues per run.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
-        },
         "reDispatchMaxRetries": {
           "default": 1,
           "description": "Retries when re-dispatching a failed queue item.",
@@ -1584,7 +1577,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Queue mode: parallelism, auto-filing caps, and Projects board opt-in."
+      "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
     },
     "tracker": {
       "type": "object",

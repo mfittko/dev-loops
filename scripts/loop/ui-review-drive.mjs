@@ -122,8 +122,7 @@ export function parseUiReviewDriveCliArgs(argv) {
  * the WHOLE buffer at walk end. So attribution and the mechanical fail-closed
  * gate are two views of the same classified events, not a hand-off: a
  * step-scoped error lands in its state's console.json AND still drives the drive's
- * `ok`/`failures` gate (keeping its source-line anchoring). The final human-facing
- * report dedups so the same error is not posted twice.
+ * `ok`/`failures` gate (keeping its source-line anchoring).
  *
  * @returns {{ getCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]}, sliceCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]} }}
  */

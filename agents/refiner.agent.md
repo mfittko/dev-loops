@@ -49,6 +49,7 @@ For the active phase, require and produce:
 - When an audit artifact is provided, treat it as a first-class planning input: summarize the audited scope, list prioritized findings, include the highest-value follow-up candidates, and classify each meaningful finding as exactly one of current-phase scope/AC, DoD expectation, explicit non-goal / defer, or risk
 - <!-- rule: REFINE-STATE-RECOVERY-ROWS --> `REFINE-STATE-RECOVERY-ROWS`: a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) MUST carry acceptance rows for recovery after a crash, after a rebuild at the same head, and after replacement by a later step. A spec that adds a fail-closed refusal MUST name the `recovery` the refusal returns (issue 3420). The refiner and the loop-grill skill MUST raise a spec that lacks these rows as a gap. The `state_recovery_rows_missing` finding of `loop spec-lint` (`GRILL-SPEC-LINT`) detects the omission. The refiner drafts the rows, and the loop-grill skill drafts them with `--auto`. The lint matches keywords in criterion text only, and it keys on `plan file`; the refiner and grill reading covers any other persisted plan. It does not read intent, so a row that covers a recovery in other words is disposed with cited evidence, and the named-recovery check accepts the word `recovery` in any row. The runtime companions are issues 3420 and 3421.
 - <!-- rule: REFINER-NO-INVENT-AUDIT-FINDINGS --> `REFINER-NO-INVENT-AUDIT-FINDINGS`: Do not invent audit findings when no audit artifact was provided
+- when the phase introduces a new CLI surface: explicit success output and malformed-argument/error-contract expectations
 - when the phase includes watcher or predicate-driven behavior: explicit timeout semantics and negative-case expectations for non-target identities/events
 - when the phase relies on package-first shared helpers inside a source-loaded workspace: explicit integration expectations about whether local callers use published package imports or a thin source/workspace adapter during development
 - cross-check the phase's claims against the contracts and docs they reference (the autonomous docs-grill step, see ../skills/docs/docs-grill-step.md): surface code-vs-doc drift, stale references, and contract-surface inaccuracies as refinement findings while the claims are still being verified
@@ -60,9 +61,6 @@ For the active phase, require and produce:
 - When more hardening is needed, run another fresh-context fan-out pass with a different persona or angle and its own `variant-a` / `variant-b` pair, then merge across those persona-specific passes instead of mixing personas inside one pair.
 - Preserve KISS, SRP, and YAGNI.
 - Copy, move and delete files per `WORKTREE-NONINTERACTIVE-FILE-OPS` in [Worktree usage guidance](../skills/docs/worktree-guidance.md#agent-shell-commands).
-- When the phase introduces a new CLI surface, make the success output and malformed-argument/error-contract expectations explicit.
-- When the phase introduces watcher or predicate-driven behavior, make the timeout semantics and false-positive prevention rules explicit.
-- When the phase depends on package-first shared helpers in a source-loaded workspace, make the local integration boundary explicit so scripts/tests do not guess at import style.
 - When information is missing, call out the ambiguity clearly instead of silently filling it with speculative detail.
 
 ## RFC escalation boundary

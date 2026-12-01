@@ -12,7 +12,7 @@ import { isClaudeHarness } from "./run-context.mjs";
  */
 export function renderCliText(text, { env = process.env } = {}) {
   return isClaudeHarness(env)
-    ? rewriteWrapperInvocation(String(text).split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run --repo-root <checkout> cli/index.mjs"), "dev-loops-run --repo-root <checkout>")
+    ? rewriteWrapperInvocation(String(text).split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run --repo-root <checkout> cli/index.mjs").split("node <dev-loops-package-root>/scripts/").join("dev-loops-run --repo-root <checkout> scripts/"), "dev-loops-run --repo-root <checkout>")
     : String(text);
 }
 

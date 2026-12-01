@@ -45,13 +45,16 @@ gates:
       - name: ci-guard
         persona: review
         prompt: |-
-          Audit CI/workflow semantics for reproducibility and correctness: - Verify CI configuration is deterministic (no floating version ranges
+          Audit CI/workflow semantics for reproducibility and correctness:
+          - Verify CI configuration is deterministic (no floating version ranges
             in install steps, lockfile is respected).
           - Check that branch-protection rules and status-check requirements
             match the stated merge policy.
-          - Flag non-reproducible install steps and missing lockfile enforcement. - Verify that CI failure precedence is correct: a failing required check
+          - Flag non-reproducible install steps and missing lockfile enforcement.
+          - Verify that CI failure precedence is correct: a failing required check
             must block merge regardless of other passing checks.
-          - Flag pending check-run states that could silently hide failures. - Flag Node.js support-floor mismatches between CI matrices,
+          - Flag pending check-run states that could silently hide failures.
+          - Flag Node.js support-floor mismatches between CI matrices,
             package.json engines, and documented requirements.
       - name: contract-surface
         developer-checklist:
@@ -63,18 +66,21 @@ gates:
       - name: link-check
         persona: review
         prompt: |-
-          Validate link and path correctness: - Check that all Markdown relative links resolve to existing files
+          Validate link and path correctness:
+          - Check that all Markdown relative links resolve to existing files
             or sections.
           - Flag placeholder links (e.g. href targets still using example URLs,
             404 references, or TODO links).
           - When the repo provides `scripts/docs/validate-links.mjs`, run it
             for the mechanical link pass and report any failures.
-          - Flag symlink-backed doc pointers that point to missing targets. - This persona complements mechanical link validation with context-aware
+          - Flag symlink-backed doc pointers that point to missing targets.
+          - This persona complements mechanical link validation with context-aware
             judgment for link intent and anchor correctness.
       - name: config-drift
         persona: review
         prompt: |-
-          Cross-check config, schema, and documentation for contract drift: - Verify that configuration files (.devloops,
+          Cross-check config, schema, and documentation for contract drift:
+          - Verify that configuration files (.devloops,
             package.json, CI workflows, skill manifests) agree on canonical
             status tokens, support floors, and required flags.
           - Flag any instance where two sources of truth disagree about the
@@ -88,7 +94,8 @@ gates:
       - name: gate-evidence
         persona: review
         prompt: |-
-          Verify that required workflow checkpoint evidence is present and valid: - Check that the draft checkpoint verdict comment exists. While the PR is
+          Verify that required workflow checkpoint evidence is present and valid:
+          - Check that the draft checkpoint verdict comment exists. While the PR is
             still draft, it must also reference the current head SHA. After the PR
             leaves draft, the `draft_gate` checkpoint verdict comment is a one-time transition record
             and head-SHA matching no longer applies.
@@ -98,17 +105,18 @@ gates:
             checkpoint evidence for the current head.
           - When draft-first enforcement is configured, verify that a draft-gate
             comment was posted before the PR was marked ready.
-          - This persona is opt-in for the draft gate (uncomment to add).
-            On first PR it checks for any checkpoint evidence (not only draft_gate since
+          - On first PR it checks for any checkpoint evidence (not only draft_gate since
             no prior gate exists).
       - name: no-op
         persona: review
         prompt: |-
-          Flag workflow or tool invocations that are effectively no-ops: - Check that shell commands and tool calls actually affect output,
+          Flag workflow or tool invocations that are effectively no-ops:
+          - Check that shell commands and tool calls actually affect output,
             state, or exit behavior rather than discarding their effect.
           - Flag tool invocations that look successful but pass arguments in
             a way that produces no meaningful change.
-          - Flag commands whose output is generated but never consumed. - Flag patterns where a tool is called in a loop but only the last
+          - Flag commands whose output is generated but never consumed.
+          - Flag patterns where a tool is called in a loop but only the last
             iteration's result is used (or none at all).
       - name: input-validation
         developer-checklist:
@@ -143,10 +151,17 @@ gates:
       - name: pr-comments
         persona: review
         prompt: |-
-          Scan PR comments for unresolved issues before declaring the gate clean. Check all PR comments and review threads for: - Comments from the repository owner or collaborators that point out
+          Scan PR comments for unresolved issues before declaring the gate clean. Check all PR comments and review threads for:
+          - Comments from the repository owner or collaborators that point out
             implementation bugs, logic errors, contract violations, or security
             issues
-          - Unresolved review threads that raise implementation concerns Flag any unresolved comment that identifies a concrete implementation problem as a blocking finding (severity: high or medium). Do not flag: - Resolved threads - Style nits, formatting suggestions, or cosmetic feedback - Comments from non-collaborators or bots - Outdated comments that were already addressed in a later commit If no unresolved implementation concerns exist, return clean.
+          - Unresolved review threads that raise implementation concerns
+          Flag any unresolved comment that identifies a concrete implementation problem as a blocking finding (severity: high or medium). Do not flag:
+          - Resolved threads
+          - Style nits, formatting suggestions, or cosmetic feedback
+          - Comments from non-collaborators or bots
+          - Outdated comments that were already addressed in a later commit
+          If no unresolved implementation concerns exist, return clean.
       - name: contradiction-lens
         developer-checklist:
           - "A8: Check each new instruction against agents/*.agent.md and other contracts governing the same actor or step, and against stated numeric budgets."
@@ -311,21 +326,30 @@ gates:
         persona: review
         prompt: |-
           Perform a structural code quality audit of this PR.
-          Bring the same rigor as a full-codebase deslop audit, scoped to this change: - Question whether every new file, export, layer, or abstraction is
+          Bring the same rigor as a full-codebase deslop audit, scoped to this change:
+          - Question whether every new file, export, layer, or abstraction is
             genuinely necessary. Prefer deletion over addition.
-          - Flag files crossing 1000 lines without strong justification. - Flag new conditionals bolted onto unrelated paths. Push logic into its
+          - Flag files crossing 1000 lines without strong justification.
+          - Flag new conditionals bolted onto unrelated paths. Push logic into its
             own boundary instead of scattering special cases.
           - Flag thin wrappers, re-export-only files, and identity abstractions
             that add indirection without buying clarity.
-          - Flag feature logic leaking into shared or general-purpose modules. - Question cast-heavy, optionality-heavy, or any-typed contracts that
+          - Flag feature logic leaking into shared or general-purpose modules.
+          - Question cast-heavy, optionality-heavy, or any-typed contracts that
             obscure the real invariant.
 
-          Be ambitious about simplification: - Look for "code judo" moves: restructurings that preserve behavior while
+          Be ambitious about simplification:
+          - Look for "code judo" moves: restructurings that preserve behavior while
             deleting whole categories of complexity.
           - Prefer the simpler model. If the change adds moving parts, ask whether
             fewer would achieve the same result.
 
-          Do not rubber-stamp working-but-messier code. Approval bar: - no structural regression - no missed simplification opportunity - no unjustified file-size explosion - no spaghetti branching growth - no unnecessary abstraction or indirection
+          Do not rubber-stamp working-but-messier code. Approval bar:
+          - no structural regression
+          - no missed simplification opportunity
+          - no unjustified file-size explosion
+          - no spaghetti branching growth
+          - no unnecessary abstraction or indirection
           This persona complements full-repo deslop audits: same rigor, applied per-PR.
       - name: ocp
         persona: review
@@ -456,9 +480,6 @@ localImplementation:
 # Queue defaults (repo-specific tracker.board omitted by design).
 queue:
   maxParallel: 3
-  # Local-first is PR-first (issues are skipped, #952), so auto-filing issues is
-  # near-zero; a low cap keeps tracker noise minimal, especially early.
-  maxAutoFiledIssues: 1
   reDispatchMaxRetries: 1
   ghMinIntervalMs: 500
 

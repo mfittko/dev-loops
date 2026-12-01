@@ -538,7 +538,6 @@ Dev mode is still phase-bounded: it improves the loop around the completed phase
 
 ## tmp/ logging requirements
 
-<!-- rule: LOCAL-TMP-EPHEMERAL-STATE -->
 The required durable-doc + `tmp/` artifact set for a phase is defined once in [Deterministic logging structure](#deterministic-logging-structure); this section MUST NOT duplicate that list. Those artifacts are normally temporary and do not need to be checked into git; do not force-add them unless the user explicitly wants checked-in examples or fixtures. Also log validation output summaries and notable decisions if they help evaluate the local dev loop later.
 
 Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `../dev-loop/scripts/log-bash-exit-1.mjs`. Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
@@ -554,15 +553,13 @@ See [Stop Conditions](../docs/stop-conditions.md). Local-specific stops: phase c
 - Before finalizing, complete the single developer self-check (implementation loop step 4, `LOCAL-DEV-SELF-CHECK-NO-FANOUT`). Rerun validation after any review-driven fixes on the branch.
 - A phase is not operationally closed until its branch state is captured in commit history and the reviewed branch has been finalized according to session type (merged into local `main` for phase-doc-backed sessions that need no full-repository validation; merged via GitHub PR for tracker-backed or promoted plan-file sessions); when authorization for that finalization is still pending, record the phase as `awaiting-finalization` and describe the exact missing step.
 - For tracker-backed sessions, follow the handoff path and `LOCAL-TRACKER-NO-DIRECT-MERGE` in [Tracker-backed local implementation](#tracker-backed-local-implementation). A new PR must exist in draft before `gh pr ready` is eligible.
-- For phase-doc-backed sessions, merge the fully reviewed, locally validated branch back into local `main` when authorized only if no full-repository validation is required; otherwise promote the persisted plan to a draft PR and complete the gates before finalization.
-- Behind-branch integration before merge (for example a sibling PR merged first and both touch shared files): prefer a merge commit (`git merge origin/main`) over rebase + force-push. Dev-loop PRs are squash-merged, so a merge commit lands the same result on `main` without a non-fast-forward push. Force-push (`--force-with-lease` only, never bare `--force`) is acceptable only for a branch the loop solely owns and where no integration alternative exists; document that carve-out. After any integration that changes the head SHA, re-verify gate evidence at the new head ([Merge Preconditions](../docs/merge-preconditions.md#required-before-merge)).
+- When the base moved ahead of the branch, follow `WORKTREE-STALE-BASE-REMEDY` in [worktree-guidance.md](../docs/worktree-guidance.md) and `GATE-EXEC-BASE-REFRESH` in the [gate contract](../docs/gate-review-sub-loop-contract.md): merge the base, never rebase or force-push, and re-verify gate evidence at the new head ([Merge Preconditions](../docs/merge-preconditions.md#required-before-merge)).
 
 ## Commit policy
 
 - Do not commit speculative work or before the relevant validation for that slice passes.
 - Immediately before every `git add && git commit` sequence, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
 - Commit only when the coordination/main agent has decided the slice or phase is ready. **Exception:** in non-interactive subagent sessions, commit authorization is implicit: the subagent was dispatched to implement and must commit before exiting, enforced by [LOCAL-COMMIT-BEFORE-EXIT](#implementation-loop-for-the-phase) (implementation loop step 11).
-- If commit, PR-creation or merge authorization has not yet been given, do not call the phase `completed`; call it `awaiting-finalization` (implementation loop step 14).
 
 ## Anti-patterns
 

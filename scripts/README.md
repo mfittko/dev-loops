@@ -635,14 +635,11 @@ Required:
 - `--repo <owner/name>`
 - `--pr <number>`
 
-Optional:
-- `--probe-only` — use a single immediate recheck (`timeoutMs: 0`) for explicit status probes only
-
 Contract:
 - runs `copilot-pr-handoff.mjs` first and preserves its current state / next action / watch args
 - when handoff stays in watch mode, checks Copilot session activity on the PR head branch via `detect-copilot-session-activity.mjs`
 - when activity is `active`, blocks on `gh run watch <run-id>` and then continues with the same emitted persistent watch budget instead of silently degrading to a zero-timeout probe
-- when handoff returns `action: "watch"`, runs `probe-copilot-review.mjs` with the emitted `watchArgs`; zero-timeout probes are reserved for explicit `--probe-only` status checks
+- when handoff returns `action: "watch"`, runs `probe-copilot-review.mjs` with the emitted `watchArgs`
 - treats `waiting_for_copilot_review` as a persistence boundary, not a completion boundary
 - for explicit async loop entry/continuation, `cycleDisposition: "pending"` with `terminal: false` means stay attached and run another watch boundary rather than exiting as clean success
 - after a follow-up fix / reply-resolve / re-request path returns to `waiting_for_copilot_review`, resume this helper again instead of treating the re-request handoff as completion
@@ -681,12 +678,6 @@ Two modes:
   `failed` statuses that are not observable from static GitHub state alone.
 
 Optional (auto-detect mode only):
-- `--steering-state-file <path>`
-  Overlay the detected state with the current persisted steering contract state.
-  The detector stays read-only: it does not promote queued steering or write the
-  steering file. This is available only in `--repo/--pr` mode; snapshot `--input`
-  mode does not accept steering files because repo/pr target identity cannot be
-  proven from the snapshot alone.
 - `--review-request-status <requested|already-requested|unavailable|none|failed>`
   Override the Copilot review-request status with a known prior result. Skips the
   `requested_reviewers` API call and injects the provided value directly into the snapshot.
@@ -728,8 +719,6 @@ Key behavioral guarantees:
 - When `agentFixStatus` is `"applied"` and unresolved threads exist, the state is `already_fixed_needs_reply_resolve`, and `allowedTransitions` includes only `ready_to_rerequest_review`
 - When the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), automatic same-head re-request is suppressed until a meaningful remediation event occurs
 - If review-thread state cannot be determined during auto-detect, the script fails closed instead of assuming zero unresolved threads
-- When `--steering-state-file` is provided, steering is surfaced as a read-only overlay;
-  queued steering promotion/persistence is owned explicitly by `steer-loop.mjs promote`
 
 ### `scripts/github/upsert-checkpoint-verdict.mjs`
 
@@ -825,7 +814,7 @@ Required:
 
 Success output shape:
 - `{ "ok": true, "repo": "owner/repo", "pr": 266, "currentHeadSha": "...", "mergeStateStatus": string|null, "conflictFiles": ["path"]|[], "lifecycleState": string, "loopDisposition": string, "gateBoundary": string, "draftGate": { ... }, "preApprovalGate": { ... }, "draftGateAlreadySatisfied": true, "allowedNextActions": [ ... ], "forbiddenActions": [ ... ], "nextAction": string, "reason": "...", "toolchain": { "root": "...", "headSha": string|null, "selfHosting": boolean }, "runnerRelease"?: { "status": "skipped_no_async_run_id", "remedy": "..." } }`
-- `toolchain` (`root`, `headSha`, `selfHosting`) is always emitted (issue 3139): the toolchain checkout that answered, its `HEAD`, and whether the PR changes the gate toolchain of this repository; `headSha` is `null` when `selfHosting` is `false`
+- `toolchain` (`root`, `headSha`, `selfHosting`) is always emitted (issue 3139): the toolchain checkout that answered, its `HEAD`, and whether the PR changes the gate toolchain of this repository; `headSha` is `null` when `selfHosting` is `false`. `selfHosting` is `true` only when all of these hold: the toolchain root is a dev-loops checkout and its own git top level, the PR is open, the `origin` remote of the toolchain root names the PR's repository, and the PR changes a path under `scripts/`, `packages/` or `cli/`. A self-hosting PR whose head is neither the toolchain `HEAD` nor one of its ancestors is refused with `toolchain_head_mismatch`
 - A ready PR that lacks clean `draft_gate` evidence gets `reconcile_draft_gate` alone, whatever its cap round state (issue 3461)
 - `fixerDispositionWarning` (`{ "warning": "...", "incomplete": [...] }`) is present only when the fixer disposition is incomplete; it is advisory (ADR 0155) and blocks nothing
 - `blockedOn` and `agentRemedy` (`{ "command": "...", "summary": "..." }`) are present only on `report_blocked` results, at most one per result (a `reconcile_draft_gate` result carries neither); results listed in `KNOWN_GAPS` in `packages/core/src/loop/gate-no-dead-end.mjs` carry neither until the issue 3105 slices that remove them land
