@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-11 ([issue 2618](https://github.com/mfittko/dev-loops/issues/2618))
 
+Amends [0079](./0079-pre-pr-review-phase.md) and [0085](./0085-pre-pr-review-route-neutral-trigger.md).
+
 ## Context
 
 `PRE-PR-BEFORE-FIRST-PUSH` in the [pre-push review contract](../../skills/docs/pre-pr-review-contract.md) requires a local review before a branch opens a PR. Three units skipped that review and opened PRs anyway. No script checked the rule, so the skip surfaced only in retros.

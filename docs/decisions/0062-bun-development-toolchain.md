@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted
+Accepted — 2026-09-06 ([PR 1968](https://github.com/mfittko/dev-loops/pull/1968))
 
 ## Context
 

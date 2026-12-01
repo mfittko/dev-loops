@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed
+Accepted — 2026-10-19 ([PR 2820](https://github.com/mfittko/dev-loops/pull/2820))
 
 Amends [0096](./0096-integrate-base-before-every-gate-round.md), [0008](./0008-fail-closed-gate-comment-evidence.md) and [0030](./0030-angle-carry-forward-fail-closed.md).
 
