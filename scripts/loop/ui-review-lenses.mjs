@@ -429,6 +429,7 @@ Required:
                    "checkedCriteria" is optional.
   -h, --help       Show this help.
 Output (stdout, JSON): { "findings": [...], "outcome": "...", "coverage": {...} }
+Exit codes: 0 on success; 1 on a usage error, an unreadable or non-object --input file, or a findings value that is not an array.
 
 ${JQ_OUTPUT_USAGE}`;
 
@@ -451,7 +452,16 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.input) throw parseError("Missing required --input");
-  const { findings, ...convergeOptions } = JSON.parse(readFileSync(options.input, "utf8"));
+  let input;
+  try {
+    input = JSON.parse(readFileSync(options.input, "utf8"));
+  } catch (error) {
+    throw new Error(`Cannot read --input ${options.input}: ${error.message}`);
+  }
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new Error(`--input ${options.input} must hold a JSON object`);
+  }
+  const { findings, ...convergeOptions } = input;
   const result = convergeUiReviewRouteFindings(findings, convergeOptions);
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }

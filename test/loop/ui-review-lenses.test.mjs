@@ -475,6 +475,20 @@ test('converge fails closed when the acceptance-criteria list is missing', () =>
   assert.throws(() => convergeUiReviewRouteFindings([{ lens: 'a11y', ...F() }]), /refusing to converge/);
 });
 
+test('runCli names the --input file when it is malformed JSON or not a plain object', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-bad-'));
+  try {
+    const bad = join(dir, 'bad.json');
+    await writeFile(bad, '{ not json', 'utf8');
+    assert.throws(() => runCli(['--input', bad], { stdout: { write() {} } }), (error) => error.message.includes(`Cannot read --input ${bad}`));
+    const list = join(dir, 'list.json');
+    await writeFile(list, '[]', 'utf8');
+    assert.throws(() => runCli(['--input', list], { stdout: { write() {} } }), (error) => error.message.includes(`--input ${list} must hold a JSON object`));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test('runCli converges a fixture file and prints the same JSON as the seam', async () => {
   const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-'));
   try {

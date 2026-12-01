@@ -3208,7 +3208,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       } else if (coordination.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE)) {
         options.gate = "draft_gate";
       } else {
-        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${coordination.reason})`);
+        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${renderCliText(coordination.reason)})`);
       }
     }
     if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate") throw new Error("--operator-focus-file applies only to a draft_gate post");

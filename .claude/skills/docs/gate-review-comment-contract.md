@@ -192,8 +192,8 @@ The relevant workflow skill owns the full PR follow-up procedure, and
 
 This contract covers exactly two gates with distinct lifecycle semantics:
 
-- `draft_gate` — one-time transition boundary, right before `gh pr ready`, per `GATE-COMMENT-DRAFT-REQUIREMENTS`.
-- `pre_approval_gate` — recurring per-head gate, right before final approval / merge readiness; each new head after post-draft changes needs a new pass.
+- `draft_gate`: the one-time transition boundary, right before `gh pr ready`, per `GATE-COMMENT-DRAFT-REQUIREMENTS`.
+- `pre_approval_gate`: the recurring per-head gate, right before final approval / merge readiness; each new head after post-draft changes needs a new pass.
 
 A THIRD gate, `review` (`GATE_NAMES`, `scripts/github/_gate-names.mjs`), is a standalone,
 on-demand review pass with no lifecycle obligation ([Review skill](../review/SKILL.md)). It posts

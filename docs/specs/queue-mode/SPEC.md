@@ -12,15 +12,15 @@ Add `dev-loop queue` as a first-class subcommand that drives multiple issues/PRs
 
 ### In scope
 
-1. **`dev-loops queue run`** — CLI subcommand that runs the entries of `.pi/dev-loop-queue.json` in order
+1. `dev-loops queue run` is a CLI subcommand that runs the entries of `.pi/dev-loop-queue.json` in order
 2. **Sequential execution** — one item at a time through full lifecycle (refine → implement → gates → merge)
 3. **Autonomous merge** — when pre-authorized by operator, merge on all-gates-pass without re-prompting
 4. **Per-merge retrospectives** — write retrospective checkpoint after each merge
-5. **Durable queue state** — `.pi/dev-loop-queue.json` tracks entries, status, PR links, run IDs
-6. **Dependency ordering** — `dependsOn` in the queue file for chained dependencies; queue respects topological order
-7. **`--parallel` flag** — opt-in parallel execution with adaptive file-overlap detection
-8. **Queue self-healing** — re-dispatch on acceptance-report parse failures; continue to pre-approval on round-cap hits; pause blocked entries but continue remaining
-9. **Re-routing** — queue re-dispatches on timeout/blocker; no unattended subagents
+5. Durable queue state: `.pi/dev-loop-queue.json` tracks entries, status, PR links, run IDs
+6. Dependency ordering: `dependsOn` in the queue file for chained dependencies; the queue respects topological order
+7. The `--parallel` flag opts in to parallel execution with adaptive file-overlap detection
+8. Queue self-healing: re-dispatch on acceptance-report parse failures; continue to pre-approval on round-cap hits; pause blocked entries but continue remaining
+9. Re-routing: the queue re-dispatches on timeout/blocker; no unattended subagents
 
 ### Out of scope
 
