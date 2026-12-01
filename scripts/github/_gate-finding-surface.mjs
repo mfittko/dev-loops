@@ -220,7 +220,7 @@ export function collectFingerprints(text, set) {
 /**
  * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
  * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
- * `repliedAt` holds the creation time (ms) of each later comment. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
+ * `repliedAt` holds the creation time (ms) of each later comment authored by that login; a reply by another login closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
  */
 export function resolvedGateThreadsOf(threadsPayload, login) {
   if (!login || !Array.isArray(threadsPayload)) return [];
@@ -231,7 +231,7 @@ export function resolvedGateThreadsOf(threadsPayload, login) {
     if (!marker) return [];
     const fps = new Set([marker.fp]);
     collectFingerprints(root.body, fps);
-    return [{ fps: [...fps], repliedAt: replies.map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
+    return [{ fps: [...fps], repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
   });
 }
 

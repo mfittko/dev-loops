@@ -1504,7 +1504,8 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   // An act item the coordinator declined for this head's list is closed the same way, so an all-declined list reaches the clean post.
   const declined = declineClosedActFps(context, logs, allOpen);
   const closedFps = new Set([...deferred, ...declined]);
-  const operatorClosed = allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
+  // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
+  const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
   const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
   let ledgerHead = head;

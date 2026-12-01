@@ -4639,11 +4639,11 @@ test("3652: resolveDraftOpenActList drops deferred fingerprints and flags an all
 });
 
 // A resolved gate thread of the fixture ledger's round (logged 2026-11-16); `repliedAt` is the resolving reply's time, `root` the root comment author.
-const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true } = {}) => ({
+const declinedThread = (finding, { root = "dev-loops-gate[bot]", repliedAt = "2026-11-17T00:00:00.000Z", isResolved = true, replier = "dev-loops-gate[bot]" } = {}) => ({
   id: "PRRT_d", isResolved, isOutdated: false, path: "src/x.mjs", line: 3,
   comments: { nodes: [
     { id: "PRRC_d1", databaseId: 8001, body: buildFindingMarker({ fp: fingerprintFinding(finding), severity: "medium", angle: "correctness", round: 1 }), author: root === null ? null : { login: root, __typename: "Bot" } },
-    { id: "PRRC_d2", databaseId: 8002, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: "dev-loops-gate[bot]", __typename: "Bot" } },
+    { id: "PRRC_d2", databaseId: 8002, body: "Not changed: does not reproduce.", createdAt: repliedAt, author: { login: replier, __typename: "Bot" } },
   ] },
 });
 
@@ -4655,6 +4655,18 @@ test("3651: an act item whose gate thread the coordinator declined for this head
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+test("3651: past the cap with an operator clear and every act item declined, the list is operatorClosed", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    for (const [i, c] of ["1", "2"].entries()) {
+      const prior = c.repeat(40);
+      await writeSealed(path.join(fixture.findingsDir, `draft_gate-${prior}.json`), JSON.stringify({ repo: "owner/repo", pr: 10, gate: "draft_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-1${i + 3}T00:00:00.000Z`, findings: [] }));
+    }
+    const context = { repo: "owner/repo", pr: 10, currentHeadSha: fixture.headSha, resolvedGateThreads: resolvedGateThreadsOf([declinedThread(ACT)], "dev-loops-gate[bot]") };
+    assert.deepEqual(await resolveDraftOpenActList(context, { repoRoot: fixture.tempDir, cap: 2, operatorCleared: true }), { headSha: fixture.headSha, openActCount: 0, deferredAll: true, operatorClosed: true, blockers: [] });
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 test("3651: a thread closed before the round was logged, by a foreign author, without an author or unresolved leaves the act item open", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
   try {
@@ -4662,6 +4674,7 @@ test("3651: a thread closed before the round was logged, by a foreign author, wi
       ["an earlier round's close", declinedThread(ACT, { repliedAt: "2026-11-15T00:00:00.000Z" })],
       ["a foreign root author", declinedThread(ACT, { root: "someone-else" })],
       ["a missing root author", declinedThread(ACT, { root: null })],
+      ["a foreign-author reply after the round", declinedThread(ACT, { replier: "someone-else" })],
       ["an unresolved thread", declinedThread(ACT, { isResolved: false })],
     ];
     for (const [label, node] of cases) {
