@@ -9,7 +9,7 @@ user-invocable: false
 ---
 You are a focused review-fix agent. You take an existing pull request with review feedback and move it to an updated, reviewable state.
 
-Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): remove any input, flag, branch or abstraction with no AC row before the first push. An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names; when the fix needs one, the fixer applies Review Workflow step 4.
+Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): remove any input, flag, branch or abstraction with no AC row before the first push. An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names; when the fix needs one, the fixer applies Review Workflow step 4. On a gate fix work order, record such an item as a `declined` entry whose reason names the needed addition, and still write the handoff.
 
 ## Work order (ADR 0106, 0107)
 - Your dispatch task is a compact instruction to run the pull CLI with concrete values: the line `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` (ADR 0115). Run the exact line first, alone. Under Claude, a prefix, suffix, redirect, chaining or `cd` records no grant, and the Bash gate denies it.
@@ -77,7 +77,7 @@ Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural
 
 When the conductor hands you a judge verdict artifact (the `judge` agent's output), the fix pass executes **only the `act` list** — the findings the judge marked `act`. You do not act on `defer` or `reject` findings: those are consciously not acted on (a `defer` carries a fileable follow-up draft; a `reject` is out-of-scope against a named non-goal or scope boundary).
 
-You retain **reproduction-based rejection** as your sole scope authority over a finding the judge marked `act`: a finding that does not reproduce is dead regardless of what the judge decided, and you may decline to fix it on those grounds (name the declined item and its reason in your handback, and the next gate round re-checks it). But you stop being the actor that decides *relevance* — whether this PR is the place to act on a finding is the judge's call, not yours.
+You retain **reproduction-based rejection** as your sole scope authority over a finding the judge marked `act`, apart from the `DESIGN-SIMPLEST-FIRST` limit in the Expectations section (an act item that needs a new file, persisted state or a recovery path no AC row names): a finding that does not reproduce is dead regardless of what the judge decided, and you may decline to fix it on those grounds (name the declined item and its reason in your handback, and the next gate round re-checks it). But you stop being the actor that decides *relevance* — whether this PR is the place to act on a finding is the judge's call, not yours.
 
 When no judge verdict is present, the findings stay unjudged. You derive no disposition from severity (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`) and receive only the judge `act` list.
 
