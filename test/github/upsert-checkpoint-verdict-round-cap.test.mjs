@@ -6,6 +6,8 @@ import path from "node:path";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { actFingerprintSet } from "../../scripts/github/write-gate-context.mjs";
+import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -65,7 +67,7 @@ async function seedPrior(root, heads, { extraNames = [], unreadable = [], withAc
   for (const name of extraNames) await writeFile(path.join(dir, name), "[]", "utf8");
 }
 
-function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD } = {}) {
+function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body = DEFAULT_TEST_PR_BODY, conclusion = "SUCCESS", status = "COMPLETED", issueComments = [], head = HEAD, threads = [] } = {}) {
   const prJson = JSON.stringify({
     number: 17, state, isDraft, headRefOid: head, baseRefName: "main", body,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status, conclusion, name: "ci" }],
@@ -80,7 +82,7 @@ function makeRunChild(posted, { isDraft = true, state = "OPEN", calls = [], body
     }
     if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
     if (a.includes("api") && a.includes("user")) return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
-    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n', stderr: "" };
+    if (a.includes("graphql") && a.includes("reviewThreads")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":' + JSON.stringify(threads) + '}}}}}\n', stderr: "" };
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/17/comments")) return { code: 0, stdout: JSON.stringify(issueComments.length ? [issueComments] : []) + "\n", stderr: "" };
     if (a.includes("pulls/17/reviews")) return { code: 0, stdout: "[]\n", stderr: "" };
@@ -523,7 +525,7 @@ const visibleCleanDraft = { id: 98, user: { login: "gate-bot" }, author_associat
 
 // GATE-EXEC-CAP-BRAKES: pre_approval_gate has its own cap (default 2). At the cap round a high without a judgeFix blocks;
 // a high with a judgeFix goes to the fixer. A scoped final round (count cap+1) sends every act item to the operator.
-async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [] } = {}) {
+async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, extraArgs = [], threads = [], liveLog = false } = {}) {
   const sizePath = path.join(tempDir, "size.json");
   await writeFile(sizePath, JSON.stringify({ ok: true, outcome: "pass", wholeLogicLoc: 10, t1SliceLoc: 0, waiver: { requested: false, t1Valid: false, defaultValid: false } }), "utf8");
   const root = path.join(tempDir, "pre-cap-root");
@@ -536,6 +538,8 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
       repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: prior, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [],
     }), "utf8");
   }
+  // A decline-closed item needs this head's live round log, which the thread reply must postdate.
+  if (liveLog) await writeSealed(path.join(root, "tmp", "gate-findings", "owner-repo", "pr-17", `pre_approval_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: head, verdict: "findings_present", loggedAt: "2026-09-23T00:00:00.000Z", findings }));
   const ledger = await writeLedger(tempDir, { findings, overallVerdict: findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", gate: "pre_approval_gate", head });
   const args = [
     "--repo", "owner/repo", "--pr", "17", "--gate", "pre_approval_gate", "--head-sha", head, "--findings-ledger", ledger,
@@ -543,7 +547,7 @@ async function postPreApprovalRound(tempDir, findings, priorHeadCount, { setup, 
   ];
   const posted = [];
   try {
-    const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted, { isDraft: false, head, issueComments: [{ ...visibleCleanDraft, body: visibleCleanDraft.body.replace(HEAD, head) }] }) });
+    const result = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild: makeRunChild(posted, { isDraft: false, head, issueComments: [{ ...visibleCleanDraft, body: visibleCleanDraft.body.replace(HEAD, head) }], threads }) });
     return { result, body: posted.join("\n") };
   } catch (error) {
     return { error: error instanceof Error ? error.message : String(error) };
@@ -592,6 +596,35 @@ test("an operator-deferred act item on a ready PR posts clean on pre_approval_ga
     assert.equal(out.error, undefined);
     assert.equal(verdictOf(out), "clean");
   }, { prefix: "dev-loops-pre-defer-clean-" });
+});
+
+// Past the scoped final round (two closed prior rounds) an operator-closed or decline-closed act item raises no round_cap_reached blocker.
+test("pre_approval_gate past the cap: an operator-deferred medium act item posts clean with the focus file", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    const [fingerprint] = actFingerprintSet({ findings: [act] });
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint, decision: "defer" }] }), "utf8");
+    const out = await postPreApprovalRound(tempDir, [act], 2, { extraArgs: ["--operator-focus-file", focus] });
+    assert.equal(out.error, undefined);
+    assert.equal(verdictOf(out), "clean");
+  }, { prefix: "dev-loops-pre-cap-defer-" });
+});
+
+test("pre_approval_gate past the cap: a decline-closed medium act item posts clean", async () => {
+  await withTempDir(async (tempDir) => {
+    const act = finding("medium", "act", { judgeFix: "add the guard" });
+    const thread = {
+      id: "PRRT_1", isResolved: true, isOutdated: false, path: "src/db.mjs", line: 1,
+      comments: { nodes: [
+        { id: "C1", databaseId: 1, body: buildFindingMarker({ fp: fingerprintFinding(act), severity: "medium", angle: "correctness", round: 1 }), author: { login: "gate-bot", __typename: "User" } },
+        { id: "C2", databaseId: 2, body: "Not changed: does not reproduce.", createdAt: "2026-09-24T00:00:00.000Z", author: { login: "gate-bot", __typename: "User" } },
+      ] },
+    };
+    const out = await postPreApprovalRound(tempDir, [act], 2, { threads: [thread], liveLog: true });
+    assert.equal(out.error, undefined);
+    assert.equal(verdictOf(out), "clean");
+  }, { prefix: "dev-loops-pre-cap-declined-" });
 });
 
 for (const [name, findings, priorCount, expected] of [

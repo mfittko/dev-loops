@@ -1193,7 +1193,7 @@ If the judge act list is non-empty (a round with an unjudged finding and no act 
   honored as an alias and `mediumFixWindow` wins when both are set) are inputs to the judge. No code path defers
   a finding from severity or round alone, except `GATE-EXEC-LOW-ROUND-FLOOR` and the question coercion (ADR 0345, an `act` on an all-`question` cluster stands as `defer`): the judge work order carries the round and the window, and the judge
   decides `act`, `defer` or `reject` for every cluster in every round. A locatable act finding stays an open
-  review thread (`GATE-EXEC-FINDING-THREADS`) until the fixed-act, evidence-only or PR-body act close resolves it. A non-locatable finding is
+  review thread (`GATE-EXEC-FINDING-THREADS`) until the fixed-act, evidence-only or PR-body act close, or the coordinator's `rejected` reply to a declined act item, resolves it. A non-locatable finding is
   body-filed, and it carries `disposition=deferred` only on a judge `defer` (`GATE-EXEC-DEFERRAL-RECORD`). The
   fixer receives every act cluster. `GATE-EXEC-THREAD-DISPOSITION` owns the question semantics and the closing
   sweep. The posted review verdict depends only on the judge's dispositions: a non-empty act list gives
