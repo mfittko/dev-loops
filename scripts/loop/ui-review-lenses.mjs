@@ -20,7 +20,9 @@
  */
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { requireTokenValue } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 /** The four lenses, in canonical (documented, stable) order. A lens result set
  * MUST carry exactly these — no more, no fewer — or the validator rejects it,
@@ -426,19 +428,37 @@ Required:
   --input <path>   JSON file { "findings": [...], "acceptanceCriteria": [...], "checkedCriteria": [...] }.
                    "checkedCriteria" is optional.
   -h, --help       Show this help.
-Output (stdout, JSON): { "findings": [...], "outcome": "...", "coverage": {...} }`;
+Output (stdout, JSON): { "findings": [...], "outcome": "...", "coverage": {...} }
 
-export function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
-  const { values } = parseArgs({ args: [...argv], options: { input: { type: "string" }, help: { type: "boolean", short: "h" } } });
-  if (values.help) { stdout.write(`${CONVERGE_USAGE}\n`); return; }
-  if (!values.input) throw new Error(`--input <path> is required\n${CONVERGE_USAGE}`);
-  const { findings, ...options } = JSON.parse(readFileSync(values.input, "utf8"));
-  stdout.write(`${JSON.stringify(convergeUiReviewRouteFindings(findings, options), null, 2)}\n`);
+${JQ_OUTPUT_USAGE}`;
+
+export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
+  const parseError = buildParseError(CONVERGE_USAGE);
+  const options = {};
+  const { tokens } = parseArgs({
+    args: [...argv],
+    options: { input: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
+    allowPositionals: true,
+    strict: false,
+    tokens: true,
+  });
+  for (const token of tokens) {
+    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind !== "option") continue;
+    if (token.name === "help") { stdout.write(`${CONVERGE_USAGE}\n`); return 0; }
+    if (token.name === "input") { options.input = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
+    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
+    throw parseError(`Unknown argument: ${token.rawName}`);
+  }
+  if (!options.input) throw parseError("Missing required --input");
+  const { findings, ...convergeOptions } = JSON.parse(readFileSync(options.input, "utf8"));
+  const result = convergeUiReviewRouteFindings(findings, convergeOptions);
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {
   try {
-    runCli();
+    process.exitCode = runCli();
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;

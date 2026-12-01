@@ -482,11 +482,11 @@ test('runCli converges a fixture file and prints the same JSON as the seam', asy
     const file = join(dir, 'input.json');
     await writeFile(file, JSON.stringify(input), 'utf8');
     let out = '';
-    runCli(['--input', file], { stdout: { write: (chunk) => { out += chunk; } } });
+    assert.equal(runCli(['--input', file], { stdout: { write: (chunk) => { out += chunk; } } }), 0);
     const { findings, ...options } = input;
     assert.deepEqual(JSON.parse(out), convergeUiReviewRouteFindings(findings, options));
     assert.equal(JSON.parse(out).outcome, UI_REVIEW_OUTCOMES.SATISFIED);
-    assert.throws(() => runCli([], { stdout: { write() {} } }), /--input <path> is required/);
+    assert.throws(() => runCli([], { stdout: { write() {} } }), /Missing required --input/);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
