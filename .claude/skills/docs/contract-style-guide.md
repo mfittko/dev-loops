@@ -4,12 +4,6 @@ Canonical owner for contract style, rule IDs, and definitional discipline.
 
 A short orientation paragraph introduces the document; normative rules live only in the rule table.
 
-## Terms
-
-| Term | Definition |
-|---|---|
-| <!-- term: gate:pre_approval_gate --> `pre_approval_gate` | Review gate that checks changed contract rules against the registry before approval. |
-
 ## Rule ownership
 
 | Rule ID | Rule |

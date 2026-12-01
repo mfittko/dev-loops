@@ -379,6 +379,8 @@ live PR-body digests and the act list).
 
 ## Verdict definitions
 
+<!-- term: gate:pre_approval_gate --> `pre_approval_gate` is the review gate that runs after Copilot convergence and before final approval or merge claims. It governs only final approval readiness for the reviewed head. The [PR Lifecycle Contract](pr-lifecycle-contract.md#2-pre_approval_gate) owns its boundary rules.
+
 <!-- rule: GATE-COMMENT-VERDICT-VALUES -->
 `GATE-COMMENT-VERDICT-VALUES`: The verdict field MUST be one of the following values, each
 with the fixed meaning below:
