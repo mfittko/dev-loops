@@ -38,9 +38,10 @@ PR bodies are supported the same way as issues: fetch/edit the PR body via the e
 
 Before doing anything else:
 
-1. Confirm exactly one positional argument is present (issue number or path). No argument → error, stop.
+1. Confirm exactly one positional argument is present (issue number, PR URL or number, or path). No argument → error, stop.
 2. Confirm the only optional flag is `--auto`. Any other flag → error, stop.
 3. **Tracker-first:** verify the issue exists. Non-existent issue → `Error: issue #<n> not found.`, stop.
+3b. **PR body:** verify the PR exists via `scripts/github/view-pr.mjs`. Non-existent PR → `Error: PR #<n> not found.`, stop.
 4. **Local-planning:** verify the file exists. Missing file → `Error: plan file not found: <path>`, stop.
 5. Never mutate any artifact when argument validation fails.
 
