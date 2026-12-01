@@ -33,7 +33,8 @@ export const ARTICLES = [
   { file: 'simulator-overview.html' },
 ];
 
-export const SIMULATOR_MODELS = ['simulator-model.mjs', 'simulator-overview-model.mjs'];
+// The two models plus the script module both pages load.
+export const SIMULATOR_MODELS = ['simulator-model.mjs', 'simulator-overview-model.mjs', 'simulator-shared.mjs'];
 
 // The decks to publish. file is relative to docs/presentations/; outFile is the
 // published name (defaults to file). The deep-dive article and deck share the
