@@ -85,7 +85,7 @@ test("3652: a merged gate thread with a deferred and an undeferred fingerprint s
   }, { prefix: "dev-loops-deferred-merged-" });
 });
 
-test("3652: no thread closes for a non-clean verdict, a focus file without a defer decision or a gate other than draft_gate", async () => {
+test("3652: no thread closes for a non-clean verdict, a focus file without a defer decision or the review gate", async () => {
   await withTempDir(async (tempDir) => {
     const deferFocus = path.join(tempDir, "defer.json");
     await writeFile(deferFocus, JSON.stringify({ items: [{ fingerprint: DEFERRED_FP, decision: "defer" }] }), "utf8");
@@ -96,7 +96,7 @@ test("3652: no thread closes for a non-clean verdict, a focus file without a def
       ["blocked by a gate blocker", { ...posted, reviewVerdict: "clean", gateBlockers: ["round_cap_reached"] }, { verdict: "clean", operatorFocusFile: deferFocus }],
       ["no defer decision", posted, { verdict: "clean", operatorFocusFile: fixFocus }],
       ["no focus file", posted, { verdict: "clean" }],
-      ["pre_approval_gate", posted, { verdict: "clean", gate: "pre_approval_gate", operatorFocusFile: deferFocus }],
+      ["review", posted, { verdict: "clean", gate: "review", operatorFocusFile: deferFocus }],
     ]) {
       const calls = [];
       const out = await resolveDeferredGateThreads(result, { repo: REPO, pr: PR, gate: "draft_gate", ...options }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeRunChild([node("T-def", 501, DEFERRED_FP)], calls) });

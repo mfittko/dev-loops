@@ -43,7 +43,7 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
-import { collectFingerprints, countUnresolvedGateAuthoredThreadsFromRawNodes, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker } from "../github/_gate-finding-surface.mjs";
+import { collectFingerprints, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mjs";
@@ -841,7 +841,7 @@ async function fetchLocalConflictFiles({ env = process.env, gitCommand = "git", 
 // No checkpoint recorded for this head and no delivered tackled handoff for the live head means nothing
 // to enforce here (a PR with no fixer-disposition ledger entry behaves exactly as before this
 // boundary existed) — returns null so the evaluator input omits the field.
-// A fixer handoff delivered for the live head that lists a tackled or partially_fixed thread, or a thread entry with a replyNote, with no checkpoint, means
+// A fixer handoff delivered for the live head that lists a tackled or partially_fixed thread with no checkpoint, means
 // verify-fixer-disposition never completed (a failed run writes none): report it incomplete as not_verified.
 // Scans every execution's handoff, not the latest plan: a later emission overwrites the plan but not the handoff.
 // Only absence (ENOENT) means "no handoff"; any other read or parse failure is reported incomplete like unreadable_checkpoint.
@@ -880,7 +880,7 @@ async function resolveUnverifiedFixerHandoff({ repo, pr, currentHeadSha, tmpRoot
     }
     if (!matchesLiveHead(handoff?.headSha)) continue;
     for (const entry of Array.isArray(handoff.dispositions) ? handoff.dispositions : []) {
-      if ((FIXER_COMMIT_CLAIM_KINDS.includes(entry?.disposition) || (typeof entry?.replyNote === "string" && entry.replyNote !== "")) && typeof entry.threadId === "string") {
+      if (FIXER_COMMIT_CLAIM_KINDS.includes(entry?.disposition) && typeof entry.threadId === "string") {
         incomplete.push({ threadId: entry.threadId, expectedCommit: entry.fixingCommitSha ?? null, failedStep: FIXER_DISPOSITION_FAILED_STEP.NOT_VERIFIED });
       } else if (entry?.disposition === "tackled" && typeof entry.reviewId === "string") {
         incomplete.push({ reviewId: entry.reviewId, expectedCommit: entry.fixingCommitSha ?? null, failedStep: FIXER_DISPOSITION_FAILED_STEP.NOT_VERIFIED });
@@ -1071,7 +1071,7 @@ async function countUnresolvedGateThreadsOf(payloads, runtime) {
 const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await countUnresolvedGateThreadsOf([threadsPayload], runtime))[0];
 
 // GATE-EXEC-THREAD-DISPOSITION: true when at least one gate-authored thread is open and every one is a judge-act code thread whose
-// recording round ran at a strict ancestor of the current head, read from the ledgers of the gate whose round the route runs (the
+// recording round ran at a head other than the current head, read from the ledgers of the gate whose round the route runs (the
 // same ledgers that round's fixed-act close reads). A question, an ambiguous ledger, a failed read or a pre_approval_gate
 // clean or findings-present verdict already posted at the current head (a blocked verdict does not count) fails closed to false, which keeps the fixer route. A round whose ledger exists
 // but whose verdict is not yet posted does not block the route, so the poster can enter the gate.
@@ -1362,6 +1362,11 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
     gateEvidence,
     unresolvedGateThreadCount,
     unresolvedUndeferredGateThreadCount,
+    // Resolved gate-authored threads (root author is the gate login) with their reply times; resolveDraftOpenActList binds them to the current head's round.
+    // The login lookup runs only when a resolved thread carries a finding marker.
+    resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
+      ? resolvedGateThreadsOf(threadsPayload, await resolveAuthenticatedLogin(runtime).catch(() => null))
+      : [],
     staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
     interpretation,
@@ -1465,6 +1470,18 @@ export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = pr
 }
 
 /**
+ * GATE-EXEC-THREAD-DISPOSITION: the fingerprints of `items` the coordinator closed with a decline reply for the current head's round.
+ * The detector and the clean verdict poster both read this set, so they agree on which act items are closed.
+ * `logs` are the gate's round logs; the one at the current head fixes the round time the decline reply must follow.
+ */
+export function declineClosedActFps(context, logs, items) {
+  if (!context?.resolvedGateThreads?.length) return new Set();
+  const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
+  const log = logs.find((entry) => String(entry.headSha).trim().toLowerCase() === head);
+  return declineClosedFingerprints(context.resolvedGateThreads, Date.parse(log?.loggedAt), new Set(items.map((f) => fingerprintFinding(f))));
+}
+
+/**
  * Issue 3105 AC15 (ADR 0288): the open act list of the current head's live draft_gate ledger, or null.
  * Null when the head has no live ledger with an open act item, past the cap (cap > 0 and round > cap) unless `operatorCleared` (then `{ operatorCleared: true }`, which routes the fixer with `--operator-focus-file`), and when every open item is a nit outside draft round 1.
  * At every round up to the cap an all-PR-body list is `{ bodyOnly: true }`: its exit is the body-only converged post (GATE-EXEC-NO-DEAD-END, ADR 0332).
@@ -1473,10 +1490,10 @@ export async function fetchCopilotEverFormallyRequested({ repo, pr }, { env = pr
  * `blockers` are the GATE-EXEC-SOFT-CAP blockers: those past the round cap, plus the blocked items of a body-only list at any round; below the cap every other act item goes to the fixer.
  * A hand-edited sealed ledger throws OUT_OF_BAND_WRITE.
  */
-export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => convergedCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
+export async function resolveDraftOpenActList(context, { repoRoot, cap, operatorCleared = false, deferred = new Set(), gate = "draft_gate", baseMergeRound = isBaseMergeRound, baseOnlyMerge =({ fromHead, head, mainRef, repoRoot: root }) => convergedCarryAccepts({ originHead: fromHead, headSha: head, baseRef: mainRef, repoRoot: root }) }) {
   const head = String(context.currentHeadSha ?? "").trim().toLowerCase();
   if (!/^[0-9a-f]{40,64}$/.test(head)) return null;
-  const options = { repo: context.repo, pr: context.pr, gate: "draft_gate", headSha: head };
+  const options = { repo: context.repo, pr: context.pr, gate, headSha: head };
   // The live ledger at the current head is that head's latest round; retained same-head rounds are earlier rounds.
   const logs = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead: true });
   let log = logs.find((entry) => String(entry.headSha).trim().toLowerCase() === head);
@@ -1484,8 +1501,15 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
   const allOpen = log ? listOpenActItems(log.findings) : [];
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing.
   // Fingerprinting runs only with a deferral, so a malformed finding never throws on the no-focus path.
-  const notDeferred = (items) => (deferred.size === 0 ? items : items.filter((f) => !deferred.has(fingerprintFinding(f))));
+  // An act item the coordinator declined for this head's list is closed the same way, so an all-declined list reaches the clean post.
+  const declined = declineClosedActFps(context, logs, allOpen);
+  const closedFps = new Set([...deferred, ...declined]);
+  // Past the cap the fixer runs only on an operator clear, so an operator clear keeps the focus file on the clean post as well.
+  const operatorClosed = operatorCleared || allOpen.some((f) => deferred.size > 0 && deferred.has(fingerprintFinding(f)));
+  const notDeferred = (items) => (closedFps.size === 0 ? items : items.filter((f) => !closedFps.has(fingerprintFinding(f))));
   let open = notDeferred(allOpen);
+  // A ready PR's pre_approval_gate round has no fixer-route list here: only the all-closed list, which routes to the clean post.
+  if (gate === "pre_approval_gate") return open.length === 0 && allOpen.length > 0 ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   let ledgerHead = head;
   // GATE-EXEC-NO-DEAD-END: a head with no live ledger that is a base-only merge of the reviewed head A keeps A's body-only list, so the post stays reachable after the base merge.
   const baseRefName = typeof context.prData?.baseRefName === "string" ? context.prData.baseRefName.trim() : "";
@@ -1503,7 +1527,7 @@ export async function resolveDraftOpenActList(context, { repoRoot, cap, operator
       if (baseOnly) break;
     }
   }
-  if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, blockers: [] } : null;
+  if (open.length === 0) return allOpen.length > 0 && ledgerHead === head ? { headSha: head, openActCount: 0, deferredAll: true, ...(operatorClosed ? { operatorClosed: true } : {}), blockers: [] } : null;
   // countCapRounds (countCompletedRounds without the base-merge-forced rounds) counts the round being posted, so the live ledger's round is one less; a base-merge-forced round never counts, as in the poster and the emitter.
   const round = await countCapRounds({ ...options, headSha: ledgerHead }, { repoRoot, prBase: baseRefName, includeLiveCurrentHead: true }) - 1;
   // The emitter refuses an all-PR-body act list (delta_body_only_act_set): its only exit is the ADR 0271 body-only converged post at every round up to the cap (ADR 0332); past the cap the earlier routing holds.
@@ -1768,8 +1792,8 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   const baseRefresher = runtime.checkBaseFreshness ?? (runtime.runChild ? null : checkBaseFreshness);
   const refreshBase = baseRefresher ? (base, head) => baseRefresher({ base, head, cwd: repoRoot, env: runtime.env ?? process.env, trusted: true }).catch(() => ({ ok: false, error: "base_fetch_failed", recovery: "retry the detector; fix the network or git remote access if the fetch keeps failing" })) : null;
   const capBrakes = await resolveCapBrakes(context, { repoRoot, config, operatorFocusFile, evaluateSize: runtime.evaluateSize, refreshBase }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; capBrakesError = error; return null; });
-  const draftOpenActList = context.prData?.isDraft === true
-    ? await resolveDraftOpenActList(context, { repoRoot, cap: draftGateConfig.maxReviewRounds ?? 0, operatorCleared: capBrakes?.operatorCleared === true, deferred }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
+  const draftOpenActList = typeof context.prData?.isDraft === "boolean"
+    ? await resolveDraftOpenActList(context, { repoRoot, cap: draftGateConfig.maxReviewRounds ?? 0, operatorCleared: capBrakes?.operatorCleared === true, deferred, gate: context.prData.isDraft ? "draft_gate" : "pre_approval_gate" }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; })
     : null;
   const bodyOnlyRetire = await resolveBodyOnlyRetire(context, { repoRoot, config });
   const result = evaluatePrGateCoordination(buildGateCoordinationEvaluatorInput({

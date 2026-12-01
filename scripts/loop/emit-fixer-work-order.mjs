@@ -49,10 +49,10 @@ review (CHANGES_REQUESTED or COMMENTED) by an OWNER/MEMBER/COLLABORATOR human or
 read live from the PR and pinned as review-body.json; it refuses a bot other than Copilot, an empty body and an unknown ID,
 and takes no --gate. --ci-file <path> takes the wait-pr-checks.mjs JSON of a red head (status and ciStatus
 "failure", headSha equal to --head-sha, non-blank failedChecks[].name; the order carries the first 50 names cut at 200 characters and the omitted count) as a ci-failure source with the same shape:
-its handoff is { headSha } and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
+its handoff is { headSha } (with the declined array when an act-list order declines an item) and joinRef is the outputRef. --gate applies only with --act-list-file, which may accompany --ci-file: the round's unposted act list (its verdict post was refused for red CI) then rides as a second act-list read and the fixer fixes both.
 When every failed check is a smoke job (viewer-smoke, deck-smoke, article-smoke; the verify aggregator is ignored, a lone failed verify also takes the live read, because wait-pr-checks omits a cancelled job-timeout smoke job from failedChecks), the emitter reads the head CI run from GitHub: it refuses and names scripts/github/rerun-failed-ci.mjs when every failed job timed out; it refuses and names scripts/github/rerun-failed-ci.mjs (which waits boundedly for the run) when the head CI run is not completed; at the third attempt or on a failed GitHub read it emits the fixer order.
 --completion-only (--phase full, one --act-list-file or --threads-file source; no --allowed-path or --operator-focus-file, the plan pins them) re-enters the incomplete full plan on disk for delivery only: it applies when the plan was pulled and its report is missing or predates the pull, and the local committed HEAD is the plan head or a descendant of it on a clean tree, and it emits an operation: complete order with empty allowedPaths that pushes that HEAD if the PR head is behind it, waits for CI and writes the handoff. Drift of the plan, its receipt, the source bytes, the branch or the tree refuses and writes nothing. A re-emission at the same head supersedes the earlier plan. --completion-only over an unpulled completion order refuses and names pulling its workOrderRef.
-The fixer commits, pushes, waits for CI and writes { headSha }, and the next gate round judges the fix at the pushed head. The mutation authority is
+The fixer commits, pushes, waits for CI and writes { headSha } (a gate fix order adds the declined array when it declines an item), and the next gate round judges the fix at the pushed head. The mutation authority is
 the PR's own head branch (gh pr view headRefName) and the --allowed-path selectors
 (default "." = the whole repository). A PR head other than --head-sha refuses.
 An --act-list-file source without --ci-file also refuses with verdict_not_posted until the --gate verdict review for --head-sha is posted on the PR (GATE-EXEC-POST-BEFORE-FIX; post it with dev-loops gate upsert-verdict --findings-ledger).
@@ -64,11 +64,11 @@ A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal 
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 Each run supersedes the previous emission for this PR. Dispatch the printed
 dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
-unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint or threadId, decision?, replyDisposition?, replyNote? }] }
+unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
 that renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS).
 A zero-thread --threads-file emission requires an --operator-focus-file with a round.
 An item decision picks among remedies its act item offers; only a defer or reject: decision closes the item. A draft_gate or pre_approval_gate act list past the cap needs a decision per act-item fingerprint or it refuses round_cap_reached (GATE-EXEC-CAP-BRAKES), and a posted blocked verdict whose causes hold no findings entry refuses blocked_without_findings (GATE-COMMENT-BLOCKED-BY); items need an
---act-list-file source (bound by fingerprint) or --threads-file source (bound by threadId, no decision); a closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint or thread id refuses and writes nothing. replyDisposition (tackled, partially_fixed, deferred or rejected) with a replyNote sets the verifier reply for that thread.
+--act-list-file source (bound by fingerprint); a --threads-file source takes only a round. A closed fingerprint item that the act list lacks is dropped, and every other unknown fingerprint refuses and writes nothing.
 It accepts no other brief, payload or summary input.
 Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
 
@@ -187,13 +187,13 @@ const CI_RED_HANDBACK = "hand back `ci_failed` with the failing check names";
 const CI_UNSETTLED_HANDBACK = "hand back `ci_pending` (`ci_unknown` when the checks cannot be read)";
 
 // The push, remote-head, CI-wait and one-line-handoff steps that end a ci-failure order, a gate fix order and a delivery-only order.
-function pushWaitHandoffSteps(workOrder, dispositionPath, push) {
+function pushWaitHandoffSteps(workOrder, dispositionPath, push, handoffTail = "") {
   const { branch, wait } = branchAndWait(workOrder);
   return `Do these steps in this order; none may be skipped or reordered:
 1. ${push}
 2. Confirm the remote head equals the pushed commit: run \`git ls-remote origin\` with the ref ${JSON.stringify(`refs/heads/${branch}`)}; it must print the pushed commit SHA. If it does not, stop and report.
 3. Run \`${wait}\`. ${WAIT_STEP_RULES} If CI is red (\`failure\`), ${CI_RED_HANDBACK}. If it is still not settled, reports \`stuck\` or \`changed\`, or exits 1 with an error, ${CI_UNSETTLED_HANDBACK}.
-4. Only when CI is green, write the handoff \`{ "headSha": "<full pushed SHA>" }\` to \`${dispositionPath}\` with the Write tool. This is the last step.
+4. Only when CI is green, write the handoff \`{ "headSha": "<full pushed SHA>" }\`${handoffTail} to \`${dispositionPath}\` with the Write tool. This is the last step.
 Edit rule: write file content only with the Edit and Write tools. Never write file content through Bash (heredoc, redirect, \`sed -i\`, or cp/mv onto a tracked file).`;
 }
 
@@ -208,8 +208,8 @@ ${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push th
 // A gate fix pass (an act list or the unresolved threads) pushes in the full phase and ends like a ci-failure order: the next gate round judges the fix at the pushed head.
 function gateFixFullTask(workOrder, dispositionPath) {
   const read = workOrder.requiredReads.find((entry) => entry.kind === workOrder.source);
-  return `Fix every item the \`${workOrder.source}\` read (${JSON.stringify(read.path)}) names, per agents/fixer.agent.md.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""} Post no thread reply and resolve no thread: the next gate round judges the fix at the pushed head. When you decline every item and make no commit, run no CI wait and no push: write the \`{ "headSha": "<unchanged head SHA>" }\` handoff.
-${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`)}`;
+  return `Fix every item the \`${workOrder.source}\` read (${JSON.stringify(read.path)}) names, per agents/fixer.agent.md.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""} Post no thread reply and resolve no thread: the next gate round judges the fix at the pushed head. When you decline an item, add a \`declined\` array to the handoff, one \`{ "id": "<${workOrder.source === "threads" ? "thread id" : "fingerprint"}>", "reason": "<text>" }\` per declined item${workOrder.source === "threads" ? "" : " (an act item with `clusterFingerprints` stands for each fingerprint it lists: add one entry per listed fingerprint when you decline it)"}; the coordinator posts the replies. When you decline every item and make no commit, run no CI wait and no push: write the \`{ "headSha": "<unchanged head SHA>" }\` handoff, with the \`declined\` array.
+${pushWaitHandoffSteps(workOrder, dispositionPath, `Commit the fixes and push them to branch ${JSON.stringify(workOrder.mutationAuthority.branch)}.`, " plus the `declined` array when you declined any item")}`;
 }
 
 // The numbered full-phase steps (issue 2787 C1): push, confirm the remote head, wait for CI, write the handoff, verify, --check.
@@ -690,7 +690,7 @@ async function emitPlan({
     throw new WorkOrderRefusal("delta_body_only_act_set", `delta_body_only_act_set: every act item is a PR-body item (no file, or remedyKind pr_body; items: ${refs}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
   }
   if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
-  if (operatorFocusRaw?.items?.some((item) => (item.threadId !== undefined) !== Boolean(threadsFile))) throw new OperatorFocusRefusal(`GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by ${threadsFile ? "threadId" : "fingerprint"} on this source`);
+  if (operatorFocusRaw?.items?.length > 0 && threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round");
   // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
   if (threadsFile) {
     const { parsed } = source, src = parsed?.source;
@@ -699,7 +699,7 @@ async function emitPlan({
       throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
     }
   }
-  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined, threadsFile ? (source.parsed?.threads ?? []).map((thread) => thread?.threadId) : undefined);
+  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined);
   // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
   if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
   // Mutation authority comes from the PR itself, never from the caller.

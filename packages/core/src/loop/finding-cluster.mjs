@@ -297,6 +297,9 @@ function mergeRemediationScope(kept, sibling) {
     set("siblingRemediations", [...(Array.isArray(kept.siblingRemediations) ? kept.siblingRemediations : []), entry]);
   }
   // The kept member stands for the whole cluster, so it carries every member severity (the fixer's low/nit guard reads these).
+  // Declining the kept member declines every merged member, so the list carries each member fingerprint (the coordinator closes a merged gate thread only when all are declined).
+  const fingerprints = [...new Set([...(Array.isArray(kept.clusterFingerprints) ? kept.clusterFingerprints : [kept.fingerprint]), sibling.fingerprint].filter((f) => typeof f === "string" && f.trim()))];
+  if (fingerprints.length > 1) set("clusterFingerprints", fingerprints);
   const severities = [...new Set([...(Array.isArray(kept.clusterSeverities) ? kept.clusterSeverities : [kept.severity]), sibling.severity].filter((s) => typeof s === "string"))];
   if (severities.length > 1) set("clusterSeverities", severities);
   return merged;

@@ -38,6 +38,7 @@ export const REVIEW_THREADS_QUERY = [
   "              id",
   "              databaseId",
   "              body",
+  "              createdAt",
   "              authorAssociation",
   "              viewerDidAuthor",
   "              pullRequestReview {",

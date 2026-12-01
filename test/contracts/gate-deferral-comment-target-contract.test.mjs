@@ -62,7 +62,14 @@ test("GATE-EXEC-THREAD-DISPOSITION states the act-thread exclusion and that a ga
     ["`act`", "no stamp", "no reply", "no resolve", "no deferral comment entry", "fixed-act close", "judge rerun"],
     ["A gate fix pass", "posts no reply", "resolves no thread"],
     ["`close-gate-findings.mjs`", "closes a gate-authored judge `act` thread", "evidence-only", "PR-body act close"],
+    ["an act ledger whose head differs from the current head (a push or a rebase moved it)"],
+    ["an act ledger at the current head never closes"],
+    ["`declined` array", "`{ id, reason }`"],
+    ["`reply-resolve-review-thread.mjs`", "`--disposition rejected`", "`--disposition fixed`"],
+    ["a question the judge disposed `reject`", "answered or not"],
+    ["count a declined act item as closed", "need no operator focus file"],
   ], "GATE-EXEC-THREAD-DISPOSITION");
+  assert.doesNotMatch(section, /strict ancestor|resolving answer reply/);
   assert.doesNotMatch(section, /PR's tracked follow-up issue/);
 });
 

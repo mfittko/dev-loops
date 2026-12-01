@@ -15,7 +15,7 @@ import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mjs";
-import { deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
+import { declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
 import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -74,7 +74,7 @@ import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerd
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
-import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
+import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { spawnSync } from "node:child_process";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
@@ -374,7 +374,7 @@ Required:
                                             without --findings-ledger still requires the flag, ignores its
                                             value and derives "mark ready for review".)
 Optional:
-  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES). An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
+  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
   --converged-json <path>                   draft_gate body-only post
                                             { fixerCommit, actList, bodyOnly: true }.
                                             A round whose open act items are
@@ -1111,7 +1111,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // Default execution mode to inline_single_agent when omitted. inlineReason is
   // only meaningful for inline mode; drop it for fanout_fanin to avoid recording
   // a misleading reason.
-  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate") throw parseError("--operator-focus-file applies only to a draft_gate post");
+  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw parseError("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
   options.executionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   if (options.executionMode !== "inline_single_agent") {
     options.inlineReason = undefined;
@@ -2885,17 +2885,17 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
   );
 }
 
-// GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
+// GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate or pre_approval_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
 // A thread closes only when every fingerprint on it is deferred; every other gate thread stays open.
 export async function resolveDeferredGateThreads(result, options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  if (!result?.ok || options.gate !== "draft_gate" || options.operatorFocusFile === undefined) return result;
+  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || options.operatorFocusFile === undefined) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   if (deferred.size === 0) return result;
   const gh = { env, ghCommand, runChild };
   const login = await resolveAuthenticatedLogin(gh);
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
-  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean draft_gate verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
     const marker = thread.isResolved || thread.author !== login ? null : parseFindingMarker(thread.body);
@@ -3065,7 +3065,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
   const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   const guardedActItems = async (findings) => {
-    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)));
+    // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
+    const declined = coordinationContext?.resolvedGateThreads?.length
+      ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
+      : new Set();
+    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {
@@ -3211,7 +3215,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${coordination.reason})`);
       }
     }
-    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate") throw new Error("--operator-focus-file applies only to a draft_gate post");
+    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
     const requestedGateAction = resolveGateAction(options.gate);
     const prIsDraft = Boolean(coordinationContext.prData?.isDraft);
     if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied) {
@@ -3609,7 +3613,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     const capRound = cap > 0 ? await countCapRounds(capOptions, { repoRoot, prBase: capBase }) : 0;
     const gateBlockers = [
       ...collectPreApprovalGateBlockers(options.gate, coordinationContext?.refinementArtifact),
-      ...(isPastRoundCap(capRound, cap) ? pastCapBlockers(roundFindings, { round: capRound, cap, scoped: capRound > cap }) : []),
+      ...(isPastRoundCap(capRound, cap) ? pastCapBlockers([...roundFindings.filter((f) => !isOpenActItem(f)), ...guardedRoundActs], { round: capRound, cap, scoped: capRound > cap }) : []),
     ];
     const composedVerdict = composeCheckpointVerdict({ reviewVerdict: ledgerVerdict, blockers: gateBlockers });
     if (options.verdict === undefined) {

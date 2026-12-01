@@ -8,7 +8,6 @@
  * finding/review markers, the in-diff position walk, the ledger read, and the
  * round number — so the two can never drift apart on a shape they both parse.
  */
-import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
@@ -216,6 +215,39 @@ export function collectFingerprints(text, set) {
   for (const match of text.matchAll(FINDING_MARKER_FP_ONLY_RE)) {
     set.add(match[1]);
   }
+}
+
+/**
+ * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
+ * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
+ * `repliedAt` holds the creation time (ms) of each later comment authored by that login; a reply by another login closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
+ */
+export function resolvedGateThreadsOf(threadsPayload, login) {
+  if (!login || !Array.isArray(threadsPayload)) return [];
+  return threadsPayload.flatMap((node) => {
+    const [root, ...replies] = node?.comments?.nodes ?? [];
+    if (!node?.isResolved || root?.author?.login !== login) return [];
+    const marker = parseFindingMarker(root.body);
+    if (!marker) return [];
+    const fps = new Set([marker.fp]);
+    collectFingerprints(root.body, fps);
+    return [{ fps: [...fps], repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
+  });
+}
+
+/**
+ * GATE-EXEC-THREAD-DISPOSITION: the fingerprints the coordinator closed with a decline reply for the round logged at `since` (ms).
+ * One reply posted after the round's ledger was logged binds the thread to that round: an earlier round's close replies predate it.
+ * A merged thread counts only when every member fingerprint is in `actFps`, as the coordinator replies `rejected` only then.
+ * No usable `since` closes nothing.
+ */
+export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
+  const closed = new Set();
+  if (!Number.isFinite(since)) return closed;
+  for (const { fps, repliedAt } of resolvedGateThreads ?? []) {
+    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.forEach((fp) => closed.add(fp));
+  }
+  return closed;
 }
 
 // ---------------------------------------------------------------------------
@@ -979,8 +1011,8 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
  * bucket ("question", "nit", and every other (defect: high/medium/low)
  * gate-authored severity) so a refusal surface (ready-for-review.mjs) can
  * name a remedy specific to each reported blocking reason, instead of one
- * generic instruction that cannot clear every case: a judge-rejected-but-
- * unanswered question cannot be cleared by fixer triage alone
+ * generic instruction that cannot clear every case: a judge-rejected
+ * question is closed by a close-gate-findings rerun, not by fixer triage
  * (GATE-EXEC-FINDING-THREADS, ADR 0088), and a nit is never a fixer target
  * at all — it is closed by the disposition
  * pass (close-gate-findings.mjs) on a judge reject, a judge defer or an evidence-only judge act, unlike a defect severity, which the fixer
@@ -1595,23 +1627,12 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
   return { disposition: winners[0].disposition, rationale: winners[0].rationale, reason: winners[0].reason, ...(winners[0].remedyKind ? { remedyKind: winners[0].remedyKind } : {}), ...verdictHeadOf(winners) };
 }
 
-// True when ancestor is a different commit that the repo's history places strictly before head (any git error fails closed).
-export function isStrictAncestor(ancestor, head, repoRoot) {
-  if (ancestor.toLowerCase() === head.toLowerCase()) return false;
-  try {
-    execFileSync("git", ["merge-base", "--is-ancestor", ancestor, head], { cwd: repoRoot, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined }, stdio: "ignore" });
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 // GATE-EXEC-THREAD-DISPOSITION: the one prior-act test of the fixed-act close and of the coordinator's route to it. True when the newest
-// ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a strict ancestor of `headSha`. Both callers
-// pass the gate whose round runs next, so the route predicts exactly what that round's close reads.
+// ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a head other than `headSha` (a push or a
+// rebase moved the head). Both callers pass the gate whose round runs next, so the route predicts exactly what that round's close reads.
 export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
   const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
-  return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && isStrictAncestor(prior.headSha, headSha, repoRoot));
+  return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
 }
 
 // Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses
