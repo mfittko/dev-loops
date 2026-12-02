@@ -11266,7 +11266,7 @@ test("issue 3746: an ADR-only fix after a clean round runs the scoped final roun
   }
 });
 
-test("issue 3682: at round cap+2 after a clean scoped round, a decided cap round clears an ADR-only fix and still refuses a code file", async () => {
+test("issue 3682: at round cap+2 after a clean scoped round, an ADR-only fix runs the scoped round and a code file still refuses", async () => {
   const act = { severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" };
   for (const [pr, relPath, content, adrOnly] of [[81, "docs/decisions/0999-record.md", "# ADR\n", true], [82, "src/new.mjs", "export const added = 1;\n", false]]) {
     const { repoRoot, baseSha } = await makeBaseDiffRepo();
@@ -11284,10 +11284,12 @@ test("issue 3682: at round cap+2 after a clean scoped round, a decided cap round
       const ledger = (headSha, verdict, loggedAt, findings) => JSON.stringify({ repo: "owner/repo", pr, gate: "draft_gate", headSha, verdict, loggedAt, findings });
       await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), ledger(capHead, "findings_present", "2026-11-02T00:00:00.000Z", [act]), "utf8");
       await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), ledger(baseSha, "clean", "2026-11-03T00:00:00.000Z", []), "utf8");
-      const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${pr}`);
-      await mkdir(planDir, { recursive: true });
-      const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
-      await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
+      if (!adrOnly) {
+        const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", `pr-${pr}`);
+        await mkdir(planDir, { recursive: true });
+        const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
+        await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
+      }
       const result = await runPreApprovalContext(repoRoot, pr, newHead, baseSha, "draft_gate");
       if (adrOnly) {
         assert.notEqual(result.exitCode, 1, result.out);

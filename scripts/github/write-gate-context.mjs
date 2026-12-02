@@ -2243,7 +2243,7 @@ async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, inc
   const closed = await readClosedPriorRoundLogs(options, { repoRoot, includeLiveCurrentHead });
   if (closed.length === 0) return null;
   // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round).
-  // With requireActItems (an over-budget fix) and a clean latest round, the most recent earlier round with act items decides (the cap round's items); with none, only the smaller fix or a larger budget exits.
+  // With requireActItems (an over-budget fix) and a clean latest round, nothing decides; only the smaller fix or a larger budget exits.
   const basis = decisiveBasis(closed, requireActItems);
   if (!basis) return null;
   // Past a clean latest round an over-budget fix stays with the smaller fix or a larger budget.
@@ -2309,7 +2309,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
   let decision = decideCapRound({ round, cap, fixBudget });
   if (decision.action === "operator" && ["round_cap_reached", "cap_fix_over_budget"].includes(decision.reason)) {
     // GATE-EXEC-CAP-BRAKES: an operator clear of the latest round's act items opens one more scoped round, once per distinct act-item set.
-    // An over-budget fix needs act items to decide (the earlier cap round's when the latest is clean); with none, only a smaller fix or a larger budget exits.
+    // An over-budget fix needs the latest round's act items to decide; with a clean latest round nothing decides and only a smaller fix or a larger budget exits.
     const overBudget = decision.reason === "cap_fix_over_budget";
     const cleared = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: overBudget });
     if (cleared && overBudget) return cleared;
@@ -2318,7 +2318,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
       decision = decideCapRound({ round: cap + 1, cap, fixBudget: { ...clearedFacts, maxLines: fixBudget.maxLines } });
       // The operator decision clears an over-budget fix at round cap+2 as it clears round_cap_reached.
       if (decision.action === "scoped_final_round") return cleared;
-      // Only decided act items (the earlier cap round's when the latest is clean) clear the over-budget fix.
+      // Only decided act items of the latest round clear the over-budget fix.
       if (decision.reason === "cap_fix_over_budget") {
         const decided = await resolveOperatorClearedRound(options, { repoRoot, cap, prBase, requireActItems: true });
         if (decided) return decided;
