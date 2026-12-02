@@ -70,7 +70,7 @@ test("the low/nit refusal and coercion code is pinned to the rule text", async (
 
 // A paraphrased restatement of a rule outcome is a second definition even when no verbatim body is pasted (AC10).
 const OUTCOME_PHRASES = {
-  "GATE-EXEC-LOW-ROUND-FLOOR": [/at `pre_approval_gate`.{0,80}\bdefer\b/i, /\bdefer\b.{0,80}at `pre_approval_gate`/i, /\bfrom round 2\b.{0,80}\bnit\b/i, /\bnit\b.{0,80}\bfrom round 2\b/i, /\bis `act` below the round cap/i, /promoted to `medium`/i],
+  "GATE-EXEC-LOW-ROUND-FLOOR": [/at `pre_approval_gate`.{0,80}\bdefer\b/i, /\bdefer\b.{0,80}at `pre_approval_gate`/i, /\bfrom round 2\b.{0,80}\bnit\b/i, /\bnit\b.{0,80}\bfrom round 2\b/i, /\bround 2 on\b.{0,80}\bfloors at `reject`/i, /promoted to `medium`/i],
 };
 
 test("S1 rule outcome phrases appear under agents/ and skills/ only in the owning rule line", () => {

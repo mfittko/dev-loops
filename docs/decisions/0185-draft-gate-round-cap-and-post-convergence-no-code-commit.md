@@ -8,6 +8,8 @@ Amended by [ADR 0208](./0208-draft-cap-round-fixed-goes-ready.md).
 
 Amends [ADR 0168](./0168-draft-gate-low-nit-convergence.md): after a `draft_gate` round converges under 0168, tooling will refuse a code commit on that head. Enforcement ships in a later slice of issue 2462. Until then `GATE-EXEC-LOW-NIT-CONVERGENCE` is unchanged and still prescribes the one `commit_only` fixer pass for an all-low/nit act list. The records that introduced 0168 stay unedited.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the writer keeps `resurfaces` for an operator-decided fingerprint whatever file the rewording cites.
+
 ## Context
 
 Across 49 pull requests with two or more draft rounds, 99 new act findings first appeared at round 4 or later. Most were low or nit. A round whose act items are all low or nit never converged, because each fixer pass added code that the next full round reviewed again. Operator decisions of 2026-10-25 (PR 2848 and PR 2916 retros) set the rule for the head after convergence.

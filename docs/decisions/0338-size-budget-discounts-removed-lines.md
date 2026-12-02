@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-28 ([issue 3574](https://github.com/mfittko/dev-loops/issues/3574)).
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the discounted `wholeLogicLoc` also feeds the cap-brake growth check and the cap-round fix budget.
+
 ## Context
 
 The size budget measured a deletion at full weight. A PR that removes a large amount of code reached the soft and waiver thresholds as if it had added that code, although a deletion costs less review effort. The v1.0.13 deslag work deletes a lot of code, so the budget forced splits and waivers on PRs that shrink the repository. Issue 3574 asks for a discount on removed lines.

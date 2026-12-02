@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-02
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the `emit-fixer-work-order.mjs` refusal for resolved threads is deleted, and `GATE-EXEC-ROUND-CAP-NO-DECLINE-RESOLVE` has `enforcement: agent`.
+
 ## Context
 
 Issue [2577](https://github.com/mfittko/dev-loops/issues/2577) tracks the decline-and-resolve path at the Copilot round cap. On PR [3017](https://github.com/mfittko/dev-loops/pull/3017) the coordinator declined two Copilot threads and resolved them. The thread-route fixer then refused to start. `emit-fixer-work-order.mjs --threads-file` accepts only unresolved threads. The raw unresolve mutation is denied by `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`, so no agent path could reopen the threads.

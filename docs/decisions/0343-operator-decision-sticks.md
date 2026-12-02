@@ -6,6 +6,8 @@ Accepted — 2026-11-30 ([issue 3577](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0205](./0205-operator-focus-work-order-field.md) and [ADR 0291](./0291-fixer-focus-items-carry-reply-disposition-and-thread-binding.md): an operator `reject:` closes an act item like `defer`, and both decisions bind a reworded repeat. Widens the `resurfaces` match of [ADR 0185](./0185-draft-gate-round-cap-and-post-convergence-no-code-commit.md) from the same defect to the same defect in other words. The records stay unedited.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the writer keeps `resurfaces` for an operator-decided fingerprint whatever file the rewording cites.
+
 ## Context
 
 An operator decision is a fingerprint item of the operator focus file. The fingerprint hashes the summary text, so a reviewer who rewords a decided finding in the next round produces a new fingerprint. The judge marked the rewording `act` again. The operator decided it again in every round, and on PR 3689 the repeat ended in a `round_cap_reached` stop. A `reject` had no typed form and closed nothing.

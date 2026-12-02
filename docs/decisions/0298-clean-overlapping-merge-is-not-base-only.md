@@ -8,6 +8,8 @@ Amends decision 3 of [ADR 0255](./0255-code-range-delta-without-fixer-plan.md). 
 
 Amends the base-only rule of [ADR 0197](./0197-closure-round-survives-a-base-only-merge.md) for an identical change on both parents. Every other decision of that record stays in force, and the record stays unedited beyond its Status.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the closure round diffs from `fromHead` merged with the current base (`closureDeltaFrom`), and a clean overlapping merge routes to the base-merge route, which reviews the full PR diff.
+
 ## Context
 
 PR 3350 deadlocked ([issue 3356](https://github.com/mfittko/dev-loops/issues/3356)). Its branch merged `origin/main` cleanly, and main and the PR had both changed some of the same files. The two routes that clear a cap-round head disagreed about that merge. `isBaseOnlyMergeSince` said the merge is not base-only, so `gate extend-cap-round-chain` refused with `logic_commit_in_range`. The reviewer-only delta (`reviewerOnlyBase`) found no remerge path and reported no PR-own range. The cap-round chain at the merge head could not clear, and `loop gate-coordination` returned `report_blocked` (`round_cap_reached`, `no_clearing_record`).
