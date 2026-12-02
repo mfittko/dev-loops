@@ -90,7 +90,7 @@ Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions]
 `MAIN-AGENT-CONFIRM-STOP`: On a stop instruction the orchestrator reaps orphaned shells and finished-agent leftovers with process tools. It stops an active coordinator only on an instruction that names that coordinator's work. When the referent is ambiguous, the orchestrator names the referent back and asks first (operator, 2026-09-21).
 
 <!-- rule: MAIN-AGENT-DISPATCH-CLOSES-ISSUE -->
-`MAIN-AGENT-DISPATCH-CLOSES-ISSUE`: Each new coordinator dispatch targets an issue that closes in one PR (`Closes #N`), and the orchestrator cuts no new slices unless a lane is blocked now (operator, 2026-11-17). A recurring issue may close the small folded issues listed under it.
+`MAIN-AGENT-DISPATCH-CLOSES-ISSUE`: Each new coordinator dispatch targets an issue that closes in one PR (`Closes #N`), and the orchestrator cuts no new slices unless a lane is blocked now (operator, 2026-11-17). A recurring issue may close the small folded issues listed under it. The PR keeps one `Closes #N` line for the recurring issue, and the orchestrator closes each folded issue with a fix comment after the merge.
 
 ## Generic Codex dispatch
 
