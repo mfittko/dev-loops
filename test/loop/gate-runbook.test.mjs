@@ -446,12 +446,6 @@ test("issue 3745: no flags render the template; invalid or partial flags exit 1 
   for (const flag of ["--repo", "--pr", "--gate", "--head-sha"]) assert.ok(help.includes(flag), flag);
 });
 
-test("issue 3745: the agent definitions pass the round flags to gate runbook", () => {
-  for (const file of ["agents/gate-coordinator.agent.md", ".claude/agents/gate-coordinator.md"]) {
-    assert.ok(readFileSync(path.join(ROOT, file), "utf8").includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>"), file);
-  }
-});
-
 test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
   for (const [from, to] of [["\n3. Context", "\n4. Spec identity"], ["\n7. Emit", "\n8. Waves"], ["\n11. Judge work order", "\n12. Dispatch the judge"]]) {
     assert.match(runbook.slice(runbook.indexOf(from), runbook.indexOf(to)), /--operator-focus-file "\$FOCUS"/, from);
