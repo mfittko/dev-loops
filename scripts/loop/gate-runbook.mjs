@@ -165,7 +165,7 @@ function markedRuleIds(docsDir) {
 
 export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   const contract = path.join(docsDir, CONTRACT_FILE);
-  const rerun = `then rerun ${RUNBOOK_COMMAND}.`;
+  const rerun = `then rerun ${RUNBOOK_COMMAND} --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>.`;
   if (!existsSync(contract)) {
     return refuse("contract_missing", `The gate contract is missing: ${contract}`, `operator: reinstall the dev-loops package or restore ${contract} from the dev-loops source checkout, ${rerun}`);
   }
@@ -190,10 +190,10 @@ function validateRound(values) {
   const given = ROUND_FLAGS.filter((f) => values[f] !== undefined);
   if (given.length === 0) return;
   if (given.length !== ROUND_FLAGS.length) throw new Error(`Pass all of --${ROUND_FLAGS.join(", --")} or none; missing: ${ROUND_FLAGS.filter((f) => !given.includes(f)).map((f) => `--${f}`).join(", ")}`);
-  if (!/^[^/\s]+\/[^/\s]+$/.test(values.repo)) throw new Error(`--repo must be <owner>/<name>: ${values.repo}`);
+  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(values.repo)) throw new Error(`--repo must be <owner>/<name>: ${values.repo}`);
   if (!/^[1-9]\d*$/.test(values.pr)) throw new Error(`--pr must be a positive integer: ${values.pr}`);
   if (!["draft_gate", "pre_approval_gate", "review"].includes(values.gate)) throw new Error(`--gate must be draft_gate, pre_approval_gate or review: ${values.gate}`);
-  if (!/^[0-9a-f]{40}$/i.test(values["head-sha"])) throw new Error(`--head-sha must be 40 hex characters: ${values["head-sha"]}`);
+  if (!/^[0-9a-f]{40}$/.test(values["head-sha"])) throw new Error(`--head-sha must be 40 hex characters: ${values["head-sha"]}`);
 }
 
 /** Replace $G, $F and $A (not a longer name such as $FOCUS) with literal paths under the launcher-cwd root. */
