@@ -2,17 +2,29 @@
 
 All notable changes to this project will be documented in this file.
 
-## 1.0.13-pre.2
+## 1.0.13
 
 ### Added
 
+- `resolve-pr-conflicts.mjs` regenerates a conflicted root lockfile from the base side with one fixed install command per name; a failed regenerate aborts the merge (#3602)
 - `loop info --issue` and `loop info --pr` report a lane's last activity and flag a stale lane with its resume command (#1963)
 - `workflow.stallDetection.laneThresholdMinutes` sets the stale-lane window, default 120 minutes (#1963)
 - The fixer and developer agents carry a `## Hard limits` section, and the fixer searches every site of a stale or contradicting claim before it edits (#3654)
 - `loop spec-lint` reports `merge_condition_row` for a matrix row that waits on operator approval or final-head gate evidence; move it to the `Merge conditions` line (#3708)
+- The Claude Bash gate denies shell file writes from coordinators, developers and fixers (`OPS-EDITOR-TOOL-WRITES`) (#2683)
+- The `review` submit choice offers a human-style review: a visible opener over the collapsed gate report, and only act or unjudged findings inline (#3200)
+- Draft cap defaults to 2 with a scoped final round, a growth brake and a `growth_unread` stop; an operator focus decision clears `cap_fix_over_budget` (#3464)
+- `gates.preApproval.maxReviewRounds` caps `pre_approval_gate` rounds and a scoped final round follows the cap, within `gates.capFixMaxLines` (#3357)
+- A `blocked` gate verdict names its causes in a `Blocked by` line, and a block without findings asks for an operator step instead of a fix round (#3357)
+- PR CI waits explain checks that remain in progress despite a success conclusion and completion time (#3561)
 
 ### Changed
 
+- Agent prose: `DESIGN-SIMPLEST-FIRST` now binds every role, so an addition that no AC row names goes to the operator and stays out of the change (#3212)
+- This repository's `.devloops` sets `refinement.maxCopilotRounds` to 1 again, restoring one Copilot review round per PR (#3341)
+- A new ADR takes its issue number as the filename prefix; the merge-time `adr_number_collision` check and its renumber helpers are removed (#3351)
+- Contract and skill prose: window hunks of 23 contract, agent and skill docs are condensed, and a decision-record citation names the validator check (#3479)
+- The grill no longer emits `grill-clean` while the results comment holds an open watchpoint, unconfirmed claim or open question (#3530)
 - The delta review core, the delta record module and their last readers are deleted, with two delta rules; an all-PR-body act list refuses with `delta_body_only_act_set` (#2937)
 - The pre-push delta checker and its `loop pre-push-delta` command are deleted, with six `PRE-PUSH-DELTA-*` rules; surviving helpers moved (#2937)
 - The gate fix pass has no `commit_only` phase, push-authority check or `gate close-sequence`; a stale sequence marker blocks no base merge (#2937)
@@ -77,9 +89,23 @@ All notable changes to this project will be documented in this file.
 - A slice PR may link its issue with `Refs #<n> [slice: <id>]` and keeps spec authority via that issue; `pr create` skips the sibling-PR refusal for it (#3694)
 - The fixer prompt adds an advisory self-check of its own diff before staging; it never blocks the push (#3713)
 - Follow-ups stay as comments on the target issue; the combined release retro decides file, fold or drop, and every new issue needs the operator's ask approval (#3716)
+- A unit coordinator continues at routine gate boundaries and hands back at a stop or after three; ready-flip reasons name `dev-loops pr ready-for-review` (#3097)
+- A `draft_gate` round now runs at a stale base. Only `pre_approval_gate` and `merge-pr` require a head that contains `origin/<base>` (#3571)
+- A `draft_gate` round whose open act items are all PR-body items now exits through the body-only converged post at every round up to the cap, with no operator step (#3611)
+- `emit-fanout-dispatch.mjs --pending --retry-crashed <unit>` tells a named crashed unit to pass `--same-head-retry`, so its stale sentinel no longer blocks it (#3642)
 
 ### Fixed
 
+- A plan-mode gate wait that times out now names a dead-unit remedy: re-dispatch a finished but still missing unit once, then stop with units_stalled (#3091)
+- The fixer work-order emitter takes only a bound `capture-review-threads --unresolved --bodies` file as a threads source and refuses a list-shaped file with the capture command as recovery (#3457)
+- Audit correctness fixes (slice s1-fixes): the queue auto-file counter is removed, remedies and help texts name real commands, and contracts, records and links match the shipped behavior (#3479)
+- The release runbook lands the version bump through a release PR and tags the squash commit, with no push to `main` (#3479)
+- `queue reorder` refuses items from different Status columns with `INVALID_MIXED_STATUS` (renamed from `MIXED_STATUS`) and exit 1 (#3479)
+- `queue reorder` now refuses a mixed-Status pair in the flag form (`--item [--after]`) too (#3479)
+- `queue reorder` flag-form output now carries `after_ref` and the `before` and `after` column snapshots, the same shape as the subcommand forms (#3479)
+- The fresh-context sentinel refusal now names the recovery steps: re-emit the unit with --retry-crashed, after a round retirement when the context was rebuilt (#3548)
+- A gate fix pass now closes its threads: a judge-rejected question closes answered or not, and a declined or fixed gate thread closes after the pass (#3651)
+- The subagent merge-script deny matches the run position on shell words, so a quoted pattern or a newline no longer denies a read-only command (#3727)
 - A Copilot review body that starts with `Copilot was unable to review this pull request` (the quota error) now classifies as `review_error` like `Copilot encountered an error` (#3323)
 - The branch guard refuses with `worktree_list_failed` and a recovery when `git worktree list` fails, instead of passing (#3471)
 - The commit-msg hook checks only the text above the scissors line, so `git commit -v` no longer refuses a diff that quotes `#<n>` (#3471)
@@ -101,24 +127,6 @@ All notable changes to this project will be documented in this file.
 - A prefix-changing context rebuild retires a posted round of PR-body act items and reruns every unit, so it no longer refuses with GATE-EXEC-ROUND-RETIREMENT; a code act item still refuses (#3684)
 - Seven `scripts/github/` scripts now refuse a short flag such as `-s` as the value of a string flag, with `Missing value for <flag>` (#3705)
 - A question-severity gate finding never blocks: an all-question act becomes defer, the cap round and verdict poster drop it, and `judge-pass` returns `questions[]` (#3723)
-
-## 1.0.13-pre.1
-
-### Added
-
-- The Claude Bash gate denies shell file writes from coordinators, developers and fixers (`OPS-EDITOR-TOOL-WRITES`) (#2683)
-- The `review` submit choice offers a human-style review: a visible opener over the collapsed gate report, and only act or unjudged findings inline (#3200)
-- Draft cap defaults to 2 with a scoped final round, a growth brake and a `growth_unread` stop; an operator focus decision clears `cap_fix_over_budget` (#3464)
-
-### Changed
-
-- A unit coordinator continues at routine gate boundaries and hands back at a stop or after three; ready-flip reasons name `dev-loops pr ready-for-review` (#3097)
-- A `draft_gate` round now runs at a stale base. Only `pre_approval_gate` and `merge-pr` require a head that contains `origin/<base>` (#3571)
-- A `draft_gate` round whose open act items are all PR-body items now exits through the body-only converged post at every round up to the cap, with no operator step (#3611)
-- `emit-fanout-dispatch.mjs --pending --retry-crashed <unit>` tells a named crashed unit to pass `--same-head-retry`, so its stale sentinel no longer blocks it (#3642)
-
-### Fixed
-
 - The fixer verifier no longer resolves threads at a pushed head with unregistered checks, and a `ci_pending` refusal publishes no join report, so a rerun after CI settles does (#3518)
 - A draft_gate or pre_approval_gate verdict post submits the caller's own pending tool draft review, and refuses with a recovery for a human draft (#3568)
 - The five `loop ui-review-*` stages accept `--out <path>` to save their result JSON, and `ui-review-provision` stops with `ready-url-in-use` when an earlier app already answers `readyUrl` (#3581)
@@ -139,17 +147,6 @@ All notable changes to this project will be documented in this file.
 - Carry-forward carries whole base units, and only a findings log blocks automatic round retirement, so a clean round writes its log without an operator step (#3634)
 - Carry-forward re-runs an angle named by a prior finding that has no provenance.perAngle row, and --rerun-angle accepts it, instead of refusing the whole plan (#3638)
 - The `draft_gate` verdict writer takes `--operator-focus-file`, so an operator-cleared cap round posts its clean closing verdict and the PR leaves draft (#3639)
-
-## 1.0.13-pre.0
-
-### Added
-
-- `gates.preApproval.maxReviewRounds` caps `pre_approval_gate` rounds and a scoped final round follows the cap, within `gates.capFixMaxLines` (#3357)
-- A `blocked` gate verdict names its causes in a `Blocked by` line, and a block without findings asks for an operator step instead of a fix round (#3357)
-- PR CI waits explain checks that remain in progress despite a success conclusion and completion time (#3561)
-
-### Fixed
-
 - Codex PR coordinators report missing reviewer dispatch before claiming the runner for a full lifecycle gate (#3549)
 - The pre-push hook no longer enforces gate fix push authority, so a fix sequence whose delta review cannot clear no longer deadlocks the push (#3579)
 
