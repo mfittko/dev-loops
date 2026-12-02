@@ -12,6 +12,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
+import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
@@ -215,6 +216,15 @@ export function collectFingerprints(text, set) {
   for (const match of text.matchAll(FINDING_MARKER_FP_ONLY_RE)) {
     set.add(match[1]);
   }
+}
+
+/** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
+export function isDeferredGateThread(body, deferredFps) {
+  const marker = parseFindingMarker(body);
+  if (!marker) return false;
+  const fps = new Set([marker.fp]);
+  collectFingerprints(body, fps);
+  return [...fps].every((fp) => deferredFps.has(fp));
 }
 
 /**
@@ -1312,7 +1322,7 @@ export async function findOwnPendingDraft({ repo, pr }, gh) {
   const match = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), gh))
     .find((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
   if (!match) return null;
-  return { id: match.id, isToolDraft: typeof match.body === "string" && match.body.startsWith("Reviewer-loop draft verdict:") };
+  return { id: match.id, isToolDraft: typeof match.body === "string" && match.body.startsWith(DRAFT_VERDICT_PREFIX) };
 }
 
 /**

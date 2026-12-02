@@ -1867,6 +1867,21 @@ test("buildGateContext mustRerun union skips an angle whose only config entry is
   }, { name: "orphan-angle", persona: "review", prompt: "p", enabled: false });
 });
 
+test("buildGateContext mustRerun union matches angle names case-insensitively across gates", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-case-"));
+  const id = { ...planId, gate: "draft_gate" };
+  const config = { version: 1, gates: { draft: { angles: ["correctness", { name: "Foo", persona: "review", prompt: "p", enabled: false }] }, preApproval: { angles: [{ name: "foo", persona: "review", prompt: "p" }] }, review: { angles: ["correctness"] } } };
+  try {
+    const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "foo", reason: "x" }] }));
+    const { artifact } = await buildGateContext({ config, ...id, hasFullLabel: true }, { repoRoot });
+    assert.ok(artifact.resolvedAngles.map((a) => a.toLowerCase()).includes("foo"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 test("unionRationale replaces the resolver dropped row of a union-added angle with the added row", () => {
   const rows = unionRationale([{ angle: "orphan-angle", action: "dropped", reason: "not relevant" }, { angle: "correctness", action: "kept", reason: "k" }], { added: ["orphan-angle"], skipped: [] });
   assert.deepEqual(rows.filter((r) => r.angle === "orphan-angle"), [{ angle: "orphan-angle", action: "added", reason: "carry_forward_must_rerun" }]);

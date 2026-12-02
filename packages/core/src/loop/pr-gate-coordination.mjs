@@ -658,6 +658,21 @@ export function shouldGuardCopilotReviewRequest({
 }
 
 /**
+ * Identifies the ROUND_CAP_REACHED branch's own defensive grant shape (see
+ * that branch below): lifecycleState stays round_cap_reached (never
+ * round_cap_clean_fallback) while gateBoundary settles on
+ * pre_approval_gate_window. Every caller that exempts the round-cap clean
+ * fallback from the formal-request / unsettled-review guards
+ * (applyUnsettledCopilotReviewEntryGuard below, and
+ * detect-pr-gate-coordination-state.mjs's shouldGuardCopilotReviewRequest
+ * wiring) must exempt this shape too, or the grant this evaluator just
+ * returned gets rewritten straight back to a Copilot-review wait.
+ */
+export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {}) {
+  return lifecycleState === STATE.ROUND_CAP_REACHED && gateBoundary === PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW;
+}
+
+/**
  * Independent gate-ENTRY re-check: even when the caller's
  * lifecycleState/sameHeadCleanConverged claims a settled Copilot convergence,
  * an outstanding (`requested`/`already-requested`) Copilot review request on
@@ -677,22 +692,6 @@ export function shouldGuardCopilotReviewRequest({
  * exemptions (internal-only and light-dispatched-with-disabled-review
  * PRs never need a Copilot round in the first place).
  */
-
-/**
- * Identifies the ROUND_CAP_REACHED branch's own defensive grant shape (see
- * that branch below): lifecycleState stays round_cap_reached (never
- * round_cap_clean_fallback) while gateBoundary settles on
- * pre_approval_gate_window. Every caller that exempts the round-cap clean
- * fallback from the formal-request / unsettled-review guards
- * (applyUnsettledCopilotReviewEntryGuard below, and
- * detect-pr-gate-coordination-state.mjs's shouldGuardCopilotReviewRequest
- * wiring) must exempt this shape too, or the grant this evaluator just
- * returned gets rewritten straight back to a Copilot-review wait.
- */
-export function isRoundCapReachedCleanGrant({ lifecycleState, gateBoundary } = {}) {
-  return lifecycleState === STATE.ROUND_CAP_REACHED && gateBoundary === PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW;
-}
-
 function applyUnsettledCopilotReviewEntryGuard(input, result) {
   if (!result || typeof result !== "object" || !PRE_APPROVAL_BOUNDARIES.includes(result.gateBoundary)) {
     return null;

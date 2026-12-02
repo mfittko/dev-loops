@@ -110,7 +110,7 @@ Inputs:
                                no sibling was withheld) and the stdout result
                                carries it too, plus escalationsSkipped when the round head
                                commit is not in the repository, and overridden ({ index, applied, reason })
-                               when a judge act cluster left the act list, and questions
+                               when a judge act or defer cluster was changed by a later step, and questions
                                ([{ fingerprint, summary }] for each question finding the round
                                disposes defer; omitted when none), so the durable disposition ledger
                                carries what the judge consciously marked act/defer/reject.

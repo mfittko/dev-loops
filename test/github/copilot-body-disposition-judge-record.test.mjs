@@ -113,31 +113,32 @@ describe("resolver", () => {
   }
 });
 
+// Write `content` (a string, or an object stringified) as the other gate's ledger at HEAD in the checkout `dir`.
+async function writeOtherGateLedger(dir, gate, content) {
+  const other = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate, headSha: HEAD, tmpRoot: "tmp" }));
+  await mkdir(path.dirname(other), { recursive: true });
+  await writeFile(other, typeof content === "string" ? content : JSON.stringify(content));
+}
+
 describe("ledger integrity and cross-gate verdicts", () => {
   test("a ledger whose seal does not match its bytes does not clear", async () => {
     assert.equal((await resolve([record()], await checkoutWith([finding()], { seal: `${"0".repeat(64)}\n` }))).cleared, false);
   });
   test("a later pre_approval_gate act verdict stops a reject=draft_gate record from clearing", async () => {
     const dir = await checkoutWith([finding()], { gate: "draft_gate" });
-    const other = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
-    await mkdir(path.dirname(other), { recursive: true });
-    await writeFile(other, JSON.stringify({ findings: [finding({ judgeDisposition: "act" })] }));
+    await writeOtherGateLedger(dir, "pre_approval_gate", { findings: [finding({ judgeDisposition: "act" })] });
     assert.equal((await resolve([record({ gate: "draft_gate" })], dir)).cleared, false);
   });
   test("a malformed other-gate ledger copy vetoes a passing named-gate ledger; an empty findings array stays silent", async () => {
     for (const [raw, cleared] of [['{"findings":{}}', false], ["null", false], ['{"findings":[]}', true]]) {
       const dir = await checkoutWith([finding()]);
-      const other = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: HEAD, tmpRoot: "tmp" }));
-      await mkdir(path.dirname(other), { recursive: true });
-      await writeFile(other, raw);
+      await writeOtherGateLedger(dir, "draft_gate", raw);
       assert.equal((await resolve([record()], dir)).cleared, cleared, raw);
     }
   });
   test("the other gate's ledger without a finding for the review leaves the named gate's verdict in force", async () => {
     const dir = await checkoutWith([finding()], { gate: "draft_gate" });
-    const other = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: HEAD, tmpRoot: "tmp" }));
-    await mkdir(path.dirname(other), { recursive: true });
-    await writeFile(other, JSON.stringify({ findings: [finding({ angle: "tests", judgeDisposition: "act" })] }));
+    await writeOtherGateLedger(dir, "pre_approval_gate", { findings: [finding({ angle: "tests", judgeDisposition: "act" })] });
     assert.equal((await resolve([record({ gate: "draft_gate" })], dir)).cleared, true);
   });
 });

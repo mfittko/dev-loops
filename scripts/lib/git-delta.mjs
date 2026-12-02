@@ -128,8 +128,7 @@ export function runGitCommand(args, { repoRoot, env = gitEnvNoDirOverrides(), sp
  * @returns {Promise<{ changedFiles: string[], hasRename: boolean }>}
  */
 export async function captureChangedFilesBetween({ base, head = "HEAD", repoRoot, runGit = runGitCommand }) {
-  // Same ref-shape guard as write-gate-context.mjs's own normalizeBaseRef path
-  // (reused, not re-derived): reject a leading "-" (flag-injection shape) and
+  // The ref-shape guard of this module's normalizeBaseRef: reject a leading "-" (flag-injection shape) and
   // ".." (ambiguous with this function's own "<base>..<head>" construction)
   // before either ref reaches `git diff`, so a malformed ref fails closed here
   // rather than being silently misinterpreted by git.

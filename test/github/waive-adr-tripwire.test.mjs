@@ -433,6 +433,19 @@ test("parse and CLI: --repo and --pr are required; a refusal exits 1 with a type
   assert.equal(stdout.get(), "");
 });
 
+test("CLI: a malformed --fields spec exits 2 before any write path runs", async () => {
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "9", "--fields", "a.b"], {
+    stdout,
+    stderr,
+    detectOriginSlug: () => { throw new Error("must not run"); },
+  });
+  assert.equal(code, 2);
+  assert.match(stderr.get(), /BASE-JQ-OUTPUT-GUARANTEE/);
+  assert.equal(stdout.get(), "");
+});
+
 test("the real edit-pr write path accepts the writer's line (no waiver-line refusal) and issues one gh pr edit", async () => {
   const { editPr } = await import("../../scripts/github/edit-pr.mjs");
   const calls = [];

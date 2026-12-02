@@ -208,6 +208,9 @@ function extractFindingSummary(body) {
   return summary;
 }
 
+// A judge rationale as one reply sentence: prose-escaped, bare issue/PR ids neutralized, trailing periods and spaces stripped.
+const rationaleProse = (text) => escapeProse(neutralizeBareIssuePrIds(text)).replace(/[.\s]+$/u, "");
+
 export function buildMeritRationale({ body, judgeReason, judgeRationale }) {
   // Collapse any embedded double quote to a single quote: the summary is
   // wrapped in literal double quotes below and escapeProse does not escape
@@ -216,7 +219,7 @@ export function buildMeritRationale({ body, judgeReason, judgeRationale }) {
   // The visible reason is the judge's own words, never a text derived from severity or round.
   const judgeText = [judgeReason, judgeRationale].find((t) => typeof t === "string" && t.trim().length > 0);
   const reason = judgeText
-    ? escapeProse(neutralizeBareIssuePrIds(judgeText.trim())).replace(/[.\s]+$/u, "")
+    ? rationaleProse(judgeText.trim())
     : "the judge recorded no reason text for this disposition";
   return `Examined on merits: \"${summary}\" was reviewed against current scope and acceptance criteria; ${reason}.`;
 }
@@ -635,7 +638,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
     gh,
     (thread, marker) => resolveThreadDisposition("act", { fp: marker.fp, threadBody: thread.body, findings, repo, pr, gate, headSha, tmpRoot, repoRoot }),
     (marker, summary, judgement) => {
-      const rationale = escapeProse(neutralizeBareIssuePrIds(judgement.rationale ?? NO_EVIDENCE_ONLY_RATIONALE_TEXT)).replace(/[.\s]+$/u, "");
+      const rationale = rationaleProse(judgement.rationale ?? NO_EVIDENCE_ONLY_RATIONALE_TEXT);
       return `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with an evidence-only remedy, so no file change applies — ${rationale}.`;
     },
   );
@@ -747,7 +750,7 @@ const NO_JUDGE_RATIONALE_TEXT = "the judge rejected this finding on its merits; 
 // neutralizeBareIssuePrIds runs on the raw text, before escapeProse, for
 // the same reason formatDeferredFindingEntry orders them that way.
 function rejectCloseMessage({ fp, severity, angle, round, rationale, body }) {
-  const rationaleText = escapeProse(neutralizeBareIssuePrIds(rationale ?? NO_JUDGE_RATIONALE_TEXT)).replace(/[.\s]+$/u, "");
+  const rationaleText = rationaleProse(rationale ?? NO_JUDGE_RATIONALE_TEXT);
   const head = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${fp}, severity ${severity}, angle ${angle}): `;
   if (severity === "question") return `${head}the judge rejected this question — ${rationaleText}.`;
   const summary = escapeProse(extractFindingSummary(body)).replace(/"/g, "'");

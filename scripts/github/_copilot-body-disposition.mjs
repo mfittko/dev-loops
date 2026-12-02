@@ -29,6 +29,7 @@ import { bareMarkdown, parseCopilotBodyDispositionMarker } from "@dev-loops/core
 import { isSanctionedCopilotReviewerLogin, isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
+import { LIFECYCLE_GATES } from "./_gate-names.mjs";
 import { readSealed } from "./_gate-artifact-seal.mjs";
 import path from "node:path";
 import { isCommitContainedByHead } from "./_commit-containment.mjs";
@@ -121,7 +122,6 @@ const findingClears = (finding, binding) => {
   return JUDGE_ACTION_DISPOSITIONS[binding.action].includes(finding.judgeDisposition)
     && VALID_SEVERITIES.has(severity) && severity !== "high" && severity !== "critical";
 };
-const JUDGE_GATES = ["draft_gate", "pre_approval_gate"];
 async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }, runtime) {
   let checkouts;
   try {
@@ -131,7 +131,7 @@ async function judgeLedgerClears({ repo, pr, headSha, reviewId, binding }, runti
   }
   let passing = 0;
   // The named gate must supply a passing finding; the other gate's ledger at the same head may only agree or be silent.
-  for (const gate of [binding.gate, ...JUDGE_GATES.filter((g) => g !== binding.gate)]) {
+  for (const gate of [binding.gate, ...LIFECYCLE_GATES.filter((g) => g !== binding.gate)]) {
     let ledgerPath;
     try {
       ledgerPath = buildLogPath({ repo, pr, gate, headSha, tmpRoot: "tmp" });

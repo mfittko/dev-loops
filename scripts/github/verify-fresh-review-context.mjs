@@ -497,7 +497,7 @@ async function main(argv = process.argv.slice(2)) {
       fresh: false,
       sentinelCreated: false,
       round: round ?? null,
-      reason: `Checkpoint context sentinel already exists — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).`,
+      reason: `Checkpoint context sentinel already exists — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).`,
       recovery: SENTINEL_EXISTS_RECOVERY,
     }, false);
   }
@@ -520,7 +520,7 @@ async function main(argv = process.argv.slice(2)) {
         fresh: false,
         sentinelCreated: false,
         round: round ?? null,
-        reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).",
+        reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).",
         recovery: SENTINEL_EXISTS_RECOVERY,
       }, false);
     }

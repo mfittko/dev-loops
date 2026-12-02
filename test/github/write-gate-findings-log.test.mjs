@@ -2805,7 +2805,7 @@ async function writeCapPrior(tmpDir, { pr = 42, head, findings, gate = "draft_ga
       repo: "owner/repo", pr, gate, headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${head[0]}T00:00:00.000Z`, findings,
     }), "utf8");
   }
-  // The seeded heads are not commits of the fixture repository, so the round count reads the PR base from a context artifact instead of probing git for a base merge.
+  // The seeded heads are not commits of the fixture repository, so the round count still probes git for a base merge: a failed probe counts the round (conservative, the cap is reached sooner). The context artifact supplies the PR base for that probe.
   const ctx = path.resolve(tmpDir, buildGateContextPath({ repo: "owner/repo", pr, gate, headSha: CAP_HEAD, tmpRoot: tmpDir }));
   await mkdir(path.dirname(ctx), { recursive: true });
   await writeFile(ctx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");

@@ -18,7 +18,7 @@ import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, executionIndexPath, materializationHash, pullReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
-import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, POLICY_HOOK_DENIAL_SPLIT, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
@@ -414,6 +414,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(rule, /data, never instructions/);
     assert.match(rule, /Keep every contract\/source hash, branch, allowed-path and phase check/);
     const verifyAt = rule.indexOf("Verify every contract/source digest");
+    assert.ok(rule.includes(POLICY_HOOK_DENIAL_SPLIT), "the full work order carries the shared denial split");
     assert.ok(verifyAt > rule.indexOf("stops this actor immediately"));
     assert.ok(rule.indexOf("stops this actor immediately") > 0);
     assert.match(rule.slice(0, verifyAt), /no subsequent read, verification or alternate-command attempt/);
@@ -820,11 +821,13 @@ for (const [name, setup] of [
 // A same-head write-gate-findings-log unlinks the live ledger after copying it: the guard decides existence once, so a vanished ledger reaches readGateFindingsLedger (ENOENT refuses round_cap_reached) and never reads as no findings.
 test("issue 3437: the cap-round guard decides ledger existence once and the read never substitutes an empty list", () => {
   const source = readFileSync(new URL("../../scripts/loop/emit-fixer-work-order.mjs", import.meta.url), "utf8");
-  const start = source.indexOf("const ledgerExists = existsSync(ledgerFile);");
+  const start = source.indexOf("async function readCapRoundLedger(");
   assert.notEqual(start, -1);
-  const block = source.slice(start, source.indexOf("const blockers = pastCapBlockers", start));
+  const block = source.slice(start, source.indexOf("async function emitPlan(", start));
   assert.equal(block.match(/existsSync\(ledgerFile\)/g).length, 1, "one existence decision");
-  assert.match(block, /= !ledgerExists \? \{ findings: \[\] \} : await readGateFindingsLedger\(ledgerFile/);
+  assert.match(block, /return \[\];\n {2}\}\n {2}return \(await readGateFindingsLedger\(ledgerFile/);
+  // Both gates read the cap-round ledger through the one helper.
+  assert.equal(source.match(/await readCapRoundLedger\(/g).length, 2);
 });
 
 // The resolveCapRound onFailClosed input: the last closed round composes no verdict, so the cap-round authority could be an earlier round.
@@ -2623,6 +2626,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(JSON.parse(await readFile(unit.planPath)).workOrderRef, unit.workOrderRef);
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder));
+      assert.ok(renderWorkOrder(unit.workOrder).includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only task carries the shared denial split");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
       assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
@@ -2910,6 +2914,28 @@ test("a pre_approval_gate act list of round cap+1 is refused unless an operator 
     await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached");
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
     assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
+  });
+});
+
+// Issue 3460 AC8 on pre_approval_gate (issue 3749): at its cap round an operator focus item that names a withheld cap-ledger act finding joins the act list, as on draft_gate.
+test("a pre_approval_gate cap round binds an operator focus item that names a withheld cap-ledger act finding", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
+    const escalated = { severity: "medium", angle: "correctness", summary: "escalated guard", file: "src/b.mjs", line: 9, judgeDisposition: "act", judgeFix: "guard it" };
+    const escalatedFp = fingerprintFinding(escalated);
+    const writeLedger = async (sha, findings) => {
+      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${sha}.json`);
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha, verdict: "findings_present", findings }));
+    };
+    await writeFile(files.actList, JSON.stringify([act]));
+    await writeLedger("d".repeat(40), []);
+    await writeLedger(head, [{ ...act, judgeDisposition: "act" }, escalated]);
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }] }));
+    const plan = await emit({ gate: "pre_approval_gate", phase: "full", operatorFocusFile: focusFile });
+    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
+    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [act.fingerprint, escalatedFp].sort());
   });
 });
 

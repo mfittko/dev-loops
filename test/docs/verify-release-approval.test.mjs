@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -25,7 +25,7 @@ const BEFORE = "2026-09-04T11:00:00Z";
  * scripted payloads; any unmatched invocation exits 1 so a test cannot pass
  * by accident.
  */
-function stubbedGhDir(responses) {
+function stubbedGhDir(responses, failMessage = "stub gh: no scripted response for: ") {
   const dir = mkdtempSync(path.join(tmpdir(), "verify-release-approval-"));
   const binDir = path.join(dir, "bin");
   mkdirSync(binDir, { recursive: true });
@@ -37,7 +37,7 @@ for (const [match, payload] of responses) {
     process.exit(0);
   }
 }
-process.stderr.write("stub gh: no scripted response for: " + args);
+process.stderr.write(${JSON.stringify(failMessage)} + args);
 process.exit(1);
 `;
   const ghPath = path.join(binDir, "gh");
@@ -661,6 +661,28 @@ test("CLI: gh failure fails closed (exit 1), never open", () => {
     assert.match(r.stdout, /failed closed/);
   } finally {
     stub.cleanup();
+  }
+});
+
+test("CLI: a failed gh call is logged with rateLimited from its stderr (#3445)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "verify-release-approval-log-"));
+  const log = path.join(dir, "gh-calls.jsonl");
+  const run = (failMessage) => {
+    const stub = stubbedGhDir([], failMessage);
+    try {
+      runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], { ...stub.env, DEVLOOPS_GH_CALL_LOG: log });
+    } finally {
+      stub.cleanup();
+    }
+  };
+  try {
+    run("HTTP 403: API rate limit exceeded for: ");
+    run("stub gh: no scripted response for: ");
+    const records = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(records[0].rateLimited, true);
+    assert.equal(records.at(-1).rateLimited, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

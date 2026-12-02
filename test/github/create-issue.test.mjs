@@ -94,6 +94,20 @@ test("createIssue: fails closed on an empty/whitespace-only --body-file (the rea
   );
 });
 
+test("createIssue: a literal `null` --body or --body-file is refused with the recovery and no gh call (#3316)", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "create-issue-"));
+  const nullPath = join(dir, "null.md");
+  writeFileSync(nullPath, "null\n");
+  const { run, calls } = stubGh();
+  for (const input of [{ body: "null" }, { bodyFile: nullPath }]) {
+    await assert.rejects(
+      () => createIssue({ repo: "o/n", title: "T", labels: [], assignees: [], ...input }, { run }),
+      (err) => /is only `null`/.test(err.message) && /Fix the body source and retry\./.test(err.message),
+    );
+  }
+  assert.equal(calls?.length ?? 0, 0);
+});
+
 test("createIssue: fails closed on an empty/whitespace-only --body", async () => {
   const { run } = stubGh();
   await assert.rejects(
