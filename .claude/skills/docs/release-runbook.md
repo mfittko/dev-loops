@@ -231,6 +231,11 @@ manually. Local pre-flight (optional but recommended before pushing the tag):
 2. Contract and codebase audit.
 3. Outdated and redundant files audit and cleanup.
 4. Tests audit and cleanup.
-5. Memory cleanup.
+5. Memory cleanup. The release issue carries a "Memory cleanup" checklist with one task per local memory entry. Each task names the entry's durable home or files an issue for one. The release does not close until each entry is deleted or reduced to a pointer.
 
 Each of the five steps files its own issue in the next milestone. The orchestrator files and drives each issue. This rule is the standing explicit operator instruction for these five issues, so the AGENTS.md explicit-instruction requirement is met. The operator keeps only the tag, publish and approval decisions. When a dedicated audit milestone follows the next milestone, the code-changing steps (prose cleanup, outdated and redundant files, tests) run first in that audit milestone. The contract and codebase audit and the memory cleanup still run first in the next milestone.
+
+## Milestone ordering
+
+<!-- rule: RELEASE-MILESTONE-SAVINGS-FIRST -->
+`RELEASE-MILESTONE-SAVINGS-FIRST`: Queue order is P0, then P1 efficiency levers, then the rest (operator, 2026-11-20). The current milestone holds only P0 and P1 items, and an issue with an open PR stays in its milestone. One lane always holds a P1 efficiency item, and P0 work never takes that lane (operator, 2026-11-21). A blocker that forces a manual operator step or a dead end goes in the current milestone and ships through a prerelease once one or more blocker fixes merge (operator, 2026-11-16).
