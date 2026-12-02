@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -398,6 +398,31 @@ test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", ()
   } finally { rmSync(W, { recursive: true, force: true }); }
 });
 
+test("issue 3745: an uppercase head SHA is accepted and rendered lowercase", () => {
+  const result = run(["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "AB".repeat(20)]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.ok(result.stdout.includes(`review-${"ab".repeat(20)}`));
+  assert.ok(!result.stdout.includes("AB".repeat(20)));
+});
+
+test("issue 3745: shell-significant checkout names stay literal inside the double-quoted words", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  const W = path.join(base, 'review-$HOME-"q"');
+  try {
+    mkdirSync(W);
+    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
+    const result = run(ROUND, { cwd: W });
+    assert.equal(result.status, 0, result.stderr);
+    assert.ok(result.stdout.includes(`'${W.replaceAll("'", `'\\''`)}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${"a".repeat(40)}/findings.json'`));
+    const targets = writeTargets(result.stdout);
+    assert.ok(targets.length >= 9);
+    for (const t of targets) {
+      assert.equal(t.unresolvable, false, JSON.stringify(t));
+      assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
+    }
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
 test("issue 3745: no flags render the template; invalid or partial flags exit 1 with usage", () => {
   assert.equal(run([]).stdout, runbook);
   const H = "a".repeat(40);
@@ -409,7 +434,6 @@ test("issue 3745: no flags render the template; invalid or partial flags exit 1 
     ["--repo", "o/r", "--pr", "7", "--gate", "other", "--head-sha", H],
     ["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "abc"],
     ["--repo", 'o/r";x;"', "--pr", "7", "--gate", "review", "--head-sha", H],
-    ["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "A".repeat(40)],
   ];
   for (const args of bad) {
     const result = run(args);
