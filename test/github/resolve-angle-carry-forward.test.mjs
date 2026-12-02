@@ -17,7 +17,7 @@ import {
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { buildLogPath, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildCarryForwardPlanPath, buildGateContext, main as writeGateContextMain, readFullLabel, readGateContext, unionRationale } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath, main as writeGateContextMain, rationaleFromResolver, readFullLabel, readGateContext, resolveFanoutDispatch, resolveHeadAngles, resolveReviewGateAngles, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer
@@ -1816,6 +1816,17 @@ for (const [fileClass, opts, want] of [
 // Issue 3647: the dispatch set is the head-resolved angles plus every mustRerun angle of the keyed plan.
 const planId = { repo: "owner/repo", pr: 12, gate: "draft_gate", headSha: "abc1234567890" };
 const orphanRow = [{ angle: "orphan-angle", reason: "no_perangle_row" }];
+// The head angles, the must-rerun union and the fan-out plan, through the seams main() runs (resolveHeadAngles or resolveReviewGateAngles, unionMustRerunAngles, resolveFanoutDispatch).
+async function unionAt(input, repoRoot) {
+  const { gate, config } = input;
+  const head = gate === "review"
+    ? rationaleFromResolver(resolveReviewGateAngles(config, {}))
+    : rationaleFromResolver(await resolveHeadAngles(config, gate, { fullLabel: true, seamInput: input }, repoRoot));
+  const union = await unionMustRerunAngles(head.resolvedAngles, input, { repoRoot, config });
+  const resolvedAngles = union.angles;
+  return { resolvedAngles, rationale: unionRationale(head.rationale, union), fanout: resolveFanoutDispatch(config, gate === "review" ? "draft" : gate === "draft_gate" ? "draft" : "preApproval", resolvedAngles, { fullLabel: true, singleWave: gate !== "review" }) };
+}
+
 async function withPlanContext(plan, gate, fn, orphanEntry = { name: "orphan-angle", persona: "review", prompt: "p" }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-"));
   const id = { ...planId, gate };
@@ -1828,15 +1839,15 @@ async function withPlanContext(plan, gate, fn, orphanEntry = { name: "orphan-ang
         await mkdir(path.dirname(planPath), { recursive: true });
         await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], ...plan }));
       },
-      build: async () => (await buildGateContext(input, { repoRoot })).artifact.resolvedAngles,
-      buildArtifact: async () => (await buildGateContext(input, { repoRoot })).artifact,
+      build: async () => (await unionAt(input, repoRoot)).resolvedAngles,
+      buildArtifact: () => unionAt(input, repoRoot),
     });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 }
 
-test("buildGateContext adds a mustRerun orphan angle only on the rebuild after the plan exists", async () => {
+test("the mustRerun union adds a mustRerun orphan angle only on the rebuild after the plan exists", async () => {
   await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, build }) => {
     assert.deepEqual(await build(), ["correctness"]);
     await writePlan();
@@ -1844,7 +1855,7 @@ test("buildGateContext adds a mustRerun orphan angle only on the rebuild after t
   });
 });
 
-test("buildGateContext records an added rationale row for a union-added angle and a skipped row for an unconfigured one", async () => {
+test("the mustRerun union records an added rationale row for a union-added angle and a skipped row for an unconfigured one", async () => {
   const plan = { mustRerun: [...orphanRow, { angle: "ghost-angle", reason: "x" }] };
   await withPlanContext(plan, "draft_gate", async ({ writePlan, buildArtifact }) => {
     await writePlan();
@@ -1858,7 +1869,7 @@ test("buildGateContext records an added rationale row for a union-added angle an
   });
 });
 
-test("buildGateContext mustRerun union skips an angle whose only config entry is enabled false", async () => {
+test("the mustRerun union skips an angle whose only config entry is enabled false", async () => {
   await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, buildArtifact }) => {
     await writePlan();
     const artifact = await buildArtifact();
@@ -1867,7 +1878,7 @@ test("buildGateContext mustRerun union skips an angle whose only config entry is
   }, { name: "orphan-angle", persona: "review", prompt: "p", enabled: false });
 });
 
-test("buildGateContext mustRerun union matches angle names case-insensitively across gates", async () => {
+test("the mustRerun union matches angle names case-insensitively across gates", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-case-"));
   const id = { ...planId, gate: "draft_gate" };
   const config = { version: 1, gates: { draft: { angles: ["correctness", { name: "Foo", persona: "review", prompt: "p", enabled: false }] }, preApproval: { angles: [{ name: "foo", persona: "review", prompt: "p" }] }, review: { angles: ["correctness"] } } };
@@ -1875,7 +1886,7 @@ test("buildGateContext mustRerun union matches angle names case-insensitively ac
     const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
     await mkdir(path.dirname(planPath), { recursive: true });
     await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "foo", reason: "x" }] }));
-    const { artifact } = await buildGateContext({ config, ...id, hasFullLabel: true }, { repoRoot });
+    const artifact = await unionAt({ config, ...id }, repoRoot);
     assert.ok(artifact.resolvedAngles.map((a) => a.toLowerCase()).includes("foo"));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -1916,7 +1927,7 @@ for (const [name, plan, gate, want] of [
   ["a plan with ok:false adds nothing", { ok: false, mustRerun: orphanRow }, "draft_gate", ["correctness"]],
   ["the review gate takes no union", { mustRerun: orphanRow }, "review", ["correctness"]],
 ]) {
-  test(`buildGateContext mustRerun union: ${name}`, async () => {
+  test(`the mustRerun union: ${name}`, async () => {
     await withPlanContext(plan, gate, async ({ writePlan, build }) => {
       await writePlan();
       assert.deepEqual(await build(), want);
