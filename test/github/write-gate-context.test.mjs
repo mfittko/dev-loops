@@ -11031,6 +11031,22 @@ test("capFixBudgetFacts refuses when the added-file git diff exits nonzero, neve
   }
 });
 
+test("issue 3746: capFixBudgetFacts counts one added file for an added ADR record plus an added code file", async () => {
+  const { repoRoot, baseSha } = await makeBaseDiffRepo();
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
+    await mkdir(path.join(repoRoot, "docs/decisions"), { recursive: true });
+    await writeFile(path.join(repoRoot, "docs/decisions/0999-record.md"), "# ADR\n", "utf8");
+    await writeFile(path.join(repoRoot, "src/added.mjs"), "export const added = 1;\n", "utf8");
+    git(repoRoot, ["add", "-A"]);
+    git(repoRoot, ["commit", "-q", "-m", "add an ADR and a file"]);
+    const headSha = git(repoRoot, ["rev-parse", "HEAD"]).trim();
+    assert.equal((await capFixBudgetFacts({ fromHead: baseSha, headSha, prBase: "main", repoRoot })).addedFiles, 1);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
 // Issue 3464: the fix budget counts PR-own lines only; what a base merge brought into a PR-touched file is not a fix.
 test("capFixBudgetFacts excludes what a base merge brought into a PR-touched file", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
@@ -11174,7 +11190,7 @@ test("a draft_gate operator decision naming every act item by fingerprint clears
   }
 });
 
-test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean scoped round, an undecided one stays refused", async () => {
+test("issue 3746: an ADR-only fix after a clean round runs the scoped final round with no focus decision, an over-budget code fix stays refused", async () => {
   const { repoRoot, baseSha } = await makeBaseDiffRepo();
   try {
     git(repoRoot, ["update-ref", "refs/remotes/origin/main", baseSha]);
@@ -11189,17 +11205,8 @@ test("issue 3682: a decided cap round clears cap_fix_over_budget after a clean s
     const ledgerDir = path.join(repoRoot, "tmp", "gate-findings", "owner-repo", "pr-78");
     await writeFile(path.join(ledgerDir, `draft_gate-${capHead}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: capHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [act] }), "utf8");
     await writeFile(path.join(ledgerDir, `draft_gate-${baseSha}.json`), JSON.stringify({ repo: "owner/repo", pr: 78, gate: "draft_gate", headSha: baseSha, verdict: "clean", loggedAt: "2026-11-02T00:00:00.000Z", findings: [] }), "utf8");
-    const undecided = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
-    assert.equal(undecided.exitCode, 1);
-    assert.match(undecided.out, /cap_fix_over_budget/);
-    assert.ok(undecided.out.includes(`Open act items: ${fingerprintFinding(act)}`), undecided.out);
-    assert.match(undecided.out, /the operator clears it with an operator focus item/);
-    const planDir = path.join(repoRoot, "tmp", "gate-fixer", "owner-repo", "pr-78");
-    await mkdir(planDir, { recursive: true });
-    const workOrder = { gate: "draft_gate", headSha: capHead, operatorFocus: { items: [{ fingerprint: fingerprintFinding(act), decision: "defer" }] } };
-    await writeFile(path.join(planDir, "fixer-emit-plan.json"), JSON.stringify({ workOrder, workOrderDigest: workOrderDigest(workOrder) }), "utf8");
     const cleared = await runPreApprovalContext(repoRoot, 78, newHead, baseSha, "draft_gate");
-    assert.notEqual(cleared.exitCode, 1, cleared.out);
+    assert.equal(cleared.exitCode, 0, cleared.out);
     const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-78", `draft_gate-${newHead}.json`), "utf8"));
     assert.equal(artifact.scope.closureRound.fromHead, baseSha);
   } finally {
