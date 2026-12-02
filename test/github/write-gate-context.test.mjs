@@ -11119,7 +11119,7 @@ test("CLI refuses a scoped final draft_gate context with the policy reason when 
     const fingerprint = fingerprintFinding({ severity: "medium", summary: "guard missing", files: ["src/changed.mjs"], line: 2, judgeDisposition: "act", judgeTitle: "Guard is missing", judgeFix: "add the guard" });
     assert.match(added.out, new RegExp(`Open act items: ${fingerprint}`));
     assert.match(added.out, /the operator clears it with an operator focus item whose decision names the act items by fingerprint/);
-    assert.match(added.out, /shrink the fix to at most 60/);
+    assert.match(added.out, /shrink the fix to at most 60 PR-own logic LOC with no added file other than a docs\/decisions\/\*\.md record/);
     assert.equal(existsSync(path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-72", `draft_gate-${newHead}.json`)), false, "no artifact");
     await seedClosedRounds(repoRoot, 73, ["1".repeat(40), baseSha, headSha]);
     const past = await runPreApprovalContext(repoRoot, 73, newHead, baseSha, "draft_gate");
@@ -11212,7 +11212,7 @@ test("issue 3746: an ADR-only fix after a clean round runs the scoped final roun
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
-  // AC2: a code fix over 60 logic LOC (no added file) after the same clean round, undecided, stays refused.
+  // AC5: a decided over-budget code fix (70 logic LOC, no added file) after the clean round stays refused.
   const big = await makeBaseDiffRepo();
   try {
     git(big.repoRoot, ["update-ref", "refs/remotes/origin/main", big.baseSha]);
@@ -11292,7 +11292,7 @@ test("issue 3682: at round cap+2 after a clean scoped round, an ADR-only fix run
       }
       const result = await runPreApprovalContext(repoRoot, pr, newHead, baseSha, "draft_gate");
       if (adrOnly) {
-        assert.notEqual(result.exitCode, 1, result.out);
+        assert.equal(result.exitCode, 0, result.out);
         const artifact = JSON.parse(await readFile(path.join(repoRoot, "tmp", "gate-context", "owner-repo", `pr-${pr}`, `draft_gate-${newHead}.json`), "utf8"));
         assert.equal(artifact.scope.closureRound.fromHead, baseSha);
       } else {

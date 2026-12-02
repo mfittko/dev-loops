@@ -2244,14 +2244,11 @@ async function resolveOperatorClearedRound(options, { repoRoot, cap, prBase, inc
   if (closed.length === 0) return null;
   // A latest round with no act items has nothing to decide: the next round is the scoped round over the PR-own delta (the exit after a clean round).
   // With requireActItems (an over-budget fix) and a clean latest round, nothing decides; only the smaller fix or a larger budget exits.
-  const basis = decisiveBasis(closed, requireActItems);
-  if (!basis) return null;
-  // Past a clean latest round an over-budget fix stays with the smaller fix or a larger budget.
-  if (basis !== closed) return null;
-  if (actFingerprintSet(basis.at(-1)).length > 0) {
-    const effective = await effectiveRounds(basis, { prBase, repoRoot });
-    if (actSetHeld({ logs: basis, effective, cap })) return null;
-    if (!(await operatorClearsCapStop(options, { repoRoot, logs: basis, effective }))) return null;
+  if (requireActItems && actFingerprintSet(closed.at(-1)).length === 0) return null;
+  if (actFingerprintSet(closed.at(-1)).length > 0) {
+    const effective = await effectiveRounds(closed, { prBase, repoRoot });
+    if (actSetHeld({ logs: closed, effective, cap })) return null;
+    if (!(await operatorClearsCapStop(options, { repoRoot, logs: closed, effective }))) return null;
   }
   return { fromHead: closureFromHeadOf(closed), priorActItems: await listPriorActItems(options, { repoRoot }) };
 }
@@ -2330,7 +2327,7 @@ export async function resolveScopedFinalRound(options, { repoRoot, prBase, confi
     // A base-merge-forced latest round needs the union of its own and the effective latest set decided (operatorClearsCapStop), so the refusal names the union.
     const { fingerprints } = await capStopFacts(options, { repoRoot, prBase, cap, requireActItems: decision.reason === "cap_fix_over_budget" });
     const clear = "the operator clears it with an operator focus item whose decision names the act items by fingerprint";
-    const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file, or the operator raises gates.capFixMaxLines`;
+    const shrink = `shrink the fix to at most ${fixBudget.maxLines} PR-own logic LOC with no added file other than a docs/decisions/*.md record, or the operator raises gates.capFixMaxLines`;
     // Past a clean latest round an over-budget fix offers only the shrink exits (resolveOperatorClearedRound returns null).
     const closed = decision.reason === "cap_fix_over_budget" ? await readClosedPriorRoundLogs(options, { repoRoot }) : [];
     const fellBack = closed.length > 0 && decisiveBasis(closed, true) !== closed;
