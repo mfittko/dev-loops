@@ -46,6 +46,10 @@
       "id": "OPERATOR-OWNED-LINE"
     },
     {
+      "id": "OPERATOR-MARKER-COMMENT-LAYOUT",
+      "enforcement": "doc"
+    },
+    {
       "id": "OPERATOR-DECISION-RECORDER"
     },
     {
@@ -778,6 +782,26 @@
       "enforcement": "doc"
     },
     {
+      "id": "MAIN-AGENT-ASK-NOT-BLOCK-LANES",
+      "enforcement": "doc"
+    },
+    {
+      "id": "MAIN-AGENT-LANE-LIMIT",
+      "enforcement": "doc"
+    },
+    {
+      "id": "MAIN-AGENT-STATUS-REPLY",
+      "enforcement": "doc"
+    },
+    {
+      "id": "MAIN-AGENT-CONFIRM-STOP",
+      "enforcement": "doc"
+    },
+    {
+      "id": "MAIN-AGENT-DISPATCH-CLOSES-ISSUE",
+      "enforcement": "doc"
+    },
+    {
       "id": "MAIN-CLAUDE-DISPATCH-MODEL",
       "enforcement": "agent",
       "enforcementNote": "Resolving the Claude dispatch model with gate resolve-role and passing it only when non-null is a dispatching-agent step; no script observes it."
@@ -883,6 +907,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "PURPOSE-OPERATOR-ANSWERS-ONLY",
+      "enforcement": "doc"
+    },
+    {
       "id": "PURPOSE-HIGHEST-SAFE-AUTONOMY",
       "enforcement": "doc"
     },
@@ -964,6 +992,10 @@
     },
     {
       "id": "RELEASE-COMMIT-EXPLICIT-STAGING",
+      "enforcement": "doc"
+    },
+    {
+      "id": "RELEASE-MILESTONE-SAVINGS-FIRST",
       "enforcement": "doc"
     },
     {
