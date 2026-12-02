@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
+import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
@@ -368,6 +369,61 @@ test("AC6: the USAGE, CLI description and changelog call the output a pinned pro
 
 test("issue 3723: the round-result block returns questions from judge-pass", () => {
   assert.match(runbook, /\nescalations, escalationsSkipped, overridden, questions: from judge-pass, if present\n/);
+});
+
+// issue 3745: round mode renders literal absolute paths so the Bash gate hook resolves every redirect target.
+const ROUND = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a".repeat(40)];
+const writeTargets = (text) => runbookCommands(text).flatMap((c) => shellWriteTargets(c.span)).filter((t) => t.op === "write" && (t.unresolvable || t.path.startsWith("/"))); // the classifier also reads a `write-*` script's flags as relative writes; a redirect target is absolute or unresolvable
+
+test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", () => {
+  const W = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  try {
+    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
+    const result = run(ROUND, { cwd: W });
+    assert.equal(result.status, 0, result.stderr);
+    const targets = writeTargets(result.stdout);
+    assert.equal(targets.length, writeTargets(runbook).length);
+    assert.ok(targets.length >= 9);
+    for (const t of targets) {
+      assert.equal(t.unresolvable, false, JSON.stringify(t));
+      assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
+    }
+    assert.doesNotMatch(result.stdout, /\$[GFA]\b/);
+    const head = "a".repeat(40);
+    for (const p of [`${W}/tmp/gate-context/o-r-x/pr-7`, `${W}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}`, `${W}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}`]) {
+      assert.ok(result.stdout.includes(p), p);
+    }
+    assert.match(result.stdout, /\$FOCUS/);
+    assert.match(result.stdout, /\$GATE/);
+  } finally { rmSync(W, { recursive: true, force: true }); }
+});
+
+test("issue 3745: no flags render the template; invalid or partial flags exit 1 with usage", () => {
+  assert.equal(run([]).stdout, runbook);
+  const H = "a".repeat(40);
+  const bad = [
+    ["--repo", "o/r"],
+    ["--repo", "nope", "--pr", "7", "--gate", "review", "--head-sha", H],
+    ["--repo", "o/r", "--pr", "0", "--gate", "review", "--head-sha", H],
+    ["--repo", "o/r", "--pr", "x", "--gate", "review", "--head-sha", H],
+    ["--repo", "o/r", "--pr", "7", "--gate", "other", "--head-sha", H],
+    ["--repo", "o/r", "--pr", "7", "--gate", "review", "--head-sha", "abc"],
+  ];
+  for (const args of bad) {
+    const result = run(args);
+    assert.equal(result.status, 1, args.join(" "));
+    assert.equal(result.stdout, "");
+    assert.match(result.stderr, /Usage: gate-runbook/);
+    assert.doesNotMatch(result.stderr, /^\{/m);
+  }
+  const help = run(["--help"]).stdout;
+  for (const flag of ["--repo", "--pr", "--gate", "--head-sha"]) assert.ok(help.includes(flag), flag);
+});
+
+test("issue 3745: the agent definitions pass the round flags to gate runbook", () => {
+  for (const file of ["agents/gate-coordinator.agent.md", ".claude/agents/gate-coordinator.md"]) {
+    assert.ok(readFileSync(path.join(ROOT, file), "utf8").includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>"), file);
+  }
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
