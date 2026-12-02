@@ -2328,7 +2328,7 @@ test("judgePassCli names a draft round 2 low defer that floors to reject as over
   await writeFile(path.join(priorDir, `draft_gate-${priorHead}.json`), JSON.stringify({
     repo: "mfittko/dev-loops", pr: 2724, gate: "draft_gate", headSha: priorHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [finding({ severity: "medium", summary: "prior one" })],
   }), "utf8");
-  // The seeded heads are no commits here: the PR base comes from a context artifact, not a git merge probe.
+  // The seeded heads are no commits here, so the round count still probes git for a base merge; the context artifact only supplies the PR base for that probe.
   const contextTmpRoot = path.join(tmpDir, "ctx");
   const ctx = path.resolve(contextTmpRoot, buildGateContextPath({ repo: "mfittko/dev-loops", pr: 2724, gate: "draft_gate", headSha: HEAD, tmpRoot: contextTmpRoot }));
   await mkdir(path.dirname(ctx), { recursive: true });

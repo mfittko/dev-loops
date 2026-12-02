@@ -265,8 +265,6 @@ function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
 
-
-
 // Shared by the CLI's --angles parser AND writeGateContext's programmatic
 // entrypoint (buildGateContext/writeGateContext callers may pass options.angles
 // directly, bypassing the CLI parser entirely): every angle name is validated
@@ -741,8 +739,8 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   if (plan?.ok !== true || !Array.isArray(plan.mustRerun) || !same(plan.repo, repo) || !same(plan.gate, gate) || !same(plan.headSha, headSha) || String(plan.pr) !== String(pr)) return none;
   const configured = ["draft", "preApproval", "spike"].flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
-  // An angle whose every config entry is `enabled: false` stays undispatched: findAngleEntry returns a disabled entry only when no enabled one exists.
-  const isDisabled = (n) => findAngleEntry(config, n)?.enabled === false;
+  // An angle whose every config entry is `enabled: false` stays undispatched. The match is case-insensitive, like `same`.
+  const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   const added = [];

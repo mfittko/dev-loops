@@ -83,7 +83,7 @@ const VALIDATION_RULE = "Run targeted checks via resolveTargetedValidation(chang
 // The mirror trees are the generator output; other .claude/ paths are hand-edited and stay outside this rule.
 // The recoverable half of the denial split, shared by the delivery-only task text and the full work order (issue 3519).
 export const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
-const REGENERATE_RULE ="When the fix changes a file under `skills/`, `agents/` or `commands/`, run `node scripts/claude/generate-claude-assets.mjs`, commit the regenerated files under `.claude/skills/`, `.claude/agents/` and `.claude/commands/` in the same commit as the fix, run `bun run assets:check`, and never hand-edit a file under those mirror trees";
+const REGENERATE_RULE = "When the fix changes a file under `skills/`, `agents/` or `commands/`, run `node scripts/claude/generate-claude-assets.mjs`, commit the regenerated files under `.claude/skills/`, `.claude/agents/` and `.claude/commands/` in the same commit as the fix, run `bun run assets:check`, and never hand-edit a file under those mirror trees";
 
 const sha256 = (bytes) => createHash("sha256").update(bytes).digest("hex");
 const sortKeys = (value) => (Array.isArray(value) ? value.map(sortKeys)

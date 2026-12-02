@@ -1077,7 +1077,7 @@ export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, 
   const gate = "pre_approval_gate";
   try {
     const login = await loginOf(runtime);
-    const open =threadsPayload.filter((node) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
+    const open = threadsPayload.filter((node) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
     if (open.length === 0) return false;
     const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
     const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
