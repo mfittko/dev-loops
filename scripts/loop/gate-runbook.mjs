@@ -8,19 +8,21 @@
  * no pin does not reach the runbook, so the contract stays canonical and a pin is added with each new
  * load-bearing command argument or stop value.
  */
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
-const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>]
+const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
 Print the gate coordinator round runbook, a pinned projection of skills/docs/gate-review-sub-loop-contract.md.
 Refusal (stderr, JSON, exit 1): { "ok": false, "refused": true, "reason": "contract_missing" | "rule_unresolved" | "contract_drift", "error": "...", "recovery": "..." }
-Argument error (stderr, text, exit 1): the parseArgs message and this usage, with no JSON envelope
+Argument error (stderr, text, exit 1): the argument error message and this usage, with no JSON envelope
   -h, --help         Print this usage
-  --docs-dir <path>  Directory that holds the canonical docs (default: the package's skills/docs)`;
+  --docs-dir <path>  Directory that holds the canonical docs (default: the package's skills/docs)
+  --repo, --pr, --gate, --head-sha  The round values: pass all four to render $G, $F and $A as literal absolute paths under the launcher cwd root's tmp/`;
 
 export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
@@ -181,10 +183,41 @@ export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   return { ok: true, runbook: renderRunbook(docsDir) };
 }
 
+const ROUND_FLAGS = ["repo", "pr", "gate", "head-sha"];
+
+/** All four round flags or none; throws the argument error otherwise. */
+function validateRound(values) {
+  const given = ROUND_FLAGS.filter((f) => values[f] !== undefined);
+  if (given.length === 0) return;
+  if (given.length !== ROUND_FLAGS.length) throw new Error(`Pass all of --${ROUND_FLAGS.join(", --")} or none; missing: ${ROUND_FLAGS.filter((f) => !given.includes(f)).map((f) => `--${f}`).join(", ")}`);
+  if (!/^[A-Za-z0-9._-]+\/[A-Za-z0-9._-]+$/.test(values.repo)) throw new Error(`--repo must be <owner>/<name>: ${values.repo}`);
+  if (!/^[1-9]\d*$/.test(values.pr)) throw new Error(`--pr must be a positive integer: ${values.pr}`);
+  if (!["draft_gate", "pre_approval_gate", "review"].includes(values.gate)) throw new Error(`--gate must be draft_gate, pre_approval_gate or review: ${values.gate}`);
+  if (!/^[0-9a-fA-F]{40}$/.test(values["head-sha"])) throw new Error(`--head-sha must be 40 hex characters: ${values["head-sha"]}`);
+}
+
+/** Replace $G, $F and $A (not a longer name such as $FOCUS) with literal paths under the launcher-cwd root. */
+function literalPaths(text, values) {
+  const W = realpathSync(resolveRepoRoot(process.cwd()));
+  const slug = values.repo.replace("/", "-");
+  const head = values["head-sha"].toLowerCase();
+  const paths = {
+    G: `${W}/tmp/gate-context/${slug}/pr-${values.pr}`,
+    F: `${W}/tmp/gate-fanin/${slug}/pr-${values.pr}/${values.gate}-${head}`,
+    A: `${W}/tmp/gate-judge/${slug}/pr-${values.pr}/${values.gate}-${head}`,
+  };
+  // A double-quoted word with no other expansion becomes one single-quoted literal. A placeholder opening a word that has one becomes a single-quoted literal joined to the rest. A bare one (prose) is replaced as is.
+  const single = (p) => `'${p.replaceAll("'", `'\\''`)}'`;
+  return text
+    .replace(/"\$([GFA])((?:\/[^"$`\\]*)?)"/g, (_, name, suffix) => single(paths[name] + suffix))
+    .replace(/(")?\$([GFA])(?!\w)/g, (_, quote, name) => (quote ? `${single(paths[name])}"` : paths[name]));
+}
+
 export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
   let values;
   try {
-    ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, "docs-dir": { type: "string" } } }));
+    ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, "docs-dir": { type: "string" }, ...Object.fromEntries(ROUND_FLAGS.map((f) => [f, { type: "string" }])) } }));
+    if (!values.help) validateRound(values);
   } catch (error) {
     stderr.write(`${error instanceof Error ? error.message : String(error)}\n${USAGE}\n`);
     return 1;
@@ -193,7 +226,7 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
   const explicit = values["docs-dir"];
   const result = buildGateRunbook({ docsDir: explicit === undefined ? undefined : path.resolve(explicit) });
   if (!result.ok) { stderr.write(`${JSON.stringify(result)}\n`); return 1; }
-  stdout.write(result.runbook);
+  stdout.write(values.repo === undefined ? result.runbook : literalPaths(result.runbook, values));
   return 0;
 }
 
