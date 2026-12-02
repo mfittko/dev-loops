@@ -98,7 +98,7 @@ renders in the verdict body (remaining gate blocker items render as a visible li
 part holds the gate name, `Reviewed head SHA`, the verdict, the findings summary line, the visible
 findings and `Next action`. `Next action` derives from the visible set: with no `act` finding, no
 blocking-severity finding, no other visible finding (a `question`, an unrecognized severity, or an unjudged finding at or above the floor) and no gate blocker, it never reads `stay draft and fix`; it reads
-`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout, except that it also hides the `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
+`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
 inside one HTML comment (`<!--` and `-->` on their own lines, one field per line) so the posted body
 carries both values and the reader does not see them.
 
@@ -247,8 +247,8 @@ The same one-pending-review limit applies to a `draft_gate` or `pre_approval_gat
 its review create fails because the caller has an own PENDING review, the poster reads the reviews list.
 A PENDING review whose body starts with `Reviewer-loop draft verdict:` is a tool draft (the UI review's):
 the poster submits it with event `COMMENT`, which keeps its inline comments, and posts the verdict. Any
-other PENDING review is a human draft, so the post refuses with `reason: own_pending_review_blocks_post`,
-the review id and a `recovery` that names it. A post with no PENDING review makes no extra call.
+other PENDING review is a human draft, so the post refuses with error text that names `own_pending_review_blocks_post` and
+the review id (the CLI prints no `reason` field) and a `recovery` that names the review. A post with no PENDING review makes no extra call.
 
 Human-style review (part of `GATE-REVIEW-SUBMIT-MODES`): `--gate review --submit <comment|approve>
 --human-opener-file <path> --interactive-confirm` submits the own same-head pending draft in place
@@ -258,7 +258,7 @@ file content with trailing whitespace removed and leading indentation kept. The 
 so the gate header, head SHA, verdict, `Next action` line and every marker sit inside the block.
 A `review` verdict is never lifecycle evidence, so the kept markers stay safe. The mode is refused,
 before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm`,
-with any `--submit` other than `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`) or an unclosed code fence, with
+with any `--submit` other than `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
 no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
 refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
 counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
