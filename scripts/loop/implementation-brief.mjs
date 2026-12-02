@@ -53,7 +53,7 @@ Read-only and offline: the brief parses local files and makes no network call.
   --copilot-file <path>  Local Copilot thread export (JSONL, one { "pr", "path", "isResolved", "author", "body" } per line; only the Copilot reviewer author counts) for the selfCheck classes, resolved against --repo-root (default: <tmp-root>/copilot-threads.jsonl)
 
 Output (stdout, JSON):
-  { "ok": true, "matrix": [{ "criterion", "evidence" }] | null, "nonGoals": ["..."],
+  { "ok": true, "matrix": [{ "criterion", "evidence", "rowNumber" }] | null, "nonGoals": ["..."],
     "touchedPaths": ["..."], "unresolvedPaths": ["..."], "rules": [{ "id", "doc": "<path>" | null }],
     "adrs": [{ "number", "title": "<text>" | null, "path", "amendedBy": [{ "number", "title", "path" }],
       "supersededBy": { "number", "title", "path" } | null }],

@@ -34,7 +34,7 @@ flowchart TD
   L --> U["gate upsert-verdict"]
   U -->|"empty act list"| OK["Gate passes"]
   U -->|"act items"| F2["emit-fixer-work-order<br/>--phase full"]
-  F2 --> P["Push, replies, CI"]
+  F2 --> P["Push, CI wait, { headSha } handoff"]
   P --> A
 ```
 
@@ -169,7 +169,9 @@ flowchart TD
   D["Judge disposition<br/>for one cluster"] --> K{"Kind?"}
   K -->|defer| NV{"Cluster has high,<br/>or is all nit?"}
   NV -->|yes| FAIL["Throw: fail closed"]
-  NV -->|no| DEF["defer + followUpDraft"]
+  NV -->|no| DL{"Only low or nit members,<br/>draft round 2 or later,<br/>no lowException, no failOpen?"}
+  DL -->|yes| REJ2
+  DL -->|no| DEF["defer + followUpDraft"]
   K -->|reject| REJ["reject"]
   K -->|act| LN{"Only low or nit members?"}
   LN -->|no| ACT["act"]

@@ -280,6 +280,12 @@ test("usage text lists secret_scan among the preconditions", async () => {
   assert.match(out.join(""), /adr_tripwire,\s+secret_scan,/);
 });
 
+test("usage text names the orchestrator as the only actor of --check", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /Only the orchestrator runs it\./);
+});
+
 test("the merge fetches the base and PR head once and the tripwire evaluates origin/<base> at the PR head", async () => {
   const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   const fetched = [];
