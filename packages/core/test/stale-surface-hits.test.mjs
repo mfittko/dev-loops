@@ -4,7 +4,6 @@ import { test } from "bun:test";
 import {
   STALE_SURFACE_TRUNCATED_SITE,
   collectStaleSurface,
-  collectStaleSurfaceHits,
   staleSurfaceTruncatedHit,
   unaddressedStaleSurfaceHits,
 } from "../src/loop/stale-surface-hits.mjs";
@@ -24,20 +23,20 @@ const RULE_DIFF = [
   "+export function newHelperName(a) {",
 ].join("\n");
 
-test("collectStaleSurfaceHits reports a removed sentence pinned elsewhere and a renamed identifier still used", () => {
+test("collectStaleSurface reports a removed sentence pinned elsewhere and a renamed identifier still used", () => {
   const grep = (needle, { word }) => {
     if (needle === "The reviewer MUST keep every verdict body short.") return [{ file: "test/contracts/style.test.mjs", line: 23 }];
     if (needle === "oldHelperName" && word) return [{ file: "scripts/use.mjs", line: 4 }];
     return [];
   };
-  const hits = collectStaleSurfaceHits({ diffText: RULE_DIFF, grep });
+  const hits = collectStaleSurface({ diffText: RULE_DIFF, grep }).hits;
   assert.deepEqual(hits.map((h) => [h.kind, h.needle, h.site]), [
     ["sentence", "The reviewer MUST keep every verdict body short.", "test/contracts/style.test.mjs:23"],
     ["identifier", "oldHelperName", "scripts/use.mjs:4"],
   ]);
   // An identifier that survives in its own file is not removed.
   const survives = (needle) => (needle === "oldHelperName" ? [{ file: "packages/x/lib.mjs", line: 9 }, { file: "scripts/use.mjs", line: 4 }] : []);
-  assert.deepEqual(collectStaleSurfaceHits({ diffText: RULE_DIFF, grep: survives }), []);
+  assert.deepEqual(collectStaleSurface({ diffText: RULE_DIFF, grep: survives }).hits, []);
 });
 
 const hunk = (file, body, { del = false } = {}) => [
@@ -52,30 +51,30 @@ test("parseDiff attributes a deleted file to its old path and keeps a removed `-
   const asked = [];
   const grep = (needle) => { asked.push(needle); return [{ file: "test/pins.test.mjs", line: 3 }]; };
   const deleted = hunk("skills/docs/old.md", ["-The retired contract sentence stays pinned elsewhere."], { del: true });
-  assert.deepEqual(collectStaleSurfaceHits({ diffText: deleted, grep }).map((h) => h.needle), ["The retired contract sentence stays pinned elsewhere."]);
+  assert.deepEqual(collectStaleSurface({ diffText: deleted, grep }).hits.map((h) => h.needle), ["The retired contract sentence stays pinned elsewhere."]);
   asked.length = 0;
   const dashed = hunk("skills/docs/list.md", ["--- item one of the removed markdown list is long enough."]);
-  collectStaleSurfaceHits({ diffText: dashed, grep });
+  collectStaleSurface({ diffText: dashed, grep });
   assert.deepEqual(asked, ["-- item one of the removed markdown list is long enough."]);
 });
 
 test("a Markdown line naming a removed identifier does not suppress its stale hits", () => {
   const changelog = ["diff --git a/changes/x.md b/changes/x.md", "--- a/changes/x.md", "+++ b/changes/x.md", "@@ -0,0 +1 @@", "+- Rename oldHelperName to newHelperName"].join("\n");
   const grep = (needle, { word }) => (needle === "oldHelperName" && word ? [{ file: "scripts/use.mjs", line: 4 }] : []);
-  const hits = collectStaleSurfaceHits({ diffText: `${RULE_DIFF}\n${changelog}`, grep });
+  const hits = collectStaleSurface({ diffText: `${RULE_DIFF}\n${changelog}`, grep }).hits;
   assert.deepEqual(hits.filter((h) => h.kind === "identifier").map((h) => h.site), ["scripts/use.mjs:4"]);
   // Moved to another code file: still not reported.
   const moved = [RULE_DIFF, "diff --git a/packages/x/other.mjs b/packages/x/other.mjs", "--- a/packages/x/other.mjs", "+++ b/packages/x/other.mjs", "@@ -0,0 +1 @@", "+export function oldHelperName(a) {"].join("\n");
-  assert.deepEqual(collectStaleSurfaceHits({ diffText: moved, grep }).filter((h) => h.kind === "identifier"), []);
+  assert.deepEqual(collectStaleSurface({ diffText: moved, grep }).hits.filter((h) => h.kind === "identifier"), []);
   // An added caller of the old name is no re-declaration: the stale hit stays.
   const caller = [RULE_DIFF, "diff --git a/packages/x/other.mjs b/packages/x/other.mjs", "--- a/packages/x/other.mjs", "+++ b/packages/x/other.mjs", "@@ -0,0 +1 @@", "+  oldHelperName(a);"].join("\n");
-  assert.deepEqual(collectStaleSurfaceHits({ diffText: caller, grep }).filter((h) => h.kind === "identifier").map((h) => h.site), ["scripts/use.mjs:4"]);
+  assert.deepEqual(collectStaleSurface({ diffText: caller, grep }).hits.filter((h) => h.kind === "identifier").map((h) => h.site), ["scripts/use.mjs:4"]);
 });
 
 test("identifiers need a declaration shape, ignore comments and strings, skip common names and honor moves across files", () => {
   const code = (lines) => hunk("packages/x/lib.mjs", lines.map((l) => `-${l}`));
   const grepAt = (n) => () => Array.from({ length: n }, (_, i) => ({ file: `f${i}.mjs`, line: 1 }));
-  const needles = (diffText, n = 1) => collectStaleSurfaceHits({ diffText, grep: grepAt(n) }).map((h) => h.needle);
+  const needles = (diffText, n = 1) => collectStaleSurface({ diffText, grep: grepAt(n) }).hits.map((h) => h.needle);
   assert.deepEqual(needles(code(["export function oldHelper(a) {"])), ["oldHelper"]);
   // A call, a comment and a string mention are no declaration.
   assert.deepEqual(needles(code(["  callSomething(plainCallee);", "  // oldCommented removed", '  const msg = "mentionsQuoted";'])), []);
@@ -163,9 +162,9 @@ test("parseDiff reads a TAB-suffixed spaced path and fails closed on an unparsea
   const grep = () => [{ file: "test/pin.test.mjs", line: 3 }];
   const sentence = "The spaced path sentence is long enough to count.";
   const spaced = ["diff --git a/docs/my guide.md b/docs/my guide.md", "--- a/docs/my guide.md\t", "+++ b/docs/my guide.md\t", "@@ -1 +0,0 @@", `-${sentence}`].join("\n");
-  assert.deepEqual(collectStaleSurfaceHits({ diffText: spaced, grep }).map((h) => h.needle), [sentence]);
+  assert.deepEqual(collectStaleSurface({ diffText: spaced, grep }).hits.map((h) => h.needle), [sentence]);
   const quoted = ["diff --git a/x b/x", '--- "a/caf\\303\\251.md"', '+++ "b/caf\\303\\251.md"', "@@ -1 +0,0 @@", `-${sentence}`].join("\n");
-  assert.throws(() => collectStaleSurfaceHits({ diffText: quoted, grep }), /could not be parsed/);
+  assert.throws(() => collectStaleSurface({ diffText: quoted, grep }), /could not be parsed/);
   const orphan = ["diff --git a/x b/x", "@@ -1 +0,0 @@", `-${sentence}`].join("\n");
-  assert.throws(() => collectStaleSurfaceHits({ diffText: orphan, grep }), /no parsed file header/);
+  assert.throws(() => collectStaleSurface({ diffText: orphan, grep }), /no parsed file header/);
 });
