@@ -339,7 +339,7 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   const claude = readFileSync(path.join(ROOT, ".claude/agents/gate-coordinator.md"), "utf8");
   // Pi and Codex read agents/gate-coordinator.agent.md directly; no generated Pi or Codex asset is tracked. Claude Code reads the generated copy.
   for (const text of [source, claude]) {
-    assert.match(text, /cli\/index\.mjs gate runbook/);
+    assert.ok(text.includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>"));
     assert.match(text, /On any runbook failure \(a refusal, an error with no `recovery` field, or a checkout without the `gate runbook` subcommand\), stop and return the error as the round result, and run no recovery\./);
     assert.doesNotMatch(text, /follow its `recovery` field/);
   }
@@ -444,12 +444,6 @@ test("issue 3745: no flags render the template; invalid or partial flags exit 1 
   }
   const help = run(["--help"]).stdout;
   for (const flag of ["--repo", "--pr", "--gate", "--head-sha"]) assert.ok(help.includes(flag), flag);
-});
-
-test("issue 3745: the agent definitions pass the round flags to gate runbook", () => {
-  for (const file of ["agents/gate-coordinator.agent.md", ".claude/agents/gate-coordinator.md"]) {
-    assert.ok(readFileSync(path.join(ROOT, file), "utf8").includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>"), file);
-  }
 });
 
 test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
