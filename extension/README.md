@@ -237,7 +237,7 @@ validation:
 
 ### Available review angles
 
-The shipped defaults activate the angles below. Every angle is listed once; `holistic` and `contradiction-lens` run in both the draft and preApproval pools. Angles you define yourself are opt-in — add them to your `gates.draft.angles` or `gates.preApproval.angles` and they use the prompts defined in the personas registry. Prompts can be overridden in consumer repos through `personas.<angle>.prompt` without depending on this repository's audit examples.
+The shipped defaults activate the angles below. Every angle is listed once; `holistic` and `contradiction-lens` run in both the draft and preApproval pools. Angles you define yourself are opt-in — add them to your `gates.draft.angles` or `gates.preApproval.angles` and they use the `persona` and `prompt` set on their angle entry. Prompts can be overridden in consumer repos through the `prompt` field of the angle entry under `gates.<gate>.angles` without depending on this repository's audit examples.
 
 | Pool | Angles |
 |---|---|
@@ -276,7 +276,7 @@ workflow:
 ### Adding custom review angles
 
 1. Add the angle name to `gates.draft.angles` or `gates.preApproval.angles`
-2. Add a `personas.<angle>` entry with a `persona` agent name and a `prompt` instruction
+2. Make the angle an object with a `name`, a `persona` agent name and a `prompt` instruction (`gates.<gate>.angles[]`)
 3. Create the corresponding `Agent file` (`agents/<persona>.agent.md`) if using a new persona
 4. Optionally set a per-angle model via `gates.<gate>.angles[].model` (Pi) or a per-angle tier via `gates.<gate>.angles[].tier` (Pi, and Claude per MAIN-CLAUDE-DISPATCH-MODEL and ADR 0278). Codex angles inherit and read neither
 
