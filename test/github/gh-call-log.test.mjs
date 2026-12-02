@@ -338,6 +338,7 @@ test("gh-calls CLI prints help and rejects an unknown flag", async () => {
   let out = "";
   await runCli(["--help"], { stdout: { write: (s) => { out += s; } } });
   assert.match(out, /Usage:/u);
+  assert.match(out, /DEVLOOPS_GH_CALL_LOG[^]*absolute[^]*relative value is ignored[^]*--log[^]*precedence/iu);
   await assert.rejects(runCli(["--bogus"], { stdout: { write() {} } }));
 });
 

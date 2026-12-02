@@ -335,9 +335,9 @@ function summarizeFollowUpReason(finding) {
     case "oversized_file":
       return "Trim or split only if the current refinement scope explicitly chooses to; keep the audit as planning input, not rewrite authorization.";
     case "duplicate_block_candidate":
-      return "Check whether duplication should become current-scope cleanup, a risk/watchpoint, or an explicit defer; do not broaden silently.";
+      return "Check whether duplication should become current-scope cleanup or an explicit defer; do not broaden silently.";
     case "branching_hotspot":
-      return "Review whether branching complexity should affect AC/DoD or become a watchpoint for the current bounded slice.";
+      return "Review whether branching complexity should affect AC/DoD for the current bounded slice.";
     case "thin_wrapper_candidate":
       return "Consider delete/merge/trim framing before preserving glue-only wrapper layers; defer if out of scope.";
     default:

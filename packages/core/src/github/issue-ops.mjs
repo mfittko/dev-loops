@@ -106,6 +106,7 @@ export async function createIssue(options, { env = process.env, ghCommand = "gh"
     const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
     throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
   }
+  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
   const args = buildCreateArgs(options);
   const result = await run(ghCommand, args, env);
   assertGhSuccess(result, "gh issue create");
@@ -123,6 +124,9 @@ export async function createIssue(options, { env = process.env, ghCommand = "gh"
 export function resolveEditBody(options) {
   return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 }
+
+/** The `null`-refusal recovery of a writer that has no `--allow-empty-body` flag. */
+export const NO_OVERRIDE_BODY_REMEDY = " Fix the body source and retry.";
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.
@@ -220,7 +224,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
 // ── comment-issue ───────────────────────────────────────────────────────
 
 export function resolveCommentBody(options) {
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: " Fix the body source and retry." });
+  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: NO_OVERRIDE_BODY_REMEDY });
 }
 
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {

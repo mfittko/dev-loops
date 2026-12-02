@@ -17,7 +17,9 @@ test("the owner doc states the fail-open split, both stops and the recovery", as
   assertRuleOwned(RULE, OWNER);
   assertRuleOwned("OPS-NO-TIMEOUT-WRAPPER", OWNER);
   const doc = await readRepo(OWNER);
-  const rule = doc.slice(doc.indexOf(`\`${RULE}\`:`)).split("\n")[0];
+  const ruleAnchor = doc.indexOf(`\`${RULE}\`:`);
+  assert.ok(ruleAnchor >= 0, `${RULE} anchor is missing`);
+  const rule = doc.slice(ruleAnchor).split("\n")[0];
   for (const phrase of [
     "policy-hook: <rule-id>; compliant form: <text>",
     "runs the compliant form the marker names, once",
@@ -47,7 +49,9 @@ test("the old unscoped stop wording is gone and the runner stop condition stays"
   const judgeOrder = await readRepo("scripts/loop/emit-judge-work-order.mjs");
   assert.ok(!judgeOrder.includes("A permission/classifier denial stops this actor immediately"), "judge work order is still unscoped");
   const ownerDoc = await readRepo(OWNER);
-  const codexSection = ownerDoc.slice(ownerDoc.indexOf("`OPS-CODEX-RUNTIME-SETUP`:"));
+  const codexAnchor = ownerDoc.indexOf("`OPS-CODEX-RUNTIME-SETUP`:");
+  assert.ok(codexAnchor >= 0, "OPS-CODEX-RUNTIME-SETUP anchor is missing");
+  const codexSection = ownerDoc.slice(codexAnchor);
   assert.ok(!codexSection.includes("A permission or classifier denial stops this actor immediately: no subsequent read"), "OPS-CODEX-RUNTIME-SETUP last bullet is still unscoped");
   assert.ok(!skill.includes("does not retry the denied call in any command form"), "dev-loop skill sentence is still unscoped");
   assert.ok(skill.includes("- a harness permission or classifier denial, or an interruption."), "DEV-LOOP-RUNNER-STOP-CONDITIONS stop bullet is missing");

@@ -232,12 +232,6 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
 // JQ_OUTPUT_PARSE_OPTIONS or matchJqOutputToken must pass it to every emitResult
 // call, or the flag is parsed and then ignored (full JSON prints instead).
 const FIELDS_FILE_RE = /JQ_OUTPUT_PARSE_OPTIONS|matchJqOutputToken/;
-const FIELDS_EXCLUDED = new Map([
-  ["github/verify-fixer-disposition.mjs", "Rewritten by the open gate-simplification work (issue 2937 D4); no patches on code scheduled for deletion."],
-  ["github/waive-adr-tripwire.mjs", "Rewritten by the open gate-simplification work (issue 2937 D5)."],
-  ["github/write-gate-context.mjs", "Rewritten by the open gate-simplification work (issue 3461 slice 2 and 2937 D5)."],
-  ["loop/emit-fixer-work-order.mjs", "Rewritten by the open cap-round deletion work (issue 3461 slice 2)."],
-]);
 
 // Returns the argument text of each `emitResult(` call, by balanced-paren scan.
 function emitResultCallTexts(source) {
@@ -271,7 +265,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
   for (const absPath of files) {
     const relPath = path.relative(scriptsRoot, absPath);
     const source = await readFile(absPath, "utf8");
-    if (!FIELDS_FILE_RE.test(source) || FIELDS_EXCLUDED.has(relPath)) continue;
+    if (!FIELDS_FILE_RE.test(source)) continue;
     for (const call of emitResultCallTexts(source)) {
       checkedCalls += 1;
       if (/\bfields\b/.test(call)) continue;
@@ -285,10 +279,7 @@ test("every emitResult call in a --fields-accepting script passes fields (or the
   assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
 });
 
-test("every FIELDS_EXCLUDED file still exists and runReadCommandCli passes fields", async () => {
-  for (const relPath of FIELDS_EXCLUDED.keys()) {
-    assert.ok(existsSync(path.join(scriptsRoot, relPath)), `stale FIELDS_EXCLUDED entry ${relPath}`);
-  }
+test("runReadCommandCli passes fields", async () => {
   const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
   const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
   assert.match(readShellCall ?? "", /fields: options\.fields/);

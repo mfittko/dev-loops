@@ -40,7 +40,6 @@ import {
   buildCommentableLineSet,
   buildNonLocatableFindingMarker,
   buildReviewHeaderMarker,
-  collectFingerprints,
   collectSuppressedFingerprints,
   createGateReview,
   discardPendingReview,
@@ -52,10 +51,10 @@ import {
   fingerprintFinding,
   filterTrustedRoundInputs,
   isBelowInlineFloor,
+  isDeferredGateThread,
   isVisibleFinding,
   isLocatableFinding,
   listPrReviews,
-  parseFindingMarker,
   readGateFindingsLedger,
   renderJudgeDetail,
   renderVerdictDetailsBlock,
@@ -517,8 +516,10 @@ Optional:
                                             collapsed details block. Requires
                                             --interactive-confirm and --submit
                                             comment|approve; refused with --auto, an
-                                            opener with an unclosed code fence, or an
-                                            HTML comment, declaration or block tag.
+                                            opener with an unclosed code fence, an
+                                            HTML comment, declaration, processing
+                                            instruction (<?) or block tag, or a
+                                            gate, head SHA or verdict field line.
   --new-round                              SCOPED TO --gate review ONLY. Bypass
                                             the same-head submitted-review dedup
                                             and force a FRESH review round even
@@ -2898,11 +2899,7 @@ export async function resolveDeferredGateThreads(result, options, { env = proces
   const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
   let resolved = 0;
   for (const thread of threads) {
-    const marker = thread.isResolved || thread.author !== login ? null : parseFindingMarker(thread.body);
-    if (!marker) continue;
-    const fps = new Set([marker.fp]);
-    collectFingerprints(thread.body, fps);
-    if (![...fps].every((fp) => deferred.has(fp))) continue;
+    if (thread.isResolved || thread.author !== login || !isDeferredGateThread(thread.body, deferred)) continue;
     await replyAndMaybeResolve({ repo: options.repo, pr: options.pr, commentId: thread.commentId, threadId: thread.threadId, body, resolve: true, validatedSnapshot: snapshot, allowedRefs: options.allowedRefs }, gh);
     resolved += 1;
   }

@@ -13,7 +13,7 @@ import { runChild as defaultRunChild } from "../../scripts/_cli-primitives.mjs";
 import { claimRunnerOwnership, loadRunnerCoordinationState } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { renderRemedyText } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { detectPrGateCoordinationState, onlyStaleGateRoundThreadsOpen, resolveFixerDispositionInput, loadPrGateCoordinationContext, parseDetectPrGateCoordinationCliArgs, fetchPrFactsWithSettledMergeable, parseGitStatusConflictFiles, extractChangedFiles, deriveUiE2ePassed, deriveUiDesignerReviewExempt, loadRecordedDesignerEvidence, loadRefinementArtifact, resolveRoundCapCleanFallback, fetchCopilotEverFormallyRequested, buildGateCoordinationEvaluatorInput, countPrChangedLines, resolveBodyOnlyRetire, resolveCapBrakes, resolveDraftOpenActList, TERMINAL_RUNNER_RELEASE_ACTIONS, writePrGateCoordinationSnapshot, deletePrGateCoordinationSnapshot, loadPrGateCoordinationContextReusingSnapshot,PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
@@ -4712,6 +4712,22 @@ test("3651: the detector builds the decline-closed set from the live threads and
   } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
 });
 
+test("3749: one loadPrGateCoordinationContext run resolves the authenticated login once for every reader", async () => {
+  const fixture = await actListFixture({ "": { findings: [ACT] } });
+  try {
+    const env = await capFixedDetectorEnv(fixture.tempDir, { isDraft: true, headSha: fixture.headSha, draftGateBody: renderGateReviewCommentBody({ gate: "draft_gate", headSha: fixture.headSha, verdict: "findings_present", findingsSummary: "1 medium", nextAction: "fix" }), threads: 1, resolvedThreads: [declinedThread(ACT)] });
+    const runtime = buildMockRuntime(env, { repoRoot: fixture.tempDir, evaluateEarlySurface: PASS_EARLY_SURFACE, checkBaseFreshness: async () => STALE });
+    let loginLookups = 0;
+    const runChild = async (cmd, args, ...rest) => {
+      if (cmd === "gh" && args[0] === "api" && args[1] === "user") loginLookups += 1;
+      return runtime.runChild(cmd, args, ...rest);
+    };
+    const context = await loadPrGateCoordinationContext({ repo: "owner/repo", pr: 10 }, { ...runtime, runChild });
+    assert.equal(context.resolvedGateThreads.length, 1, "the resolved marker thread reached the second login reader");
+    assert.equal(loginLookups, 1);
+  } finally { await rm(fixture.tempDir, { recursive: true, force: true }); }
+});
+
 test("3652: the detector with a real focus file that defers the only act item names the clean-verdict poster, not the fixer", async () => {
   const fixture = await actListFixture({ "": { findings: [ACT] } });
   try {
@@ -6361,8 +6377,8 @@ describe("onlyStaleGateRoundThreadsOpen", () => {
   });
 });
 
-test("renderRemedyText renders the launcher but keeps a quoted --title value byte-identical", () => {
+test("renderCliText renders the launcher but keeps a quoted --title value byte-identical", () => {
   const cmd = "node <dev-loops-package-root>/cli/index.mjs pr edit --repo o/r --pr 7 --title 'docs: explain dev-loops loop startup'";
-  assert.equal(renderRemedyText(cmd, { CLAUDECODE: "1" }), "dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo o/r --pr 7 --title 'docs: explain dev-loops loop startup'");
-  assert.equal(renderRemedyText(cmd, {}), cmd);
+  assert.equal(renderCliText(cmd, { env: { CLAUDECODE: "1" } }), "dev-loops-run --repo-root <checkout> cli/index.mjs pr edit --repo o/r --pr 7 --title 'docs: explain dev-loops loop startup'");
+  assert.equal(renderCliText(cmd, { env: {} }), cmd);
 });

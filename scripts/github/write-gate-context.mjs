@@ -55,12 +55,12 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { viewPr } from "./view-pr.mjs";
 import { viewIssue } from "./view-issue.mjs";
 import { buildAdjacentBundle, decodeGitDiffPathToken } from "./build-adjacent-bundle.mjs";
-import { GATE_NAMES, gateScopePrefix, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
+import { GATE_NAMES, gateScopePrefix, normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { normalizeCarriedAngleElements, parseCarriedAnglesJsonArray } from "./_carried-angles.mjs";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
 import { resolveLinkedIssuesFromPr, loadPrGateCoordinationContextReusingSnapshot } from "../loop/detect-pr-gate-coordination-state.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "./_gate-artifact-paths.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { fingerprintFinding } from "./_gate-finding-surface.mjs";
@@ -264,10 +264,6 @@ ${JQ_OUTPUT_USAGE}
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
-
-const normalizeGate = normalizeGateShared;
-const normalizeHeadSha = normalizeHeadShaShared;
-
 
 // Shared by the CLI's --angles parser AND writeGateContext's programmatic
 // entrypoint (buildGateContext/writeGateContext callers may pass options.angles
@@ -743,9 +739,8 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   if (plan?.ok !== true || !Array.isArray(plan.mustRerun) || !same(plan.repo, repo) || !same(plan.gate, gate) || !same(plan.headSha, headSha) || String(plan.pr) !== String(pr)) return none;
   const configured = ["draft", "preApproval", "spike"].flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []))
     .map((a) => (typeof a === "string" ? a : a?.name)).filter((n) => typeof n === "string");
-  // An angle whose every config entry is `enabled: false` stays undispatched.
-  const entries = ["draft", "preApproval", "spike"].flatMap((g) => (Array.isArray(config?.gates?.[g]?.angles) ? config.gates[g].angles : []));
-  const isDisabled = (n) => { const own = entries.filter((a) => same(typeof a === "string" ? a : a?.name, n)); return own.length > 0 && own.every((a) => typeof a !== "string" && a?.enabled === false); };
+  // An angle whose every config entry is `enabled: false` stays undispatched. The match is case-insensitive, like `same`.
+  const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
   const added = [];
@@ -4269,11 +4264,13 @@ export async function resolvePrSpecContext(options, { run = runChild, env = proc
       const body = typeof issue.body === "string" ? issue.body : "";
       if (isReview && targets.length === 1) options.hasFormalIssueSpec = passesRequireSpecFromBody(body);
       // "gives a reviewer real criteria to read" — true when the linked issue
-      // is refined (`hasACs`: a valid AC→DoD matrix + Non-goals, or a
-      // resolvable linked refinement doc + Non-goals) OR simply carries AC
-      // content (`acItems`). Both are checked: a linked-doc-refined
-      // issue intentionally returns `acItems: []` (criteria live in the doc),
-      // so `acItems` alone would misclassify it as unrefined. This is
+      // is refined (`hasACs`: a valid AC→DoD matrix + Non-goals, or a linked
+      // refinement doc + Non-goals; a linked doc counts only when the caller
+      // passes a `resolveLinkedDoc` callback, which this call does not) OR
+      // simply carries AC content (`acItems`). Both are checked: a
+      // linked-doc-refined issue intentionally returns `acItems: []`
+      // (criteria live in the doc), so `acItems` alone would
+      // misclassify it as unrefined. This is
       // "provides criteria", NOT the refinement floor the draft gate enforces
       // separately.
       const artifact = detectIssueRefinementArtifact({ body });
@@ -4352,6 +4349,11 @@ export async function main(
   }
   if (options.help) {
     process.stdout.write(`${USAGE}\n`);
+    return;
+  }
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent });
+  if (fieldsError !== undefined) {
+    process.exitCode = fieldsError;
     return;
   }
   try {
@@ -4484,7 +4486,7 @@ export async function main(
           if (virtualFrom.merged) { diffFrom = virtualFrom.from; closureTwoDot = true; }
         }
       }
-      // The scoped round diffs from the previous round head (AC3), restricted to the PR-own paths; other rounds diff from the PR base.
+      // The scoped round diffs from diffFrom (the previous round head, or its closureDeltaFrom merge with the base; AC3), restricted to the PR-own paths; other rounds diff from the PR base.
       diff = captureDiffFromBase(diffFrom, { repoRoot, paths: closurePaths, twoDot: closureTwoDot });
       // The merged-tree diff is empty when the base merge only touched other hunks of the PR-own files: the same outcome as an empty PR-own delta.
       if (closureTwoDot && !diff.nameStatusOutput.trim()) {
@@ -4624,7 +4626,7 @@ export async function main(
       options.replanFanout = planFanout;
     }
     const result = await writeGateContext(options, { repoRoot });
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     // A refusal that carries a recovery keeps it in the CLI JSON (RECOVERY-COMMAND-REQUIRED).
     const recovery = typeof error?.recovery === "string" && error.recovery.length > 0 ? { recovery: error.recovery } : {};

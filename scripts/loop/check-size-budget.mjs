@@ -587,7 +587,7 @@ export function parseCheckSizeBudgetCliArgs(argv) {
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.base) throw parseError("check-size-budget requires --base <ref>");
-  // Same denylist rationale as write-gate-context.mjs's normalizeBaseRef: the
+  // Same denylist rationale as normalizeBaseRef in scripts/lib/git-delta.mjs: the
   // git call runs via execFileSync's argv array (no shell), so this only
   // needs to reject shapes that are unsafe/malformed for OUR "<base>...<head>"
   // construction, not enumerate every valid git revision grammar. --head feeds
