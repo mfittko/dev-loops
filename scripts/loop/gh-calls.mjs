@@ -11,7 +11,11 @@ Read-only summary of the shared gh call log: calls per script, per PR and per
 minute, the GraphQL share and the rate-limit refusals. Prints JSON.
 Optional:
   --log <path>  Log file; a relative path resolves against the current directory
-                (default: <main checkout>/tmp/gh-calls.jsonl, or DEVLOOPS_GH_CALL_LOG)
+                (default: <main checkout>/tmp/gh-calls.jsonl)
+Environment:
+  DEVLOOPS_GH_CALL_LOG  Absolute path that replaces the default log file for the
+                recorders; a blank or relative value is ignored. The --log flag
+                takes precedence over it when this command reads the log.
   --help, -h    Show this help
 
 ${JQ_OUTPUT_USAGE}

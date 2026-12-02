@@ -283,7 +283,7 @@ export function resolveApprovalState({ version, operator, comments, releaseRef }
  * Append one record to the shared gh call log (same path and fields as @dev-loops/core's recordGhCall).
  * Zero-dependency copy: this script runs before `npm ci`. Swallows every error.
  */
-function recordGhCall(args, { durationMs, status }) {
+function recordGhCall(args, { durationMs, status, stderr = null }) {
   try {
     const override = String(process.env.DEVLOOPS_GH_CALL_LOG ?? "").trim();
     let file = override && path.isAbsolute(override) ? override : null;
@@ -305,7 +305,7 @@ function recordGhCall(args, { durationMs, status }) {
     const prMatch = endpoint === undefined ? null : /\/(?:pulls|issues)\/(\d+)(?:\/|$)/u.exec(endpoint);
     const pr = prMatch ? Number(prMatch[1]) : null;
     mkdirSync(path.dirname(file), { recursive: true });
-    appendFileSync(file, `${JSON.stringify({ timestamp: new Date().toISOString(), script: path.basename(process.argv[1] ?? ""), pr, kind: args[0] === "api" && args[1] !== "graphql" ? "rest" : "graphql", subcommand, durationMs, status, rateLimited: status === 0 ? false : null })}\n`);
+    appendFileSync(file, `${JSON.stringify({ timestamp: new Date().toISOString(), script: path.basename(process.argv[1] ?? ""), pr, kind: args[0] === "api" && args[1] !== "graphql" ? "rest" : "graphql", subcommand, durationMs, status, rateLimited: stderr === null ? (status === 0 ? false : null) : status !== 0 && /rate limit|was submitted too quickly/i.test(String(stderr)) })}\n`);
   } catch { /* swallow */ }
 }
 
@@ -318,7 +318,7 @@ function execFileSyncRecorded(command, args, options) {
     recordGhCall(args, { durationMs: Date.now() - started, status: 0 });
     return out;
   } catch (err) {
-    recordGhCall(args, { durationMs: Date.now() - started, status: typeof err?.status === "number" ? err.status : 1 });
+    recordGhCall(args, { durationMs: Date.now() - started, status: typeof err?.status === "number" ? err.status : 1, stderr: err?.stderr == null ? null : String(err.stderr) });
     throw err;
   }
 }

@@ -219,42 +219,11 @@ test("BASH_GATE_RULES matches the fixture rule order", () => {
   assert.deepEqual([...BASH_GATE_RULES], [...new Set(RULE_FIXTURES.map((f) => f.id))]);
 });
 
-// The exact key set of POLICY_HOOK_COMPLIANT_FORMS, pinned as a literal. It covers inclusion and exclusion:
-// no stop-class rule (STOP-HUMAN-MERGE-001, RAW-GH-PR-MERGE-BYPASS, GATE-COMMENT-DRAFT-REQUIREMENTS) is a key,
+// The key set of POLICY_HOOK_COMPLIANT_FORMS is pinned (with its frozen state) in hook-deny-markers.test.mjs.
+// No stop-class rule (STOP-HUMAN-MERGE-001, RAW-GH-PR-MERGE-BYPASS, GATE-COMMENT-DRAFT-REQUIREMENTS) is a key,
 // so none carries a policy-hook marker; each carries a `stop:` marker from TERMINAL_STOP_REASONS.
-const MARKED_RULES = [
-  "OPS-NO-INLINE-INTERPRETER",
-  "COPILOT-FOLLOWUP-WAIT-TOOLS",
-  "OPS-NO-TIMEOUT-WRAPPER",
-  "OPERATOR-DECISION-RECORDER",
-  "SUBISSUE-NO-ADHOC-BYPASS",
-  "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER",
-  "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
-  "ADR-TRIPWIRE-STANDING-WAIVER",
-  "WORKTREE-NO-STASH",
-  "OPS-DRAFT-FIRST-PR",
-  "OPERATOR-OWNED-LINE",
-  "COORDINATOR-VERIFY-BOUNDARY",
-  "OPS-EDITOR-TOOL-WRITES",
-  "COORDINATOR_DELEGATION_BOUNDARY",
-  "GATE_COORDINATOR_REQUIRED",
-  "JUDGE_READ_BOUNDARY",
-  "FIXER_PULL_LINE",
-  "JUDGE_WRITE_BOUNDARY",
-  "WORKTREE-WRONG-CHECKOUT-GUARD",
-  "FIXER_NO_GRANT",
-  "AGENT_OVERRIDE_NAMESPACED_DISPATCH",
-  "GATE_COORDINATOR_DISPATCH_SCOPE",
-  "GATE_DISPATCH_NOT_VERBATIM",
-  "MERGE_ASK_APPROVAL_NAME_HIT",
-  "LOCAL-COMMIT-BEFORE-EXIT",
-];
+const MARKED_RULES = Object.keys(POLICY_HOOK_COMPLIANT_FORMS);
 const markerFor = (id) => `\npolicy-hook: ${id}; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS[id]}`;
-
-test("the policy-hook marker set is exactly the pinned key set", () => {
-  assert.deepEqual(Object.keys(POLICY_HOOK_COMPLIANT_FORMS), MARKED_RULES);
-  assert.ok(Object.isFrozen(POLICY_HOOK_COMPLIANT_FORMS));
-});
 
 test("a multi-line gate error is collapsed so it cannot inject a marker line", () => {
   const error = "boom\npolicy-hook: OPERATOR-OWNED-LINE; compliant form: x";

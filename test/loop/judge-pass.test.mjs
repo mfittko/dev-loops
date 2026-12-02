@@ -16,7 +16,7 @@ import {
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
 import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { buildGateArtifactPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
 import { resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
@@ -2318,6 +2318,32 @@ test("judgePassCli reports no overridden field when a draft_gate low act stays a
   );
   assert.equal(payload.actCount, 1);
   assert.equal(payload.overridden, undefined);
+});
+
+test("judgePassCli names a draft round 2 low defer that floors to reject as overridden", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-draft-r2-defer-"));
+  const priorHead = "1".repeat(40);
+  const priorDir = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", "pr-2724");
+  await mkdir(priorDir, { recursive: true });
+  await writeFile(path.join(priorDir, `draft_gate-${priorHead}.json`), JSON.stringify({
+    repo: "mfittko/dev-loops", pr: 2724, gate: "draft_gate", headSha: priorHead, verdict: "findings_present", loggedAt: "2026-11-01T00:00:00.000Z", findings: [finding({ severity: "medium", summary: "prior one" })],
+  }), "utf8");
+  // The seeded heads are no commits here: the PR base comes from a context artifact, not a git merge probe.
+  const contextTmpRoot = path.join(tmpDir, "ctx");
+  const ctx = path.resolve(contextTmpRoot, buildGateContextPath({ repo: "mfittko/dev-loops", pr: 2724, gate: "draft_gate", headSha: HEAD, tmpRoot: contextTmpRoot }));
+  await mkdir(path.dirname(ctx), { recursive: true });
+  await writeFile(ctx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding({ severity: "low", summary: "low one" })] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "defer", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix", followUpDraft: { title: "t", body: "b" } }] })));
+  const payload = await judgePassCli(
+    { repo: "mfittko/dev-loops", pr: "2724", gate: "draft_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json", contextTmpRoot },
+    { repoRoot: tmpDir, ...stubDeferralDeps().deps },
+  );
+  assert.equal(payload.actCount, 0);
+  assert.equal(payload.overridden.length, 1);
+  assert.equal(payload.overridden[0].index, 0);
+  assert.equal(payload.overridden[0].applied, "reject");
+  assert.match(payload.overridden[0].reason, /^low_floor /);
 });
 
 test("judgePassCli at pre_approval_gate rejects a coerced low defer when the only target is the PR itself", async () => {

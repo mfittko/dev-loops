@@ -311,9 +311,11 @@ function normalizeDraftVerdict(value) {
   return ["APPROVE", "COMMENT", "REQUEST_CHANGES"].includes(value) ? value : "COMMENT";
 }
 
+export const DRAFT_VERDICT_PREFIX = "Reviewer-loop draft verdict:";
+
 function buildDraftReviewBody({ verdict, summaryFindings, totalFindings, runsMerged }) {
   const lines = [
-    `Reviewer-loop draft verdict: ${verdict}`,
+    `${DRAFT_VERDICT_PREFIX} ${verdict}`,
     `Total findings: ${totalFindings}`,
     `Review runs merged: ${runsMerged}`,
   ];

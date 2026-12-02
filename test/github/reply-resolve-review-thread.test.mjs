@@ -285,6 +285,22 @@ test("reply-resolve-review-thread rejects malformed arguments and empty body fil
   }
 });
 
+test("reply-resolve-review-thread refuses a literal null --body-file and names the recovery (#3316)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-null-"));
+  const nullBody = path.join(tempDir, "null.md");
+  await writeFile(nullBody, "null\n", "utf8");
+  try {
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--comment-id", "123", "--thread-id", "THREAD_123", "--body-file", nullBody, "--disposition", "deferred"]);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
+    const { error } = JSON.parse(result.stderr);
+    assert.match(error, /is only `null`/);
+    assert.match(error, /Fix the body source and retry\./);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("reply-resolve-review-thread preserves leading whitespace in the reply body payload", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-reply-resolve-whitespace-"));
   const bodyFile = path.join(tempDir, "reply.md");

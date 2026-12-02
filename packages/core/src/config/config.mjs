@@ -1884,21 +1884,19 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     // Surface a visible WARNING (not just the structured error) so the
     // whole-layer drop is never silent: many consumers never read
     // `errors`, so a schema-rejected layer would vanish without a trace.
+    const unrecognizedPaths = (i) => (i.code === "unrecognized_keys" && Array.isArray(i.keys)
+      ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
+      : []);
+    const unknownKeys = validation.error.issues.flatMap(unrecognizedPaths);
     const offendingKeys = validation.error.issues
       .flatMap((i) => {
-        if (i.code === "unrecognized_keys" && Array.isArray(i.keys) && i.keys.length) {
-          const prefix = i.path.length ? `${i.path.join(".")}.` : "";
-          return i.keys.map((k) => `${prefix}${k}`);
-        }
+        const unrecognized = unrecognizedPaths(i);
+        if (unrecognized.length) return unrecognized;
         return i.path.length ? [i.path.join(".")] : [];
       });
     // Only append the raw-key migration hint when the offending keys actually
     // include the raw mandatoryAngles/excludeAngles names, so an unrelated
     // failure does not get misleading guidance.
-    const unknownKeys = validation.error.issues.flatMap((i) =>
-      i.code === "unrecognized_keys" && Array.isArray(i.keys)
-        ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
-        : []);
     const migrationHint = unknownKeys.some((k) => RAW_ANGLE_KEY.test(k))
       ? ` ${RAW_ANGLE_HINT}`
       : ` Fix or remove the offending key(s) to restore this config layer.`;

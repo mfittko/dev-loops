@@ -43,7 +43,7 @@ import { buildContainmentMap, isCommitContainedByHead } from "../github/_commit-
 import { workOrderDigest } from "../github/_work-order-protocol.mjs";
 import { loadDeliveredHandoff, verifyFixerDisposition } from "../github/verify-fixer-disposition.mjs";
 import { fetchGithubReviewThreadsPayload } from "../github/capture-review-threads.mjs";
-import { collectFingerprints, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
+import { collectFingerprints, isDeferredGateThread, countUnresolvedGateAuthoredThreadsFromRawNodes, declineClosedFingerprints, fingerprintFinding, isStaleJudgeActFingerprint, parseFindingMarker, resolvedGateThreadsOf } from "../github/_gate-finding-surface.mjs";
 import { resolveAuthenticatedLogin } from "../github/post-gate-findings.mjs";
 import { detectPostConvergenceSignificantChange } from "./_post-convergence-change.mjs";
 import { detectCheckpointEvidence } from "../github/detect-checkpoint-evidence.mjs";
@@ -284,29 +284,20 @@ export function parseGitStatusConflictFiles(text) {
   }
   return conflictFiles;
 }
-async function fetchPrFacts({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files"],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  return parseJsonText(result.stdout, { label: "gh pr view" });
-}
-
-// Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
-// re-polls read just those two plus `headRefOid`. A re-poll that sees a different
-// head falls back to one full fetch, so `mergeable` always belongs to the head returned.
-async function fetchPrMergeable({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", "headRefOid,mergeable,mergeStateStatus"], env);
+async function readPrView(fields, { repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+  const result = await runChild(ghCommand, ["pr", "view", String(pr), "--repo", repo, "--json", fields], env);
   if (result.code !== 0) {
     throw new Error(`gh command failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
   return parseJsonText(result.stdout, { label: "gh pr view" });
 }
+
+const fetchPrFacts = (target, runtime) => readPrView("number,state,isDraft,headRefOid,baseRefName,mergeable,mergeStateStatus,body,title,closingIssuesReferences,reviews,statusCheckRollup,files", target, runtime);
+
+// Only `mergeable` and `mergeStateStatus` change while GitHub settles, so the
+// re-polls read just those two plus `headRefOid`. A re-poll that sees a different
+// head falls back to one full fetch, so `mergeable` always belongs to the head returned.
+const fetchPrMergeable = (target, runtime) => readPrView("headRefOid,mergeable,mergeStateStatus", target, runtime);
 
 // GitHub computes `mergeable` asynchronously, so a freshly-pushed head briefly
 // reads `UNKNOWN`. After the initial fetch, re-poll up to `maxPolls` more times
@@ -1063,10 +1054,13 @@ const readHandoffReviewMarkers = (handoff, ctx, runtime) => readReviewMarkerComm
 
 // Gate-authored unresolved thread count (ADR 0088) from a raw thread payload; an unreadable payload or login fails closed (-1).
 // The login resolves once for every payload given; one count per payload comes back.
+// A loadPrGateCoordinationContext run sets runtime.loginOnce, so its three readers share one `gh api user` call; any other caller resolves per call.
+const loginOf = (runtime) => (runtime.loginOnce ? runtime.loginOnce() : resolveAuthenticatedLogin(runtime));
+
 async function countUnresolvedGateThreadsOf(payloads, runtime) {
   try {
     if (payloads.every((payload) => countUnresolvedGateAuthoredThreadsFromRawNodes(payload) === 0)) return payloads.map(() => 0);
-    const login = await resolveAuthenticatedLogin(runtime);
+    const login = await loginOf(runtime);
     return payloads.map((payload) => countUnresolvedGateAuthoredThreadsFromRawNodes(payload, login));
   } catch {
     return payloads.map(() => -1);
@@ -1082,8 +1076,8 @@ const countUnresolvedGateThreads = async (threadsPayload, runtime) => (await cou
 export async function onlyStaleGateRoundThreadsOpen({ threadsPayload, repo, pr, currentHeadSha, preApprovalGate, runtime }) {
   const gate = "pre_approval_gate";
   try {
-    const login = await resolveAuthenticatedLogin(runtime);
-    const open = threadsPayload.filter((node) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
+    const login = await loginOf(runtime);
+    const open =threadsPayload.filter((node) => !node?.isResolved && node?.comments?.nodes?.[0]?.author?.login === login);
     if (open.length === 0) return false;
     const repoRoot = runtime.repoRoot ?? resolveRepoRoot(process.cwd());
     const tmpRoot = resolveGateArtifactTmpRoot(repoRoot);
@@ -1116,7 +1110,9 @@ export async function fetchLiveThreadCounts(options, runtime = {}) {
   };
 }
 
-export async function loadPrGateCoordinationContext(options, runtime = {}) {
+export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
+  let loginPromise;
+  const runtime = { ...baseRuntime, loginOnce: () => (loginPromise ??= resolveAuthenticatedLogin(baseRuntime)) };
   const prData =await fetchPrFactsWithSettledMergeable(options, runtime);
   // A cap-edge result carries only the new head: no state or files, so the toolchain guard below would silently pass. Fail closed; the next run re-fetches.
   if (prData?.stale) throw new Error(`PR head moved while mergeable was still UNKNOWN (new head ${prData.headRefOid}); rerun to re-fetch`);
@@ -1153,14 +1149,6 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
   // mark_ready_for_review/clean while the other reports unresolved threads.
   // GATE-EXEC-OPERATOR-FOCUS: the count without the threads of operator-deferred or operator-rejected findings; the deferred-clean route reads it. A -1 or malformed count still blocks.
   const deferred = runtime.deferred ?? new Set();
-  // The same predicate as resolveDeferredGateThreads: a thread is deferred only when every marker fingerprint on it is deferred.
-  const isDeferredGateThread = (body, deferredFps) => {
-    const marker = parseFindingMarker(body);
-    if (!marker) return false;
-    const fps = new Set([marker.fp]);
-    collectFingerprints(body, fps);
-    return [...fps].every((fp) => deferredFps.has(fp));
-  };
   const [unresolvedGateThreadCount, unresolvedUndeferredGateThreadCount = unresolvedGateThreadCount] = await countUnresolvedGateThreadsOf(
     deferred.size === 0 ? [threadsPayload] : [threadsPayload, threadsPayload.filter((node) => !isDeferredGateThread(node?.comments?.nodes?.[0]?.body, deferred))],
     runtime,
@@ -1369,7 +1357,7 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
     // Resolved gate-authored threads (root author is the gate login) with their reply times; resolveDraftOpenActList binds them to the current head's round.
     // The login lookup runs only when a resolved thread carries a finding marker.
     resolvedGateThreads: threadsPayload.some((node) => node?.isResolved && parseFindingMarker(node?.comments?.nodes?.[0]?.body))
-      ? resolvedGateThreadsOf(threadsPayload, await resolveAuthenticatedLogin(runtime).catch(() => null))
+      ? resolvedGateThreadsOf(threadsPayload, await loginOf(runtime).catch(() => null))
       : [],
     staleGateRoundThreadsOnly: unresolvedGateThreadCount > 0 && snapshot.unresolvedThreadCount === unresolvedGateThreadCount
       && await onlyStaleGateRoundThreadsOpen({ threadsPayload, repo: options.repo, pr: options.pr, currentHeadSha, preApprovalGate: gateEvidence.preApprovalGate, runtime }),
@@ -1394,12 +1382,6 @@ export async function loadPrGateCoordinationContext(options, runtime = {}) {
 export const PR_GATE_COORDINATION_SNAPSHOT_MAX_AGE_MS = 10 * 60 * 1000;
 
 // An injected runChild test double stays off the shared tmp root unless the test names its own `coordinationSnapshotRoot`.
-// Render the launcher form before the quoted `--title` value so quoted PR title data keeps its bytes.
-export function renderRemedyText(text, env) {
-  const at = text.indexOf(" --title '");
-  return at < 0 ? renderCliText(text, { env }) : renderCliText(text.slice(0, at), { env }) + text.slice(at);
-}
-
 const coordinationSnapshotPath = (options, runtime) => {
   const root = runtime.coordinationSnapshotRoot
     ?? (runtime.runChild === undefined || runtime.runChild === defaultRunChild ? resolveGateArtifactTmpRoot(runtime.repoRoot ?? resolveRepoRoot(process.cwd())) : null);
@@ -1962,7 +1944,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   for (const holder of [result, result.agentRemedy]) {
     if (!holder) continue;
     for (const key of ["command", "summary", "recovery", "reason"]) {
-      if (typeof holder[key] === "string") holder[key] = renderRemedyText(holder[key], renderEnv);
+      if (typeof holder[key] === "string") holder[key] = renderCliText(holder[key], { env: renderEnv });
     }
   }
   return result;

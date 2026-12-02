@@ -804,7 +804,7 @@ export function baseAngleName(angle) {
 }
 
 // Matched base+lowercase (per-angle artifacts are independently authored, so a case difference
-// must not read as missing); the one rule of both coverage checks and reviewerBudgetPreflight.
+// must not read as missing); the one rule of both coverage checks (checkFanoutAngleCoverage and checkResolvedAngleEvidence).
 const normalizeAngleBase = (a) => baseAngleName(String(a)).toLowerCase();
 
 /**
