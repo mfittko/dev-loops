@@ -339,7 +339,7 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   const claude = readFileSync(path.join(ROOT, ".claude/agents/gate-coordinator.md"), "utf8");
   // Pi and Codex read agents/gate-coordinator.agent.md directly; no generated Pi or Codex asset is tracked. Claude Code reads the generated copy.
   for (const text of [source, claude]) {
-    assert.match(text, /cli\/index\.mjs gate runbook/);
+    assert.ok(text.includes("cli/index.mjs gate runbook --repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>"));
     assert.match(text, /On any runbook failure \(a refusal, an error with no `recovery` field, or a checkout without the `gate runbook` subcommand\), stop and return the error as the round result, and run no recovery\./);
     assert.doesNotMatch(text, /follow its `recovery` field/);
   }
