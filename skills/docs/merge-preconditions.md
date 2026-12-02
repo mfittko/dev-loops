@@ -166,7 +166,7 @@ practice:
     opened/reopened, `ready_for_review`, `synchronize` on a ready PR (draft pushes stay
     skipped by the draft guard, ADR 0186), a submitted or edited review, a standalone review
     comment, and a created/edited PR issue comment that starts with the gate-comment marker
-    (`### Gate review:`) or the carried-heads record marker (`<!-- dev-loops:carried-heads:v1`) from a trusted author (`OWNER`/`MEMBER`/`COLLABORATOR`). A new
+    (`### Gate review:`), the approve-merge marker (`approve merge `) or the carried-heads record marker (`<!-- dev-loops:carried-heads:v1`) from a trusted author (`OWNER`/`MEMBER`/`COLLABORATOR`), and an edit that removes a leading `approve merge ` line. Only a first-line marker re-fires the workflow; a marker on a later line authorizes the merge without a re-fire, and the recovery is to re-run the `gate-evidence` workflow (ADR 3749). A new
     round's verdict review (`GATE-COMMENT-SINGLE-SURFACE`) fires
     `pull_request_review [submitted]`; a same-head in-place correction fires
     `pull_request_review [edited]`. The issue-comment arm covers only legacy verdicts and the zero-dep fallback poster.

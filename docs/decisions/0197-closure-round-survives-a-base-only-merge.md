@@ -12,6 +12,8 @@ Amended by [ADR 0298](./0298-clean-overlapping-merge-is-not-base-only.md): `isBa
 
 Note, [issue 3668](https://github.com/mfittko/dev-loops/issues/3668) ([PR 3675](https://github.com/mfittko/dev-loops/pull/3675)): the closure round diff starts at the tree of `fromHead` merged with the base, so a base merge since `fromHead` adds no hunk to the PR-own files. A conflicted or failed merge-tree keeps `fromHead` as the start.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the closure round diffs from `fromHead` merged with the current base (`closureDeltaFrom`), the merged-base ceiling is gone, and a clean overlapping merge routes to the base-merge route, which reviews the full PR diff.
+
 ## Context
 
 On PR 2944, the `draft_gate` cap round 4 at `e869fb2f8f8ac9c425bd703ea4bbe8aa0e158623` held 2 medium and 3 low act items with judge-specified remedies. The branch then merged `origin/main` (head `1da7a33`, empty PR-own delta). The merged head has no ledger, so `countCompletedRounds` counted it as round 5, and `emit-fixer-work-order.mjs` refused the cap-round act list with `round_cap_reached`. The closure round diffed from `fromHead` and held the content of `main` and none of the PR's own files, so the gate coordinator stopped with `closure_delta_excludes_pr_content`.

@@ -6,6 +6,8 @@ Accepted — 2026-11-28 ([issue 3649](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0188](./0188-low-nit-never-block.md) for the `draft_gate` low case only: a `low` cluster no longer stays `act` below the round cap and no longer floors at `defer` at or past the cap. It floors at `reject` from round 2 on, the same as a `nit` cluster. Amends [ADR 0185](./0185-draft-gate-round-cap-and-post-convergence-no-code-commit.md) for the same case: the past-cap low floor is `reject`, not `defer`. The records that introduced those rules stay unedited.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): a `failOpen` `defer` on a `low` cluster is not floored.
+
 ## Context
 
 ADR 0188 floored a `nit` cluster at `reject` from draft round 2 on and fixed a `low` in every round until the cap. ADR 0196 floored a `low` at `defer` at `pre_approval_gate`. ADRs 0251 and 0252 made the cap a soft cap, and ADRs 0189 and 0191 fixed how the round is counted and made a past-cap medium disposition final. A `defer` needs a follow-up issue, so in practice lanes fixed every low.

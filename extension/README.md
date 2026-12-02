@@ -109,24 +109,20 @@ Create `.devloops` at your project root. It merges on top of the shipped default
 gates:
   preApproval:
     angles:
-      - dry
+      # Override an existing angle's prompt
+      - name: dry
+        persona: review
+        prompt: >-
+          Flag duplication. In this repo, also check for duplicated
+          contract language across docs/ and skills/.
       - kiss
       - yagni
-      - security    # your custom angle
-
-personas:
-  security:
-    persona: security-reviewer
-    prompt: >-
-      Audit for auth bypasses, secret leaks, insecure defaults,
-      unsafe command execution, and data exposure risks.
-
-  # Override an existing angle's prompt
-  dry:
-    persona: review
-    prompt: >-
-      Flag duplication. In this repo, also check for duplicated
-      contract language across docs/ and skills/.
+      # Your custom angle, with a dedicated persona agent
+      - name: security
+        persona: security-reviewer
+        prompt: >-
+          Audit for auth bypasses, secret leaks, insecure defaults,
+          unsafe command execution, and data exposure risks.
 
 # Override gate requirements
 refinement:

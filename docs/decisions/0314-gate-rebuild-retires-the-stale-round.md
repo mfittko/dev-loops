@@ -8,6 +8,8 @@ Amends `GATE-EXEC-ROUND-RETIREMENT` in the gate review sub-loop contract: the ru
 
 Amended by [issue 3604](https://github.com/mfittko/dev-loops/issues/3604), 2026-11-27: a round whose open act items are all `remedyKind: pr_body` items retires automatically when the PR body changed, see the amendment of [ADR 0271](./0271-body-only-cap-round-exit.md). The decision text below stays as written.
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): a crashed unit recovers with `emit-fanout-dispatch.mjs --pending --retry-crashed <unit>`, `retire-gate-round.mjs` stays for a rebuilt briefing, and the builder retires a whole posted body-only round.
+
 ## Context
 
 A coordinator that rebuilt the gate context or re-ran `emit-fanout-dispatch.mjs` at a head with an old round left that round's sentinels, dispatch records and artifacts in place. Fresh reviewers were then refused, and a refused reviewer overwrote real findings with a blocked artifact. Only an explicit retirement cleared the state, and no refusal named it.

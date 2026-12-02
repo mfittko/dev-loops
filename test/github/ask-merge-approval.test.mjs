@@ -145,6 +145,18 @@ test("a yes answer makes the hook write a signed record and post the marked comm
   assert.equal(verdict.satisfied, true);
 });
 
+// The gate-evidence workflow `if` re-fires only on a body that starts with `approve merge ` (ADR 0043, issue 2210).
+test("the posted approval body starts with `approve merge ` so gate evidence re-fires", () => {
+  const workflow = fs.readFileSync(path.join(path.dirname(fileURLToPath(import.meta.url)), "../../.github/workflows/gate-evidence.yml"), "utf8");
+  assert.ok(workflow.includes("startsWith(github.event.comment.body, 'approve merge ')"));
+  for (const text of [question(), buildApprovalQuestion({ repo: REPO, pr: 7, headSha: HEAD })]) {
+    const f = fixture();
+    assert.equal(runHook(POST_HOOK, askPayload(text), f.env).status, 0);
+    const body = fs.readFileSync(f.out, "utf8").split("\n").slice(6).join("\n");
+    assert.ok(body.startsWith("approve merge "), body);
+  }
+});
+
 test("a no answer, or a question without the bound facts, writes nothing", () => {
   const f = fixture();
   runHook(POST_HOOK, askPayload(question(), "No"), f.env);

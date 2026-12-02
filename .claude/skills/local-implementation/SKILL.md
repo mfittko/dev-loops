@@ -178,7 +178,7 @@ If these files are missing, create them from the `../dev-loop/templates/` direct
 - missing [Phase Plan](../../docs/phases/phase-x.md) for the active phase -> create from [Phase Doc Template](../dev-loop/templates/phase-doc.md)
 - missing `tmp/phases/index.json` -> create or reinitialize it
 
-The bootstrap files are support infrastructure; the layers in [Deterministic logging structure](#deterministic-logging-structure) stay authoritative. For tracker-backed sessions, do not bootstrap a duplicate local phase doc.
+The bootstrap files are support infrastructure; the layers in [Deterministic logging structure](#deterministic-logging-structure) stay authoritative. For tracker-backed sessions, do not bootstrap a duplicate local phase doc. A tracker-backed session in this source repository does not recreate the files that ADR 0340 deletes (`PLAN.md`, `docs/IMPLEMENTATION_STATE.md`, `docs/IMPLEMENTATION_WORKFLOW.md`, `docs/phases/`).
 
 For bootstrap/setup phases, do not mark the phase `completed` or `awaiting-finalization` until the expected durable support files for the chosen workflow contract actually exist in the repository. Temporary `tmp/` execution artifacts do not need to be committed.
 ## Plan sufficiency check
