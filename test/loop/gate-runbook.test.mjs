@@ -287,7 +287,7 @@ test("AC5: a missing contract or an unresolved rule marker fails closed with an 
     assert.equal(missingBody.reason, "contract_missing");
     assert.match(missingBody.recovery, /^operator: /);
     assert.ok(missingBody.recovery.includes(path.join(dir, CONTRACT_FILE)), "the recovery names the absolute contract file");
-    assert.ok(missingBody.recovery.endsWith(`rerun ${RUNBOOK_COMMAND} --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>.`));
+    assert.ok(missingBody.recovery.endsWith(`rerun ${RUNBOOK_COMMAND}.`));
 
     cpSync(DOCS, dir, { recursive: true });
     const stripped = readFileSync(path.join(dir, CONTRACT_FILE), "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", "");
@@ -297,7 +297,7 @@ test("AC5: a missing contract or an unresolved rule marker fails closed with an 
     const body = JSON.parse(unresolved.stderr);
     assert.equal(body.reason, "rule_unresolved");
     assert.match(body.recovery, /^operator: .*GATE-EXEC-HARNESS-JOIN/);
-    assert.ok(body.recovery.endsWith(`rerun ${RUNBOOK_COMMAND} --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>.`));
+    assert.ok(body.recovery.endsWith(`rerun ${RUNBOOK_COMMAND}.`));
     for (const recovery of [missingBody.recovery, body.recovery]) {
       assert.doesNotMatch(recovery, /git checkout/);
       assert.doesNotMatch(recovery, /dev-loops gate runbook/);

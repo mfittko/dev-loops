@@ -19,7 +19,7 @@ import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
 Print the gate coordinator round runbook, a pinned projection of skills/docs/gate-review-sub-loop-contract.md.
 Refusal (stderr, JSON, exit 1): { "ok": false, "refused": true, "reason": "contract_missing" | "rule_unresolved" | "contract_drift", "error": "...", "recovery": "..." }
-Argument error (stderr, text, exit 1): the parseArgs message and this usage, with no JSON envelope
+Argument error (stderr, text, exit 1): the argument error message and this usage, with no JSON envelope
   -h, --help         Print this usage
   --docs-dir <path>  Directory that holds the canonical docs (default: the package's skills/docs)
   --repo, --pr, --gate, --head-sha  The round values: pass all four to render $G, $F and $A as literal absolute paths under the launcher cwd root's tmp/`;
@@ -165,7 +165,7 @@ function markedRuleIds(docsDir) {
 
 export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   const contract = path.join(docsDir, CONTRACT_FILE);
-  const rerun = `then rerun ${RUNBOOK_COMMAND} --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha>.`;
+  const rerun = `then rerun ${RUNBOOK_COMMAND}.`;
   if (!existsSync(contract)) {
     return refuse("contract_missing", `The gate contract is missing: ${contract}`, `operator: reinstall the dev-loops package or restore ${contract} from the dev-loops source checkout, ${rerun}`);
   }
