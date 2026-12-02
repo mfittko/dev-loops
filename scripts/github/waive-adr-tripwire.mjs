@@ -17,7 +17,7 @@ import { ghJson } from "@dev-loops/core/github/gh";
 import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
 import { detectAcDodMatrix, readNonGoalItems, stripFencesAndCodeSpans } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { computeSpecDigest, normalizeCriterionText, requireSpecFromBody } from "@dev-loops/core/loop/spec-authority";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
 import { evaluateAdrTripwire as realEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { buildStandingWaiverLine, replaceStandingWaiverLine } from "../loop/adr-waiver-markers.mjs";
 import { SPIKE_PR_MARKER, hasSpikePrMarker } from "./_spike-pr-marker.mjs";
@@ -384,6 +384,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     return 1;
   }
   if (options.help) { stdout.write(`${USAGE}\n`); return 0; }
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
     result = await waiveAdrTripwire(options, runtime);
