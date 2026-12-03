@@ -96,8 +96,12 @@ export function readBaseValidation(repoRoot) {
   if (doc != null && (typeof doc !== "object" || Array.isArray(doc))) return { reason: "base branch validation config is malformed" };
   const parsed = ValidationConfig.optional().safeParse(doc?.validation);
   if (!parsed.success) return { reason: "base branch validation config is malformed" };
-  return { validation: resolveValidationConfig({ validation: parsed.data }) };
+  // `absent`: no validation key, or a block with no keys.
+  const absent = parsed.data === undefined || Object.keys(parsed.data).length === 0;
+  return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
 }
+
+const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode: local (with validation.fullCommand when needed) to run validation locally, or configure CI for the default ci-only mode, in .devloops.";
 
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader
@@ -243,12 +247,18 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
       // ADR 0137: current-head CI is the only validation authority for every profile; no local suite runs.
       const ci = await readCi({ repo: options.repo, pr: options.pr });
       const ciStatus = ci.headSha?.toLowerCase() === options.headSha ? deriveLoopCiStatusFromRollup(ci.rollup).status : "wrong-head";
-      if (ciStatus !== "success" && ciStatus !== "failure") return incomplete(ciStatus === "wrong-head" ? `PR head ${ci.headSha} differs from requested head` : `current-head CI is ${ciStatus}`);
-      // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
-      const ranSuite = partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest
-        .some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
-      if (ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
-      artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
+      if (ciStatus === "wrong-head") return incomplete(`PR head ${ci.headSha} differs from requested head`);
+      // An absent base block with no CI check beyond the loop-derived ones is an unconfigured repo: validation was not performed, which is not a pass.
+      const rest = partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest;
+      if (base.absent && Array.isArray(ci.rollup) && rest.length === 0) {
+        artifact = { ok: true, status: "not_configured", allPassed: false, warning: NOT_CONFIGURED_WARNING, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
+      } else {
+        if (ciStatus !== "success" && ciStatus !== "failure") return incomplete(`current-head CI is ${ciStatus}`);
+        // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
+        const ranSuite = rest.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
+        if (ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
+        artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
+      }
     } else if (declared) {
       artifact = { ...await runDeclaredFullCommand(declared, runOptions, { repoRoot, env }), profile: runOptions.profile };
     } else {
@@ -288,7 +298,8 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     // HEAD can move between the check above and the write: re-check after it.
     const writtenProblem = currentTreeProblem();
     if (writtenProblem) return incomplete(`worktree moved during the artifact write: ${writtenProblem.reason}`, writtenProblem);
-    return { ok: artifact.allPassed, status: artifact.allPassed ? "complete" : "failed", allPassed: artifact.allPassed, profile: runOptions.profile, headSha: options.headSha, toolchain: pinned, artifactPath: buildValidationResultsPath(options), artifact };
+    const notConfigured = artifact.status === "not_configured";
+    return { ok: notConfigured || artifact.allPassed, status: notConfigured ? "not_configured" : artifact.allPassed ? "complete" : "failed", allPassed: artifact.allPassed, ...(notConfigured ? { warning: artifact.warning } : {}), profile: runOptions.profile, headSha: options.headSha, toolchain: pinned, artifactPath: buildValidationResultsPath(options), artifact };
   } catch (error) {
     let stillConfirmed = false;
     try { stillConfirmed = headConfirmed && readHead() === options.headSha; } catch { /* An unconfirmable head writes no artifact. */ }
