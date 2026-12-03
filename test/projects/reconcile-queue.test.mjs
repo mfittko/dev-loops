@@ -506,6 +506,25 @@ describe("reconcile-queue main (#1069)", () => {
       );
       assert.equal(moveCalls.length, 0);
       assert.equal(result.moved, 0);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("a Next Up move receives cwd so the refinement gate can run", async () => {
+      const cwd = tmp();
+      const optsSeen = [];
+      await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          runChild: noGh,
+          cwd,
+          listItems: async () => ({ items: [prItem(22)] }),
+          gatherFacts: gatherLiveFacts,
+          moveItem: async (a, o) => { optsSeen.push(o); return { ok: true }; },
+        },
+      );
+      assert.equal(optsSeen.length, 1);
+      assert.equal(optsSeen[0].cwd, cwd);
     });
 
     it("a released record on an In Progress PR item moves it to Next Up", async () => {

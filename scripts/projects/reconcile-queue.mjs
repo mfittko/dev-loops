@@ -190,23 +190,34 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
     { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
-  const { moves, unchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
+  const { moves, unchanged: plannedUnchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
   const reconciled = gaps.map((g) => ({ ...g, ok: false }));
   let moved = 0;
+  let unchanged = plannedUnchanged;
   for (const m of moves) {
+    // A lane may claim the PR after gatherFacts ran: re-read the claim right
+    // before a Next Up move and leave the card when the claim is now live.
+    // A failed re-read is a fact gap, not a failed move.
+    const claimPr = factsByItemId.get(m.itemId)?.claimPr;
+    if (claimPr != null && m.to === columnNames[LOGICAL_COLUMN.NEXT_UP]) {
+      let live;
+      try {
+        live = await readLiveClaim(args.repo, claimPr, cwd, env);
+      } catch (err) {
+        reconciled.push({ number: m.number, ok: false, error: `claim record unreadable for PR ${claimPr}: ${err?.message ?? err}` });
+        continue;
+      }
+      if (live) { unchanged += 1; continue; }
+    }
     try {
-      // A lane may claim the PR after gatherFacts ran: re-read the claim right
-      // before a Next Up move and leave the card when the claim is now live.
-      const claimPr = factsByItemId.get(m.itemId)?.claimPr;
-      if (claimPr != null && m.to === columnNames[LOGICAL_COLUMN.NEXT_UP] && await readLiveClaim(args.repo, claimPr, cwd, env)) continue;
       // Move by the stable item node id (move-queue-item accepts a node id per
       // its `--item <number|node-id>` contract) so a multi-repo number collision
       // can never target the wrong item.
       await move(
         { repo: args.repo, project: args.project, projectTitle: args.projectTitle, item: m.itemId, toColumn: m.to },
-        { env, runChild },
+        { env, runChild, cwd },
       );
       reconciled.push({ number: m.number, from: m.from, to: m.to, ok: true });
       moved += 1;
