@@ -5,8 +5,7 @@
  * The gate-review context-builder (Phase 1 of the gate-review sub-loop) resolves
  * the dynamic review-angle set and writes a deterministic JSON handoff artifact
  * that the downstream fork fan-out reviewers consume: a deterministic path
- * builder, a writer, a reader for round-trip use, and a thin context-builder
- * entrypoint (`buildGateContext`).
+ * builder, a writer, a reader for round-trip use, and the CLI entrypoint (`main`).
  *
  * Angle resolution is NOT re-implemented here. The single source of truth is
  * `resolveGateAnglesDynamic(config, gate, { diff })` from @dev-loops/core/config:
@@ -237,7 +236,7 @@ Required:
   --head-sha <sha>
 Optional:
   --harness <pi|claude|codex> Active reviewer harness (default: active CLI harness).
-  --angles <json>               JSON array of review-angle name strings. OPTIONAL: when omitted, angles resolve dynamically from the loaded config (.devloops) + the --base diff via resolveGateAnglesDynamic (the same path buildGateContext uses). When supplied, the list is a verbatim explicit override only when no proportionality floor fires, and a SECURITY_SENSITIVE_SEAM diff adds threat-model to the explicit set (draft round, or pre_approval round at a head where no draft round ran threat-model); a fired floor refuses it and continues with tier-or-best-effort selection. An empty list (\`[]\`) is refused (exit 1, no artifact written) at every entry point — the CLI dynamic path, this flag, and the exported buildGateContext/writeGateContext API — because a gate-context bundle must carry at least one review angle; the non-empty verbatim/floor behavior is unchanged.
+  --angles <json>               JSON array of review-angle name strings. OPTIONAL: when omitted, angles resolve dynamically from the loaded config (.devloops) + the --base diff via resolveGateAnglesDynamic. When supplied, the list is a verbatim explicit override only when no proportionality floor fires, and a SECURITY_SENSITIVE_SEAM diff adds threat-model to the explicit set (draft round, or pre_approval round at a head where no draft round ran threat-model); a fired floor refuses it and continues with tier-or-best-effort selection. An empty list (\`[]\`) is refused (exit 1, no artifact written) at every entry point — the CLI dynamic path, this flag, and the exported writeGateContext API — because a gate-context bundle must carry at least one review angle; the non-empty verbatim/floor behavior is unchanged.
   --base <ref>                   Git ref to diff against (git diff <ref>...HEAD); a --base naming the PR base branch diffs against the fetched origin/<base>; any other bare branch uses origin/<branch> when that commit resolves. Explicit remote refs and revision expressions stay unchanged for the diff.  Populates scope.diffPath, scope.changedFiles, and adjacentCode (the full build-once bundle). Without it, the CLI emits an explicit thin briefing (scope.diffSource="none") — see skills/docs/gate-review-sub-loop-contract.md.
   Base freshness (every run, with or without --base): the PR's base branch (baseRefName) is fetched from origin (bounded, no prompt) and the PR head must contain it. A stale head refuses with base_stale_integrate_first, a failed fetch with base_fetch_failed, a --head-sha that is not a local commit with base_head_unresolved; each writes no artifact for pre_approval_gate, and a failed fetch or unresolved head writes none for draft_gate either. An unreadable PR base (base_unresolved) refuses on every gate, review included. The draft_gate (stale head only) and review gates record the non-current status in baseFreshness and continue. The artifact records baseFreshness {status, base} on every path.
   --acceptance-criteria <ptr>    Pointer to acceptance criteria (issue ref, doc path, URL); also used as the linked-issue label in the rendered briefing evidence file. OPTIONAL: when omitted, every of the PR's closing issue references is resolved, comma-joined and cross-repo-qualified (e.g. #1496, #1511 or owner/other#12) — an umbrella PR resolves all of them. The linked issues' bodies are fetched only when --issue-body is also omitted (see below). An unreadable PR or linked issue FAILS CLOSED (exit 1, no artifact written) rather than rendering absence. A whitespace-only value is treated as absent (resolves exactly as if the flag were omitted, never recorded as caller-provided).
@@ -266,7 +265,7 @@ function parseError(message) {
 }
 
 // Shared by the CLI's --angles parser AND writeGateContext's programmatic
-// entrypoint (buildGateContext/writeGateContext callers may pass options.angles
+// entrypoint (writeGateContext callers may pass options.angles
 // directly, bypassing the CLI parser entirely): every angle name is validated
 // and deduped through this ONE function, so both entrypoints fail closed with
 // the same indexed message rather than the programmatic path silently
@@ -619,7 +618,7 @@ export async function dropBodyReadingCarriedAngles(carriedAngles, { repo, pr, ga
 }
 
 /**
- * The body-aware angle state both context builders read (`buildGateContext` and `main`): the angles with a terminal (clean or findings_present) artifact at this head and the carried
+ * The body-aware angle state `main` reads: the angles with a terminal (clean or findings_present) artifact at this head and the carried
  * angles, each already adjusted for a changed PR body. A `--prefix-file` build carries no PR body, so it passes no digest.
  */
 async function readBodyAwareAngleState({ repo, pr, gate, headSha, tmpRoot, prefixFile, prBody, carriedAngles, config }, { repoRoot }) {
@@ -2727,7 +2726,7 @@ export function buildGateContextArtifact(options) {
   };
   // AC3: each resolved angle's declared surface scope (fail-open
   // default "full" — resolveGateAngleScope). Only present when the caller
-  // actually computed it (buildGateContext/CLI main do, for a non-empty
+  // actually computed it (CLI main does, for a non-empty
   // angle set); a bare buildGateContextArtifact call that never resolved
   // scopes leaves this out entirely — backward compatible artifact shape.
   if (options.angleScopes && typeof options.angleScopes === "object" && Object.keys(options.angleScopes).length > 0) {
@@ -2758,7 +2757,7 @@ export function buildGateContextArtifact(options) {
   }
   // An explicit posture marker distinguishing a full build-once
   // bundle from a thin briefing. Only set by the CLI (`--base` present → "base";
-  // absent → "none"); programmatic `buildGateContext`/`writeGateContext` callers
+  // absent → "none"); programmatic `writeGateContext` callers
   // that never pass `diffSource` leave the field out entirely, so this stays
   // backward compatible with the artifact shape they already assert on.
   if (typeof options.diffSource === "string" && options.diffSource.length > 0) {
@@ -2787,7 +2786,7 @@ export function buildGateContextArtifact(options) {
   // bounded-concurrency wave plan, and the two knobs (maxAnglesPerGroup,
   // maxConcurrent). The conductor dispatches wave-by-wave from this plan
   // (see skills/docs/gate-review-sub-loop-contract.md). Only present when the
-  // caller actually computed it (buildGateContext/CLI main do, for a non-empty
+  // caller actually computed it (CLI main does, for a non-empty
   // angle set); a bare buildGateContextArtifact call that never resolved it
   // leaves it out entirely — backward compatible artifact shape.
   if (options.fanoutDispatch && typeof options.fanoutDispatch === "object") {
@@ -2799,12 +2798,9 @@ export function buildGateContextArtifact(options) {
 }
 
 /**
- * Resolve the diff-derived scope fields shared by `buildGateContext` (the
- * programmatic `{ diff }` path) and the CLI `--base` path: the FULL
+ * Resolve the diff-derived scope fields of the CLI `--base` path: the FULL
  * diff prepared for a deterministic `.diff` file, the parsed `changedFiles`,
  * and the neutral `adjacentCode` bundle built once from those changed files.
- * Extracted to a single function so both callers stay in sync — see the
- * doc comment on {@link buildGateContext} for the field semantics.
  *
  * @param {object} input
  * @param {{ nameStatusOutput: string, diffOutput?: string }} [input.diff]
@@ -2816,7 +2812,7 @@ export function buildGateContextArtifact(options) {
  * @param {{ repoRoot: string }} opts
  * @returns {Promise<{ diffPath: string|null, diffToWrite: object|null, changedFiles: string[], adjacentCode: object|null, diffOutput: string|null }>}
  */
-async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expansion }, { repoRoot }) {
+export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expansion }, { repoRoot }) {
   const diffOutput = diff?.diffOutput;
   let diffPath = null;
   const changedFiles = parseChangedFiles(diff?.nameStatusOutput);
@@ -2847,7 +2843,7 @@ async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expans
   }
 
   // Persistence belongs to writeGateContext, after validation/refusal and
-  // marker invalidation. Both callers must leave prior referenced bytes intact.
+  // marker invalidation. The caller must leave prior referenced bytes intact.
   const diffToWrite = diffPath ? { path: diffPath, text: diffOutput.endsWith("\n") ? diffOutput : diffOutput + "\n" } : null;
   return { diffPath, diffToWrite, changedFiles, adjacentCode, diffOutput: typeof diffOutput === "string" ? diffOutput : null };
 }
@@ -2857,8 +2853,8 @@ async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot, expans
  * (bare branches use a resolvable origin counterpart; explicit remote refs and
  * revision expressions stay unchanged): `git diff
  * --name-status <base>...HEAD` and `git diff <base>...HEAD`, shaped as the
- * `{ nameStatusOutput, diffOutput }` input `resolveDiffScope`/`buildGateContext`
- * expect. Uses execFileSync with an argv array (no shell), so `base` cannot
+ * `{ nameStatusOutput, diffOutput }` input `resolveDiffScope`
+ * expects. Uses execFileSync with an argv array (no shell), so `base` cannot
  * inject shell syntax; `parseWriteGateContextCliArgs` additionally validates it
  * looks like a plausible ref before this runs.
  *
@@ -2968,7 +2964,7 @@ export async function writeGateContext(options, deps = {}) {
 async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, state) {
   // Validate/dedupe options.angles BEFORE any file write. The CLI path
   // already validates via parseAnglesJson; a programmatic caller
-  // (buildGateContext or a direct writeGateContext call) may pass an
+  // (a direct writeGateContext call) may pass an
   // unvalidated array straight through, and buildAngleRequestGroups was
   // previously the first validator on that path — running only after the
   // briefing prefix and volatile tail were already written, so a bad angle
@@ -2978,7 +2974,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     options.angles = validateAngleList(options.angles);
   }
   // Zero-review-coverage refusal at the SHARED writer boundary every documented
-  // entry point routes through (the CLI, buildGateContext, and a direct
+  // entry point routes through (the CLI and a direct
   // writeGateContext call). Placed here, not in main(), because main() only
   // covers the CLI's dynamic-resolution path: `--gate review --angles '[]'`
   // takes the verbatim-override branch (validateAngleList accepts `[]`) and the
@@ -3891,117 +3887,6 @@ export async function resolveHeadAngles(config, gate, { diff, fullLabel, sizeOut
   });
 }
 
-export async function buildGateContext(input, { repoRoot = process.cwd() } = {}) {
-  const isReviewGate = input.gate === "review";
-  // review has no config key of its own (resolveGateAnglesDynamic only
-  // understands "draft"/"preApproval"); its angle scope/fanout lookups below
-  // fall back to draft's config shape — a reasonable default since neither
-  // gate config exists for it — while its ANGLE SET is the dedicated union
-  // resolver below, never resolveGateAnglesDynamic. resolveGateAngleCatalogKey
-  // owns that review -> draft fallback so the ledger's write/read-side
-  // re-derivation orders angles exactly as this dispatch does.
-  const configKey = resolveGateAngleCatalogKey(input.gate);
-  // input.hasFullLabel is an ATTESTATION about the live PR's gate:full label,
-  // not a preference: only an explicit `false` (caller checked the labels and
-  // the label is absent) enables diff-class tier reduction. An omitted or
-  // truthy value fails closed to the untriered set, so a caller that never
-  // looked at the labels can never grant the reduced tier on a labelled PR.
-  const resolverResult = isReviewGate
-    ? resolveReviewGateAngles(input.config, {
-        // Pass through verbatim — undefined means "never queried GitHub"
-        // (e.g. --prefix-file mode) and must reach the resolver as undefined,
-        // not be coerced to false, so it fails closed (keeps every angle)
-        // rather than fail-open (drops them).
-        hasClosingIssue: input.hasClosingIssue,
-        // hasAcChecklist reflects "AC checklist exists" (see
-        // detectRefinementHasAcChecklist above) — not "review predicate
-        // passes" — so an issue-less PR with a real checklist but no
-        // Non-goals still keeps every spec-of-record-dependent angle.
-        hasAcChecklist: detectRefinementHasAcChecklist(input.prBody ?? ""),
-        hasFormalIssueSpec: input.hasFormalIssueSpec,
-        hasFormalPrSpec: input.hasFormalPrSpec,
-      })
-    : await resolveGateAnglesDynamic(input.config, configKey, {
-        diff: input.diff,
-        hasFullLabel: input.hasFullLabel !== false,
-        // GATE-EXEC-PROPORTIONALITY: opt-in pass-through, mirroring the CLI's
-        // own --base-derived floor check (below). A caller that already has
-        // sizeOutcome evidence to hand (e.g. it also ran check-size-budget.mjs
-        // for this same diff) can request the SAME floor-vs-tier precedence the
-        // gate coordinator's dispatch decision uses; omitted, this resolves exactly as
-        // before.
-        checkFloors: input.checkFloors === true,
-        sizeOutcome: input.sizeOutcome,
-        seamFirstRound: await seamFirstRoundFor(input, repoRoot),
-      });
-  const { resolvedAngles: headAngles, rationale: resolverRationale } = rationaleFromResolver(resolverResult);
-  const union = await unionMustRerunAngles(headAngles, { repo: input.repo, pr: input.pr, gate: input.gate, headSha: input.headSha, tmpRoot: input.tmpRoot || "tmp" }, { repoRoot, config: input.config });
-  const resolvedAngles = union.angles;
-  const rationale = unionRationale(resolverRationale, union);
-
-  // AC3: each resolved angle's declared surface scope, straight from
-  // config (resolveGateAngleScope fails open to "full" for an angle with no
-  // entry/scope/enabled entry).
-  const angleScopes = Object.fromEntries(
-    resolvedAngles.map((name) => [name, resolveGateAngleScope(input.config, configKey, name)]),
-  );
-
-  const tmpRoot = input.tmpRoot || "tmp";
-
-  // Diff-derived scope: prepared FULL diff (scope.diffPath), parsed
-  // scope.changedFiles, and the neutral adjacentCode bundle, all built ONCE by
-  // the shared resolveDiffScope helper (also used by the CLI --base path).
-  const { diffPath, diffToWrite, changedFiles, adjacentCode, diffOutput } = await resolveDiffScope(
-    { diff: input.diff, repo: input.repo, pr: input.pr, gate: input.gate, headSha: input.headSha, tmpRoot, expansion: input.config?.gates?.contextExpansion },
-    { repoRoot },
-  );
-
-  // Resolve the fan-out dispatch plan (groups + wave plan +
-  // knobs) so the artifact carries it for the conductor to dispatch
-  // wave-by-wave. Computed from the same config + resolved angles.
-  // AC3: same-head skip-completed resume — angles with a terminal (clean or findings_present) artifact
-  // already stamped at this head are excluded from `preflight.requiredReviewers`
-  // and from `pendingGroups`, so a later session dispatches only the shortfall.
-  const planFanout = async (explicitCompletedAngles) => {
-    const angleState = await readBodyAwareAngleState({ ...input, tmpRoot, carriedAngles: input.carriedAngles ?? null }, { repoRoot });
-    const completedAngles = explicitCompletedAngles ?? angleState.completedAngles;
-    return resolveFanoutDispatch(input.config, configKey, resolvedAngles, { fullLabel: input.hasFullLabel !== false, availableReviewers: input.availableReviewers ?? null, completedAngles, carriedAngles: angleState.carriedAngles, singleWave: !isReviewGate, unitBound: await recordedUnitBound(input, repoRoot), sizeOutcome: input.sizeOutcome, changedFiles, harness: input.harness ?? resolveRuntimeHarness(), recordedSizeTier: await recordedSizeTier(input, repoRoot) });
-  };
-  const fanoutDispatch = await planFanout(input.completedAngles);
-
-  const writeResult = await writeGateContext(
-    {
-      repo: input.repo,
-      pr: input.pr,
-      gate: input.gate,
-      headSha: input.headSha,
-      angles: resolvedAngles,
-      rationale,
-      angleScopes,
-      fanoutDispatch,
-      replanFanout: () => planFanout(),
-      changedFiles,
-      diffPath,
-      diffToWrite,
-      diffOutput,
-      adjacentCode,
-      acceptanceCriteria: input.acceptanceCriteria ?? null,
-      ...(typeof input.acceptanceCriteriaSource === "string" ? { acceptanceCriteriaSource: input.acceptanceCriteriaSource } : {}),
-      ...(typeof input.hasClosingIssue === "boolean" ? { hasClosingIssue: input.hasClosingIssue } : {}),
-      ...(typeof input.bodyNamesClosingIssue === "boolean" ? { bodyNamesClosingIssue: input.bodyNamesClosingIssue } : {}),
-      validationPosture: input.validationPosture ?? null,
-      prBody: input.prBody ?? null,
-      issueBody: input.issueBody ?? null,
-      tmpRoot,
-      config: input.config,
-      harness: input.harness ?? resolveRuntimeHarness(),
-    },
-    { repoRoot },
-  );
-
-  return { ...writeResult, resolver: resolverResult };
-}
-
 /**
  * Read a previously-written gate context artifact. Returns null when absent.
  *
@@ -4520,8 +4405,7 @@ export async function main(
     const sizeOutcome = options.base ? await readSizeOutcome({ base: options.base, repoRoot }) : null;
 
     // Angle resolution: when --angles is omitted, resolve dynamically from the
-    // loaded config (.devloops) + the captured --base diff — the SAME path the
-    // programmatic buildGateContext API uses (resolveGateAnglesDynamic). When
+    // loaded config (.devloops) + the captured --base diff (resolveGateAnglesDynamic). When
     // --angles IS supplied, it is used as an explicit selector (a
     // SECURITY_SENSITIVE_SEAM diff adds threat-model to it), BUT the
     // GATE-EXEC-PROPORTIONALITY floors are non-overridable: draft/preApproval
@@ -4543,9 +4427,10 @@ export async function main(
       // resolveGateAnglesDynamic.
       let resolverResult;
       if (options.gate === "review") {
-        // Pass through verbatim — see buildGateContext's identical call for
-        // why undefined (never queried GitHub, e.g. --prefix-file mode) must
-        // not be coerced to false here.
+        // Pass through verbatim: undefined means "never queried GitHub"
+        // (e.g. --prefix-file mode) and must reach the resolver as undefined,
+        // not be coerced to false, so it fails closed (keeps every angle)
+        // rather than fail-open (drops them).
         resolverResult = resolveReviewGateAngles(config, {
           hasClosingIssue: options.hasClosingIssue,
           hasAcChecklist: detectRefinementHasAcChecklist(options.prBody ?? ""),
@@ -4595,7 +4480,7 @@ export async function main(
     if (options.angles.length > 0) {
       const scopeConfig = config;
       // review has no config key of its own; scope/fanout lookups fall back
-      // to draft's config shape (see buildGateContext's own configKey note).
+      // to draft's config shape; resolveGateAngleCatalogKey owns that review -> draft fallback.
       const scopeConfigKey = resolveGateAngleCatalogKey(options.gate);
       options.angleScopes = Object.fromEntries(
         options.angles.map((name) => [name, resolveGateAngleScope(scopeConfig, scopeConfigKey, name)]),

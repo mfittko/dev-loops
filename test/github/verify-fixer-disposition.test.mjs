@@ -25,7 +25,7 @@ import { gitEnvNoDirOverrides as gitEnvNoDirOverridesBase } from "../../scripts/
 import { operatorFocusDigestEntry } from "../../scripts/loop/_operator-focus.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
-import { main as buildGateContext, readGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { main as writeGateContextMain, readGateContext } from "../../scripts/github/write-gate-context.mjs";
 
 // Fixture git also ignores an ambient GIT_INDEX_FILE, which would redirect every add and commit.
 // The variable is removed for the whole file.
@@ -802,7 +802,7 @@ for (const scenario of ["miss", "miss-diff-opts", "miss-inter-hunk", "touch", "t
       if (!["touch", "left"].includes(scenario)) return;
       const capture = path.join(root, "tmp", "open-thread.json");
       await writeFile(capture, JSON.stringify(parseReviewThreads(JSON.parse(threadsPayload(nodes)))));
-      await buildGateContext(["--repo", REPO, "--pr", String(PR), "--gate", "pre_approval_gate", "--head-sha", head, "--base", candidate,
+      await writeGateContextMain(["--repo", REPO, "--pr", String(PR), "--gate", "pre_approval_gate", "--head-sha", head, "--base", candidate,
         "--angles", '["correctness"]', "--known-findings", capture, "--silent"], { repoRoot: root,
         run: async () => ({ code: 0, stdout: JSON.stringify({ body: "review recovery", closingIssuesReferences: [], baseRefName: "main" }) }),
         checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }),
