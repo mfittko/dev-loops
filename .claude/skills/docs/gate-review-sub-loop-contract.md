@@ -282,9 +282,13 @@ Cache priming is an optional, non-semantic execution optimization. A harness or 
 <!-- rule: GATE-EXEC-VALIDATION-RESOLUTION -->
 `GATE-EXEC-VALIDATION-RESOLUTION`: The preamble MUST resolve the round's validation set exactly
 once, before any reviewer is dispatched, via `dev-loops-run cli/index.mjs gate resolve-validation`
-with each explicit targeted `gateSuites` entry from `resolveTargetedValidation(changedPaths)`
-from `@dev-loops/core/loop/validation-classify` (or its full-repository
-profile when targeting is unsafe or the targeted result has an empty `gateSuites`), and MUST persist
+with `--profile auto` and no `--suite`: the resolver reads the changed paths from `git diff origin/HEAD...<head>`,
+matches them against the base `validation.paths` with `resolveTargetedValidation` from
+`@dev-loops/core/loop/validation-classify`, and selects the targeted `gateSuites` or, when a changed path is deleted,
+matches no targeted rule or the selection has an empty `gateSuites`, the full-repository
+profile, in every mode (ADR 0165). The coordinator derives nothing, and `--profile auto` with a `--suite` is refused at
+parse time. A complete or failed artifact records the selected profile; an incomplete one written before selection records `auto`.
+An explicit `--profile targeted --suite <name>` or `--profile full-repository` keeps its behavior. The preamble MUST persist
 the result as `<gate>-<headSha>.validation.json` beside the gate-context artifact. When
 that artifact exists, the briefing prefix MUST point every reviewer at it
 (`write-gate-context.mjs --validation-results <path>`), and a reviewer MUST consume it
