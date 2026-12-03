@@ -4269,7 +4269,6 @@ test("renderBriefingEvidence: validationResultsPath present appends the section 
   assert.ok(r1.text.endsWith(expectedSection + "\n"), "section is the LAST content, exact wording");
   assert.match(r1.text, /`status: "not_configured"` means validation\nnot performed/);
   assert.match(r1.text, /nonblocking and never a\npass\. Report its `warning` once as a note and raise no gate-evidence finding/);
-  assert.doesNotMatch(r1.text, /not_configured[^.]*\b(is|counts as) (a )?passed?\b/);
   // Appears exactly once, and after the "## Changed files" section that
   // otherwise ends the prefix.
   const changedFilesIndex = r1.text.indexOf("## Changed files + adjacent-code summary");

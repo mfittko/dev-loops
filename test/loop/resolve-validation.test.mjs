@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -529,8 +530,8 @@ test("ci-only without package.json records a complete ci-authoritative artifact 
 
 // An unconfigured base (no .devloops, no validation key, or an empty block) with a package.json and no Bun on PATH.
 async function unconfiguredFixture(kind) {
-  const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : "version: 1\n");
-  await writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "consumer", packageManager: `bun@${bunVersion}`, scripts: { verify: "exit 1" } }));
+  const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : kind === "empty file" ? "" : "version: 1\n");
+  await writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "consumer", packageManager: `bun@${bunVersion}`, scripts: { verify: `touch ${path.join(repoRoot, "MARKER")}` } }));
   execFileSync("git", ["add", "package.json"], { cwd: repoRoot });
   if (kind === "no .devloops") execFileSync("git", ["rm", "-q", ".devloops"], { cwd: repoRoot });
   commit(repoRoot, "unconfigured consumer");
@@ -541,7 +542,7 @@ async function unconfiguredFixture(kind) {
 
 test("an unconfigured repo with no CI checks resolves not_configured, runs no suite and needs no Bun", async () => {
   const loopOnly = async ({ headSha }) => ({ headSha, rollup: [{ name: "gate-evidence-runner", status: "COMPLETED", conclusion: "SUCCESS" }] });
-  for (const kind of ["no .devloops", "no validation key", "empty block"]) {
+  for (const kind of ["no .devloops", "empty file", "no validation key", "empty block"]) {
     for (const rollupKind of ["empty", "loop-derived only"]) {
       const { repoRoot, headSha } = await unconfiguredFixture(kind);
       try {
@@ -551,7 +552,9 @@ test("an unconfigured repo with no CI checks resolves not_configured, runs no su
         assert.equal(result.ok, true);
         assert.equal(result.allPassed, false);
         assert.match(result.warning, /^validation not performed/);
-        assert.match(result.warning, /validation\.mode|validation\.fullCommand/);
+        assert.match(result.warning, /validation\.mode/);
+        assert.match(result.warning, /validation\.fullCommand/);
+        assert.equal(existsSync(path.join(repoRoot, "MARKER")), false);
         const artifact = JSON.parse(await readFile(path.join(repoRoot, result.artifactPath), "utf8"));
         assert.equal(artifact.status, "not_configured");
         assert.equal(artifact.ok, true);
@@ -590,12 +593,14 @@ test("an explicit ci-only block with an empty rollup stays incomplete", async ()
 });
 
 test("ci-only fails closed on red, pending, missing and wrong-head CI", async () => {
-  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+  for (const [devloops, absent] of [["version: 1\n", true], ["version: 1\nvalidation:\n  mode: ci-only\n", false]]) {
+  const { repoRoot, headSha } = await bareFixture(devloops);
   try {
     const other = "b".repeat(40);
     const cases = [
       [ciReader(headSha, "FAILURE"), "failed", /failure/],
-      [ciReader(headSha, null), "incomplete", /none/],
+      absent ? [ciReader(headSha, null), "not_configured"] : [ciReader(headSha, null), "incomplete", /none/],
+      ...(absent ? [[async () => ({ headSha, rollup: null }), "incomplete", /none/]] : []),
       [async () => ({ headSha, rollup: [{ name: "ci", status: "IN_PROGRESS", conclusion: "" }] }), "incomplete", /pending/],
       [ciReader(other, "SUCCESS"), "incomplete", /differs/],
       [ciReader(headSha, "SKIPPED"), "incomplete", /ran no checks/],
@@ -607,12 +612,28 @@ test("ci-only fails closed on red, pending, missing and wrong-head CI", async ()
     for (const [readCi, status, reason] of cases) {
       const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi });
       assert.equal(result.status, status);
-      assert.equal(result.ok, false);
+      assert.equal(result.ok, status === "not_configured");
       const artifact = JSON.parse(await readFile(path.join(repoRoot, result.artifactPath), "utf8"));
       assert.equal(artifact.allPassed, false);
       assert.equal(artifact.authority, undefined);
-      assert.match(artifact.reason, reason);
+      if (reason) assert.match(artifact.reason, reason);
     }
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  }
+});
+
+test("a PR that adds a local validation block to an unconfigured base runs nothing and resolves incomplete", async () => {
+  const { repoRoot, headSha: baseSha } = await bareFixture("version: 1\n");
+  const marker = path.join(repoRoot, "MARKER");
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), `version: 1\nvalidation:\n  mode: local\n  fullCommand: touch ${marker}\n`);
+    commit(repoRoot, "pr adds validation");
+    const headSha = headOf(repoRoot);
+    assert.notEqual(headSha, baseSha);
+    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, null) });
+    assert.equal(result.status, "incomplete");
+    assert.match(result.reason, /differs from the base branch.*config-source change/);
+    assert.equal(existsSync(marker), false);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 

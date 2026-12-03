@@ -288,7 +288,7 @@ matches them against the base `validation.paths` with `resolveTargetedValidation
 (the diff runs with `--no-renames`, so a rename counts as a deleted path), matches no targeted rule, the selection has an
 empty `gateSuites` or the diff cannot be resolved after the trusted base configuration loads (for example no merge base), the full-repository
 profile, in every mode (ADR 0165). An unset `origin/HEAD` is a prerequisite failure: `readBaseValidation()` refuses the trusted-base lookup and `resolveValidation()` returns typed `incomplete` before selection, so no validation runs. The coordinator derives nothing, and `--profile auto` with a `--suite` is refused at
-parse time. A complete or failed artifact records the selected profile; an incomplete artifact of an auto request records `auto`.
+parse time. A complete, failed or `not_configured` artifact records the selected profile; an incomplete artifact of an auto request records `auto`.
 An explicit `--profile targeted --suite <name>` or `--profile full-repository` keeps its behavior. The preamble MUST persist
 the result as `<gate>-<headSha>.validation.json` beside the gate-context artifact. When
 that artifact exists, the briefing prefix MUST point every reviewer at it

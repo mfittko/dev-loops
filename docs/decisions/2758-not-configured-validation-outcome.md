@@ -4,7 +4,7 @@
 
 Accepted — 2026-12-03 ([issue 2758](https://github.com/mfittko/dev-loops/issues/2758)).
 
-Amends the "Known limits: `ci-only` with no CI at all (empty rollup) stays `incomplete`" bullet of ADR 0137 for the absent-block case only. ADR 0137 stays unedited.
+Amends both sentences of the "Known limits: `ci-only` with no CI at all (empty rollup) stays `incomplete`" bullet of [0137](./0137-validation-modes-and-consumer-configured-commands.md) for the absent-block case only. ADR 0137 stays unedited. [0172](./0172-repo-validation-ci-only.md) keeps this repository on an explicit `mode: ci-only`.
 
 ## Context
 

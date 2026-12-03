@@ -7725,8 +7725,8 @@ async function stageValidationArtifact(repoRoot, { repo = "owner/repo", pr = 17,
     });
   });
 
-  // assertGateValidationArtifact checks existence and head stamp only, so failed, incomplete
-  // and ci-authoritative records all prove the round resolved validation; reviewers read the status.
+  // assertGateValidationArtifact checks existence and head stamp only, so failed, incomplete,
+  // not_configured and ci-authoritative records all prove the round resolved validation; reviewers read the status.
   test("assertGateValidationArtifact accepts failed, incomplete, not_configured and ci-authoritative artifacts stamped with the reviewed head", async () => {
     const base = { repo: "owner/repo", pr: 17, gate: "pre_approval_gate", headSha: VALIDATION_HEAD, suites: [] };
     const artifacts = [
