@@ -43,8 +43,8 @@ function assistant(timestamp, id, { input = 0, output = 0, toolUses = [] } = {})
 }
 
 // Writes <root>/<session>/subagents/[subdir/]agent-<id>.jsonl plus its sidecar.
-function writeAgent(root, id, { records, meta, subdir = "" }) {
-  const dir = path.join(root, "session-1", "subagents", subdir);
+function writeAgent(root, id, { records, meta, subdir = "", session = "session-1" }) {
+  const dir = path.join(root, session, "subagents", subdir);
   fs.mkdirSync(dir, { recursive: true });
   fs.writeFileSync(path.join(dir, `agent-${id}.jsonl`), `${records.map((r) => JSON.stringify(r)).join("\n")}\n`);
   if (meta) fs.writeFileSync(path.join(dir, `agent-${id}.meta.json`), JSON.stringify(meta));
@@ -127,6 +127,27 @@ describe("efficiency audit PR attribution (AC4)", () => {
     assert.equal(prRow(out, "42").agents, 3);
     assert.equal(prRow(out, "unattributed").tokens, 1000 + 10000 + 100000 + 1000000);
     assert.equal(out.json.prs.length, 2);
+  });
+});
+
+describe("efficiency audit duplicate agent IDs", () => {
+  it("keeps every transcript, its own sidecar and its own session's parent chain", () => {
+    const root = tempRoot();
+    // session-a: an out-of-window "dup" must not hide the in-window "dup" of session-b.
+    writeAgent(root, "dup", { session: "session-a", meta: { agentType: "fixer" }, records: [assistant("2026-11-22T00:00:00Z", "a1", { input: 1 })] });
+    writeAgent(root, "dup", { session: "session-b", meta: { agentType: "review" }, records: [assistant(INSIDE, "b1", { input: 10 })] });
+    writeAgent(root, "dup", { session: "session-b", subdir: "workflows/w1", meta: { agentType: "developer" }, records: [assistant(INSIDE, "b2", { input: 100 })] });
+    // Each session has its own "lane" root; the child must resolve to the lane of its own session.
+    writeAgent(root, "lane", { session: "session-c", meta: { agentType: "dev-loop" }, records: [assistant(INSIDE, "c1", { input: 1000, toolUses: [bash("x --pr 7")] })] });
+    writeAgent(root, "lane", { session: "session-d", meta: { agentType: "dev-loop" }, records: [assistant(INSIDE, "d1", { input: 10000, toolUses: [bash("x --pr 8")] })] });
+    writeAgent(root, "kid", { session: "session-d", meta: { agentType: "fixer", parentAgentId: "lane" }, records: [assistant(INSIDE, "k1", { input: 100000 })] });
+
+    const out = run(["--root", root, "--from", FROM, "--to", TO]);
+    assert.equal(roleRow(out, "review").tokens, 10);
+    assert.equal(roleRow(out, "developer").tokens, 100);
+    assert.equal(roleRow(out, "fixer").tokens, 100000);
+    assert.equal(prRow(out, "7").tokens, 1000);
+    assert.equal(prRow(out, "8").tokens, 10000 + 100000);
   });
 });
 

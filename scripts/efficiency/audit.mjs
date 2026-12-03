@@ -26,30 +26,35 @@ function parseWindowTime(value, name) {
 // readdirSync order is file-system dependent; sorting makes the winner of a duplicate agent ID deterministic.
 const readSorted = (dir) => fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
-// Every agent-*.jsonl and agent-*.meta.json below <root>/*/subagents/, workflow subdirectories included.
+// Every agent-*.jsonl below <root>/*/subagents/, workflow subdirectories included, with its own sibling agent-*.meta.json.
+// Each transcript keeps its path; byKey scopes the parent lookup to one session (the first sorted file wins a duplicate ID there).
 function collectAgentFiles(root) {
-  const transcripts = new Map();
-  const sidecars = new Map();
-  const walk = (dir) => {
-    for (const entry of readSorted(dir)) {
-      const full = path.join(dir, entry.name);
-      if (entry.isDirectory()) walk(full);
-      else if (entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name)) transcripts.set(entry.name.slice(6, -6), full);
-      else if (entry.isFile() && /^agent-.+\.meta\.json$/.test(entry.name)) {
-        try {
-          const { agentType, parentAgentId } = JSON.parse(fs.readFileSync(full, "utf8"));
-          sidecars.set(entry.name.slice(6, -10), { agentType, parentAgentId });
-        } catch {
-          // an unparsable sidecar counts as a missing one
-        }
-      }
-    }
-  };
+  const agents = [];
+  const byKey = new Map();
   for (const session of readSorted(root)) {
     const subagents = path.join(root, session.name, "subagents");
-    if (session.isDirectory() && fs.lstatSync(subagents, { throwIfNoEntry: false })?.isDirectory()) walk(subagents);
+    if (!session.isDirectory() || !fs.lstatSync(subagents, { throwIfNoEntry: false })?.isDirectory()) continue;
+    const walk = (dir) => {
+      for (const entry of readSorted(dir)) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walk(full);
+        else if (entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name)) {
+          const agent = { id: entry.name.slice(6, -6), session: session.name, file: full, meta: null };
+          try {
+            const { agentType, parentAgentId } = JSON.parse(fs.readFileSync(full.replace(/\.jsonl$/, ".meta.json"), "utf8"));
+            agent.meta = { agentType, parentAgentId };
+          } catch {
+            // a missing or unparsable sidecar counts as a missing one
+          }
+          agents.push(agent);
+          const key = `${session.name}/${agent.id}`;
+          if (!byKey.has(key)) byKey.set(key, agent);
+        }
+      }
+    };
+    walk(subagents);
   }
-  return { transcripts, sidecars };
+  return { agents, byKey };
 }
 
 async function readLines(file, onLine) {
@@ -105,11 +110,11 @@ export async function auditEfficiency({ root, from, to }) {
   if (typeof root !== "string" || !root) throw new ArgError("--root is required");
   if (!fs.existsSync(root) || !fs.statSync(root).isDirectory()) throw new ArgError(`--root is not a directory: ${root}`);
 
-  const { transcripts, sidecars } = collectAgentFiles(root);
+  const { agents, byKey } = collectAgentFiles(root);
   const prByRoot = new Map();
-  const rootPr = async (id) => {
-    if (!prByRoot.has(id)) prByRoot.set(id, transcripts.has(id) ? await lanePr(transcripts.get(id)) : null);
-    return prByRoot.get(id);
+  const rootPr = async (agent) => {
+    if (!prByRoot.has(agent.file)) prByRoot.set(agent.file, await lanePr(agent.file));
+    return prByRoot.get(agent.file);
   };
   const roles = new Map();
   const prs = new Map();
@@ -119,31 +124,31 @@ export async function auditEfficiency({ root, from, to }) {
     rows.set(key, row);
   };
 
-  for (const [id, file] of [...transcripts].sort()) {
-    const started = await firstRecordTime(file);
+  for (const agent of agents) {
+    const started = await firstRecordTime(agent.file);
     if (!(started >= fromMs && started < toMs)) continue;
-    const parsed = await parseTranscriptFile(file);
+    const parsed = await parseTranscriptFile(agent.file);
     const totals = {
       agents: 1,
       tokens: parsed.turns.reduce((sum, turn) => sum + (turn.usage.totalTokens ?? 0), 0),
       toolCalls: parsed.turns.reduce((sum, turn) => sum + (turn.toolCalls?.length ?? 0), 0),
       denials: parsed.deniedToolUseIds.size,
     };
-    const agentType = sidecars.get(id)?.agentType;
+    const agentType = agent.meta?.agentType;
     add(roles, typeof agentType === "string" && agentType ? agentType.replace(/^dev-loops:/, "") : "subagent", totals);
 
-    // Follow parentAgentId to the root lane; a missing sidecar on the way or a cycle is unattributed.
-    let rootId = id;
+    // Follow parentAgentId within the session to the root lane; a missing sidecar or parent on the way or a cycle is unattributed.
+    let lane = agent;
     const seen = new Set();
-    while (sidecars.get(rootId)?.parentAgentId && !seen.has(rootId)) {
-      seen.add(rootId);
-      rootId = sidecars.get(rootId).parentAgentId;
-      if (!sidecars.has(rootId)) {
-        rootId = null;
+    while (lane?.meta?.parentAgentId && !seen.has(lane)) {
+      seen.add(lane);
+      lane = byKey.get(`${agent.session}/${lane.meta.parentAgentId}`);
+      if (!lane?.meta) {
+        lane = null;
         break;
       }
     }
-    const pr = rootId === null || seen.has(rootId) ? null : await rootPr(rootId);
+    const pr = lane === null || seen.has(lane) ? null : await rootPr(lane);
     add(prs, pr ?? "unattributed", totals);
   }
 
