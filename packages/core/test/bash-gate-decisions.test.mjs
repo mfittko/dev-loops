@@ -535,13 +535,27 @@ test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wra
   assert.equal(RAW_GH_CASES.length, RAW_GH_WRAPPERS.length, "one case per table row");
 });
 
+test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
+  for (const [command, form] of [
+    ["gh issue new --title x", "scripts/github/create-issue.mjs"],
+    ["gh issue ls --state open", "scripts/github/list-issues.mjs"],
+  ]) {
+    const decision = decideBashGateDeny({ ...BASE, role: null, command });
+    assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
+    assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
+  }
+});
+
 test("RAW-GH-WRAPPER-ONLY lets the wrappers, wrapperless forms, help, data mentions and unmanaged repos through", () => {
   const allowed = [
     ...RAW_GH_WRAPPERS.flatMap(({ wrapper }) => [`dev-loops-run ${wrapper} --repo o/r`, `node ${wrapper} --repo o/r`]),
     "gh pr list --state open",
     "gh search issues dedup",
     "grep 'gh issue view' file.md",
-    ...RAW_GH_CASES.map(([command]) => `${command.split(" ").slice(0, 3).join(" ")} --help`),
+    ...RAW_GH_CASES.flatMap(([command]) => {
+      const head = command.split(" ").slice(0, 3).join(" ");
+      return [`${head} --help`, `${head} -h`];
+    }),
   ];
   for (const role of [null, "developer"]) {
     for (const command of allowed) {

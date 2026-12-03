@@ -331,8 +331,7 @@ const bashGateFacts = {
 };
 const COMMENT_TEXT =
   "OPERATOR-OWNED-LINE: this command holds the tokens of a raw GitHub comment or review write (gh, issue or pr, comment and a body or editor flag; pr review and a body flag; close or reopen with a comment flag; or a gh api graphql addComment, updateIssueComment or addPullRequestReview mutation, or a REST issues comment write; a `$'...'` ANSI-C word in a command that holds one of the comment, review, close or reopen words is denied too, because the decoded flag is not judged), so it is blocked for every actor. " +
-  "Post a new comment with `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <n> --body-file <f>` and edit one with `dev-loops-run scripts/github/edit-comment.mjs`. " +
-  "To read comments, use `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json comments`.";
+  "Post a new comment with `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <n> --body-file <f>` and edit one with `dev-loops-run scripts/github/edit-comment.mjs`.";
 const COMMENT_REASON = withHookMarker("OPERATOR-OWNED-LINE", COMMENT_TEXT);
 const decision = decideBashGate(bashGateFacts);
 // The decider decides first. Only the decider's raw write denies (the body-write rule and the generic subagent external write deny) are replaced by the comment reason;

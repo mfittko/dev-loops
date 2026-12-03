@@ -145,16 +145,16 @@ export const BASH_GATE_RULES = Object.freeze([
 
 /**
  * The raw `gh <subcmd> <verb>` forms that have a sanctioned wrapper, one row each. `RAW-GH-WRAPPER-ONLY`
- * denies each row's form and names `wrapper` plus `flags` as the compliant form; a new wrapper is one row.
+ * denies each row's form, and its optional gh `aliases` verbs, and names `wrapper` plus `flags` as the compliant form; a new wrapper is one row.
  * `scripts/loop/sanctioned-commands.mjs` exposes the same rows as `SANCTIONED_COMMANDS.rawGh`.
  */
 export const RAW_GH_WRAPPERS = Object.freeze([
-  { subcmd: "issue", verb: "create", wrapper: "scripts/github/create-issue.mjs", flags: "" },
+  { subcmd: "issue", verb: "create", aliases: ["new"], wrapper: "scripts/github/create-issue.mjs", flags: "" },
   { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file" },
   { subcmd: "issue", verb: "close", wrapper: "scripts/github/edit-issue.mjs", flags: "--state closed --reason completed" },
   { subcmd: "issue", verb: "reopen", wrapper: "scripts/github/edit-issue.mjs", flags: "--state open" },
   { subcmd: "issue", verb: "view", wrapper: "scripts/github/view-issue.mjs", flags: "" },
-  { subcmd: "issue", verb: "list", wrapper: "scripts/github/list-issues.mjs", flags: "" },
+  { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
   { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
 ].map((row) => Object.freeze(row)));
 
@@ -583,7 +583,8 @@ function decideBashGateDenyUnmarked(facts) {
   }
   // RAW-GH-WRAPPER-ONLY: every actor, any `--repo`, because each wrapper takes `--repo`. It reads no role.
   const rawGh = inManagedContext
-    ? RAW_GH_WRAPPERS.find(({ subcmd, verb }) => commandContainsGhSubcmdVerb(command, subcmd, verb))
+    ? RAW_GH_WRAPPERS.find(({ subcmd, verb, aliases = [] }) =>
+      [verb, ...aliases].some((name) => commandContainsGhSubcmdVerb(command, subcmd, name)))
     : undefined;
   if (rawGh) {
     return {
@@ -595,9 +596,9 @@ function decideBashGateDenyUnmarked(facts) {
       form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
     };
   }
-  // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`gh issue comment`/
-  // `gh issue edit`/`gh pr comment` on the target repo from a subagent, so external writes flow through the
-  // sanctioned node wrappers. The main-agent/operator path (role null) is unaffected.
+  // Subagent-scoped external-write guard: block ad-hoc `gh issue comment`/`gh pr comment` on the target repo
+  // from a subagent (issue create/edit are denied above by RAW-GH-WRAPPER-ONLY in a managed context), so external
+  // writes flow through the sanctioned node wrappers. The main-agent/operator path (role null) is unaffected.
   if (typeof role === "string" && commandContainsRawExternalWrite(command)) {
     // The cwd repo IS the managed/target repo exactly when inManagedRepo.
     const cwdTargets = inManagedRepo;

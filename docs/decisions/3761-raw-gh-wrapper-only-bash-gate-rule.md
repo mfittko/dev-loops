@@ -10,7 +10,7 @@ Accepted — 2026-12-03 ([issue 3761](https://github.com/mfittko/dev-loops/issue
 
 ## Decision
 
-Rule `RAW-GH-WRAPPER-ONLY` runs in `decideBashGateDeny` for every actor, including the orchestrator, in a managed context. It denies a shell segment that starts with `gh issue create|edit|close|reopen|view|list` or `gh pr view`, unless the form is `--help` or `-h`. The deny ends with a `policy-hook:` marker that names the wrapper and its flags.
+Rule `RAW-GH-WRAPPER-ONLY` runs in `decideBashGateDeny` for every actor, including the orchestrator, in a managed context. It denies a shell segment that starts with `gh issue create|edit|close|reopen|view|list` (and gh's aliases `new` and `ls`) or `gh pr view`, unless the form is `--help` or `-h`. The deny ends with a `policy-hook:` marker that names the wrapper and its flags.
 
 The rows live in one table, `RAW_GH_WRAPPERS`, in the harness-neutral module `packages/core/src/loop/bash-gate-decisions.mjs`. `SANCTIONED_COMMANDS.rawGh` exposes the same rows, so the Sanctioned tooling index and the hook read one table. A new wrapper adds one row.
 
@@ -18,4 +18,6 @@ The rows live in one table, `RAW_GH_WRAPPERS`, in the harness-neutral module `pa
 
 ## Consequences
 
-The rule lives in the shared module, so the Pi Bash-gate consumer of issue 3033 gets it unchanged. A raw form behind a process wrapper such as `xargs gh issue view` is not detected. The other raw forms in `SANCTIONED_COMMANDS.forbidden` stay out of scope and each needs a later one-row addition.
+The rule lives in the shared module, so the Pi Bash-gate consumer of issue 3033 gets it unchanged. A raw form behind a process wrapper such as `xargs gh issue view` is not detected. The rule reuses the `OPS-DRAFT-FIRST-PR` segment matcher, so these forms also pass and are accepted gaps: a flag between the subcommand and the verb (`gh issue -R o/r view 5`, `gh issue --repo o/r close 5`), a command substitution or subshell (`$(gh issue view 5)`, `(gh issue view 5)`), a quoted `gh` (`"gh" issue view`) and `sudo gh issue view`. Changing the shared matcher would change `OPS-DRAFT-FIRST-PR`, which is out of scope.
+
+A subagent's raw `gh issue create` or `gh issue edit` now gets the recoverable `RAW-GH-WRAPPER-ONLY` marker instead of the terminal `SUBAGENT_EXTERNAL_WRITE` stop. The role contracts and orchestrator-owned issue creation still bind. In a compound command such as `gh issue view 5 && gh pr merge 5`, the first denial is the recoverable marker, and the merge stays denied on retry. The other raw forms in `SANCTIONED_COMMANDS.forbidden` stay out of scope and each needs a later one-row addition.
