@@ -20,6 +20,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { GATE_NAMES, normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "../github/_gate-names.mjs";
 import { assertWorktreeAtHead, buildValidationResultsPath } from "../github/write-gate-context.mjs";
@@ -95,7 +96,7 @@ export function parseRunGateValidationCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError);
     }
     if (token.kind !== "option") {
       continue;
@@ -139,7 +140,7 @@ export function parseRunGateValidationCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError);
   }
   const missing = ["repo", "pr", "gate", "headSha"].filter((k) => options[k] === undefined);
   if (options.suites.length === 0) missing.push("suite");

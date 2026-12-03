@@ -3,6 +3,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfigStrict,
   resolveReviewProportionality,
@@ -73,23 +74,28 @@ export function parseSeverities(csv) {
 }
 
 function parseCliArgs(argv) {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: {
-      gate: { type: "string" },
-      base: { type: "string" },
-      head: { type: "string" },
-      "full-label": { type: "boolean", default: false },
-      "inline-severities": { type: "string" },
-      "judge-record": { type: "string" },
-      labels: { type: "string" },
-      "head-sha": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: true,
-  });
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: [...argv],
+      options: {
+        gate: { type: "string" },
+        base: { type: "string" },
+        head: { type: "string" },
+        "full-label": { type: "boolean", default: false },
+        "inline-severities": { type: "string" },
+        "judge-record": { type: "string" },
+        labels: { type: "string" },
+        "head-sha": { type: "string" },
+        help: { type: "boolean", short: "h" },
+        ...JQ_OUTPUT_PARSE_OPTIONS,
+      },
+      allowPositionals: true,
+      strict: true,
+    }));
+  } catch (error) {
+    rethrowParseArgsError(error);
+  }
   if (values.help) {
     process.stdout.write(USAGE);
     process.exit(0);

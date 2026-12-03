@@ -6,6 +6,7 @@ import { verifyZeroUnitCarryProvenance } from "./_carried-angles.mjs";
 import { configuredFanoutGroupNames, expandDispatchUnits } from "./_dispatch-units.mjs";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
@@ -70,6 +71,7 @@ Optional:
                                  writes stay exempt from the provenance requirement (they carry no provenance);
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
+  (no carry-forward flag)        Carried angles come from the keyed fan-in ledger; this writer takes no carry-forward flag.
   --emit-plan <path>             Legacy guard only. The keyed emit-fanout-dispatch plan under --context-tmp-root is verified automatically, so the sanctioned path omits this flag. When supplied, it fails closed unless the provenance matches the plan's round key and emitted fresh units exactly. An explicit --provenance must equal the keyed fan-in ledger provenance when that ledger exists. The plan is a guard only; it never supplies findings.
   --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when --provenance is supplied. Omitted (default false) keeps current behavior.
   --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are
@@ -631,7 +633,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError);
     }
     if (token.kind !== "option") {
       continue;
@@ -723,7 +725,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError);
   }
   // An omitted mode stays undefined: writeGateFindingsLog resolves it from the round artifacts.
   const missing = ["repo", "pr", "gate", "headSha"]

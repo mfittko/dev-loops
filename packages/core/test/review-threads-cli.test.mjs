@@ -98,5 +98,6 @@ test("parse-review-threads CLI rejects unknown arguments deterministically", asy
   assert.deepEqual(JSON.parse(result.stderr), {
     ok: false,
     error: "Unknown argument: --wat",
+    recovery: "Rerun without --wat; run the script with --help to list the accepted flags.",
   });
 });

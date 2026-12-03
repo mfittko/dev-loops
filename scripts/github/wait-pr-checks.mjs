@@ -3,6 +3,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
@@ -129,7 +130,7 @@ export function parseWaitPrChecksCliArgs(argv) {
   const rawTimeout = {};
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError);
     }
     if (token.kind !== "option") {
       continue;
@@ -164,7 +165,7 @@ export function parseWaitPrChecksCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError);
   }
   try {
     options.timeoutMs = resolveTimeoutMs(rawTimeout) ?? options.timeoutMs;

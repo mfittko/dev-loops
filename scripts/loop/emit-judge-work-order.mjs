@@ -10,6 +10,7 @@ import { existsSync, realpathSync } from "node:fs";
 import { mkdir, readFile, readdir, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfigStrict, resolveGateConfig } from "@dev-loops/core/config";
 import { GATE_CONFIG_KEY } from "@dev-loops/core/loop/gate-fanin";
@@ -404,7 +405,12 @@ const CLI_OPTIONS = {
 };
 
 export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), roundId, fetchLivePrBody } = {}) {
-  const { values } = parseArgs({ args: argv, options: CLI_OPTIONS });
+  let values;
+  try {
+    ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
+  } catch (error) {
+    rethrowParseArgsError(error);
+  }
   if (values.help) {
     process.stdout.write(`${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`);
     return 0;

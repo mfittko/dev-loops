@@ -45,7 +45,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
         positionals.push(token.value);
         continue;
       }
-      throw toCliError(`Unknown argument: ${token.value}`, parseError);
+      throw unknownArgumentError(token.value, parseError);
     }
 
     if (token.kind !== "option") {
@@ -54,7 +54,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
 
     const spec = options[token.name];
     if (!spec) {
-      throw toCliError(`Unknown argument: ${token.rawName}`, parseError);
+      throw unknownArgumentError(token.rawName, parseError);
     }
 
     if (spec.type === "boolean") {
@@ -72,6 +72,35 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
   }
 
   return { values, positionals };
+}
+
+/**
+ * Builds the unknown-flag refusal with its recovery (RECOVERY-COMMAND-REQUIRED).
+ * The message stays `Unknown argument: <flag>`.
+ *
+ * @param {string} flag
+ * @param {(message: string) => Error} [parseError]
+ * @returns {Error}
+ */
+export function unknownArgumentError(flag, parseError = null) {
+  return Object.assign(toCliError(`Unknown argument: ${flag}`, parseError), {
+    recovery: `Rerun without ${flag}; run the script with --help to list the accepted flags.`,
+  });
+}
+
+/**
+ * Maps a strict node:util parseArgs unknown-option error to unknownArgumentError; rethrows any other error.
+ *
+ * @param {Error} error
+ * @param {(message: string) => Error} [parseError]
+ * @returns {never}
+ */
+export function rethrowParseArgsError(error, parseError = null) {
+  if (error?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION" || error?.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") {
+    const flag = /'([^']+)'/u.exec(error.message)?.[1] ?? "the flag";
+    throw unknownArgumentError(flag, parseError);
+  }
+  throw error;
 }
 
 function toCliError(message, parseError) {
