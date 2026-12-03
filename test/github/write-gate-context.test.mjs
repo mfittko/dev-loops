@@ -307,7 +307,7 @@ async function runMain(input, { repoRoot }) {
   const config = { ...input.config, gates: { ...gates, [gateKey]: { ...gates[gateKey], angles: [...gates[gateKey].angles, ...shippedNames.filter((name) => !named.has(name)).map((name) => ({ name, enabled: false }))] } } };
   await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify(config), "utf8");
   const argv = ["--repo", input.repo, "--pr", String(input.pr), "--gate", input.gate, "--head-sha", input.headSha];
-  for (const [flag, value] of [["--pr-body", input.prBody], ["--issue-body", input.issueBody], ["--validation-posture", input.validationPosture]]) {
+  for (const [flag, value] of [["--pr-body", input.fetchPrBody ? null : input.prBody], ["--issue-body", input.issueBody], ["--validation-posture", input.validationPosture]]) {
     if (value != null) argv.push(flag, value);
   }
   // The spec source maps to what main() is given: a provided pointer is a flag, "none" and hasClosingIssue:false mean the PR closes no issue, and all three flags make the all-flags path.
@@ -9776,7 +9776,7 @@ test("a body-only rebuild refuses while a non-body unit is in flight and moves n
 
 test("a PR-body spec edit refuses when hasClosingIssue is false on the fetch path with a provided acceptance-criteria pointer", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-fetch-"));
-  const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", hasClosingIssue: false });
+  const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", hasClosingIssue: false, fetchPrBody: true });
   try {
     await runMain(input("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
