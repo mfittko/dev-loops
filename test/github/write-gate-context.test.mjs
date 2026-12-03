@@ -307,7 +307,7 @@ async function runMain(input, { repoRoot }) {
   const config = { ...input.config, gates: { ...gates, [gateKey]: { ...gates[gateKey], angles: [...gates[gateKey].angles, ...shippedNames.filter((name) => !named.has(name)).map((name) => ({ name, enabled: false }))] } } };
   await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify(config), "utf8");
   const argv = ["--repo", input.repo, "--pr", String(input.pr), "--gate", input.gate, "--head-sha", input.headSha];
-  for (const [flag, value] of [["--pr-body", input.prBody], ["--acceptance-criteria", input.acceptanceCriteria], ["--issue-body", input.issueBody], ["--harness", input.harness], ["--validation-posture", input.validationPosture]]) {
+  for (const [flag, value] of [["--pr-body", input.prBody], ["--issue-body", input.issueBody], ["--validation-posture", input.validationPosture]]) {
     if (value != null) argv.push(flag, value);
   }
   // The spec source maps to what main() is given: a provided pointer is a flag, "none" and hasClosingIssue:false mean the PR closes no issue, and all three flags make the all-flags path.
@@ -315,7 +315,6 @@ async function runMain(input, { repoRoot }) {
   if (input.bodyNamesClosingIssue === false) argv.push("--issue-body", "stub issue body");
   const closing = input.acceptanceCriteriaSource === "none" || input.hasClosingIssue === false ? [] : [{ number: 9 }];
   if (input.carriedAngles) argv.push("--carried-angles", JSON.stringify(input.carriedAngles));
-  if (input.availableReviewers != null) argv.push("--available-reviewers", String(input.availableReviewers));
   const priorExitCode = process.exitCode;
   const stdoutWrite = process.stdout.write.bind(process.stdout);
   const stderrWrite = process.stderr.write.bind(process.stderr);
@@ -8105,6 +8104,17 @@ test("#1866 review-gate wiring: an issue-less PR body with a real AC checklist b
     );
     const kept = artifact.rationale.find((r) => r.angle === "acceptance-criteria");
     assert.equal(kept?.action, "kept");
+
+    // No AC checklist and no closing issue: main() drops acceptance-criteria with the "no spec-of-record" reason.
+    const bare = async (command, args) => (args[0] === "pr" && args[1] === "view"
+      ? { code: 0, stdout: JSON.stringify({ body: "Plain description.", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" }
+      : stubGhRun(command, args));
+    await main(["--repo", "owner/repo", "--pr", "13", "--gate", "review", "--head-sha", "abc1234567890"], { repoRoot, run: bare });
+    const dropped = await readGateContext({ repo: "owner/repo", pr: 13, gate: "review", headSha: "abc1234567890" }, { repoRoot });
+    assert.equal(dropped.resolvedAngles.includes("acceptance-criteria"), false);
+    const reason = dropped.rationale.find((r) => r.angle === "acceptance-criteria");
+    assert.equal(reason?.action, "dropped");
+    assert.match(JSON.stringify(reason), /no spec-of-record/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
