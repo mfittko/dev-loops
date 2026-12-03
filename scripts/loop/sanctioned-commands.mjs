@@ -20,7 +20,12 @@
  * wrapper exists on disk and fails closed if one is renamed/removed.
  */
 
+import { RAW_GH_WRAPPERS } from "@dev-loops/core/loop/bash-gate-decisions";
+
 export const SANCTIONED_COMMANDS = Object.freeze({
+  // Raw `gh` forms the Bash gate denies (RAW-GH-WRAPPER-ONLY); the same rows the hook reads.
+  rawGh: RAW_GH_WRAPPERS,
+
   // Read-only lookups. Each value is the sanctioned wrapper; several also
   // accept `loop info` as an equivalent aggregate read (noted in the doc).
   reads: Object.freeze({
@@ -100,7 +105,8 @@ export const SANCTIONED_COMMANDS = Object.freeze({
 });
 
 // The wrapper-path-bearing groups are the object-valued groups (reads/edits/
-// lifecycle); `forbidden`/`orchestratorOwned` are string arrays, not path maps.
+// lifecycle); `forbidden`/`orchestratorOwned` are string arrays and `rawGh` is an
+// array of row objects, not path maps.
 const PATH_GROUP_KEYS = Object.freeze(
   Object.keys(SANCTIONED_COMMANDS).filter(
     (k) => !Array.isArray(SANCTIONED_COMMANDS[k]),
@@ -118,7 +124,7 @@ const PATH_GROUP_KEYS = Object.freeze(
  * @returns {unknown[]} wrapper-path values (strings for a well-formed map)
  */
 export function listSanctionedWrapperPaths() {
-  const out = [];
+  const out = SANCTIONED_COMMANDS.rawGh.map((row) => row.wrapper);
   for (const key of PATH_GROUP_KEYS) {
     for (const value of Object.values(SANCTIONED_COMMANDS[key])) {
       out.push(value);

@@ -20,7 +20,7 @@ const USAGE = `Usage:
 Read-only report of gate rounds per merged change, split by roundCause, from the local
 findings logs. Prints JSON. It makes no gh call: the export files come from
   gh pr list --state merged --json number,mergedAt --limit <m>
-  gh issue list --state all --json number,createdAt --limit <m>
+  gh search issues --repo <owner/name> --json number,createdAt --sort created --limit <m>
 Use an export limit <m> well above --last (for example 200): gh orders by creation time, and the
 report selects the window by mergedAt, so an old PR merged today needs a limit that reaches it.
 Required:

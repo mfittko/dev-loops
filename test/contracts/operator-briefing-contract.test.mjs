@@ -96,7 +96,7 @@ test("operatorBriefing names the index and contract anchor without restating the
   // Derived from the live map, so a new entry is checked with no test edit.
   const banned = [];
   for (const group of Object.values(SANCTIONED_COMMANDS)) {
-    if (Array.isArray(group)) banned.push(...group);
+    if (Array.isArray(group)) banned.push(...group.map((row) => (typeof row === "string" ? row : row.wrapper)));
     else banned.push(...Object.keys(group), ...Object.values(group));
   }
   assert.ok(banned.length > 0);

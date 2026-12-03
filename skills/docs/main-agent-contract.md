@@ -47,8 +47,8 @@ subagent routes them to the orchestrator:
 
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
-Known gaps outside this contract's current scope still create issues directly. They include the
-issue-creation guidance in `AGENTS.md`, which names raw `gh issue create`.
+<!-- rule: RAW-GH-WRAPPER-ONLY -->
+`RAW-GH-WRAPPER-ONLY`: The Bash gate denies, for every actor, each raw `gh` form that has a sanctioned wrapper: the `gh issue` verbs create, edit, close, reopen, view and list, and the `gh pr` verb view. A `--help` form passes. A subagent's raw issue creation is the exception: the subagent external-write deny checks it first and keeps the terminal `SUBAGENT_EXTERNAL_WRITE` stop for every `--repo` value, because issue creation is orchestrator-owned. The deny names the wrapper and its flags as the compliant form. The rows live in `RAW_GH_WRAPPERS` in `packages/core/src/loop/bash-gate-decisions.mjs`, and `SANCTIONED_COMMANDS.rawGh` shows the same rows. A new wrapper adds one row. Issue search for intake dedup uses `gh search issues`, which has no wrapper.
 
 Every `ok: true` result of `node <dev-loops-package-root>/cli/index.mjs loop startup` carries an `operatorBriefing` field that points
 to the index and to this section.
@@ -312,7 +312,7 @@ because "the user said yes," not because it is running from a worktree.
 - Board-item removal through `scripts/projects/remove-queue-item.mjs` and the ADR tripwire waiver through `scripts/github/waive-adr-tripwire.mjs` (orchestrator-owned)
 - Issue close through `scripts/github/edit-issue.mjs --state closed [--reason completed|not_planned]` (GitHub API, not file mutations)
 - PR reads through `scripts/github/view-pr.mjs` (read-only GitHub API)
-- PR listing through `gh pr list` (no sanctioned wrapper exists; read-only GitHub API)
+- PR listing through `gh pr list` and issue search through `gh search issues` (no sanctioned wrapper exists; read-only GitHub API)
 - Write to `/tmp` or other non-repo paths (e.g., issue body drafts)
 - Delegate to the `dev-loop` agent (async, with worktree cwd)
 - Report findings, ask questions, get confirmation

@@ -227,7 +227,7 @@ test("issue-intake docs cover issue URLs, state-all issue search, and abstract i
 
   assert.match(skillContent, /if the input is a full GitHub issue URL, parse `<owner\/name>` and `<number>`/i);
   assert.match(skillContent, /node scripts\/github\/view-issue\.mjs --repo <owner\/name> --issue <number> --json number,title,body,state,labels,assignees,milestone/);
-  assert.match(skillContent, /gh issue list --repo <resolved-repo> --state all --search/);
+  assert.match(skillContent, /gh search issues --repo <resolved-repo>/);
   assert.match(skillContent, /if a governing plan doc or roadmap section actually applies, follow the plan-doc normalization path above/i);
   assert.match(skillContent, /otherwise search existing issues directly/i);
   assert.match(skillContent, /if a matching issue exists, follow the issue-number\/URL normalization path/i);
@@ -289,7 +289,7 @@ test("issue-intake docs define the closed direct-issue branch and keep searches/
   const skillContent = await readIssueIntakeSurface();
 
   assert.match(skillContent, /If the issue is closed, stop for a user decision before proceeding/i);
-  assert.match(skillContent, /gh issue list --repo <resolved-repo> --state all --search/);
+  assert.match(skillContent, /gh search issues --repo <resolved-repo>/);
   assert.match(skillContent, /detect-linked-issue-pr\.mjs --repo <resolved-repo> --issue <number>/);
   assert.match(skillContent, /treat the helper output as authoritative for linked-PR detection\/selection/i);
   assert.match(skillContent, /detect-initial-copilot-pr-state\.mjs --repo <resolved-repo> --issue <number>/i);

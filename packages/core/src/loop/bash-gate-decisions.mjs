@@ -34,6 +34,7 @@ import {
   commandContainsRawExternalWrite,
   extractRepoFlagsFromExternalWriteSegments,
   commandContainsGitStash,
+  commandContainsGhSubcmdVerb,
   commandContainsSubIssueAdHocBypass,
   commandContainsReplyResolveBypass,
   commandContainsGraphqlResolveReviewThread,
@@ -134,12 +135,28 @@ export const BASH_GATE_RULES = Object.freeze([
   "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
   "ADR-TRIPWIRE-STANDING-WAIVER",
   "WORKTREE-NO-STASH",
+  "RAW-GH-WRAPPER-ONLY",
   "STOP-HUMAN-MERGE-001",
   "OPS-DRAFT-FIRST-PR",
   "RAW-GH-PR-MERGE-BYPASS",
   "GATE-COMMENT-DRAFT-REQUIREMENTS",
   "OPS-EDITOR-TOOL-WRITES",
 ]);
+
+/**
+ * The raw `gh <subcmd> <verb>` forms that have a sanctioned wrapper, one row each. `RAW-GH-WRAPPER-ONLY`
+ * denies each row's form, and its optional gh `aliases` verbs, and names `wrapper` plus `flags` as the compliant form; a new wrapper is one row.
+ * `scripts/loop/sanctioned-commands.mjs` exposes the same rows as `SANCTIONED_COMMANDS.rawGh`.
+ */
+export const RAW_GH_WRAPPERS = Object.freeze([
+  { subcmd: "issue", verb: "create", aliases: ["new"], wrapper: "scripts/github/create-issue.mjs", flags: "" },
+  { subcmd: "issue", verb: "edit", wrapper: "scripts/github/edit-issue.mjs", flags: "--body-file" },
+  { subcmd: "issue", verb: "close", wrapper: "scripts/github/edit-issue.mjs", flags: "--state closed --reason completed" },
+  { subcmd: "issue", verb: "reopen", wrapper: "scripts/github/edit-issue.mjs", flags: "--state open" },
+  { subcmd: "issue", verb: "view", wrapper: "scripts/github/view-issue.mjs", flags: "" },
+  { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
+  { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
+].map((row) => Object.freeze(row)));
 
 /**
  * The deny rules whose compliant form the denied actor may run itself (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
@@ -156,6 +173,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY": "use scripts/github/request-copilot-review.mjs",
   "ADR-TRIPWIRE-STANDING-WAIVER": "write the body through `dev-loops-run cli/index.mjs pr edit` or `issue edit`, and run any read as a separate call",
   "WORKTREE-NO-STASH": "use `git diff`, a patch file or a scratch worktree",
+  "RAW-GH-WRAPPER-ONLY": "run the matching wrapper through `dev-loops-run`, as the denial names it",
   "OPS-DRAFT-FIRST-PR": "open the PR with `dev-loops-run cli/index.mjs pr create`",
   "OPERATOR-OWNED-LINE": "write the comment through scripts/github/comment-issue.mjs or edit-comment.mjs with --body-file, and run any read as a separate call",
   "COORDINATOR-VERIFY-BOUNDARY": "delegate the check to a quality worker; a gate coordinator runs `gate resolve-validation` or returns a typed observation",
@@ -197,9 +215,9 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
  * Append the one marker line for `denyId` to a deny reason: `policy-hook: <id>; compliant form: <text>`
  * or `stop: <class>; <id>; <reason>`, from whichever map holds the id. The only code that builds either line.
  */
-export function withHookMarker(denyId, reason) {
+export function withHookMarker(denyId, reason, form = null) {
   if (denyId == null) return reason;
-  if (Object.hasOwn(POLICY_HOOK_COMPLIANT_FORMS, denyId)) return `${reason}\npolicy-hook: ${denyId}; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS[denyId]}`;
+  if (Object.hasOwn(POLICY_HOOK_COMPLIANT_FORMS, denyId)) return `${reason}\npolicy-hook: ${denyId}; compliant form: ${form ?? POLICY_HOOK_COMPLIANT_FORMS[denyId]}`;
   if (Object.hasOwn(TERMINAL_STOP_REASONS, denyId)) return `${reason}\nstop: ${TERMINAL_STOP_REASONS[denyId].class}; ${denyId}; ${TERMINAL_STOP_REASONS[denyId].reason}`;
   throw new Error(`withHookMarker: unregistered deny id ${denyId}`);
 }
@@ -295,9 +313,12 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *     (STOP-HUMAN-MERGE-001). The sanctioned path is `scripts/github/merge-pr.mjs`; its gate
  *     evidence check requires a clean draft_gate transition record + current-head pre_approval_gate
  *     (GATE-COMMENT-DRAFT-REQUIREMENTS in skills/docs/gate-review-comment-contract.md).
- *   - raw `gh issue create` / `gh issue comment` / `gh issue edit` / `gh pr comment` — blocked ONLY
- *     from a SUBAGENT context (`role` non-null) on the managed repo. Sanctioned external writes
- *     flow through node wrappers; the MAIN AGENT / operator (role null) retains direct access.
+ *   - raw `gh issue comment` / `gh pr comment` — blocked ONLY from a SUBAGENT context
+ *     (`role` non-null) on the managed repo. Sanctioned external writes flow through node
+ *     wrappers; the MAIN AGENT / operator (role null) retains direct access to these two.
+ *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
+ *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
+ *     is checked first by the subagent external-write deny and keeps its terminal stop for every `--repo`; role null gets the marker.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
  *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
@@ -325,7 +346,9 @@ export function decideMergePrOwnerDeny({ command, role }) {
  */
 export function decideBashGateDeny(facts = {}) {
   const deny = decideBashGateDenyUnmarked(facts) ?? decideShellWriteDeny(facts ?? {});
-  return deny && { ...deny, reason: withHookMarker(deny.ruleId, deny.reason) };
+  if (!deny) return deny;
+  const { form, ...decision } = deny;
+  return { ...decision, reason: withHookMarker(deny.ruleId, deny.reason, form) };
 }
 
 /** A developer or fixer by bare name or the `dev-loops:` namespace only; `otherplugin:developer` is a namesake. */
@@ -561,10 +584,12 @@ function decideBashGateDenyUnmarked(facts) {
         "to a patch file, or use a separate scratch worktree instead of stashing.",
     };
   }
-  // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`gh issue comment`/
-  // `gh issue edit`/`gh pr comment` on the target repo from a subagent, so external writes flow through the
-  // sanctioned node wrappers. The main-agent/operator path (role null) is unaffected.
-  if (typeof role === "string" && commandContainsRawExternalWrite(command)) {
+  // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`comment`/`edit` and `gh pr comment` on the
+  // target repo from a subagent, so external writes flow through the sanctioned node wrappers. The main-agent/operator
+  // path (role null) is unaffected. A subagent's raw `gh issue create` is checked here, before RAW-GH-WRAPPER-ONLY, so it
+  // keeps this terminal stop (issue creation is orchestrator-owned); every other raw form is checked after that rule.
+  const subagentExternalWriteDeny = (anyRepo = false) => {
+    if (typeof role !== "string" || !commandContainsRawExternalWrite(command)) return null;
     // The cwd repo IS the managed/target repo exactly when inManagedRepo.
     const cwdTargets = inManagedRepo;
     // Scope PER segment, mirroring the `gh pr create` block: in scope when no explicit --repo and
@@ -572,26 +597,47 @@ function decideBashGateDenyUnmarked(facts) {
     // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
     // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
     // (in scope). DENY if ANY external-write segment is in scope.
-    const anyWriteInScope = extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
+    const anyWriteInScope = anyRepo || extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
         : managedSlug !== null
           ? seg.explicitRepo.toLowerCase() === managedSlug
           : inManagedContext,
     );
-    if (anyWriteInScope) {
-      // Inline deny with no registered rule ID (see BASH_GATE_RULES).
-      return {
-        ruleId: null,
-        reason: withHookMarker("SUBAGENT_EXTERNAL_WRITE",
-          "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Use the sanctioned " +
-          "node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, " +
-          "review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via " +
-          "scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs. " +
-          "Direct `gh issue create` is reserved for the main agent / operator."),
-      };
-    }
+    if (!anyWriteInScope) return null;
+    // Inline deny with no registered rule ID (see BASH_GATE_RULES).
+    return {
+      ruleId: null,
+      reason: withHookMarker("SUBAGENT_EXTERNAL_WRITE",
+        "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Issue creation is reserved for " +
+        "the main agent, which runs scripts/github/create-issue.mjs. Use the sanctioned " +
+        "node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, " +
+        "review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via " +
+        "scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs."),
+    };
+  };
+  if (typeof role === "string" && inManagedContext
+    && ["create", "new"].some((verb) => commandContainsGhSubcmdVerb(command, "issue", verb))) {
+    const denied = subagentExternalWriteDeny(true);
+    if (denied) return denied;
   }
+  // RAW-GH-WRAPPER-ONLY: every actor, any `--repo`, because each wrapper takes `--repo`. It reads no role.
+  const rawGh = inManagedContext
+    ? RAW_GH_WRAPPERS.find(({ subcmd, verb, aliases = [] }) =>
+      [verb, ...aliases].some((name) => commandContainsGhSubcmdVerb(command, subcmd, name)))
+    : undefined;
+  if (rawGh) {
+    return {
+      ruleId: "RAW-GH-WRAPPER-ONLY",
+      reason:
+        `RAW-GH-WRAPPER-ONLY: raw \`gh ${rawGh.subcmd} ${rawGh.verb}\` is blocked because \`${rawGh.wrapper}\` is the sanctioned wrapper. ` +
+        "Run it through `dev-loops-run`; it takes `--repo`.",
+      // The marker line names this row's wrapper, not the rule's generic form.
+      form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
+    };
+  }
+  const subagentWriteDeny = subagentExternalWriteDeny();
+  if (subagentWriteDeny) return subagentWriteDeny;
   // Scan ALL shell segments — the PreToolUse gate blocks pre-emptively, so a gated verb in any
   // segment (even after `&&` or `;`) must be caught. This differs from the Pi extension's
   // post-execute `isGhPrReadyCommand`/`isGhPrMergeCommand` which scan only the first segment
