@@ -286,29 +286,22 @@ const seamAt = (gate) => ({ gate, repo: "owner/repo", pr: 12, headSha: "abc12345
 
 const DRAFT_POOL = ["gate-evidence", "scope", "coverage", "correctness", "docs", "link-check", "config-drift"];
 
-// Literal writeGateContext options. `diff` becomes the scope fields resolveDiffScope returns, spelled out here, and `angles` is literal. No production function runs.
-function contextOptions({ diff = null, angles = DRAFT_POOL, gate = "draft_gate", repo = "owner/repo", ...rest }) {
-  const text = diff?.diffOutput;
-  const diffPath = text ? `tmp/gate-context/${repo.replace("/", "-")}/pr-${rest.pr}/${gate}-${rest.headSha}.diff` : null;
-  return {
-    ...rest, gate, repo, angles,
-    changedFiles: (diff?.nameStatusOutput ?? "").split("\n").filter(Boolean).map((line) => line.split("\t").at(-1)),
-    diffPath,
-    diffToWrite: diffPath ? { path: diffPath, text: text.endsWith("\n") ? text : `${text}\n` } : null,
-    diffOutput: typeof text === "string" ? text : null,
-  };
+// writeGateContext options with literal `angles`. The scope fields (diffPath, diffToWrite, changedFiles, diffOutput) come from the production resolveDiffScope.
+async function contextOptions({ diff = null, angles = DRAFT_POOL, gate = "draft_gate", repo = "owner/repo", ...rest }, { repoRoot }) {
+  const scope = await resolveDiffScope({ diff, repo, pr: rest.pr, gate, headSha: rest.headSha }, { repoRoot });
+  return { ...rest, gate, repo, angles, ...scope };
 }
 
-const writeLiteralContext = (input, { repoRoot }) => writeGateContext(contextOptions(input), { repoRoot });
+const writeLiteralContext = async (input, { repoRoot }) => writeGateContext(await contextOptions(input, { repoRoot }), { repoRoot });
 
 // Runs main() with `input` mapped to flags and a `.devloops` file, and returns the result JSON main() prints. A refusal throws main()'s stderr message.
 // This is the caller wiring: the same-head state, the carried angles and the fan-out plan all come from main().
 async function runMain(input, { repoRoot }) {
   // The shipped extension defaults merge into any .devloops: switch off every shipped angle the fixture does not name, so the fixture alone defines the pool.
-  const shipped = await readFile(path.resolve("packages/core/src/config/extension-defaults.yaml"), "utf8");
   const gateKey = input.gate === "pre_approval_gate" ? "preApproval" : "draft";
-  const [from, to] = gateKey === "draft" ? ["\n  draft:", "\n  size:"] : ["\n  preApproval:", "\n  spike:"];
-  const shippedNames = [...shipped.slice(shipped.indexOf(from), shipped.indexOf(to)).matchAll(/^ {6}- name: (\S+)/gm)].map((m) => m[1]);
+  const { config: shippedConfig } = await loadDevLoopConfig({ repoRoot: path.join(repoRoot, "no-config") });
+  const shippedNames = shippedConfig.gates[gateKey].angles.map((entry) => entry.name ?? entry);
+  assert.ok(shippedNames.length > 0, `shipped ${gateKey} angle pool must not be empty`);
   const gates = input.config.gates;
   const named = new Set(gates[gateKey].angles.map((entry) => entry.name ?? entry));
   const config = { ...input.config, gates: { ...gates, [gateKey]: { ...gates[gateKey], angles: [...gates[gateKey].angles, ...shippedNames.filter((name) => !named.has(name)).map((name) => ({ name, enabled: false }))] } } };
@@ -979,7 +972,7 @@ test("writeGateContext persists the given angles, rationale and scope", async ()
     ];
 
     const result = await writeGateContext(
-      contextOptions({
+      await contextOptions({
         config: draftConfig(),
         gate: "draft_gate",
         diff: DOCS_ONLY_DIFF,
@@ -989,7 +982,7 @@ test("writeGateContext persists the given angles, rationale and scope", async ()
         rationale,
         acceptanceCriteria: "#877",
         validationPosture: "npm run verify",
-      }),
+      }, { repoRoot }),
       { repoRoot },
     );
 
@@ -6879,7 +6872,7 @@ test("readCompletedAnglesForHead: resolves a RELATIVE tmpRoot against the runtim
   }
 });
 
-test("writeGateContext threads { repoRoot } into its own readCompletedAnglesForHead call (mutation pin: dropping either call site's { repoRoot } pass-through must fail this test)", async () => {
+test("main threads { repoRoot } into its own readCompletedAnglesForHead call (mutation pin: dropping the call site's { repoRoot } pass-through must fail this test)", async () => {
   // The round-2 fixture above pins readCompletedAnglesForHead's OWN parameter
   // directly; it does not exercise the two production call sites that pass
   // { repoRoot } through, in main(). Deleting the pass-through would silently
@@ -6916,13 +6909,13 @@ test("writeGateContext threads { repoRoot } into its own readCompletedAnglesForH
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, result.artifact.fanout.pendingGroups.length);
+    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["scope", "gate-evidence"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("writeGateContext: a findings_present unit is absent from fanout.pendingGroups while a missing-artifact unit stays pending (issue 3641)", async () => {
+test("main: a findings_present unit is absent from fanout.pendingGroups while a missing-artifact unit stays pending (issue 3641)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-pending-fp-"));
   try {
     const repo = "owner/repo";
@@ -9700,7 +9693,7 @@ test("a PR-body spec edit under live sentinels refuses and moves nothing", async
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
-  // The same edit passes when a linked issue carries the spec (its body is part of the evidence, so the whole sequence runs linked).
+  // The same edit passes when a linked issue carries the spec (its body is part of the evidence, so the whole sequence runs linked, in its own root: the same root refuses with GATE-EXEC-ROUND-RETIREMENT).
   const linkedRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-linked-"));
   try {
     await runMain(bodyRerunInput("Original"), { repoRoot: linkedRoot });
