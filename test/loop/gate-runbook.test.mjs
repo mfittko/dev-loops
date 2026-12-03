@@ -8,6 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
 import { CONTRACT_FILE, CONTRACT_PINS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
+import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
@@ -28,6 +29,8 @@ test("Codex retains a final tool recheck after the pre-claim capability check", 
 });
 const RULE_ID = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
+// The launcher prefix in the template (`"$W"`) or in a round render (the literal checkout, single-quoted).
+const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"\$W"|'(?:[^']|'\\'')*') /;
 
 function run(args, options = {}) {
   return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", ...options });
@@ -37,7 +40,7 @@ function run(args, options = {}) {
 function runbookCommands(text = runbook) {
   const commands = [];
   for (const [, span] of text.matchAll(/`([^`\n]+)`/g)) {
-    const body = span.startsWith(LAUNCHER) ? span.slice(LAUNCHER.length) : span;
+    const body = span.replace(LAUNCHER_RE, "");
     const gate = body.match(/^(?:cli\/index\.mjs )?gate (\S+)/);
     const direct = body.match(/^(scripts\/\S+\.mjs)/);
     if (!gate && !direct) continue;
@@ -389,13 +392,13 @@ test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", ()
       assert.equal(t.unresolvable, false, JSON.stringify(t));
       assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
     }
-    assert.doesNotMatch(result.stdout, /\$[GFA]\b/);
+    assert.doesNotMatch(result.stdout, ROUND_VARIABLE);
     const head = "a".repeat(40);
     for (const p of [`${W}/tmp/gate-context/o-r-x/pr-7`, `${W}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}`, `${W}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}`]) {
       assert.ok(result.stdout.includes(p), p);
     }
     assert.match(result.stdout, /\$FOCUS/);
-    assert.match(result.stdout, /\$GATE/);
+    assert.match(result.stdout, /--gate "draft_gate"/);
   } finally { rmSync(W, { recursive: true, force: true }); }
 });
 
@@ -454,4 +457,76 @@ test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
   assert.equal(runbook.split("No `FOCUS`: omit it.").length - 1, 3);
   assert.doesNotMatch(runbook, /decision file|focus\.json|hand back the conflict/);
   assert.match(runbook, /\nFOCUS=<operator focus file from the round arguments, else unset>\n/);
+});
+
+// round mode prints every round value literally, so the coordinator runs the text verbatim.
+const HOOK = path.join(ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
+const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)(?![A-Za-z0-9_])/;
+const roundRender = (cwd, env = process.env) => {
+  const result = run(ROUND, { cwd, env });
+  assert.equal(result.status, 0, result.stderr);
+  return result.stdout;
+};
+const hookLines = (text) => {
+  const spans = [...text.matchAll(/`([^`\n]+)`/g)].map((m) => m[1]).filter((s) => /^(?:dev-loops-run|jq|git|mkdir)\b/.test(s));
+  const block = text.match(/## Variables\n\n```sh\n([\s\S]*?)\n```/)[1].split("\n").filter(Boolean);
+  return [...spans, ...block].map((line) => line.replace(/<[^<>\n]+>/g, "sample"));
+};
+const tempCheckout = (source) => {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  spawnSync("git", ["init", "-q", dir], { env: gitEnvNoDirOverrides() });
+  if (source) {
+    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
+    mkdirSync(path.join(dir, "scripts"));
+  }
+  return dir;
+};
+const { DEVLOOPS_AGENT_OVERRIDES: _unused, ...ENV_NO_OVERRIDE } = process.env;
+
+test("every round command and Variables line passes the coordinator Bash hook", () => {
+  const lines = hookLines(roundRender(ROOT));
+  assert.ok(lines.length >= 30, String(lines.length));
+  for (const command of lines) {
+    const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
+    assert.doesNotMatch(result.stdout, /"permissionDecision":"deny"/, command);
+  }
+});
+
+test("the round render names and assigns no round variable", () => {
+  const text = roundRender(ROOT);
+  assert.doesNotMatch(text, ROUND_VARIABLE);
+  assert.doesNotMatch(text, /^(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)=/m);
+  assert.doesNotMatch(text, /Repeat the variables/);
+  assert.match(text, /Set each remaining variable in the Bash call that uses it/);
+  for (const name of ["PJ", "PRIORS", "PREV", "HARNESS", "BASE", "FOCUS"]) assert.match(text, new RegExp(`(?:^|\\n|; )${name}=`));
+});
+
+test("step 1 creates the round directories as its own command before any write", () => {
+  const step1 = (text) => text.slice(text.indexOf("\n1. Head check"), text.indexOf("\n2. Validation"));
+  assert.match(step1(runbook), /`mkdir -p "\$F" "\$A"`/);
+  assert.doesNotMatch(runbook, /; mkdir/);
+  const text = roundRender(ROOT);
+  const head = "a".repeat(40);
+  assert.ok(step1(text).includes(`\`mkdir -p '${ROOT}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}' '${ROOT}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}'\``), step1(text));
+  assert.ok(text.indexOf("mkdir -p") < text.indexOf(" > "));
+});
+
+test("with the review and judge overrides the round dispatch types pass the agent hook", () => {
+  const text = roundRender(ROOT, { ...process.env, DEVLOOPS_AGENT_OVERRIDES: "review,judge" });
+  const types = [...text.matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
+  assert.deepEqual(types, ["review", "judge"]);
+  for (const [type, id] of [["review", "r1-abcdef01"], ["judge", "j1-abcdef01"]]) {
+    const prompt = `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${id}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
+    assert.equal(decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: type, prompt, agentOverrides: "review,judge" }).decision, "allow", type);
+  }
+});
+
+test("without the override the round agent types follow the checkout kind", () => {
+  const source = tempCheckout(true);
+  const plain = tempCheckout(false);
+  try {
+    const types = (cwd) => [...roundRender(cwd, ENV_NO_OVERRIDE).matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
+    assert.deepEqual(types(source), ["review", "judge"]);
+    assert.deepEqual(types(plain), ["dev-loops:review", "dev-loops:judge"]);
+  } finally { rmSync(source, { recursive: true, force: true }); rmSync(plain, { recursive: true, force: true }); }
 });
