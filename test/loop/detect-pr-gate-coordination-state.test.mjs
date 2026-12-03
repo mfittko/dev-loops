@@ -5386,7 +5386,7 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
 
       const chunks = [];
       let reachedRun = false;
-      process.exitCode = undefined;
+      process.exitCode = 0;
       process.stderr.write = (chunk) => { chunks.push(String(chunk)); return true; };
       await writeGateContextMain(["--repo", "owner/repo", "--pr", "10", "--gate", "pre_approval_gate", "--head-sha", headSha, "--angles", '["scope"]', "--base", "main"], {
         repoRoot: tempDir,
@@ -5413,7 +5413,8 @@ for (const { name, isDraft, verdict, threads = 0, seed = true, satisfied } of [
       assert.deepEqual({ detected, ordering, upserted }, { detected: satisfied, ordering: satisfied, upserted: satisfied });
     } finally {
       process.stderr.write = origErr;
-      process.exitCode = priorExitCode;
+      // Bun ignores `process.exitCode = undefined`, so a leaked 1 would survive; restore 0 when none was set.
+      process.exitCode = priorExitCode ?? 0;
       await rm(tempDir, { recursive: true, force: true });
     }
   });

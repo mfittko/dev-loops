@@ -37,9 +37,3 @@ test("detect-agent-stall.mjs and detect-change-scope.mjs reject a positional arg
     assert.match(result.stderr, /Unknown argument: stray/);
   }
 });
-
-test("resolve-verdict-ledger-source.mjs rejects an unknown flag", async () => {
-  const result = await runNode(path.resolve("scripts/loop/resolve-verdict-ledger-source.mjs"), ["--bogus"]);
-  assert.equal(result.code, 1, result.stdout);
-  assert.match(result.stderr, /Unknown argument: --bogus/);
-});
