@@ -228,7 +228,12 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
       }
       // Under auto every changed path needs its own gate suite, as in validation-record.mjs; otherwise a path with no gate suite escapes validation.
       const everyPathGated = !auto || selected.gateSuites.length === 0 || changedPaths.every((p) => resolveTargetedValidation([p], base.validation.paths).gateSuites.length > 0);
-      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 && everyPathGated ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
+      // As in validation-record.mjs, local mode with package.json selects targeted only when the gate suites classify as targeted; a throw (suite missing from package.json) counts as not targeted.
+      let suitesTargeted = true;
+      if (auto && mode === "local" && existsSync(path.join(repoRoot, "package.json"))) {
+        try { suitesTargeted = classifyPackageSuites(selected.gateSuites, await readPackageScripts(repoRoot)) === "targeted"; } catch { suitesTargeted = false; }
+      }
+      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 && everyPathGated && suitesTargeted ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
     }
     // A declared command also serves a targeted request in a repo without package.json.
     const declared = mode === "local" && fullCommand && (runOptions.profile === "full-repository" || !existsSync(path.join(repoRoot, "package.json"))) && fullCommand;

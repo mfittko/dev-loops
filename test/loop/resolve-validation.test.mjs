@@ -1140,6 +1140,21 @@ test("--profile auto with a matched path whose rule has no gate suite runs the f
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
+test("--profile auto in local mode with a gate suite that classifies as full-repository runs the full-repository profile", async () => {
+  const rules = `${docsOnlyRules("local")}    - match: "src/**"\n      surface: src\n      commands: [bun run test]\n`;
+  const { repoRoot, headSha } = await autoFixture(async (r) => {
+    await mkdir(path.join(r, "src"));
+    await writeFile(path.join(r, "src", "a.ts"), "a\n");
+  }, "local", async () => {}, rules);
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot });
+    assert.equal(result.status, "complete");
+    assert.equal(result.profile, "full-repository");
+    assert.equal(result.artifact.profile, "full-repository");
+    assert.deepEqual(result.artifact.suites.map((s) => s.name), ["verify"]);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 test("--profile auto with a --suite is refused at parse time", () => {
   assert.throws(() => parseResolveValidationArgs([...autoArgs("a".repeat(40)), "--suite", "test:docs"]), /--profile auto takes no --suite/);
 });
