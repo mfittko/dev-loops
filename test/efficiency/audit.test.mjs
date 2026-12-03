@@ -115,7 +115,8 @@ describe("efficiency audit PR attribution (AC4)", () => {
 describe("efficiency audit argument errors (AC5)", () => {
   const cases = [
     ["a missing --root", ["--from", FROM, "--to", TO], "--root"],
-    ["a --root that is not a directory", ["--root", "/nonexistent-efficiency-root", "--from", FROM, "--to", TO], "--root"],
+    ["a --root that is not a directory", ["--root", fileURLToPath(import.meta.url), "--from", FROM, "--to", TO], "--root"],
+    ["an unknown flag", ["--root", os.tmpdir(), "--from", FROM, "--to", TO, "--bogus"], "--bogus"],
     ["a missing --from", ["--root", os.tmpdir(), "--to", TO], "--from"],
     ["an unparsable --to", ["--root", os.tmpdir(), "--from", FROM, "--to", "not-a-date"], "--to"],
   ];

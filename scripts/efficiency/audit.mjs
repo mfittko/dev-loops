@@ -8,6 +8,7 @@ import { isDirectCliRun } from "../lib/direct-run.mjs";
 
 const USAGE = "Usage: audit.mjs --root <dir> --from <iso> --to <iso>\n"
   + "Offline token, tool-call and denial totals per role and per PR over the Claude Code subagent transcripts under <root>/<session>/subagents/ whose first record is in [from, to).\n"
+  + "Symlinked directories and files are not followed.\n"
   + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials }], prs: [...] }";
 
 class ArgError extends Error {}
@@ -45,11 +46,13 @@ function collectAgentFiles(root) {
 }
 
 async function readLines(file, onLine) {
-  const rl = readline.createInterface({ input: fs.createReadStream(file, { encoding: "utf8" }), crlfDelay: Infinity });
+  const stream = fs.createReadStream(file, { encoding: "utf8" });
+  const rl = readline.createInterface({ input: stream, crlfDelay: Infinity });
   for await (const line of rl) {
     if (onLine(line) === false) break;
   }
   rl.close();
+  stream.destroy();
 }
 
 async function firstRecordTime(file) {
@@ -119,7 +122,8 @@ export async function auditEfficiency({ root, from, to }) {
       toolCalls: parsed.turns.reduce((sum, turn) => sum + (turn.toolCalls?.length ?? 0), 0),
       denials: parsed.deniedToolUseIds.size,
     };
-    add(roles, (sidecars.get(id)?.agentType ?? "subagent").replace(/^dev-loops:/, ""), totals);
+    const agentType = sidecars.get(id)?.agentType;
+    add(roles, typeof agentType === "string" && agentType ? agentType.replace(/^dev-loops:/, "") : "subagent", totals);
 
     // Follow parentAgentId to the root lane; a missing sidecar on the way or a cycle is unattributed.
     let rootId = id;
@@ -141,14 +145,20 @@ export async function auditEfficiency({ root, from, to }) {
 }
 
 async function main() {
-  const { values } = parseArgs({
-    options: { root: { type: "string" }, from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } },
-  });
-  if (values.help) {
-    process.stdout.write(`${USAGE}\n`);
-    return;
-  }
   try {
+    let values;
+    try {
+      ({ values } = parseArgs({
+        options: { root: { type: "string" }, from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } },
+      }));
+    } catch (error) {
+      if (error instanceof TypeError) throw new ArgError(error.message);
+      throw error;
+    }
+    if (values.help) {
+      process.stdout.write(`${USAGE}\n`);
+      return;
+    }
     process.stdout.write(`${JSON.stringify(await auditEfficiency(values))}\n`);
   } catch (error) {
     if (!(error instanceof ArgError)) throw error;
