@@ -20,8 +20,8 @@ const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <
        (dev-loops project reconcile … is a back-compat alias)
 
 Reconcile board Status columns from live GitHub state. Derives each item's
-target column from live GitHub facts (merged PR or closed issue → Done; an open,
-ready non-draft PR → In Progress) and moves ONLY the items whose derived column
+target column from live GitHub facts (merged PR or closed issue → Done; an open
+PR, draft or not → In Progress) and moves ONLY the items whose derived column
 differs from their current Status. Backlog/Next Up ordering is left untouched.
 Idempotent: a second run over a converged board performs no moves. Best-effort:
 individual per-item failures are recorded but do not fail the run.

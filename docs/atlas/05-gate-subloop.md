@@ -34,7 +34,7 @@ flowchart TD
   L --> U["gate upsert-verdict"]
   U -->|"empty act list"| OK["Gate passes"]
   U -->|"act items"| F2["emit-fixer-work-order<br/>--phase full"]
-  F2 --> P["Push, replies, CI"]
+  F2 --> P["Push, CI wait, { headSha } handoff"]
   P --> A
 ```
 
@@ -162,14 +162,16 @@ flowchart TD
 
 Type: `flowchart`
 
-What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low/nit-only cluster is coerced by gate and round (`GATE-EXEC-LOW-ROUND-FLOOR`), a `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
+What `applyJudgeDispositions` does with one cluster disposition before the fixer sees it. A `defer` on a cluster with a `high` or only `nit` members fails the judge pass closed. An `act` on an all-`question` cluster becomes `defer` (ADR 0345). An `act` on a low/nit-only cluster is coerced by gate and round (`GATE-EXEC-LOW-ROUND-FLOOR`), a `defer` on a low cluster from draft round 2 rejects the same way unless the judge sets `lowException` or `failOpen`, and `failOpen` promotes a low to medium. Any undisposed cluster also fails closed. Derived from `applyJudgeDispositions`, `neverDeferredSeverity` and `validateJudgeVerdict` in `packages/core/src/loop/gate-fanin.mjs`, `scripts/github/write-gate-context.mjs` (`resolveDraftRoundCap`) and `scripts/loop/judge-pass.mjs`.
 
 ```mermaid
 flowchart TD
   D["Judge disposition<br/>for one cluster"] --> K{"Kind?"}
   K -->|defer| NV{"Cluster has high,<br/>or is all nit?"}
   NV -->|yes| FAIL["Throw: fail closed"]
-  NV -->|no| DEF["defer + followUpDraft"]
+  NV -->|no| DL{"Only low or nit members,<br/>draft round 2 or later,<br/>no lowException, no failOpen?"}
+  DL -->|yes| REJ2
+  DL -->|no| DEF["defer + followUpDraft"]
   K -->|reject| REJ["reject"]
   K -->|act| LN{"Only low or nit members?"}
   LN -->|no| ACT["act"]
