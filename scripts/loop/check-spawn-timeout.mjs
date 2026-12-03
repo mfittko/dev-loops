@@ -19,7 +19,7 @@ import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 export const ESCAPE_MARKER = "spawn-timeout:allow";
 const GIT_TIMEOUT_MS = 30_000;
 const TIMEOUT_OPTION = { runChild: /\btimeoutMs\b/u, spawnSync: /\btimeout\b/u, execFileSync: /\btimeout\b/u };
-const CALL_RE = /(?<![.\w])(runChild|spawnSync|execFileSync)\(/gu;
+const CALL_RE = /(?<!\w)(runChild|spawnSync|execFileSync)\(/gu;
 const ALLOW_RE = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u");
 const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)$/u;
 const TEST_FILE_RE = /(^|\/)test\/|\.test\.[^/]*$/u;
@@ -30,7 +30,8 @@ function parseAddedLines(diffOutput) {
   const added = new Map();
   let file = null;
   for (const line of diffOutput.split("\n")) {
-    if (line.startsWith("+++ ")) {
+    // A header target is /dev/null or b/...; any other `+++ ` line is an added `++ ` content line.
+    if (line.startsWith("+++ ") && /^(\/dev\/null|b\/)/u.test(line.slice(4).trim())) {
       const p = line.slice(4).trim().replace(/^b\//u, "");
       file = IN_SCOPE_RE.test(p) && !TEST_FILE_RE.test(p) ? p : null;
       if (file) added.set(file, []);

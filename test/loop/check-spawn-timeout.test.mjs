@@ -51,6 +51,7 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
     "function sh(c) { return spawnSync(c); }",
     'execFileSync("e", [',
     "  timeout: 1,",
+    'cp.execFileSync("m", []);',
   ].join("\n");
   const { status, out, ghCalled } = await lint({ head: { [F]: `${text}\n` } });
   assert.equal(status, 1);
@@ -63,6 +64,7 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
     { file: F, line: 4, callee: "runChild" },
     { file: F, line: 5, callee: "spawnSync" },
     { file: F, line: 6, callee: "execFileSync" },
+    { file: F, line: 8, callee: "execFileSync" },
   ]);
   assert.match(out.recovery, /timeoutMs/u);
   assert.match(out.recovery, /spawn-timeout:allow/u);
@@ -90,6 +92,11 @@ test("ac:2 a reasoned marker on the first line exempts; a bare marker does not",
   const text = 'spawnSync("a"); // spawn-timeout:allow interactive editor\nspawnSync("b"); // spawn-timeout:allow\n';
   const { out } = await lint({ head: { [F]: text } });
   assert.deepEqual(out.findings, [{ file: F, line: 2, callee: "spawnSync" }]);
+});
+
+test("ac:1 an added ++ content line does not end the scan of its file", async () => {
+  const { out } = await lint({ head: { [F]: 'const s = `\n++ note\n`;\nspawnSync("x");\n' } });
+  assert.deepEqual(out.findings, [{ file: F, line: 4, callee: "spawnSync" }]);
 });
 
 test("ac:3 flags only the added call and makes no gh call", async () => {
