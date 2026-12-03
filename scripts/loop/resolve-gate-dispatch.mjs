@@ -51,7 +51,7 @@ Output (stdout, JSON):
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "track": ..., "trackReason": ... }
   { "ok": true, "gate": "draft", "scope": { "ok": false, ... }, "mode": "full_fanout", "reason": "scope_detection_failed", "threshold": null, "track": "full", "trackReason": "scope_detection_failed" }
 Error output (stderr, JSON, the shared CLI error format — see formatCliError):
-  { "ok": false, "error": "...", "hint"?: "run with --help for usage" }
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" }
 
 ${JQ_OUTPUT_USAGE}
 

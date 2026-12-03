@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { rethrowParseArgsError } from "../../packages/core/src/cli/primitives.mjs";
 import { ensureOriginHead } from "../_helpers.mjs";
@@ -19,7 +20,7 @@ const ROUND_STEPS = [
   "scripts/loop/judge-pass.mjs",
   "scripts/github/write-gate-findings-log.mjs",
 ];
-const ROOT = new URL("../../", import.meta.url).pathname;
+const ROOT = fileURLToPath(new URL("../../", import.meta.url));
 
 function run(script, args) {
   ensureOriginHead(ROOT); // the trust-config load runs before the parse, and a pull_request checkout has no origin/HEAD
@@ -64,6 +65,17 @@ for (const [name, positional] of [["a plain positional", "stray"], ["a positiona
     assert.throws(() => rethrowParseArgsError(error), (thrown) => {
       assert.equal(thrown.message, `Unknown argument: ${positional}`);
       assert.match(thrown.recovery, /^Rerun without .* and any value given with it; run the script with --help/);
+      return true;
+    });
+  });
+}
+
+for (const flag of ["--no-such-flag", "--it's"]) {
+  test(`rethrowParseArgsError maps an unknown option ${flag} to Unknown argument with a recovery`, () => {
+    const error = Object.assign(new Error(`Unknown option '${flag}'. To specify a positional argument starting with a '-', place it at the end of the command after '--', as in '-- "${flag}"`), { code: "ERR_PARSE_ARGS_UNKNOWN_OPTION" });
+    assert.throws(() => rethrowParseArgsError(error), (thrown) => {
+      assert.equal(thrown.message, `Unknown argument: ${flag}`);
+      assert.ok(thrown.recovery.startsWith(`Rerun without ${flag} and any value`));
       return true;
     });
   });

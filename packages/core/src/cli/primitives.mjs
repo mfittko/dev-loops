@@ -93,16 +93,16 @@ export function unknownArgumentError(flag, parseError = null) {
  * and unexpected-positional error (ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL) to unknownArgumentError; rethrows any other error.
  *
  * @param {Error} error
- * @param {(message: string) => Error} [parseError]
  * @returns {never}
  */
-export function rethrowParseArgsError(error, parseError = null) {
+export function rethrowParseArgsError(error) {
   if (error?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
-    throw unknownArgumentError(/'([^']*)'/u.exec(error.message)?.[1] ?? "the flag", parseError);
+    // A flag may contain quotes, so take everything between the opening quote and Node's fixed suffix.
+    throw unknownArgumentError(/^Unknown option '(.*?)'(?:\. To specify|$)/su.exec(error.message)?.[1] ?? "the flag");
   }
   if (error?.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") {
     // A positional may contain quotes, so take everything between the opening quote and the fixed suffix.
-    throw unknownArgumentError(/^Unexpected argument '(.*)'\. This command/su.exec(error.message)?.[1] ?? "the flag", parseError);
+    throw unknownArgumentError(/^Unexpected argument '(.*)'\. This command/su.exec(error.message)?.[1] ?? "the flag");
   }
   throw error;
 }

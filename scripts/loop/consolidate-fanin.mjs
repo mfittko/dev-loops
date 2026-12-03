@@ -617,7 +617,7 @@ export function parseConsolidateFaninCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  let planFlagSeen = null;
+  let planFlagSeen = false;
   let planFileObject = null;
   for (const token of tokens) {
     if (token.kind === "positional") {
@@ -681,10 +681,10 @@ export function parseConsolidateFaninCliArgs(argv) {
       continue;
     }
     if (token.name === "carry-forward-plan-file") {
-      if (planFlagSeen !== null) {
+      if (planFlagSeen) {
         throw parseError("--carry-forward-plan-file was given more than once. Recovery: pass it once, with the absolute keyed carry-forward-plan.json path");
       }
-      planFlagSeen = token.name;
+      planFlagSeen = true;
       let raw = requireTokenValue(token, parseError);
       const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
       try {

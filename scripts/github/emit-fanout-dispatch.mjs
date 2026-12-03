@@ -147,7 +147,7 @@ Output (stdout, JSON):
   units and no longer matches this step's split unit set.
   A fail-closed refusal (exit 1) emits { "ok": false, "error": "...", "recovery"?: "..." } on STDOUT
   (via the shared jq-output emitter); a usage/parse error (exit 2) emits
-  { "ok": false, "error": "...", "hint"?: "run with --help for usage" } on STDERR.
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" } on STDERR.
   On success this step ALSO persists its emitted round plan to the keyed
   <gate>-<headSha>.emit-plan.json sibling of the gate-context bundle
   (buildGateEmitPlanPath, GATE-EXEC-FANOUT-DISPATCH-EMIT) — body = the emitter's
@@ -731,7 +731,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
   // A plan file is validated on every round that passes it, so a bad path fails before any reviewer is dispatched.
   const planFile = flagValue("carry-forward-plan-file");
-  let planFileProof;
+  let planFileProof = null;
   if (planFile !== null) {
     try {
       requireAbsolutePlanFilePath(planFile);
@@ -749,12 +749,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (angles.some((angle) => angleReviewSurface(angle).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
-      const rawProof = planFile !== null ? planFileProof : null;
-      carryProof = validateZeroUnitCarryProof(rawProof, angles);
+      carryProof = validateZeroUnitCarryProof(planFileProof, angles);
       // A proof resolved from a head whose log was quarantined no longer counts (GATE-EXEC-FINDINGS-LOG-QUARANTINE):
       // fail closed so the caller rebuilds the context and dispatches every angle.
       if (LIFECYCLE_GATES.includes(gate)) {
-        const heads = [rawProof?.prevHead, ...carryProof.map((entry) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
+        const heads = [planFileProof?.prevHead, ...carryProof.map((entry) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
         for (const head of heads) {
           if (await isQuarantinedHead({ repo, pr, gate, tmpRoot: ledgerTmpRoot, prevHead: head })) {
             throw new Error(`GATE-EXEC-FINDINGS-LOG-QUARANTINE: the carry proof names quarantined head ${head}; re-run resolve-angle-carry-forward.mjs and dispatch every angle`);
