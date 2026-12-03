@@ -16,7 +16,7 @@ import { main as listQueueItems } from "./list-queue-items.mjs";
 import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
 import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
-import { describeRunnerLiveness } from "../loop/_stale-runner-detection.mjs";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
@@ -115,7 +115,7 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     // Done is terminal for reconcile; planReconcile treats a missing fact as
     // unchanged. At loop startup (doneColumn set) Done items are skipped. An
     // explicit `dev-loops queue reconcile` run passes no doneColumn, so Done
-    // items ARE gathered and a reopened/re-linked artifact can leave Done.
+    // items ARE gathered, but nothing moves out of Done.
     if (doneColumn != null && item.status === doneColumn) return false;
     return true;
   });
@@ -129,19 +129,23 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
   // Only an In Progress card consults the claim record; any other card cannot be
   // moved by it, so an unreadable record there is neither read nor a gap.
   const claimFacts = async (pr, item) => {
-    if (inProgressColumn != null && item.status !== inProgressColumn) return { liveClaim: false };
+    // An unread claim leaves `liveClaim` undefined so planReconcile cannot move the card.
+    if (inProgressColumn == null || item.status !== inProgressColumn) return {};
+    // Local claim records cover only this repo; another repo's card is not read.
+    const itemRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//iu.exec(item.url ?? "")?.[1];
+    if (itemRepo && itemRepo.toLowerCase() !== String(repo).toLowerCase()) return {};
     try {
       const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
-      const live = state?.activeRun?.runId && !describeRunnerLiveness(state).stale;
+      const live = state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale;
       return { liveClaim: Boolean(live) };
     } catch (err) {
-      return { liveClaim: false, gap: `claim record unreadable for PR ${pr}: ${err?.message ?? err}` };
+      return { gap: `claim record unreadable for PR ${pr}: ${err?.message ?? err}` };
     }
   };
 
   return new Map(await Promise.all(eligible.map(async (item) => {
     const state = String(item.contentState ?? "").toUpperCase();
-    const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null, prIsDraft: null, liveClaim: false };
+    const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null, prIsDraft: null };
     if (!state) return [item.itemId, { ...base, gap: "item state missing from the board listing" }];
     if (item.prNumber != null) {
       const facts = { ...base, prState: state };
@@ -172,7 +176,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
 
   // Loop startup (skipTerminalColumn: true) skips Done items for speed. An
   // explicit CLI run (default false) leaves doneColumn null so Done items are
-  // gathered and a reopened/re-linked artifact can be recovered out of Done.
+  // gathered, but nothing moves out of Done.
   const doneColumn = skipTerminalColumn ? columnNames[LOGICAL_COLUMN.DONE] : null;
 
   const factsByItemId = await (gatherFacts ?? ((its, repo, o) => gatherLiveFacts(its, repo, o)))(

@@ -4,16 +4,17 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
-import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, recordExitSignalForRunner } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { describeRunnerLiveness } from "../../scripts/loop/_stale-runner-detection.mjs";
 
 // Facts consumed by planReconcile. An open linked PR with no live claim.
 const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: false };
 const LIVE_LINKED_PR = { ...READY_LINKED_PR, liveClaim: true };
 // Nothing to derive (no linked PR) → untouched.
-const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null, liveClaim: false };
-const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null, liveClaim: false };
+const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null };
+const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null };
 
-const READY_LINKED_PR_NO_DRAFT = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: null, liveClaim: false };
+const READY_LINKED_PR_NO_DRAFT = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: null };
 
 // Batched-query alias payload helpers (detectLinkedIssuePrs).
 const batchTimeline = (nodes) => ({ timelineItems: { pageInfo: { hasNextPage: false }, nodes } });
@@ -146,7 +147,7 @@ describe("reconcile-queue main (#1069)", () => {
       { itemId: "N", issueNumber: 4, prNumber: null, status: "Backlog", contentState: "OPEN" },
     ];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
-    assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: null, liveClaim: false });
+    assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: null });
     assert.deepEqual(facts.get("C"), CLOSED_ISSUE);
     assert.deepEqual(facts.get("L"), READY_LINKED_PR_NO_DRAFT);
     assert.deepEqual(facts.get("N"), UNTOUCHED);
@@ -355,10 +356,14 @@ describe("reconcile-queue main (#1069)", () => {
 
     it("moves a PR item to Next Up for no record, a stale claim and an exit signal; a live claim stays", async () => {
       const cwd = tmp();
-      await claim(cwd, 2, new Date(Date.now() - 3 * HOUR).toISOString());
-      await claim(cwd, 3);
-      await recordExitSignalForRunner({ repo: "o/r", pr: 3, runId: "run-3", cwd });
-      await claim(cwd, 4);
+      assert.equal((await claim(cwd, 2, new Date(Date.now() - 3 * HOUR).toISOString())).ok, true);
+      assert.equal((await claim(cwd, 3)).ok, true);
+      assert.equal((await recordExitSignalForRunner({ repo: "o/r", pr: 3, runId: "run-3", cwd })).ok, true);
+      assert.equal((await claim(cwd, 4)).ok, true);
+      for (const pr of [2, 3]) {
+        const { state } = await loadRunnerCoordinationState({ repo: "o/r", pr, cwd });
+        assert.equal(describeRunnerLiveness(state).stale, true);
+      }
       const { result, moveCalls } = await reconcile([prItem(1), prItem(2), prItem(3), prItem(4)], cwd);
       assert.deepEqual(
         result.reconciled.map((e) => [e.number, e.to, e.ok]),
@@ -435,6 +440,33 @@ describe("reconcile-queue main (#1069)", () => {
       assert.deepEqual(result.reconciled, []);
       assert.equal(moveCalls.length, 0);
       assert.equal(result.unchanged, 1);
+    });
+
+    it("without an In Progress column no claim is read and an unreadable record is no gap", async () => {
+      const cwd = tmp();
+      const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{ not json");
+      const facts = (await gatherLiveFacts([prItem(2, "Backlog")], "o/r", { env: {}, runChild: noGh, cwd })).get("P_2");
+      assert.equal(facts.liveClaim, undefined);
+      assert.equal(facts.gap, undefined);
+    });
+
+    it("an In Progress PR item from another repository stays in In Progress", async () => {
+      const cwd = tmp();
+      const other = { ...prItem(9), url: "https://github.com/Other/Repo/pull/9" };
+      const { result, moveCalls } = await reconcile([other], cwd);
+      assert.deepEqual(result.reconciled, []);
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("a released record on an In Progress PR item moves it to Next Up", async () => {
+      const cwd = tmp();
+      assert.equal((await claim(cwd, 5)).ok, true);
+      assert.equal((await releaseRunnerOwnership({ repo: "o/r", pr: 5, runId: "run-5", cwd })).ok, true);
+      const { result } = await reconcile([prItem(5)], cwd);
+      assert.deepEqual(result.reconciled, [{ number: 5, from: "In Progress", to: "Next Up", ok: true }]);
     });
   });
 });
