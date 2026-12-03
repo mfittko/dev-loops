@@ -2843,7 +2843,7 @@ export async function resolveDiffScope({ diff, repo, pr, gate, headSha, tmpRoot,
   }
 
   // Persistence belongs to writeGateContext, after validation/refusal and
-  // marker invalidation. Both callers must leave prior referenced bytes intact.
+  // marker invalidation. The caller must leave prior referenced bytes intact.
   const diffToWrite = diffPath ? { path: diffPath, text: diffOutput.endsWith("\n") ? diffOutput : diffOutput + "\n" } : null;
   return { diffPath, diffToWrite, changedFiles, adjacentCode, diffOutput: typeof diffOutput === "string" ? diffOutput : null };
 }

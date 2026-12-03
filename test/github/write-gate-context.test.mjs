@@ -2808,7 +2808,7 @@ test("captureDiffFromBase: cross-environment byte-reproducibility — a CONTRARY
   }
 });
 
-test("writeGateContext with an empty diffOutput leaves diffPath null but still builds changedFiles + adjacentCode, and (programmatic) omits diffSource", async () => {
+test("resolveDiffScope and writeGateContext with an empty diffOutput leave diffPath null but still build changedFiles + adjacentCode, and (programmatic) omits diffSource", async () => {
   // Downstream proof of the best-effort split at the LIBRARY layer: an empty
   // diffOutput (what a failed full-diff capture returns) leaves diffPath null
   // while changedFiles + adjacentCode are still built. Programmatic callers do
@@ -2847,6 +2847,19 @@ test("writeGateContext with an empty diffOutput leaves diffPath null but still b
     const byPath = Object.fromEntries(scope.adjacentCode.files.map((f) => [f.path, f]));
     assert.equal(byPath["src/dep.mjs"].role, "imports");
     assert.equal(byPath["src/caller.mjs"].role, "importedBy");
+    const written = await writeLiteralContext(
+      {
+        config: draftConfig({ dynamicAngles: false }),
+        diff: { nameStatusOutput: "M\tsrc/changed.mjs\n", diffOutput: "" },
+        repo: "owner/repo",
+        pr: 46,
+        gate: "draft_gate",
+        headSha: "abc1234567890",
+        tmpRoot: "tmp",
+      },
+      { repoRoot },
+    );
+    assert.equal(Object.hasOwn(written.artifact.scope, "diffSource"), false);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
