@@ -1056,3 +1056,79 @@ test("green current-head CI resolves both gates with zero local full runs", asyn
     assert.equal(await runs(), 0);
   } finally { await rm(repoRoot, { recursive: true, force: true }); await rm(`${repoRoot}-runs.log`, { force: true }); }
 });
+
+test("a prior passing artifact is not reused at another head", async () => {
+  const { repoRoot, headSha, runs } = await countingFixture("local");
+  try {
+    const readPrTitle = async () => "feat: x";
+    await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle });
+    git(repoRoot, "commit", "-q", "--allow-empty", "-m", "next head");
+    const nextHead = headOf(repoRoot);
+    const approval = await resolveValidation({ ...parseResolveValidationArgs(args(nextHead)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
+    assert.equal(approval.artifact.reusedFrom, undefined);
+    assert.equal(await runs(), 2);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); await rm(`${repoRoot}-runs.log`, { force: true }); }
+});
+
+// --profile auto: the resolver selects the profile and suites from the changed paths and the base paths.
+const git = (repoRoot, ...a) => execFileSync("git", ["-c", "user.name=Test", "-c", "user.email=test@example.com", ...a], { cwd: repoRoot });
+const docsOnlyRules = (mode) => `version: 1\nvalidation:\n  mode: ${mode}\n  paths:\n    - match: "docs/**"\n      surface: docs\n      commands: [bun run test:docs]\n      gateSuites: [test:docs]\n`;
+
+// Publishes a base with the docs rule, then commits `change` on top as the PR head.
+async function autoFixture(change, mode = "local") {
+  const f = await fixture();
+  await mkdir(path.join(f.repoRoot, "docs"));
+  await writeFile(path.join(f.repoRoot, "docs", "old.md"), "old\n");
+  await writeFile(path.join(f.repoRoot, ".devloops"), docsOnlyRules(mode));
+  git(f.repoRoot, "add", "docs");
+  git(f.repoRoot, "commit", "-qam", "base paths");
+  git(f.repoRoot, "push", "-q", "origin", "HEAD:refs/heads/main");
+  git(f.repoRoot, "fetch", "-q", "origin");
+  await change(f.repoRoot);
+  git(f.repoRoot, "add", "-A");
+  git(f.repoRoot, "commit", "-qm", "pr change");
+  return { ...f, headSha: headOf(f.repoRoot) };
+}
+
+const autoArgs = (headSha) => args(headSha, "auto");
+
+test("--profile auto runs the base-selected targeted suites for a matching change", async () => {
+  const { repoRoot, headSha } = await autoFixture((r) => writeFile(path.join(r, "docs", "new.md"), "n\n"));
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot });
+    assert.equal(result.status, "complete");
+    assert.equal(result.profile, "targeted");
+    assert.equal(result.artifact.profile, "targeted");
+    assert.deepEqual(result.artifact.suites.map((s) => s.command), ["bun run test:docs"]);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+for (const [name, change] of [
+  ["a mixed change with an unmatched path", async (r) => { await writeFile(path.join(r, "docs", "new.md"), "n\n"); await writeFile(path.join(r, "other.txt"), "x\n"); }],
+  ["an unmatched path", (r) => writeFile(path.join(r, "other.txt"), "x\n")],
+  ["a deleted path", (r) => rm(path.join(r, "docs", "old.md"))],
+]) {
+  test(`--profile auto with ${name} runs the full-repository profile`, async () => {
+    const { repoRoot, headSha } = await autoFixture(change);
+    try {
+      const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot });
+      assert.equal(result.status, "complete");
+      assert.equal(result.profile, "full-repository");
+      assert.deepEqual(result.artifact.suites.map((s) => s.name), ["verify"]);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}
+
+test("--profile auto with a --suite is refused at parse time", () => {
+  assert.throws(() => parseResolveValidationArgs([...autoArgs("a".repeat(40)), "--suite", "test:docs"]), /--profile auto takes no --suite/);
+});
+
+test("--profile auto in ci-only mode records the selected profile and runs no suite", async () => {
+  const { repoRoot, headSha } = await autoFixture((r) => writeFile(path.join(r, "docs", "new.md"), "n\n"), "ci-only");
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
+    assert.equal(result.status, "complete");
+    assert.equal(result.artifact.profile, "targeted");
+    assert.deepEqual(result.artifact.suites, []);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
