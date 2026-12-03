@@ -296,6 +296,7 @@ export const SUBCOMMAND_ROUTES = {
     "wait-for-units":     "scripts/loop/wait-for-gate-units.mjs",
     "runbook":            "scripts/loop/gate-runbook.mjs",
     "prior-heads":        "scripts/loop/gate-prior-heads.mjs",
+    "check-operator-focus": "scripts/loop/check-operator-focus.mjs",
   },
   loop: {
     startup:        "scripts/loop/resolve-dev-loop-startup.mjs",
@@ -426,6 +427,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "runbook": "Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)",
     "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
     "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome) or stays unchanged for 10 seconds (read-only)",
+    "check-operator-focus": "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)",
   },
   loop: {
     startup: "Resolve dev-loop startup bundle",

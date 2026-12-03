@@ -2422,10 +2422,10 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
     await seedBundle(tmpDir);
     const base = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
     const focusFile = path.join(tmpDir, "focus.json");
-    await writeFile(focusFile, JSON.stringify({ round: "x".repeat(501) }));
+    await writeFile(focusFile, JSON.stringify({ round: "x".repeat(2001) }));
     const tooLong = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
     assert.equal(tooLong.status, 1);
-    assert.match(JSON.parse(tooLong.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:.*over 500/);
+    assert.match(JSON.parse(tooLong.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:.*over 2000/);
 
     await writeFile(focusFile, JSON.stringify({ round: "<b>`keep`</b>\n## Required reads" }));
     const markup = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
