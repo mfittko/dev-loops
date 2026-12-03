@@ -105,9 +105,10 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.ok(names.indexOf("spec-context") < names.indexOf("resolve-angle-carry-forward"));
   assert.match(commandOf("resolve-angle-carry-forward").span, /--spec-authority "\$G\/\$GATE-\$H\.spec-identity\.json"/);
   assert.match(runbook, /Spec identity, before the resolver and dispatch/);
-  // Validation: the targeted profile with repeated suites, the full profile as the fallback.
-  assert.match(commandOf("resolve-validation").span, /--profile targeted --suite <gateSuite>/);
-  assert.match(runbook, /use `--profile full-repository` with no `--suite`/);
+  // Validation: one fixed command; the resolver selects the profile and suites.
+  assert.match(commandOf("resolve-validation").span, /--profile auto --repo "\$R"/);
+  assert.doesNotMatch(commandOf("resolve-validation").span, /--suite/);
+  assert.doesNotMatch(runbook, /resolveTargetedValidation/);
   // Dispatch in waves and join with --timeout.
   assert.match(runbook, /Waves \(GATE-EXEC-FANOUT-CAPACITY[^)]*\)\. Split the emitted units into waves of at most `maxConcurrent`/);
   assert.match(runbook, /gate wait-for-units --emit-plan "\$G\/\$GATE-\$H\.emit-plan\.json" --unit <scope> --timeout 540`/);
