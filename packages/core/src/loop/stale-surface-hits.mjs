@@ -144,9 +144,6 @@ export function collectStaleSurface({ diffText, grep }) {
   return { hits: kept.sort((a, b) => a.index - b.index).map((k) => k.hit), truncated, truncatedNeedles };
 }
 
-/** The hits only; use `collectStaleSurface` to learn whether a cap dropped some. */
-export const collectStaleSurfaceHits = (input) => collectStaleSurface(input).hits;
-
 const nonEmpty = (value) => typeof value === "string" && value.trim().length > 0;
 
 /**
