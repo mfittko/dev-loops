@@ -71,7 +71,7 @@ Optional:
                                  writes stay exempt from the provenance requirement (they carry no provenance);
                                  the ledger still records the executionMode field either way, so it is no longer
                                  byte-identical to the pre-executionMode shape.
-  (no carry-forward flag)        Carried angles come from the keyed fan-in ledger; this writer takes no carry-forward flag.
+  (no carry-forward flag)        Carried angles come from the keyed fan-in ledger (and the --provenance carried rows and zero-unit emit plan this writer checks); this writer takes no carry-forward flag.
   --emit-plan <path>             Legacy guard only. The keyed emit-fanout-dispatch plan under --context-tmp-root is verified automatically, so the sanctioned path omits this flag. When supplied, it fails closed unless the provenance matches the plan's round key and emitted fresh units exactly. An explicit --provenance must equal the keyed fan-in ledger provenance when that ledger exists. The plan is a guard only; it never supplies findings.
   --full-label                   The PR carries the gate:full label: dispatch groups resolve to one angle per unit, so any reviewer identity shared across fresh angles is rejected regardless of a declared "group" (mirrors write-gate-context.mjs's --full-label). Only meaningful when --provenance is supplied. Omitted (default false) keeps current behavior.
   --judge-verdict <path>         Path to the judge agent's verdict artifact (JSON). When supplied, the findings are

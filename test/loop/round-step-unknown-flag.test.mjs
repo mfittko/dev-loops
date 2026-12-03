@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
+import { rethrowParseArgsError } from "../../packages/core/src/cli/primitives.mjs";
 
 // Issue 3436 (ac:2): an unknown-flag refusal of a round step names its recovery (RECOVERY-COMMAND-REQUIRED).
 const ROUND_STEPS = [
@@ -39,6 +40,30 @@ for (const script of ROUND_STEPS) {
     assert.ok(refused, `no recovery field in: ${JSON.stringify(payloads)}`);
     assert.match(refused.recovery, /--no-such-flag/);
     assert.match(refused.recovery, /--help/);
+  });
+}
+
+test("a strict-parseArgs round step refuses --no-such-flag=value with a recovery", () => {
+  const { status, payloads } = run("scripts/loop/wait-for-gate-units.mjs", ["--no-such-flag=value"]);
+  assert.notEqual(status, 0);
+  const refused = payloads.find((payload) => typeof payload.recovery === "string");
+  assert.ok(refused, `no recovery field in: ${JSON.stringify(payloads)}`);
+  assert.match(refused.recovery, /--no-such-flag/);
+});
+
+test("rethrowParseArgsError passes a missing-value parseArgs error through unchanged", () => {
+  const error = Object.assign(new Error("Option '--s <value>' argument missing"), { code: "ERR_PARSE_ARGS_INVALID_OPTION_VALUE" });
+  assert.throws(() => rethrowParseArgsError(error), (thrown) => thrown === error && thrown.recovery === undefined);
+});
+
+for (const [name, positional] of [["a plain positional", "stray"], ["a positional containing a quote", "it's"], ["an empty positional", ""]]) {
+  test(`rethrowParseArgsError maps ${name} to Unknown argument with a recovery`, () => {
+    const error = Object.assign(new Error(`Unexpected argument '${positional}'. This command does not take positional arguments`), { code: "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL" });
+    assert.throws(() => rethrowParseArgsError(error), (thrown) => {
+      assert.equal(thrown.message, `Unknown argument: ${positional}`);
+      assert.match(thrown.recovery, /^Rerun without .* and any value given with it; run the script with --help/);
+      return true;
+    });
   });
 }
 
