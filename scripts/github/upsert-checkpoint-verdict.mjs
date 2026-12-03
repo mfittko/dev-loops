@@ -2919,10 +2919,12 @@ export async function resolveDeferredGateThreads(result, options, { env = proces
 export async function closeGateThreadsOfCleanPost(result, options, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() } = {}) {
   if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || !options.findingsLedger) return result;
   if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
+  // The draft-transition path re-enters upsertCheckpointVerdict, so the inner call may already have closed. The already-satisfied noop never read the ledger identity.
+  if (result.gateClose !== undefined || result.closeError !== undefined || result.draftGateAlreadySatisfied) return result;
   try {
-    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, allowedRefs: options.allowedRefs }, { env, ghCommand, runChild, repoRoot }) };
+    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, allowedRefs: options.allowedRefs, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { env, ghCommand, runChild, repoRoot }) };
   } catch (error) {
-    return { ...result, closeError: error.message };
+    return { ...result, closeError: error instanceof Error ? error.message : String(error) };
   }
 }
 
@@ -4545,6 +4547,9 @@ async function main() {
     // comments. Same success-only, --silent-suppressed posture as above.
     if (result?.findingsLedgerWarning && !options.silent) {
       process.stderr.write(`${result.findingsLedgerWarning}\n`);
+    }
+    if (result?.closeError && !options.silent) {
+      process.stderr.write(`${result.closeError}\n`);
     }
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {

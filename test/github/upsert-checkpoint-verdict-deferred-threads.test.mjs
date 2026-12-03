@@ -179,7 +179,7 @@ test("3572: a clean pre_approval_gate post reject-closes a rejected medium threa
     const replies = repliesOf(calls);
     assert.equal(replies.length, 2);
     assert.match(replies.find((c) => c.a.includes("comments/611/")).stdin, /Examined on merits:[\s\S]*The claim contradicts the spec\./);
-    assert.ok(replies.find((c) => c.a.includes("comments/612/")));
+    assert.match(replies.find((c) => c.a.includes("comments/612/")).stdin, /Deferred at gate close \(round/);
     assert.ok(calls.some((c) => c.a.includes("PATCH") && c.a.includes("disposition=deferred")));
   }, { prefix: "dev-loops-clean-close-reject-defer-" });
 });
@@ -193,6 +193,7 @@ test("3572: no close runs for findings_present, the review gate, a post without 
       ["no ledger", { ...posted, reviewVerdict: "clean" }, { verdict: "clean", findingsLedger: undefined }],
       ["gate blocker", { ...posted, reviewVerdict: "clean", gateBlockers: ["round_cap_reached"] }, { verdict: "clean" }],
       ["failed post", { ok: false }, { verdict: "clean" }],
+      ["draft gate already satisfied", { ...posted, reviewVerdict: "clean", action: "noop", draftGateAlreadySatisfied: true }, { verdict: "clean" }],
     ]) {
       const calls = [];
       const out = await closeGateThreadsOfCleanPost(result, { repo: REPO, pr: PR, gate: "draft_gate", findingsLedger: ledger, ...options }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([node("T", 1, DEFERRED_FP)], calls, "draft_gate"), repoRoot: tempDir });
@@ -201,6 +202,19 @@ test("3572: no close runs for findings_present, the review gate, a post without 
       assert.equal(calls.length, 0, `${name} makes no gh call`);
     }
   }, { prefix: "dev-loops-clean-close-skip-" });
+});
+
+test("3572: a result that already carries gateClose or closeError is not closed a second time", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledger = path.join(tempDir, "ledger.json");
+    for (const prior of [{ gateClose: { fixedActClosed: 0 } }, { closeError: "boom" }]) {
+      const calls = [];
+      const result = { ...posted, reviewVerdict: "clean", ...prior };
+      const out = await closeGateThreadsOfCleanPost(result, { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", findingsLedger: ledger }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([node("T", 1, DEFERRED_FP)], calls, "draft_gate"), repoRoot: tempDir });
+      assert.deepEqual(out, result);
+      assert.equal(calls.length, 0);
+    }
+  }, { prefix: "dev-loops-clean-close-twice-" });
 });
 
 test("3572: a close that throws after the verdict posted keeps the verdict and reports closeError", async () => {
@@ -213,20 +227,22 @@ test("3572: a close that throws after the verdict posted keeps the verdict and r
     assert.equal(out.ok, true);
     assert.equal(out.headSha, HEAD);
     assert.equal(out.gateClose, undefined);
-    assert.match(out.closeError, /graphql down|reviewThreads|gh/);
+    assert.match(out.closeError, /graphql down/);
   }, { prefix: "dev-loops-clean-close-error-" });
 });
 
 test("3572: a thread the operator-focus close closed is not replied to a second time by the close", async () => {
   await withTempDir(async (tempDir) => {
     initGitFixture(tempDir);
+    // The ledger defers the same fingerprint, so the deferral pass targets the thread unless its isResolved skip holds.
+    const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", judgeRationale: "later", followUpDraft: { title: "t", body: "b" } };
     const focus = path.join(tempDir, "focus.json");
-    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: DEFERRED_FP, decision: "defer" }] }), "utf8");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: fingerprintFinding(deferred), decision: "defer" }] }), "utf8");
     const ledger = path.join(tempDir, "ledger.json");
-    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD)), "utf8");
+    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD, [deferred])), "utf8");
     const calls = [];
     const options = { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", operatorFocusFile: focus, findingsLedger: ledger };
-    const runtime = { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([node("T-def", 501, DEFERRED_FP)], calls, "draft_gate"), repoRoot: tempDir };
+    const runtime = { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([gateThread("T-def", 501, deferred, "defer")], calls, "draft_gate"), repoRoot: tempDir };
     const out = await closeGateThreadsOfCleanPost(await resolveDeferredGateThreads({ ...posted, reviewVerdict: "clean" }, options, runtime), options, runtime);
     assert.equal(out.deferredThreadsResolved, 1);
     assert.equal(out.gateClose.unresolvedGateThreadCount, 0);
@@ -245,7 +261,11 @@ test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes 
     await chmod(path.join(gitStubDir, "git"), 0o755);
     process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
     const real = await readFile(path.resolve(".devloops"), "utf8");
-    await writeFile(path.join(root, ".devloops"), real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false").replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n"), "utf8");
+    const noFanout = real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false");
+    assert.notEqual(noFanout, real);
+    const noRounds = noFanout.replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n");
+    assert.notEqual(noRounds, noFanout);
+    await writeFile(path.join(root, ".devloops"), noRounds, "utf8");
     const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", judgeRationale: "later", followUpDraft: { title: "t", body: "b" } };
     const ledger = path.join(root, "ledger.json");
     await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD, [deferred], { overallVerdict: "clean" })), "utf8");
@@ -285,6 +305,7 @@ test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes 
     assert.match(resolvesOf(calls)[0].a, /threadId=T-e2e/);
   } finally {
     if (originalPath !== undefined) process.env.PATH = originalPath;
+    else delete process.env.PATH;
     await rm(gitStubDir, { recursive: true, force: true });
     await rm(root, { recursive: true, force: true });
   }
