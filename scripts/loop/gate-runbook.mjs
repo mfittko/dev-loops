@@ -77,7 +77,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 
 0. Recheck tools after preflight: \`Agent\` (Claude), \`subagent\` (Pi), \`collaboration.spawn_agent\` (Codex). Absent: return \`FANOUT_UNAVAILABLE_MESSAGE\` (\`FANOUT_UNAVAILABLE\`) naming the tool; stop. Head or route may have changed.
 1. Head check. \`git -C "$W" rev-parse HEAD\` must equal $H. Otherwise stop with \`head_changed\`.
-2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. Derive nothing: \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`.
+2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. A \`not_configured\` status (validation not performed) is valid, nonblocking evidence; continue. Derive nothing: \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`.
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on \`review\`. The gate token is \`draft\` for \`draft_gate\` and \`preApproval\` for \`pre_approval_gate\`. Add \`--full-label\` on \`gate:full\`.
    \`dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H"\`
