@@ -342,6 +342,7 @@ node <resolved-skill-scripts>/github/upsert-checkpoint-verdict.mjs \
   --head-sha <current_head_sha> \
   --findings-ledger <findings-log-path> \
   --spec-authority <identity-path> \
+  [--allowed-refs <governing-issue>, resolved as in step 7] \
   [--operator-focus-file <FOCUS file, when the round has one>]
 ```
 
