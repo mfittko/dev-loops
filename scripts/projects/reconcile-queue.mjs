@@ -44,7 +44,7 @@ Options:
   --help, -h              Show this help.
 
 Output (stdout):
-  JSON: { ok: true, moved, unchanged, reconciled: [{ number, from, to, ok } | { number, ok: false, error }, ...] }
+  JSON: { ok: true, moved, unchanged, reconciled: [{ number, from, to, ok, error? } | { number, ok: false, error }, ...] }
 
 ${JQ_OUTPUT_USAGE}
 
@@ -100,6 +100,11 @@ function parseCliArgs(argv) {
   return args;
 }
 
+async function readLiveClaim(repo, pr, cwd, env) {
+  const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+  return Boolean(state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale);
+}
+
 // Real live-facts gatherer. Item state comes from the board listing
 // (item.contentState); open issues share one batched linked-PR query. Keyed by
 // the stable item node id (item.itemId), not the bare number, so a multi-repo
@@ -132,13 +137,11 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     // An unread claim leaves `liveClaim` undefined so planReconcile cannot move the card.
     if (inProgressColumn == null || item.status !== inProgressColumn) return {};
     // Local claim records cover only this repo; another repo's card is not read.
-    // An item without a parseable github.com url keeps the claim read (fail-open).
+    // An item without a parseable github.com url is not read (fail-closed): its repo is unknown.
     const itemRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//iu.exec(item.url ?? "")?.[1];
-    if (itemRepo && itemRepo.toLowerCase() !== String(repo).toLowerCase()) return {};
+    if (!itemRepo || itemRepo.toLowerCase() !== String(repo).toLowerCase()) return {};
     try {
-      const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
-      const live = state?.activeRun?.runId && !describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, env) }).stale;
-      return { liveClaim: Boolean(live) };
+      return { liveClaim: await readLiveClaim(repo, pr, cwd, env), claimPr: pr };
     } catch (err) {
       return { gap: `claim record unreadable for PR ${pr}: ${err?.message ?? err}` };
     }
@@ -194,6 +197,10 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   let moved = 0;
   for (const m of moves) {
     try {
+      // A lane may claim the PR after gatherFacts ran: re-read the claim right
+      // before a Next Up move and leave the card when the claim is now live.
+      const claimPr = factsByItemId.get(m.itemId)?.claimPr;
+      if (claimPr != null && m.to === columnNames[LOGICAL_COLUMN.NEXT_UP] && await readLiveClaim(args.repo, claimPr, cwd, env)) continue;
       // Move by the stable item node id (move-queue-item accepts a node id per
       // its `--item <number|node-id>` contract) so a multi-repo number collision
       // can never target the wrong item.

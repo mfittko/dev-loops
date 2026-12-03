@@ -119,7 +119,8 @@ export function boardColumnForLoopState(loopState, mapping = {}) {
  *   itemKind: "issue" | "pr",
  *   issueState: "OPEN" | "CLOSED" | null,   // for issue items
  *   prState:    "OPEN" | "CLOSED" | "MERGED" | null, // item PR, or the issue's linked PR
- *   prIsDraft:  boolean | null,
+ *   liveClaim:  boolean | undefined,  // open PR has an active, non-stale runner claim; planReconcile reads it
+ *   gap:        string | undefined,   // reason a fact could not be read; planReconcile reports it and moves nothing
  * }
  */
 export function deriveReconcileColumn(facts = {}) {

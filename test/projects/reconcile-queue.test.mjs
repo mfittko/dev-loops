@@ -382,8 +382,8 @@ describe("reconcile-queue main (#1069)", () => {
         stderr: "",
       });
       const items = [
-        { itemId: "I_10", issueNumber: 10, prNumber: null, status: "In Progress", contentState: "OPEN" },
-        { itemId: "I_11", issueNumber: 11, prNumber: null, status: "In Progress", contentState: "OPEN" },
+        { itemId: "I_10", issueNumber: 10, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/10" },
+        { itemId: "I_11", issueNumber: 11, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/11" },
       ];
       const { result } = await reconcile(items, cwd, runChild);
       // Issue 10 has a live claim on PR 300 and stays; issue 11 has no claim on PR 301.
@@ -399,7 +399,7 @@ describe("reconcile-queue main (#1069)", () => {
         } } }),
         stderr: "",
       });
-      const issue = (n, status, contentState = "OPEN") => ({ itemId: `I_${n}`, issueNumber: n, prNumber: null, status, contentState });
+      const issue = (n, status, contentState = "OPEN") => ({ itemId: `I_${n}`, issueNumber: n, prNumber: null, status, contentState, url: `https://github.com/o/r/issues/${n}` });
       const items = [
         { itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress", contentState: "MERGED" },
         issue(2, "In Progress", "CLOSED"),
@@ -472,6 +472,40 @@ describe("reconcile-queue main (#1069)", () => {
       assert.deepEqual(result.reconciled, []);
       assert.equal(moveCalls.length, 0);
       assert.equal(result.unchanged, 1);
+    });
+
+    it("an In Progress PR item with a null or non-github.com url stays in In Progress", async () => {
+      const cwd = tmp();
+      for (const url of [null, "", "not-a-url", "https://ghe.example.com/o/r/pull/12"]) {
+        const { result, moveCalls } = await reconcile([{ ...prItem(12), url }], cwd);
+        assert.deepEqual(result.reconciled, [], String(url));
+        assert.equal(moveCalls.length, 0);
+      }
+      const { result } = await reconcile([{ ...prItem(13), url: "https://github.com/O/R/issues/13" }], cwd);
+      assert.deepEqual(result.reconciled.map((e) => [e.number, e.to]), [[13, "Next Up"]]);
+    });
+
+    it("a claim taken between gatherFacts and the move keeps the card in In Progress", async () => {
+      const cwd = tmp();
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          runChild: noGh,
+          cwd,
+          listItems: async () => ({ items: [prItem(21)] }),
+          gatherFacts: async (...a) => {
+            const facts = await gatherLiveFacts(...a);
+            assert.equal(facts.get("P_21").liveClaim, false);
+            await claim(cwd, 21);
+            return facts;
+          },
+          moveItem: async (a) => { moveCalls.push(a); return { ok: true }; },
+        },
+      );
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.moved, 0);
     });
 
     it("a released record on an In Progress PR item moves it to Next Up", async () => {
