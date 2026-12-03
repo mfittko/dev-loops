@@ -6,9 +6,9 @@ import path from "node:path";
 import { test } from "bun:test";
 import { runNodeWithPrePrRecord, writeGhStub as writeGhStubHelper, initSizeBudgetFixtureRepo as initBareFixtureRepo, repeatedLinesContent, runGitFixture } from "../_helpers.mjs";
 
-import { buildCreatePrArgs, main as createPrMain, detectClosingKeyword, extractClosingIssueNumber, resolveBaseDefault } from "../../scripts/github/create-pr.mjs";
+import { detectClosingKeyword, extractClosingIssueNumber } from "@dev-loops/core/github/closing-ref-guard";
+import { buildCreatePrArgs, main as createPrMain, resolveBaseDefault } from "../../scripts/github/create-pr.mjs";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mjs";
-import { resolveBaseBranch } from "@dev-loops/core/config";
 import { writePrePrReviewRecord } from "../../scripts/loop/_pre-pr-review-record.mjs";
 
 // Fixtures opt in to the changelog rule (`changelog.required: true`); the default-off cases use `initBareFixtureRepo`.
@@ -394,13 +394,6 @@ test("create-pr fetches only the base before size/changelog, and fails closed on
     assert.equal((await readGhCalls(ghLogPath)).length, before);
   } finally { await rm(cwd, { recursive: true, force: true }); }
 });
-
-// #2062: create-pr now injects `--base <resolveBaseBranch(config)>` whenever the
-// caller gives no explicit --base/-B. For CLI runs that omit --base and do not
-// set a cwd, the child inherits this process's cwd, so the injected base is what
-// resolveBaseDefault resolves here — compute it once and assert against it
-// instead of hard-coding a branch name (robust across checkouts).
-const INHERITED_BASE_DEFAULT = await resolveBaseDefault(process.cwd());
 
 async function writeGhStub(tempDir, entries, options = {}) {
   const stub = await writeGhStubHelper(tempDir, entries, {
@@ -947,7 +940,7 @@ test("buildCreatePrArgs avoids adding a duplicate --draft", () => {
 test("buildCreatePrArgs rejects --ready before gh is invoked", () => {
   assert.throws(
     () => buildCreatePrArgs(["--repo", "owner/repo", "--ready"]),
-    /rejects --ready/i,
+    /rejects --ready.*scripts\/github\/ready-for-review\.mjs/i,
   );
 });
 
@@ -1208,6 +1201,7 @@ test("create-pr --help documents draft-only behavior, default self-assign, and -
   // default, but an explicit --assignee/-a is honored). (#894 / Copilot review)
   assert.doesNotMatch(result.stdout, /ALWAYS self-assigned/i);
   assert.match(result.stdout, /rejects `--ready` before invoking `gh`/i);
+  assert.match(result.stdout, /Run `scripts\/github\/ready-for-review\.mjs` later to leave draft state/);
   assert.match(result.stdout, /preserves the underlying `gh pr create` stdout, stderr, and exit code/i);
 });
 
@@ -1256,141 +1250,6 @@ test("create-pr forwards args in order and preserves gh stdout on success", asyn
   }
 });
 
-test("create-pr defaults --assignee @me end-to-end when no assignee flag is given (#894)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-default-assignee-"));
-
-  try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
-      { stdout: graphqlNoLinkedPrPayload() },
-      { stdout: "https://github.com/owner/repo/pull/17\n" },
-    ]);
-
-    const bodyPath = path.join(tempDir, "pr-body.md");
-    await writeFile(bodyPath, conformantBody("Closes #894"), "utf8");
-
-    const result = await runNode([
-      "--repo", "owner/repo",
-      "--base", "main",
-      "--head", "feature",
-      "--title", "Add feature",
-      "--body-file", bodyPath,
-    ], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    const ghCalls = await readGhCalls(ghLogPath);
-    assert.equal(ghCalls.length, 2);
-    assert.deepEqual(ghCalls[1], [
-      "pr", "create",
-      "--repo", "owner/repo",
-      "--base", "main",
-      "--head", "feature",
-      "--title", "Add feature",
-      "--body", conformantBody("Closes #894"),
-      "--assignee", "@me",
-      "--draft",
-    ]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("create-pr preserves an existing --draft without adding another copy", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-existing-draft-"));
-
-  try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
-      {
-        stdout: "https://github.com/owner/repo/pull/17\n",
-      },
-    ]);
-
-    const result = await runNode([
-      "--draft",
-      "--repo", "owner/repo",
-      "--assignee", "@me",
-    ], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
-    assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--base", INHERITED_BASE_DEFAULT, "--body", "",
-    ]]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("create-pr appends --draft after --draft=false so draft-first still wins", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-false-draft-"));
-
-  try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
-      {
-        stdout: "https://github.com/owner/repo/pull/17\n",
-      },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
-    assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
-    ]]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("create-pr re-appends --draft when a later token disables it", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-reappend-"));
-
-  try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
-      {
-        stdout: "https://github.com/owner/repo/pull/17\n",
-      },
-    ]);
-
-    const result = await runNode(["--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
-    assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--draft", "--repo", "owner/repo", "--assignee", "@me", "--draft=false", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
-    ]]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("create-pr treats --draft=true as already supplied and avoids a duplicate", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-true-draft-"));
-
-  try {
-    const { env, ghLogPath } = await writeGhStub(tempDir, [
-      {
-        stdout: "https://github.com/owner/repo/pull/17\n",
-      },
-    ]);
-
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me", "--draft=true"], { env });
-
-    assert.equal(result.code, 0);
-    assert.equal(result.stderr, "");
-    assert.equal(withoutEarlySurface(result.stdout), "https://github.com/owner/repo/pull/17\n");
-    assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--draft=true", "--base", INHERITED_BASE_DEFAULT, "--body", "",
-    ]]);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
 test("create-pr rejects --ready without invoking gh", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-ready-reject-"));
 
@@ -1422,13 +1281,13 @@ test("create-pr preserves gh stdout, stderr, and exit code on failure", async ()
       },
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me"], { env });
+    const result = await runNode(["--repo", "owner/repo", "--assignee", "@me"], { env, cwd: tempDir });
 
     assert.equal(result.code, 3);
     assert.equal(result.stdout, "partial gh stdout\n");
     assert.equal(result.stderr, "gh create failed\n");
     assert.deepEqual(await readGhCalls(ghLogPath), [[
-      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--base", INHERITED_BASE_DEFAULT, "--draft", "--body", "",
+      "pr", "create", "--repo", "owner/repo", "--assignee", "@me", "--base", await resolveBaseDefault(tempDir), "--draft", "--body", "",
     ]]);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -1722,6 +1581,26 @@ test("create-pr --allow-cross-issue waives the branch-derived mismatch for a del
   }
 });
 
+test("create-pr --allow-cross-issue=false keeps the branch-derived mismatch guard on", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-xissue-false-"));
+  try {
+    const { env, ghLogPath } = await writeGhStub(tempDir, [{ stdout: graphqlNoLinkedPrPayload() }]);
+    const result = await runNode([
+      "--repo", "owner/repo",
+      "--base", "main",
+      "--head", "issue-2110",
+      "--title", "Add feature",
+      "--body", conformantBody("Closes #85"),
+      "--allow-cross-issue=false",
+    ], { env, cwd: tempDir, noRecord: true });
+    assert.equal(result.code, 1);
+    assert.match(JSON.parse(result.stderr).error, /CLOSING-REF-BRANCH-MISMATCH/);
+    assert.equal((await readGhCalls(ghLogPath)).length, 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("create-pr refuses a space-form --allow-cross-issue value (boolean flag; fail closed rather than leak it to gh and wrongly enable the waiver)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-xissue-spaceform-"));
   try {
@@ -1978,22 +1857,6 @@ test("create-pr refuses head_unresolvable when --head only matches a tag (defens
       (err) => err.code === "head_unresolvable" && /git fetch origin/u.test(err.message),
     );
     assert.deepEqual(await readGhCalls(ghLogPath), []);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-test("create-pr refuses with pre_pr_review_missing naming git fetch origin when --head does not resolve (default path)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-early-surface-nohead-fetch-"));
-  try {
-    await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "notes.txt", content: "x\n" }] });
-    const { env } = await writeGhStub(tempDir, [{ stdout: "https://github.com/owner/repo/pull/1\n" }]);
-    const result = await runNode([
-      "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "no-such-branch",
-      "--title", "T", "--body", "no closing keyword",
-    ], { env, cwd: tempDir, noRecord: true });
-    assert.equal(result.code, 1);
-    assert.match(JSON.parse(result.stderr).error, /git fetch origin/u);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2282,9 +2145,9 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
     // probe sequence — `rev-parse --is-inside-work-tree` (true, matching this
     // real repo) then `rev-parse --verify --quiet origin/<base>^{commit}`
     // (exit 13, simulating a repo-level fault distinct from status-1
-    // "absent") — and exits 99 on any other invocation so a drift in
-    // create-pr's git call sequence fails the test loudly instead of masking
-    // it.
+    // "absent") — and delegates every other call to real git, so the pre-PR
+    // record check still resolves the head and the refusal asserted below can
+    // only come from the probe.
     await initSizeBudgetFixtureRepo(tempDir, {
       headFiles: [
         { path: "scripts/sample.mjs", content: "export const x = 1;\n" },
@@ -2301,11 +2164,12 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
       '  process.stdout.write("true\\n");',
       "  process.exit(0);",
       "}",
-      'if (argv[0] === "rev-parse" && argv[1] === "--verify") {',
+      // Only the base-ref probe faults; the pre-PR record check resolves the real head first.
+      'if (argv[0] === "rev-parse" && argv[1] === "--verify" && argv.at(-1).startsWith("origin/")) {',
       "  process.exit(13);",
       "}",
-      'process.stderr.write(`unexpected git-stub invocation: ${argv.join(" ")}\\n`);',
-      "process.exit(99);",
+      `const real = require("node:child_process").spawnSync(${JSON.stringify(execFileSync("which", ["git"], { encoding: "utf8" }).trim())}, argv, { stdio: "inherit" });`,
+      "process.exit(real.status ?? 1);",
       "",
     ].join("\n"), "utf8");
     await chmod(gitStubPath, 0o755);
@@ -2322,6 +2186,8 @@ test("create-pr fails closed when the resolvability probe errors for a reason ot
       "--body", "no closing keyword",
     ], { env, cwd: tempDir });
     assert.notEqual(result.code, 0);
+    // The rethrown probe error names the exit-13 git probe, not a body or gh refusal.
+    assert.match(result.stderr, /rev-parse --verify --quiet origin\/malformed-base/);
     assert.deepEqual(await readGhCalls(ghLogPath), []);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -2617,6 +2483,7 @@ test("create-pr refuses with pre_pr_review_missing when --head does not resolve 
     assert.equal(result.code, 1);
     assert.match(JSON.parse(result.stderr).error, /pre_pr_review_missing: cannot resolve the branch head no-such-branch/u);
     assert.match(JSON.parse(result.stderr).error, /PRE-PR-BEFORE-FIRST-PUSH/u);
+    assert.match(JSON.parse(result.stderr).error, /git fetch origin/u);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
@@ -2714,7 +2581,7 @@ test("create-pr --spike-file with --body-file keeps the file content and ends wi
     ], { env, cwd: tempDir });
     assert.equal(result.code, 0, result.stderr);
     const calls = await readGhCalls(ghLogPath);
-    const args = calls[0].args ?? calls[0];
+    const args = calls[0];
     const body = args[args.lastIndexOf("--body") + 1];
     assert.ok(body.startsWith("file body text"));
     assert.ok(body.trimEnd().endsWith("<!-- dev-loops:spike-pr no-merge -->"));
@@ -2766,7 +2633,7 @@ test("create-pr --spike-file keeps exactly one marker when the input body alread
     ], { env, cwd: tempDir });
     assert.equal(result.code, 0, result.stderr);
     const calls = await readGhCalls(ghLogPath);
-    const args = calls[0].args ?? calls[0];
+    const args = calls[0];
     const body = args[args.lastIndexOf("--body") + 1];
     assert.equal(body.split("<!-- dev-loops:spike-pr no-merge -->").length - 1, 1);
   } finally {

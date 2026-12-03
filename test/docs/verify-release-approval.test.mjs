@@ -1,13 +1,13 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
+import { chmodSync, mkdtempSync, mkdirSync, readFileSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { resolveApprovalState, stripNonAssertionMarkdown, verifyReleaseApproval } from "../../scripts/release/verify-release-approval.mjs";
-import { APPROVAL_CODE_SPAN_FIXTURES } from "../../scripts/lib/code-span-fixtures.mjs";
+import { APPROVAL_CODE_SPAN_FIXTURES } from "../fixtures/code-span-fixtures.mjs";
 
 const CLI = path.join(path.dirname(fileURLToPath(import.meta.url)), "..", "..", "scripts", "release", "verify-release-approval.mjs");
 const runCli = (args, env = {}) => spawnSync("node", [CLI, ...args], { encoding: "utf8", env: { ...process.env, ...env } });
@@ -25,7 +25,7 @@ const BEFORE = "2026-09-04T11:00:00Z";
  * scripted payloads; any unmatched invocation exits 1 so a test cannot pass
  * by accident.
  */
-function stubbedGhDir(responses) {
+function stubbedGhDir(responses, failMessage = "stub gh: no scripted response for: ") {
   const dir = mkdtempSync(path.join(tmpdir(), "verify-release-approval-"));
   const binDir = path.join(dir, "bin");
   mkdirSync(binDir, { recursive: true });
@@ -37,7 +37,7 @@ for (const [match, payload] of responses) {
     process.exit(0);
   }
 }
-process.stderr.write("stub gh: no scripted response for: " + args);
+process.stderr.write(${JSON.stringify(failMessage)} + args);
 process.exit(1);
 `;
   const ghPath = path.join(binDir, "gh");
@@ -576,12 +576,18 @@ test("verifyReleaseApproval: a gh failure surfaces as a thrown error (the CLI ma
 // ---------------------------------------------------------------------------
 
 test("CLI: prerelease version passes with no gh invocation at all", () => {
-  // PATH keeps node's own dir (spawnSync needs node) but nothing else, so any
-  // gh call would fail ENOENT — proving the prerelease pass-through never
-  // shells out to gh.
-  const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n"], { PATH: path.dirname((Bun.which("node") ?? "node")) });
-  assert.equal(r.status, 0);
-  assert.match(r.stdout, /does not apply/);
+  // PATH holds a temp dir with only a node symlink (spawnSync needs node), so
+  // any gh call would fail ENOENT wherever node is installed — proving the
+  // prerelease pass-through never shells out to gh.
+  const binDir = mkdtempSync(path.join(tmpdir(), "no-gh-bin-"));
+  try {
+    symlinkSync(Bun.which("node") ?? "node", path.join(binDir, "node"));
+    const r = runCli(["--version", "1.0.0-rc.1", "--repo", "o/n"], { PATH: binDir });
+    assert.equal(r.status, 0);
+    assert.match(r.stdout, /does not apply/);
+  } finally {
+    rmSync(binDir, { recursive: true, force: true });
+  }
 });
 
 test("CLI: stable version with no approval record is refused (exit 1, named refusal)", () => {
@@ -655,6 +661,28 @@ test("CLI: gh failure fails closed (exit 1), never open", () => {
     assert.match(r.stdout, /failed closed/);
   } finally {
     stub.cleanup();
+  }
+});
+
+test("CLI: a failed gh call is logged with rateLimited from its stderr (#3445)", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "verify-release-approval-log-"));
+  const log = path.join(dir, "gh-calls.jsonl");
+  const run = (failMessage) => {
+    const stub = stubbedGhDir([], failMessage);
+    try {
+      runCli(["--version", "1.0.0", "--repo", "o/n", "--operator", "op", "--release-commit-date", RELEASE_REF], { ...stub.env, DEVLOOPS_GH_CALL_LOG: log });
+    } finally {
+      stub.cleanup();
+    }
+  };
+  try {
+    run("HTTP 403: API rate limit exceeded for: ");
+    run("stub gh: no scripted response for: ");
+    const records = readFileSync(log, "utf8").trim().split("\n").map((line) => JSON.parse(line));
+    assert.equal(records[0].rateLimited, true);
+    assert.equal(records.at(-1).rateLimited, false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

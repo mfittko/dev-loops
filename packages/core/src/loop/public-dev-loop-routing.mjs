@@ -27,7 +27,6 @@ import {
   DEV_LOOP_ROUTE_KIND,
   DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND,
   DEV_LOOP_STATUS,
-  DEV_LOOP_STATUS_REPORT_KIND,
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
@@ -176,9 +175,9 @@ function normalizeState(currentState) {
   return { target, ownership, nextActor, status, authorization };
 }
 
-function normalizeArtifactState(value) {
+function enumOrNull(set, value) {
   const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return ARTIFACT_STATE_SET.has(normalized) ? normalized : null;
+  return set.has(normalized) ? normalized : null;
 }
 
 function normalizeOptionalLoopState(value) {
@@ -233,30 +232,6 @@ function normalizeAsyncRun(value) {
   };
 }
 
-function normalizeIssueLinkageResolution(value) {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return ISSUE_LINKAGE_RESOLUTION_SET.has(normalized) ? normalized : null;
-}
-
-function normalizeIssueReadiness(value) {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return ISSUE_READINESS_SET.has(normalized) ? normalized : null;
-}
-
-function normalizeIssueAssignmentState(value) {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return ISSUE_ASSIGNMENT_STATE_SET.has(normalized) ? normalized : null;
-}
-
-function normalizeVariationMode(value) {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return VARIATION_MODE_SET.has(normalized) ? normalized : null;
-}
-
-function normalizeTargetPreference(value) {
-  const normalized = typeof value === "string" ? value.trim().toLowerCase() : "";
-  return TARGET_PREFERENCE_SET.has(normalized) ? normalized : null;
-}
 
 function applyRetrospectiveCheckpointGate(result, checkpointState, checkpointStateProvided) {
   if (!checkpointStateProvided) {
@@ -625,9 +600,9 @@ function routeForState(
   // local_implementation). The check is against the authoritative target
   // (pre-normalization) so an issue-with-linked-PR target reconciles too,
   // mirroring `evaluatePublicDevLoopRouting`'s REVIEW_PR validation.
-  if (reviewRequested && canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
+  if ((reviewRequested || uiReviewRequested) && canonicalState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
     return buildReconcile(
-      "`review_pr` requires a valid canonical PR state; a non-PR canonical target must reconcile rather than route to a write-capable strategy.",
+      `\`${uiReviewRequested ? "review_pr_ui" : "review_pr"}\` requires a valid canonical PR state; a non-PR canonical target must reconcile rather than route to a write-capable strategy.`,
       routableCanonicalState,
       executionMode,
     );
@@ -881,7 +856,7 @@ function buildStartupResumeBundleReconcile({
     activeArtifact: canonicalState ? buildStatusArtifactIdentity(canonicalState) : null,
     artifactState,
     issueLinkageResolution,
-    loopState: "unknown",
+    loopState: loopState ?? "unknown",
     nextAction,
     selectedGate: DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE,
     routeKind: DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE,
@@ -1053,10 +1028,11 @@ function synthesizeCanonicalStateFromShorthand(input, intent) {
 export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   let canonicalState = normalizeState(input.currentState);
   const intent = normalizeIntent(input.intent);
+  const loopState = normalizeOptionalLoopState(input.loopState);
   if (!canonicalState) {
     canonicalState = synthesizeCanonicalStateFromShorthand(input, intent);
   }
-  const variationMode = input.mode !== undefined ? normalizeVariationMode(input.mode) : null;
+  const variationMode = enumOrNull(VARIATION_MODE_SET, input.mode);
   const requestedExecutionMode =
     variationMode
     ?? (intent === DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT
@@ -1065,6 +1041,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   if (!canonicalState) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing requires a valid canonical current state.",
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1073,6 +1050,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing received an invalid public dev-loop intent.",
       canonicalState,
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1081,6 +1059,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: `Authoritative startup/resume routing received an invalid execution mode value; allowed values: ${ALLOWED_MODE_VALUES_TEXT}.`,
       canonicalState,
+      loopState,
       executionMode: requestedExecutionMode,
     });
   }
@@ -1092,6 +1071,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     return buildStartupResumeBundleReconcile({
       reason: "`mode=bounded_handoff` conflicts with the `auto_continue_current` intent; `auto_continue_current` always uses durable auto execution mode.",
       canonicalState,
+      loopState,
       executionMode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
     });
   }
@@ -1101,20 +1081,21 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     : (variationMode ?? DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF);
 
   const targetPreference = input.targetPreference !== undefined
-    ? normalizeTargetPreference(input.targetPreference)
+    ? enumOrNull(TARGET_PREFERENCE_SET, input.targetPreference)
     : null;
 
   if (input.targetPreference !== undefined && targetPreference === null) {
     return buildStartupResumeBundleReconcile({
       reason: `Authoritative startup/resume routing received an invalid targetPreference value; allowed values: ${ALLOWED_TARGET_PREFERENCE_VALUES_TEXT}.`,
       canonicalState,
+      loopState,
       executionMode: effectiveMode,
     });
   }
 
-  const issueLinkageResolution = normalizeIssueLinkageResolution(input.issueLinkageResolution);
-  const issueReadiness = normalizeIssueReadiness(input.issueReadiness);
-  const issueAssignmentState = normalizeIssueAssignmentState(input.issueAssignmentState);
+  const issueLinkageResolution = enumOrNull(ISSUE_LINKAGE_RESOLUTION_SET, input.issueLinkageResolution);
+  const issueReadiness = enumOrNull(ISSUE_READINESS_SET, input.issueReadiness);
+  const issueAssignmentState = enumOrNull(ISSUE_ASSIGNMENT_STATE_SET, input.issueAssignmentState);
   const gateReviewEvidence = normalizeGateReviewEvidence(input.gateReviewEvidence);
   const asyncRunProvided = input.asyncRun !== undefined && input.asyncRun !== null;
   const asyncRun = asyncRunProvided ? normalizeAsyncRun(input.asyncRun) : null;
@@ -1127,13 +1108,13 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
   const normalizedIssueLinkageResolution = normalizeIssueLinkageResolutionForBundle(canonicalState, issueLinkageResolution);
   const issueReadinessProvided = input.issueReadiness !== undefined && input.issueReadiness !== null;
   const issueAssignmentStateProvided = input.issueAssignmentState !== undefined && input.issueAssignmentState !== null;
-  const loopState = normalizeOptionalLoopState(input.loopState);
 
   if (asyncRunProvided && asyncRun === null) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing received an invalid async-run registration value.",
       canonicalState,
       executionMode: effectiveMode,
+      loopState,
     });
   }
 
@@ -1142,6 +1123,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Authoritative startup/resume routing received an invalid issue↔PR linkage resolution value.",
       canonicalState,
       issueLinkageResolution: null,
+      executionMode: effectiveMode,
+      loopState,
     });
   }
 
@@ -1150,6 +1133,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Authoritative startup/resume routing received an invalid issue readiness value.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
+      executionMode: effectiveMode,
+      loopState,
     });
   }
 
@@ -1158,6 +1143,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Authoritative startup/resume routing received an invalid issue assignment-state value.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
+      executionMode: effectiveMode,
+      loopState,
     });
   }
 
@@ -1166,6 +1153,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Authoritative startup/resume routing received an invalid retrospective checkpoint-state value.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
+      executionMode: effectiveMode,
+      loopState,
     });
   }
 
@@ -1174,7 +1163,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Authoritative startup/resume routing requires an explicit resolved loop state before routing or answering status.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
-      artifactState: normalizeArtifactState(input.artifactState),
+      artifactState: enumOrNull(ARTIFACT_STATE_SET, input.artifactState),
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1189,7 +1179,8 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: bootstrapRefresh.reason,
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
-      artifactState: normalizeArtifactState(input.artifactState),
+      artifactState: enumOrNull(ARTIFACT_STATE_SET, input.artifactState),
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1203,6 +1194,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Issue targets require explicit authoritative issue↔PR linkage resolution before routing startup/resume state.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1212,6 +1204,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       reason: "Issue↔PR linkage resolution is incomplete or conflicts with canonical current state; reconcile before routing startup/resume state.",
       canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1226,6 +1219,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
         reason: "Copilot-first issue targets require explicit authoritative issue readiness before assignment/routing decisions.",
         canonicalState,
         issueLinkageResolution: normalizedIssueLinkageResolution,
+        executionMode: effectiveMode,
         loopState,
       });
     }
@@ -1235,6 +1229,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
         reason: "Copilot-first issue targets require explicit authoritative issue assignment state before assignment/routing decisions.",
         canonicalState,
         issueLinkageResolution: normalizedIssueLinkageResolution,
+        executionMode: effectiveMode,
         loopState,
       });
     }
@@ -1260,13 +1255,14 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
     });
   }
 
-  const artifactState = normalizeArtifactState(input.artifactState);
+  const artifactState = enumOrNull(ARTIFACT_STATE_SET, input.artifactState);
   if (!artifactState) {
     return buildStartupResumeBundleReconcile({
       reason: "Authoritative startup/resume routing requires an explicit artifact state (open|closed|merged|not_applicable).",
       canonicalState: routed.canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
       artifactState: null,
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1277,6 +1273,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
       canonicalState: routed.canonicalState,
       issueLinkageResolution: normalizedIssueLinkageResolution,
       artifactState,
+      executionMode: effectiveMode,
       loopState,
     });
   }
@@ -1338,6 +1335,7 @@ export function resolveAuthoritativeStartupResumeBundle(input = {}) {
         waitSemantics: effectiveRouted.waitSemantics,
         waitTimeoutPolicy: effectiveRouted.waitTimeoutPolicy,
         asyncRun,
+        loopState,
       });
     }
   }
@@ -1392,135 +1390,23 @@ const BUILT_IN_DEFAULT_TARGET_PREFERENCE = DEV_LOOP_TARGET_PREFERENCE.PREFER_LOC
 // repo's own .devloops, making tests depend on live config.
 const DEFAULT_TARGET_PREFERENCE = BUILT_IN_DEFAULT_TARGET_PREFERENCE;
 
-function buildStatusReconcile(
-  reason,
-  canonicalState = null,
-  nextAction = "Stop and reconcile the authoritative active artifact and current loop state before answering status.",
-  executionMode = DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF,
-  waitSemantics = DEV_LOOP_WAIT_SEMANTICS.DEFAULT,
-  waitTimeoutPolicy = null,
-  asyncRun = null,
-  { artifactState = null, loopState = null, issueLinkageResolution = null } = {},
-) {
-  const result = {
-    statusKind: DEV_LOOP_STATUS_REPORT_KIND.NEEDS_RECONCILE,
-    reason,
-    activeArtifact: canonicalState ? buildStatusArtifactIdentity(canonicalState) : null,
-    artifactState: null,
-    loopState: "unknown",
-    nextAction,
-    selectedGate: DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE,
-    routeKind: DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE,
-    selectedStrategy: INTERNAL_DEV_LOOP_STRATEGY.NONE,
-    executionMode,
-    waitSemantics,
-    waitTimeoutPolicy,
-    asyncRun,
-    canonicalState,
-  };
-  return {
-    ...result,
-    contractTrace: buildContractTrace({
-      selectedGate: result.selectedGate,
-      routeKind: result.routeKind,
-      selectedStrategy: result.selectedStrategy,
-      executionMode,
-      waitSemantics,
-      waitTimeoutPolicy,
-      canonicalState,
-      reason,
-      boundary: {
-        boundaryKind: "authoritative_status_refresh",
-        refreshRequired: true,
-        refreshReason: "Status answers are derived from refreshed authoritative state and must fail closed when that refresh cannot justify the stop classification.",
-        ...(loopState !== null ? { loopState } : {}),
-        ...(artifactState !== null ? { artifactState } : {}),
-        ...(issueLinkageResolution !== null ? { issueLinkageResolution } : {}),
-      },
-    }),
-  };
-}
-
-export function resolveAuthoritativeDevLoopStatus(input = {}) {
-  const { intent: _ignoredIntent, ...statusInput } = input;
-  const bundle = resolveAuthoritativeStartupResumeBundle(statusInput);
-  if (bundle.bundleKind === DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE) {
-    return buildStatusReconcile(
-      bundle.reason,
-      bundle.canonicalState,
-      bundle.nextAction,
-      bundle.executionMode,
-      bundle.waitSemantics,
-      bundle.waitTimeoutPolicy,
-      bundle.asyncRun,
-      {
-        artifactState: bundle.contractTrace?.stateRefresh?.artifactState ?? bundle.artifactState,
-        loopState: bundle.contractTrace?.stateRefresh?.loopState ?? bundle.loopState,
-        issueLinkageResolution: bundle.contractTrace?.stateRefresh?.issueLinkageResolution ?? bundle.issueLinkageResolution,
-      },
-    );
-  }
-
-  const result = {
-    statusKind: DEV_LOOP_STATUS_REPORT_KIND.RESOLVED,
-    activeArtifact: bundle.activeArtifact,
-    artifactState: bundle.artifactState,
-    loopState: bundle.loopState,
-    nextAction: bundle.nextAction,
-    selectedGate: bundle.selectedGate,
-    routeKind: bundle.routeKind,
-    selectedStrategy: bundle.selectedStrategy,
-    executionMode: bundle.executionMode,
-    waitSemantics: bundle.waitSemantics,
-    waitTimeoutPolicy: bundle.waitTimeoutPolicy,
-    asyncRun: bundle.asyncRun,
-    issueAssignmentSeam: bundle.issueAssignmentSeam,
-    canonicalState: bundle.canonicalState,
-    reason: bundle.reason,
-  };
-
-  return {
-    ...result,
-    contractTrace: buildContractTrace({
-      selectedGate: result.selectedGate,
-      routeKind: result.routeKind,
-      selectedStrategy: result.selectedStrategy,
-      executionMode: result.executionMode,
-      waitSemantics: result.waitSemantics,
-      waitTimeoutPolicy: result.waitTimeoutPolicy,
-      canonicalState: result.canonicalState,
-      reason: result.reason,
-      boundary: {
-        boundaryKind: "authoritative_status_refresh",
-        refreshRequired: true,
-        refreshReason: "Status answers record the authoritative refreshed loop state that justified the reported state.",
-        loopState: result.loopState,
-        artifactState: result.artifactState,
-        issueLinkageResolution: bundle.issueLinkageResolution,
-      },
-    }),
-  };
-}
-
 export function evaluatePublicDevLoopRouting(input = {}) {
   const intent = normalizeIntent(input.intent);
   const explicitTarget = normalizeTarget(input.target);
   const explicitState = normalizeState(input.currentState);
 
   // ── Variation parameters (first-slice bounded contract) ──────────────────
-  const variationMode = input.mode !== undefined ? normalizeVariationMode(input.mode) : null;
+  const variationMode = enumOrNull(VARIATION_MODE_SET, input.mode);
   const watchProvided = input.watch !== undefined;
   const watchRequested = input.watch === true;
   const targetPreference = input.targetPreference !== undefined
-    ? normalizeTargetPreference(input.targetPreference)
+    ? enumOrNull(TARGET_PREFERENCE_SET, input.targetPreference)
     : DEFAULT_TARGET_PREFERENCE;
 
   // These are authoritative issue-state facts for the Copilot-first
   // unassigned-issue seam, not bounded public variation parameters.
-  const issueReadiness = input.issueReadiness !== undefined ? normalizeIssueReadiness(input.issueReadiness) : null;
-  const issueAssignmentState = input.issueAssignmentState !== undefined
-    ? normalizeIssueAssignmentState(input.issueAssignmentState)
-    : null;
+  const issueReadiness = enumOrNull(ISSUE_READINESS_SET, input.issueReadiness);
+  const issueAssignmentState = enumOrNull(ISSUE_ASSIGNMENT_STATE_SET, input.issueAssignmentState);
   const gateReviewEvidence = normalizeGateReviewEvidence(input.gateReviewEvidence);
   const acceptsIssueAssignmentFacts = shouldAcceptIssueAssignmentFacts({ intent, explicitTarget, explicitState });
   const retrospectiveCheckpointState = input.retrospectiveCheckpointState !== undefined
@@ -1756,16 +1642,23 @@ export function evaluatePublicDevLoopRouting(input = {}) {
     return finalizeRoutingResult(applyWatchValidation(routedWithContinueAction, watchRequested));
   }
 
-  if (intent === DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR) {
+  // The reconcile for a PR-only intent whose target or canonical state is not the same PR, else null.
+  const requirePrTarget = (intentName) => {
     if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`continue_on_pr` requires a PR target.", null, effectiveMode);
+      return buildInputReconcile(`\`${intentName}\` requires a PR target.`, null, effectiveMode);
     }
     if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`continue_on_pr` requires a valid canonical PR state.", explicitState, effectiveMode);
+      return buildInputReconcile(`\`${intentName}\` requires a valid canonical PR state.`, explicitState, effectiveMode);
     }
     if (explicitState.target.pr !== explicitTarget.pr) {
-      return buildInputReconcile("`continue_on_pr` target conflicts with the canonical current PR state.", explicitState, effectiveMode);
+      return buildInputReconcile(`\`${intentName}\` target conflicts with the canonical current PR state.`, explicitState, effectiveMode);
     }
+    return null;
+  };
+
+  if (intent === DEV_LOOP_PUBLIC_INTENT.CONTINUE_ON_PR) {
+    const prTargetReconcile = requirePrTarget("continue_on_pr");
+    if (prTargetReconcile) return prTargetReconcile;
 
     // targetPreference=prefer_local must not override an active PR artifact
     if (targetPreference === DEV_LOOP_TARGET_PREFERENCE.PREFER_LOCAL) {
@@ -1783,15 +1676,8 @@ export function evaluatePublicDevLoopRouting(input = {}) {
   }
 
   if (intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR) {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`review_pr` requires a PR target.", null, effectiveMode);
-    }
-    if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`review_pr` requires a valid canonical PR state.", explicitState, effectiveMode);
-    }
-    if (explicitState.target.pr !== explicitTarget.pr) {
-      return buildInputReconcile("`review_pr` target conflicts with the canonical current PR state.", explicitState, effectiveMode);
-    }
+    const prTargetReconcile = requirePrTarget("review_pr");
+    if (prTargetReconcile) return prTargetReconcile;
 
     return finalizeRoutingResult(applyWatchValidation(
       routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode, reviewRequested: true }),
@@ -1800,15 +1686,8 @@ export function evaluatePublicDevLoopRouting(input = {}) {
   }
 
   if (intent === DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI) {
-    if (!explicitTarget || explicitTarget.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`review_pr_ui` requires a PR target.", null, effectiveMode);
-    }
-    if (!explicitState || explicitState.target.kind !== DEV_LOOP_TARGET_KIND.PR) {
-      return buildInputReconcile("`review_pr_ui` requires a valid canonical PR state.", explicitState, effectiveMode);
-    }
-    if (explicitState.target.pr !== explicitTarget.pr) {
-      return buildInputReconcile("`review_pr_ui` target conflicts with the canonical current PR state.", explicitState, effectiveMode);
-    }
+    const prTargetReconcile = requirePrTarget("review_pr_ui");
+    if (prTargetReconcile) return prTargetReconcile;
 
     return finalizeRoutingResult(applyWatchValidation(
       routeForState(explicitState, { ...routingOptions, executionMode: effectiveMode, uiReviewRequested: true }),

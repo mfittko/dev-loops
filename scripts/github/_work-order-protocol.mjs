@@ -13,7 +13,7 @@
 import { mkdir, readFile, realpath, stat, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { TOOLCHAIN_ROOT, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
@@ -21,6 +21,9 @@ import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath, 
 export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrder, executionIndexPath, workOrderDigest } from "@dev-loops/core/loop/work-order-digest";
 
 export const materializationHash = sha256Hex;
+
+// Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
+export const DELIVERY_WAIT_SECONDS = 540;
 
 /** The full-phase fixer join report (ADR 0223): published once per successful step-6 run, last, by verify-fixer-disposition --report-path. */
 export const fixerReportPath = (outputRef) => `${outputRef}.report`;
@@ -142,9 +145,7 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
   const receipt = { executionIdentity: execution, role, workOrderRef: ref, workOrderDigest: digest, materializationHash: unit.materializationHash, subject: unit.subject, pulledAt: new Date().toISOString() };
   const receiptPath = pullReceiptPath(receiptTmpRoot, ref);
-  // An adapter may admit the write atomically with its own last staleness check (the fixer's closure record).
-  const writeReceipt = () => writeJson(receiptPath, receipt);
-  await (adapter.admit ? adapter.admit(unit, writeReceipt) : writeReceipt());
+  await writeJson(receiptPath, receipt);
   return { workOrderText, receipt, receiptPath };
 }
 

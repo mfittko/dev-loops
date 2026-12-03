@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 
 import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
@@ -21,6 +22,11 @@ test("decideBashGate denies git stash on the target repo (refs/stash is shared a
   assert.equal(d.decision, "deny");
   assert.match(d.reason, /git stash blocked/);
   assert.match(d.reason, /refs\/stash is shared/);
+});
+
+test("decideBashGate passes the policy-hook marker line through unchanged", () => {
+  const d = decideBashGate({ command: "git stash", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET });
+  assert.equal(d.reason.split("\n").at(-1), "policy-hook: WORKTREE-NO-STASH; compliant form: use `git diff`, a patch file or a scratch worktree");
 });
 
 test("decideBashGate allows git stash off the target repo", () => {
@@ -1595,7 +1601,7 @@ test("decideBashGate lets the judge run only the sanctioned work-order pull, fai
 });
 
 test("decideBashGate lets the judge run read-only search commands and refuses writers (issue 3092)", () => {
-  for (const command of ["grep -n GATE-EXEC-LOW-FIX-UNTIL-CAP skills/docs/gate-review-sub-loop-contract.md", "rg -n 'foo|bar' scripts/loop", "rg -n 'foo$' f", "grep -n 'a|b$' f", `grep -n "a\\|b" -A6 skills/docs/x.md`, "git show abc123:packages/core/src/a.mjs", "git diff abc123..def456 -- scripts/loop/x.mjs", "git diff origin/main...HEAD", "git diff origin/main HEAD", "git diff HEAD~1 HEAD -- x", "rg -n 'a*b' packages", "grep -n 'x?' file.mjs", "git show HEAD:agents/judge.agent.md"]) {
+  for (const command of ["grep -n GATE-EXEC-LOW-ROUND-FLOOR skills/docs/gate-review-sub-loop-contract.md", "rg -n 'foo|bar' scripts/loop", "rg -n 'foo$' f", "grep -n 'a|b$' f", `grep -n "a\\|b" -A6 skills/docs/x.md`, "git show abc123:packages/core/src/a.mjs", "git diff abc123..def456 -- scripts/loop/x.mjs", "git diff origin/main...HEAD", "git diff origin/main HEAD", "git diff HEAD~1 HEAD -- x", "rg -n 'a*b' packages", "grep -n 'x?' file.mjs", "git show HEAD:agents/judge.agent.md"]) {
     for (const agentType of ["judge", "dev-loops:judge"]) assert.equal(decideBashGate({ command, agentType }).decision, "allow", command);
   }
   for (const command of ["grep -n x f > out.txt", "grep -n x f >> out.txt", "rg -n x | tee out.txt", "grep -n x f; rm f", "grep -n x f && ls", "grep -n $(id) f", "grep -n `id` f", "grep -n \"$HOME\" f", "grep -n x$ f", "grep -n \"a`b\" f", "grep -n x f\nls",
@@ -1629,8 +1635,11 @@ test("the judge refusal names Read, its offset and limit and the allowed search 
   assert.match(reason, /offset and limit/);
   for (const cmd of ["grep -n", "rg -n", "git show", "git diff"]) assert.ok(reason.includes(cmd), cmd);
   assert.match(reason, /single quotes/);
-  assert.match(reason, /`git diff` only as a range such as `origin\/main\.\.\.HEAD` or two revisions/);
+  assert.match(reason, /`git diff` only as a range such as `origin\/main\.\.\.<headSha>` or two revisions/);
   assert.match(reason, /glob characters/);
+  assert.ok(reason.includes("git show <headSha>:<path>"));
+  assert.ok(reason.includes("without `-C`"));
+  assert.match(reason, /`Read` at its absolute path under the evidence read.s `worktree:` line/);
   assert.doesNotMatch(reason, /Grep|Glob/);
 });
 
@@ -1768,17 +1777,17 @@ test("decideAgentDispatch denies a dev-loop review dispatch that carries a short
   }
 });
 
-test("decideAgentDispatch allows the dev-loop coordinator's prose-briefed pre-PR and delta review dispatches", () => {
+test("decideAgentDispatch allows the dev-loop coordinator's prose-briefed pre-PR review dispatches", () => {
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
     for (const target of ["review", "dev-loops:review"]) {
       for (const prompt of [
         "Pre-PR full review of branch issue-7 against origin/main.",
-        "Delta review of the act-list fix: git diff abc123..def456.",
-        "Delta review: the fix edits scripts/github/pull-work-order.mjs; check its --ref parsing.",
+        "Pre-PR review of the fix: git diff abc123..def456.",
+        "Pre-PR review: the fix edits scripts/github/pull-work-order.mjs; check its --ref parsing.",
         "Pre-PR review of changes to pull-work-order.mjs and its tests.",
-        "Delta review of act item 3 (fingerprint 4caee3321a4f9d3a) at head e20270eebd9144c0c2a793ab1766011cc436adc6.",
+        "Pre-PR review of act item 3 (fingerprint 4caee3321a4f9d3a) at head e20270eebd9144c0c2a793ab1766011cc436adc6.",
         "Check that the review agent definition names the judge: role and the fixer: boundary.",
-        "Delta review of act item 1: judgeRationale cites review:o/r#7:draft_gate:abc123:u1 and execution r1790650082544-67ff78cc.",
+        "Pre-PR review of act item 1: judgeRationale cites review:o/r#7:draft_gate:abc123:u1 and execution r1790650082544-67ff78cc.",
         "",
         null,
       ]) {
@@ -1928,7 +1937,7 @@ test("decideBashGate denies a timeout wrapper in front of a sanctioned command a
   assert.equal(decideBashGate({ command: "timeout 300 dev-loops-run scripts/github/merge-pr.mjs", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: null }).decision, "allow");
 });
 
-test("decideBashGate denies a command naming merge-pr for any subagent, --check included, not for the main agent (issue 2500)", () => {
+test("decideBashGate denies a command that runs the merge script for any subagent, --check included, not for the main agent (issue 2500)", () => {
   const forms = [
     "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
     "dev-loops-run --repo-root /wt scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --check",
@@ -1976,4 +1985,159 @@ test("decideAgentDispatch (#3199): deny reasons carry a bounded diagnostic", () 
 test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separately from the trimmed shape", () => {
   const d = dispatch("gate-coordinator", "review", `${shortPointer("review")}${" ".repeat(500)}`);
   assert.match(d.reason, /received \d+ bytes \(cap 499\); pointer shape after trim: match/);
+});
+
+// ---------------------------------------------------------------------------
+// OPS-EDITOR-TOOL-WRITES (issue 2683): shell writes by the coordinator and worker roles
+// ---------------------------------------------------------------------------
+
+// Stand-in for the hook's classification. Fixture tree under /x/wt: `src/a.mjs`, `bun.lock` and `.devloops` are tracked,
+// `changes/x.md` is new, `tmp/` is gitignored; any other absolute path is outside every repository.
+const REPO = "/x/wt/";
+const TRACKED = new Set(["src/a.mjs", "bun.lock", ".devloops"]);
+const classifyForTest = (command) => shellWriteTargets(command).map((t) => {
+  const rel = t.path.startsWith(REPO) ? t.path.slice(REPO.length) : t.path;
+  const inRepo = !rel.startsWith("/") && !rel.startsWith("tmp/");
+  return { ...t, repoMutation: inRepo, existingFile: inRepo && TRACKED.has(rel) };
+});
+const shellGate = (command, agentType, enforceCoordinator = false) =>
+  decideBashGate({ command, agentType, enforceCoordinator, shellWrites: classifyForTest(command) });
+
+const COORDINATORS = ["dev-loop", "gate-coordinator", "dev-loops:dev-loop"];
+const DEVELOPERS = ["developer", "dev-loops:developer"];
+const FIXERS = ["fixer", "dev-loops:fixer"];
+const WORKERS = [...DEVELOPERS, ...FIXERS];
+
+// D for every guarded role (rows 1 to 6, 9 to 11).
+const DENY_FOR_ALL = [
+  "sed -i '' 's/a/b/' src/a.mjs",
+  "sed -i.bak 's/a/b/' src/a.mjs",
+  "sed --in-place 's/a/b/' src/a.mjs",
+  "sed -i '' 's/a/b/' .devloops", // PR 2902
+  "perl -pi -e 's/a/b/' src/a.mjs",
+  "perl -0pi -e 's/a/b/' src/a.mjs", // PR 2909
+  "printf 'x' > changes/x.md", // PR 2719
+  "echo x >> src/a.mjs",
+  "cmd 2> src/a.mjs",
+  "cmd &> src/a.mjs",
+  "cmd >| src/a.mjs",
+  "cat >> src/a.mjs <<EOF\nline\nEOF", // PR 2808
+  "cat > src/a.mjs <<'EOF'\nline\nEOF",
+  "cmd | tee src/a.mjs",
+  "cmd | tee -a src/a.mjs",
+  "{ a; b; } > src/a.mjs",
+  "( a ) >> src/a.mjs",
+  "command cp -f x src/a.mjs", // PR 2829, an existing file
+  "cd /x/wt && sed -i 's/a/b/' src/a.mjs",
+  "sed -i 's/a/b/' \"$f\"",
+  "echo x > $out",
+  "cd \"$W\" && echo x > a.md",
+  "cd a && cd \"$W\" && echo x > b",
+  "bash -c \"sed -i 's/a/b/' src/a.mjs\"",
+  "eval \"echo x > src/a.mjs\"",
+  "printf x>changes/x.md", // no space before the operator
+  "echo x>src/a.mjs",
+  "echo x>>src/a.mjs",
+  "cat>src/a.mjs<<EOF\nline\nEOF",
+  "{ echo x; }>src/a.mjs",
+  "echo x&>src/a.mjs",
+  "echo x 2>/dev/null>src/a.mjs",
+  "git ls-files | xargs sed -i 's/a/b/'", // launchers
+  "xargs -0 perl -pi -e 's/a/b/'",
+  "find src -exec sed -i 's/a/b/' {} +",
+  "timeout 5 sed -i 's/a/b/' src/a.mjs",
+  "env -u X cp x src/a.mjs",
+  "sudo -u u cp x src/a.mjs",
+  "(cd /x/wt/src && echo x>a.mjs)",
+];
+// D for a coordinator, A for a worker (rows 7, 8, 18).
+const DENY_FOR_COORDINATOR_ONLY = [
+  "command cp -f x changes/x.md",
+  "command mv -f src/a.mjs changes/x.md",
+  "command rm -f src/a.mjs",
+  "rm -f \"$f\"", // an unresolvable remove: a coordinator fails closed, a worker keeps rm
+  "rm bun.lock && bun install", // PR 2720
+  "dev-loops-run --repo-root /x/wt tmp/x.mjs", // issue 3395
+  "node tmp/x.mjs",
+  "bun tmp/x.mjs",
+  "node --import tsx tmp/x.mjs",
+  "cd /x/wt/tmp && node x.mjs",
+];
+// A for every role (rows 12 to 16).
+const ALLOW_FOR_ALL = [
+  "sed -i 's/a/b/' tmp/x.md",
+  "printf x > tmp/x.md",
+  "cmd > /dev/null 2>&1",
+  "cmd 2>&1",
+  "cp /dev/null /dev/null", // 2026-11-26
+  "cmd 2> >(grep -v warn >&2)",
+  "printf x > 'tmp/run-$1.md'",
+  "sed -n '1,5p' src/a.mjs",
+  "dev-loops-run --repo-root /x/wt scripts/loop/x.mjs --a b > tmp/out.json",
+  "grep -n \"sed -i\" src/a.mjs",
+  "rg 'perl -pi' skills",
+  "git commit -m \"drop sed -i > x\"",
+  "cat > tmp/x.md <<'EOF'\nsed -i s/a/b/ src/a.mjs\necho x > src/a.mjs\nEOF",
+  "git apply p.patch",
+  "node scripts/claude/generate-claude-assets.mjs",
+  "cd \"$W\" && dev-loops-run scripts/loop/x.mjs --construct",
+];
+
+test("OPS-EDITOR-TOOL-WRITES: a coordinator is denied every D row with the delegation reason naming the first target", () => {
+  for (const command of [...DENY_FOR_ALL, ...DENY_FOR_COORDINATOR_ONLY]) {
+    for (const role of COORDINATORS) {
+      const d = shellGate(command, role, true);
+      assert.equal(d.decision, "deny", `${role}: ${command}`);
+      assert.match(d.reason, /policy-hook: COORDINATOR_DELEGATION_BOUNDARY; compliant form: delegate the edit to a developer worker/, `${role}: ${command}`);
+    }
+  }
+  const d = shellGate("printf 'x' > changes/x.md", "dev-loop", true);
+  assert.match(d.reason, /changes\/x\.md/);
+});
+
+test("OPS-EDITOR-TOOL-WRITES: a developer or fixer is denied every D row, always on, naming the rule and the Edit and Write tools", () => {
+  for (const command of DENY_FOR_ALL) {
+    for (const role of WORKERS) {
+      const d = shellGate(command, role); // no coordinator switch, no pull grant
+      assert.equal(d.decision, "deny", `${role}: ${command}`);
+      assert.match(d.reason, /OPS-EDITOR-TOOL-WRITES/, `${role}: ${command}`);
+      assert.match(d.reason, /Edit and Write tools/, `${role}: ${command}`);
+      assert.match(d.reason, /policy-hook: OPS-EDITOR-TOOL-WRITES; compliant form: write the file with the Edit or Write tool/, `${role}: ${command}`);
+    }
+  }
+});
+
+test("OPS-EDITOR-TOOL-WRITES: an unresolvable target is denied with the literal-path recovery", () => {
+  const d = shellGate("echo x > $out", "developer");
+  assert.match(d.reason, /rerun with a literal path/);
+  assert.match(shellGate("echo x > $out", "dev-loop", true).reason, /rerun with a literal path/);
+});
+
+test("OPS-EDITOR-TOOL-WRITES: a worker keeps copy to a new path, rename and rm; a coordinator does not (rows 7 and 8)", () => {
+  for (const command of DENY_FOR_COORDINATOR_ONLY) {
+    for (const role of WORKERS) assert.equal(shellGate(command, role).decision, "allow", `${role}: ${command}`);
+    for (const role of COORDINATORS) assert.equal(shellGate(command, role, true).decision, "deny", `${role}: ${command}`);
+  }
+});
+
+test("OPS-EDITOR-TOOL-WRITES: every A row stays allowed for every guarded role", () => {
+  for (const command of ALLOW_FOR_ALL) {
+    for (const role of [...WORKERS, ...COORDINATORS]) assert.equal(shellGate(command, role, true).decision, "allow", `${role}: ${command}`);
+  }
+});
+
+test("OPS-EDITOR-TOOL-WRITES: the main agent, other subagents, a foreign namesake and a coordinator without the switch keep today's behavior", () => {
+  for (const command of [...DENY_FOR_ALL, ...DENY_FOR_COORDINATOR_ONLY]) {
+    for (const role of [null, "review", "quality", "docs", "otherplugin:developer", "otherplugin:fixer"]) {
+      assert.equal(shellGate(command, role, true).decision, "allow", `${role}: ${command}`);
+    }
+    assert.equal(shellGate(command, "dev-loop", false).decision, "allow", `no switch: ${command}`);
+  }
+});
+
+test("COORDINATOR-VERIFY-BOUNDARY: the run-bun-test wrapper line is denied to a coordinator and allowed to a worker (row 17)", () => {
+  for (const command of ["dev-loops-run scripts/run-bun-test.mjs a.test.mjs", "dev-loops-run --repo-root /x/wt scripts/run-bun-test.mjs a.test.mjs"]) {
+    for (const role of COORDINATORS) assert.match(shellGate(command, role, true).reason, /COORDINATOR-VERIFY-BOUNDARY/, `${role}: ${command}`);
+    for (const role of [...WORKERS, null]) assert.equal(shellGate(command, role, true).decision, "allow", `${role}: ${command}`);
+  }
 });

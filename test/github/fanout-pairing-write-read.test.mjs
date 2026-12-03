@@ -16,6 +16,7 @@ import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation
 import { countFreshDispatchUnits, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildFanoutEnforcement, buildPreMergeGateCheck } from "../../scripts/github/detect-checkpoint-evidence.mjs";
+import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
 import { buildGateContextPath, parseWriteGateContextCliArgs, readGateContext, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 
@@ -164,6 +165,38 @@ describe("fanoutReviewerPairingError at write time and read time", () => {
     ]);
     assert.match(write ?? "", /does not place all of them in one group/);
     assert.match(read ?? "", /does not place all of them in one group/);
+  });
+});
+
+// The round shape of the carry-forward plan that moves a base unit whole: contract-surface re-runs, so link-check and
+// config-drift re-run with it and the one unit passes the writer's pairing check.
+test("a round built from the whole-base-unit plan passes the pairing check and writes the log", async () => {
+  const devloops = [
+    "version: 1", "gates:", "  requireFanoutEvidence: true", "  requireFanoutProvenance: true", "  preApproval:", "    angles:",
+    "      - link-check", "      - config-drift", "      - contract-surface",
+    "      - { name: pr-checklist, enabled: false }", "      - { name: holistic, enabled: false }", "  fanout:", "    groups:",
+    "      - name: docs-surface", "        angles: [link-check, config-drift, contract-surface]", "",
+  ].join("\n");
+  const angles = ["link-check", "config-drift", "contract-surface"];
+  const log = { headSha: "abc1234", verdict: "clean", provenance: { perAngle: angles.map((angle) => ({ angle, reviewer: `p-${angle}` })) } };
+  const plan = buildCarryForwardPlan({ log, changedFiles: [], deltaComplete: true, alwaysRerun: ["contract-surface"], baseUnits: [angles] });
+  assert.deepEqual(plan.carried, []);
+  const perAngle = plan.mustRerun.map((m) => ({ angle: m.angle, reviewer: "r1", group: "docs-surface" }));
+  await withConfig(devloops, async (dir) => {
+    assert.equal(await writeCheck(dir, perAngle), null);
+    // The writer records the packed unit from the context artifact: the whole base unit passes its split check.
+    const packed = await writePacked(dir, "pre_approval_gate", [{ name: "docs-surface", angles }], perAngle);
+    assert.equal(packed.error, null);
+  });
+  // Negative control: the pre-fix shape (fresh contract-surface only, link-check and config-drift carried out of its unit) splits the base unit.
+  await withConfig(devloops, async (dir) => {
+    const prefix = [
+      { angle: "contract-surface", reviewer: "r1", group: "docs-surface" },
+      { angle: "link-check", reviewer: "p-link-check", carriedFromHead: "abc1234" },
+      { angle: "config-drift", reviewer: "p-config-drift", carriedFromHead: "abc1234" },
+    ];
+    const packed = await writePacked(dir, "pre_approval_gate", [{ name: "docs-surface", angles: ["contract-surface"] }], prefix);
+    assert.match(packed.error ?? "", /is not a union of whole base units/);
   });
 });
 
@@ -317,73 +350,43 @@ describe("fanoutReviewerPairingError against recorded dispatch membership (packe
   // the ledger from that artifact. The custom ledger root intentionally differs
   // from the worktree-local context root, pinning that the writer never uses its
   // --tmp-root ledger override to locate dispatch membership.
-  test("real producer->writer seam: a worktree-local packed context is read independently of the custom ledger root", async () => {
-    await withConfig(PACK_DEVLOOPS, async (dir, config) => {
-      const options = parseWriteGateContextCliArgs([
-        "--repo", "owner/repo", "--pr", "5", "--gate", "pre_approval_gate", "--head-sha", HEAD_SHA,
-        "--angles", JSON.stringify(PACK_ANGLES),
-      ]);
-      options.config = config;
-      options.fanoutDispatch = resolveFanoutDispatch(config, "preApproval", PACK_ANGLES, { env: {} });
-      await writeGateContext(options, { repoRoot: dir });
+  for (const [label, relocated] of [["worktree-local", false], ["explicitly relocated", true]]) {
+    test(`real producer->writer seam: a ${label} packed context is read independently of the custom ledger root`, async () => {
+      await withConfig(PACK_DEVLOOPS, async (dir, config) => {
+        const contextTmpRoot = relocated ? path.join(dir, "custom-context-tmp") : undefined;
+        const options = parseWriteGateContextCliArgs([
+          "--repo", "owner/repo", "--pr", "5", "--gate", "pre_approval_gate", "--head-sha", HEAD_SHA,
+          "--angles", JSON.stringify(PACK_ANGLES), ...(relocated ? ["--tmp-root", contextTmpRoot] : []),
+        ]);
+        options.config = config;
+        options.fanoutDispatch = resolveFanoutDispatch(config, "preApproval", PACK_ANGLES, { env: {} });
+        await writeGateContext(options, { repoRoot: dir });
 
-      const artifact = await readGateContext({ repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA }, { repoRoot: dir });
-      assert.ok(artifact, "the producer wrote a context artifact at the default tmp root");
-      assert.deepEqual(artifact.fanout.groups, options.fanoutDispatch.groups);
+        const artifact = await readGateContext({
+          repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, ...(relocated ? { tmpRoot: contextTmpRoot } : {}),
+        }, { repoRoot: dir });
+        assert.ok(artifact, `the producer wrote a context artifact at the ${label} context root`);
+        assert.deepEqual(artifact.fanout.groups, options.fanoutDispatch.groups);
 
-      const units = expandDispatchUnits(artifact.fanout.groups, new Set(["process", "alpha", "beta"]));
-      const perAngle = units.flatMap((unit, index) => unit.angles.map((angle) => ({
-        angle,
-        reviewer: `r${index}`,
-        ...(unit.angles.length > 1 ? { group: unit.name } : {}),
-      })));
+        const units = expandDispatchUnits(artifact.fanout.groups, new Set(["process", "alpha", "beta"]));
+        const perAngle = units.flatMap((unit, index) => unit.angles.map((angle) => ({
+          angle,
+          reviewer: `r${index}`,
+          ...(unit.angles.length > 1 ? { group: unit.name } : {}),
+        })));
 
-      const ledgerTmpRoot = path.join(dir, "custom-ledger-tmp");
-      const result = await writeGateFindingsLog({
-        repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
-        tmpRoot: ledgerTmpRoot,
-      }, { repoRoot: dir });
-      assert.ok(result.path.startsWith(ledgerTmpRoot), "the custom root still controls the ledger path");
-      assert.deepEqual(result.log.provenance.dispatchUnits, artifact.fanout.groups, "the recorded membership is the worktree-local produced packed plan");
+        const ledgerTmpRoot = path.join(dir, "custom-ledger-tmp");
+        const result = await writeGateFindingsLog({
+          repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, verdict: "clean", findings: "[]",
+          provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
+          ...(relocated ? { contextTmpRoot } : {}),
+          tmpRoot: ledgerTmpRoot,
+        }, { repoRoot: dir });
+        assert.ok(result.path.startsWith(ledgerTmpRoot), "the custom root still controls the ledger path");
+        assert.deepEqual(result.log.provenance.dispatchUnits, artifact.fanout.groups, `the recorded membership is the ${label} produced packed plan`);
+      });
     });
-  });
-
-  test("real producer->writer seam: an explicitly relocated packed context is read independently of the custom ledger root", async () => {
-    await withConfig(PACK_DEVLOOPS, async (dir, config) => {
-      const contextTmpRoot = path.join(dir, "custom-context-tmp");
-      const options = parseWriteGateContextCliArgs([
-        "--repo", "owner/repo", "--pr", "5", "--gate", "pre_approval_gate", "--head-sha", HEAD_SHA,
-        "--angles", JSON.stringify(PACK_ANGLES), "--tmp-root", contextTmpRoot,
-      ]);
-      options.config = config;
-      options.fanoutDispatch = resolveFanoutDispatch(config, "preApproval", PACK_ANGLES, { env: {} });
-      await writeGateContext(options, { repoRoot: dir });
-
-      const artifact = await readGateContext({
-        repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, tmpRoot: contextTmpRoot,
-      }, { repoRoot: dir });
-      assert.ok(artifact, "the producer wrote a context artifact at the explicit context root");
-      assert.deepEqual(artifact.fanout.groups, options.fanoutDispatch.groups);
-
-      const units = expandDispatchUnits(artifact.fanout.groups, new Set(["process", "alpha", "beta"]));
-      const perAngle = units.flatMap((unit, index) => unit.angles.map((angle) => ({
-        angle,
-        reviewer: `r${index}`,
-        ...(unit.angles.length > 1 ? { group: unit.name } : {}),
-      })));
-
-      const ledgerTmpRoot = path.join(dir, "custom-ledger-tmp");
-      const result = await writeGateFindingsLog({
-        repo: "owner/repo", pr: 5, gate: "pre_approval_gate", headSha: HEAD_SHA, verdict: "clean", findings: "[]",
-        provenance: JSON.stringify({ distinctReviewers: countIds(perAngle), perAngle }),
-        contextTmpRoot,
-        tmpRoot: ledgerTmpRoot,
-      }, { repoRoot: dir });
-      assert.ok(result.path.startsWith(ledgerTmpRoot), "the custom root still controls only the ledger path");
-      assert.deepEqual(result.log.provenance.dispatchUnits, artifact.fanout.groups, "the recorded membership is the explicitly relocated packed plan");
-    });
-  });
+  }
 
   // Act index 9: a delta-suffixed re-review spelling ('<angle>-delta-at-<sha>') is
   // the same angle for membership purposes — the recorded units are keyed on the
@@ -431,16 +434,6 @@ describe("fanoutReviewerPairingError against recorded dispatch membership (packe
       const perAngle = PACK_ANGLES.map((angle, index) => ({ angle, reviewer: `distinct-${index}` }));
       const cases = [
         {
-          label: "split base unit",
-          groups: [
-            { name: "mixed", angles: ["dry", "yagni"] },
-            { name: "rest", angles: ["kiss", "deep", "holistic"] },
-            { name: "process", angles: ["pr-checklist"] },
-          ],
-          writeError: /is not a union of whole base units/,
-          readError: /is not a union of whole base units/,
-        },
-        {
           label: "oversized unit",
           groups: [{ name: "all", angles: PACK_ANGLES }],
           // The context reader cap-splits this malformed producer shape before
@@ -481,9 +474,9 @@ describe("fanoutReviewerPairingError against recorded dispatch membership (packe
       ];
       const perAngle = perUnitProvenance(expandDispatchUnits(groups, new Set()));
       const { error } = await writePacked(dir, "pre_approval_gate", groups, perAngle);
-      assert.match(error ?? "", /is not a union of whole base units/);
+      assert.match(error ?? "", /is not a union of whole base units.*--rerun-angle/);
       const read = await readPacked(dir, "pre_approval_gate", { distinctReviewers: 3, perAngle, dispatchUnits: groups });
-      assert.match(read ?? "", /is not a union of whole base units/);
+      assert.match(read ?? "", /is not a union of whole base units.*--rerun-angle/);
     });
   });
 
@@ -741,7 +734,9 @@ describe("standalone review gate: the write-side pairing re-derivation mirrors t
   test("ACCEPT: a review-gate round whose leftover angles auto-chunk shares one reviewer, and the real writer persists the ledger", async () => {
     await withConfig(REVIEW_DEVLOOPS, async (dir) => {
       const { config } = await loadDevLoopConfig({ repoRoot: dir });
+      // The full review union, as resolveReviewGateAngles dispatches it: "beta" is pre-approval only and must be accepted.
       const union = resolveOperationAnglePool(config, "review");
+      assert.ok(union.includes("beta"));
       const { error, plan, provenance } = await writeDispatched(dir, "review", "draft", union);
       assert.equal(error, null, error ?? "");
       // The dispatch ordered the leftover custom angles by the DRAFT catalog
@@ -751,6 +746,16 @@ describe("standalone review gate: the write-side pairing re-derivation mirrors t
         `expected the draft-catalog auto-chunk unit, got: ${plan.groups.map((g) => g.name).join(" | ")}`,
       );
       assert.ok(provenance && Array.isArray(provenance.perAngle), "the ledger records the provenance");
+    });
+  });
+
+  test("ACCEPT: a review union that omits a draft-mandatory angle writes (no draft mandatory floor)", async () => {
+    const config = REVIEW_DEVLOOPS.replace("      - zeta\n", "      - name: zeta\n        mandatory: true\n");
+    await withConfig(config, async (dir) => {
+      const { config: loaded } = await loadDevLoopConfig({ repoRoot: dir });
+      assert.ok(resolveGateAngleContract(loaded, "draft").mandatoryAngles.includes("zeta"));
+      const { error } = await writeDispatched(dir, "review", "draft", ["alpha", "beta"]);
+      assert.equal(error, null, error ?? "");
     });
   });
 
@@ -844,7 +849,7 @@ describe("fanoutReviewerPairingError reads the recorded unit bound (packed unit 
   test("REJECT: a packed unit above 5 still fails closed for a split, foreign, duplicated or cross-unit angle, naming it", async () => {
     await withConfig(BOUND_DEVLOOPS, async (dir) => {
       const cases = [
-        ["missing", [{ name: "u", angles: BOUND_BIG.filter((a) => a !== "srp") }, BOUND_UNITS[1]], boundPerAngle(), /splits base unit yagni\+deep\+srp/],
+        ["missing", [{ name: "u", angles: BOUND_BIG.filter((a) => a !== "srp") }, BOUND_UNITS[1]], boundPerAngle(), /splits base unit yagni\+deep\+srp; re-run resolve-angle-carry-forward\.mjs.*emit-fanout-dispatch\.mjs/],
         ["foreign", [{ name: "u", angles: [...BOUND_BIG, "zzz-foreign"] }, BOUND_UNITS[1]], boundPerAngle(), /angle "zzz-foreign" that is not a member/],
         ["duplicated", [BOUND_UNITS[0], { name: "dup", angles: ["dry"] }, BOUND_UNITS[1]], boundPerAngle(), /angle "dry" is recorded in more than one dispatch unit/],
         ["cross-unit reviewer", BOUND_UNITS, boundPerAngle({ srp: "r-pr" }), /"r-pr" is recorded for fresh angles: srp, pr-checklist/],

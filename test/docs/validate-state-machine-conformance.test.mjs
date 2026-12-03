@@ -165,25 +165,9 @@ test("compareDocCodeTransitions fails when the code check itself reports diverge
 // evaluatePrGateCoordination function.
 // ---------------------------------------------------------------------------
 
-test("pr-gate-coordination reference machine: completeness, liveness, and conformance all pass", () => {
-  const machine = getRegisteredMachines().find((m) => m.name === "pr-gate-coordination");
-  assert.ok(machine, "pr-gate-coordination machine must be registered");
-  const report = runMachineConformance(machine);
-
-  assert.equal(report.completeness.ok, true, `dead ends: ${report.completeness.deadEnds.join(", ")}`);
-  assert.equal(report.liveness.ok, true, `stuck: ${report.liveness.stuck.join(", ")}`);
-  assert.equal(
-    report.conformance.ok,
-    true,
-    `unresolved: ${report.conformance.results.filter((r) => r.status === "missing" || r.status === "divergent").map((r) => `${r.from}->${r.to}`).join(", ")}`,
-  );
-  assert.equal(report.safety.ok, true, `safety violations: ${report.safety.violations.map((v) => v.rule).join(", ")}`);
-  assert.equal(report.ok, true);
-});
-
-// Every registered machine's full L2/L3 report must pass in CI — not just the
-// reference machine. Without this, a second machine's compareDocCodeTransitions
-// and safety rules only ever run via the CLI, which no npm script executes.
+// Every registered machine's full L2/L3 report must pass in CI. Without this, a
+// machine's compareDocCodeTransitions and safety rules only ever run via the CLI,
+// which no npm script executes.
 test("every registered machine passes its full conformance report", () => {
   const machines = getRegisteredMachines();
   const names = machines.map((m) => m.name);
@@ -377,18 +361,6 @@ test("pr-gate-coordination blocked-names-decision-or-remedy rule rejects an unty
 // constructed to already satisfy the rule.
 // ---------------------------------------------------------------------------
 
-test("copilot-loop-state reference machine: completeness, liveness, conformance, and safety all pass", () => {
-  const machine = getRegisteredMachines().find((m) => m.name === "copilot-loop-state");
-  assert.ok(machine, "copilot-loop-state machine must be registered");
-  const report = runMachineConformance(machine);
-  assert.equal(report.ok, true, JSON.stringify({
-    deadEnds: report.completeness.deadEnds,
-    stuck: report.liveness.stuck,
-    unresolved: report.conformance.results.filter((r) => r.status === "missing" || r.status === "divergent" || r.status === "unreferenced"),
-    safety: report.safety.violations,
-  }));
-});
-
 test("copilot-loop-state adversarial probe: unresolved feedback outranks an active review request wait (COPILOT-STATE-UNRESOLVED-PRIORITY)", async () => {
   const { interpretLoopState, STATE } = await import("@dev-loops/core/loop/copilot-loop-state");
 
@@ -411,18 +383,6 @@ test("copilot-loop-state adversarial probe: unresolved feedback outranks an acti
     machine.safetyRules,
   );
   assert.equal(safety.ok, true);
-});
-
-test("reviewer-loop-state reference machine: completeness, liveness, conformance, and safety all pass", () => {
-  const machine = getRegisteredMachines().find((m) => m.name === "reviewer-loop-state");
-  assert.ok(machine, "reviewer-loop-state machine must be registered");
-  const report = runMachineConformance(machine);
-  assert.equal(report.ok, true, JSON.stringify({
-    deadEnds: report.completeness.deadEnds,
-    stuck: report.liveness.stuck,
-    unresolved: report.conformance.results.filter((r) => r.status === "missing" || r.status === "divergent" || r.status === "unreferenced"),
-    safety: report.safety.violations,
-  }));
 });
 
 test("reviewer-loop-state adversarial probe: a local failure fails closed even alongside a draft-posted signal", async () => {
@@ -467,7 +427,7 @@ test("reviewer-loop-state adversarial probe: submission failure fails closed eve
   assert.ok(REVIEWER_TRANSITIONS[REVIEWER_STATE.REVIEW_INVALIDATED].includes(REVIEWER_STATE.BLOCKED_NEEDS_USER_DECISION));
 });
 
-test("fix-loop-state pins two known_gap edges including deferred C19 recovery admission; slice 4 and slice 5 edges are verified", async () => {
+test("fix-loop-state pins two known_gap edges for C19 recovery admission; slice 4 and slice 5 edges are verified", async () => {
   const { FIX_LOOP_KNOWN_GAPS } = await import("../../scripts/docs/validate-state-machine-conformance.mjs");
   assert.ok(!FIX_LOOP_KNOWN_GAPS.has("delivery_incomplete->disposition_complete"));
   assert.deepEqual([...FIX_LOOP_KNOWN_GAPS.keys()].sort(), [

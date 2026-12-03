@@ -111,8 +111,6 @@ export function isProsePath(filePath) {
 /**
  * @typedef {object} T0Result
  * @property {string[]} files — flat file paths
- * @property {string[]} extensions — unique file extensions (lowercase, with dot)
- * @property {string[]} directories — unique top-level path segments
  * @property {boolean} renameOnly — true when all entries are renames (no adds/deletes/modifies)
  * @property {boolean} allDocs — true when all files are under docs/ or have a docs extension (.md/.markdown)
  */
@@ -225,8 +223,6 @@ export function compileClassifyRules(classifyConfig) {
 export function analyzeT0(nameStatusOutput, rules) {
   const lines = nameStatusOutput.trim().split("\n").filter(Boolean);
   const files = [];
-  const extensions = new Set();
-  const directories = new Set();
   let renameCount = 0;
   // Prose arming is scoped to content-carrying rows: a pure deletion (`D`) has
   // no prose content to strip, so it must not arm deslop. Added/modified/
@@ -234,6 +230,7 @@ export function analyzeT0(nameStatusOutput, rules) {
   let prosePresent = false;
 
   for (const line of lines) {
+    if (!line.includes("\t")) continue; // malformed name-status line: no path to read
     const parts = line.split("\t");
     const status = parts[0];
     const rawPath = parts.length >= 3 ? parts[2] : parts[1];
@@ -241,12 +238,6 @@ export function analyzeT0(nameStatusOutput, rules) {
     if (!path) continue;
 
     files.push(path);
-
-    const ext = path.includes(".") ? "." + path.split(".").pop().toLowerCase() : "";
-    if (ext) extensions.add(ext);
-
-    const dir = path.split("/")[0];
-    if (dir) directories.add(dir);
 
     if (status.startsWith("R")) renameCount++;
     // Pure deletions (`D`) and a pure `R100` rename (100% similarity, no content
@@ -258,16 +249,14 @@ export function analyzeT0(nameStatusOutput, rules) {
     if (isProsePath(path)) prosePresent = true;
   }
 
-  const renameOnly = lines.length > 0 && renameCount === lines.length;
+  const renameOnly = files.length > 0 && renameCount === files.length;
   // Derive from the shared classifier so this predicate can't drift: a code/
   // config/test file under docs/ is not docs, so a mixed diff including one is
   // not docs-only.
-  const allDocs = lines.length > 0 && files.every((f) => classifyFile(f, rules) === "docs");
+  const allDocs = files.length > 0 && files.every((f) => classifyFile(f, rules) === "docs");
 
   return {
     files,
-    extensions: [...extensions].sort(),
-    directories: [...directories].sort(),
     renameOnly,
     allDocs,
     prosePresent,
@@ -434,24 +423,23 @@ export function diffHasSecuritySeam(diffOutput, rules) {
   let currentFileIsCode = true;
   let fromPath = null;
   for (const line of diffOutput.split("\n")) {
-    if (line.startsWith("--- ")) {
+    // A file's header block ends the previous hunk run; inside a hunk every
+    // "---"/"+++" line is content (a removed "-- x" renders as "--- x").
+    if (line.startsWith("diff --git ")) { inHunk = false; continue; }
+    if (!inHunk && line.startsWith("--- ")) {
       const p = line.slice(4).trim().replace(/^a\//, "");
       fromPath = p === "/dev/null" ? null : p;
-      inHunk = false;
       continue;
     }
-    if (line.startsWith("+++ ")) {
+    if (!inHunk && line.startsWith("+++ ")) {
       const p = line.slice(4).trim().replace(/^b\//, "");
       const effective = p === "/dev/null" ? fromPath : p;
       currentFileIsCode = effective != null && classifyFile(effective, rules) === "code";
-      inHunk = false;
       continue;
     }
     if (line.startsWith("@@")) { inHunk = true; continue; }
     if (!inHunk || !currentFileIsCode) continue;
-    const isAdd = line.startsWith("+") && !line.startsWith("+++");
-    const isDel = line.startsWith("-") && !line.startsWith("---");
-    if (!isAdd && !isDel) continue;
+    if (!line.startsWith("+") && !line.startsWith("-")) continue;
     const content = line.slice(1).trim();
     if (isNonLogicLine(content)) continue;
     if (isSecuritySensitiveSeamLine(content)) return true;
@@ -484,7 +472,6 @@ export function analyzeT1(diffOutput, t0, rules) {
   let inHunk = false;
   let hasLogicChange = false;
   let hasAnyChangedLine = false;
-  let allChangedLinesAreNonLogic = true;
 
   for (const line of lines) {
     // A new file's header block ends the previous file's hunk run. Resetting
@@ -506,23 +493,11 @@ export function analyzeT1(diffOutput, t0, rules) {
     if (!inHunk) continue;
 
     // Track line stats and classify
-    if (line.startsWith("+")) {
-      added++;
-      hasAnyChangedLine = true;
-      const content = line.slice(1).trim();
-      if (!isNonLogicLine(content)) {
-        hasLogicChange = true;
-        allChangedLinesAreNonLogic = false;
-      }
-    } else if (line.startsWith("-")) {
-      deleted++;
-      hasAnyChangedLine = true;
-      const content = line.slice(1).trim();
-      if (!isNonLogicLine(content)) {
-        hasLogicChange = true;
-        allChangedLinesAreNonLogic = false;
-      }
-    }
+    const isAdd = line.startsWith("+");
+    if (!isAdd && !line.startsWith("-")) continue;
+    if (isAdd) added++; else deleted++;
+    hasAnyChangedLine = true;
+    if (!isNonLogicLine(line.slice(1).trim())) hasLogicChange = true;
   }
 
   // Build categories from T0 (shared with inferCategoriesFromT0) + hunk analysis.
@@ -538,7 +513,7 @@ export function analyzeT1(diffOutput, t0, rules) {
   for (const c of t0PresentSurfaceCategories(t0, rules)) categories.add(c);
 
   // COMMENT_ONLY: real diff, all changed lines non-logic, not a rename.
-  if (hunkCount > 0 && hasAnyChangedLine && allChangedLinesAreNonLogic && !t0.renameOnly) {
+  if (hunkCount > 0 && hasAnyChangedLine && !hasLogicChange && !t0.renameOnly) {
     categories.add("COMMENT_ONLY");
   }
 

@@ -29,7 +29,7 @@ import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewDriveRecipe } from "@dev-loops/core/config";
-import { driveUiReview, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
+import { driveUiReview, MUST_FIX, isAbortedRequestFailure, isErrorResponseStatus, PAGE_ERROR_STACK_MAX_CHARS, DRIVE_SESSION_HEADER } from "@dev-loops/core/loop/ui-review-drive";
 import { captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-capture.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -43,6 +43,7 @@ Required:
   --output-dir <p>     Directory for the ordered step screenshots + state.json + snapshot.json + axe.json + console.json artifacts.
 Optional:
   --changed-path <p>   A changed file path (repeatable); drives the changed-flow selection heuristic.
+  --out <p>            Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
   -h, --help           Show this help.
 Output (stdout, JSON):
   { "ok": bool, "stopped": bool, "stopReason": string|null,
@@ -67,6 +68,7 @@ export function parseUiReviewDriveCliArgs(argv) {
       "app-url": { type: "string" },
       "output-dir": { type: "string" },
       "changed-path": { type: "string", multiple: true },
+      out: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -96,10 +98,10 @@ export function parseUiReviewDriveCliArgs(argv) {
       options.changedPaths.push(requireTokenValue(token, parseError, { flagPattern: /^-/u }));
       continue;
     }
+    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.appUrl) throw parseError("Missing required --app-url");
   if (!options.outputDir) throw parseError("Missing required --output-dir");
@@ -120,8 +122,7 @@ export function parseUiReviewDriveCliArgs(argv) {
  * the WHOLE buffer at walk end. So attribution and the mechanical fail-closed
  * gate are two views of the same classified events, not a hand-off: a
  * step-scoped error lands in its state's console.json AND still drives the drive's
- * `ok`/`failures` gate (keeping its source-line anchoring). The final human-facing
- * report dedups so the same error is not posted twice.
+ * `ok`/`failures` gate (keeping its source-line anchoring).
  *
  * @returns {{ getCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]}, sliceCapturedEvents: () => {responses:object[],requestFailures:object[],pageErrors:object[]} }}
  */
@@ -381,7 +382,7 @@ export async function runCli(argv = process.argv.slice(2), {
       stopReason: "no drive recipe: the branch declares no uiReview.login recipe (cannot authenticate)",
       steps: [],
       captures: [],
-      failures: [{ kind: "drive-recipe-missing", severity: "must-fix", message: "declare uiReview.login (loginUrl + submitSelector + successSelector) in .devloops" }],
+      failures: [{ kind: "drive-recipe-missing", severity: MUST_FIX, message: "declare uiReview.login (loginUrl + submitSelector + successSelector) in .devloops" }],
       caps: {},
       appUrl: options.appUrl ?? null,
       // Keep the envelope shape stable across every return path: no drive ran, so
@@ -390,7 +391,7 @@ export async function runCli(argv = process.argv.slice(2), {
       rowManifest: [],
       logs: [],
     };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
     return;
   }
 
@@ -427,7 +428,7 @@ export async function runCli(argv = process.argv.slice(2), {
       rowManifest: [],
       logs: [],
     };
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
     return;
   }
   try {
@@ -454,7 +455,7 @@ export async function runCli(argv = process.argv.slice(2), {
         log: (msg) => stderr.write(`[ui-review-drive] ${msg}\n`),
       },
     );
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, out: options.out });
   } finally {
     await browser.close();
   }

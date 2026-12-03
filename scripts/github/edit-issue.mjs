@@ -1,18 +1,17 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { readFileSync } from "node:fs";
-import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { booleanFlagValue, parseIssueNumber, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
-import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
-import { booleanFlagValue, untickedRows } from "./edit-pr.mjs";
+import { assertBodyWriteAllowed } from "./edit-pr.mjs";
 import { parseArgs } from "node:util";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
@@ -56,7 +55,7 @@ ADR tripwire waiver lines: a body that adds, changes or removes an
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "edited": ["title", "body", ..., "state"] }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -195,7 +194,7 @@ export function parseEditIssueCliArgs(argv) {
       continue;
     }
     if (token.name === "enforce-grill") {
-      options.enforceGrill = true;
+      options.enforceGrill = booleanFlagValue(token.value);
       continue;
     }
     if (token.name === "allow-empty-body") {
@@ -253,11 +252,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
   let snapshotDir;
   try {
   if (options.body !== undefined || options.bodyFile !== undefined) {
-    let body = options.body;
-    if (body === undefined) {
-      body = options.bodyFile === "-" ? readFileSync(0, "utf8") : await readFile(options.bodyFile, "utf8");
-      assertWritableBody(body, `--body-file ${options.bodyFile}`, options.allowEmptyBody);
-    }
+    const body = await resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
     let baseline;
     try {
       const view = await run(ghCommand, ["issue", "view", String(options.issue), "--repo", options.repo, "--json", "body"], env);
@@ -265,16 +260,15 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
     } catch {
       baseline = undefined;
     }
-    if (typeof baseline !== "string") {
+    assertBodyWriteAllowed({ baseline, body, subject: `#${options.issue}`, viewCommand: "gh issue view", allowUntick: options.allowUntick });
+    // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: behind the --enforce-grill opt-in,
+    // refuse a body that embeds grill transcript/synthesis/Q&A headings.
+    const heading = options.enforceGrill ? detectGrillEmbedHeading(body) : null;
+    if (heading !== null) {
       throw new Error(
-        `ADR-TRIPWIRE-STANDING-WAIVER: cannot read the current body of #${options.issue} (gh issue view failed), so its \`adr-tripwire:allow\` lines cannot be compared; refusing on ambiguity (fail closed).`,
+        `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: issue body embeds grill material under heading \`## ${heading}\`; ` +
+        `the raw grill transcript/synthesis/Q&A must stay in an ephemeral tmp artifact, not the durable issue body.`,
       );
-    }
-    const waiverRefusal = waiverLineChangeRefusal({ currentBody: baseline, nextBody: body, action: "write" });
-    if (waiverRefusal) throw new Error(waiverRefusal);
-    const unticked = untickedRows(baseline, body);
-    if (unticked.length > 0 && !options.allowUntick) {
-      throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on #${options.issue} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. Edit from the current body, or pass --allow-untick for a deliberate change.`);
     }
     // Forward the body that was just checked, never a re-read of the caller's
     // file (it may change after the guard ran). Stdin and file bodies go through
@@ -286,45 +280,10 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
       options = { ...options, bodyFile: snapshot };
     }
   }
-    return await editWithGrillCheck(options, { env, ghCommand, run });
+    return await coreEditIssue(options, { env, ghCommand, run });
   } finally {
     if (snapshotDir !== undefined) await rm(snapshotDir, { recursive: true, force: true });
   }
-}
-
-async function editWithGrillCheck(options, { env, ghCommand, run }) {
-  // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS (#1628): behind the --enforce-grill opt-in,
-  // refuse to write a body that embeds grill transcript/synthesis/Q&A headings.
-  if (options.enforceGrill && (options.body !== undefined || options.bodyFile !== undefined)) {
-    // Resolve the body ONCE (inline, stdin, or file). The stdin/file read fails
-    // closed on an empty / whitespace-only value so a blank --body-file cannot
-    // silently clear the issue body — mirroring edit-pr's resolveBody (USAGE
-    // promises --body / --body-file reject empties).
-    let body = options.body;
-    if (body === undefined) {
-      if (options.bodyFile === "-") {
-        body = readFileSync(0, "utf8");
-      } else {
-        body = await readFile(options.bodyFile, "utf8");
-      }
-      assertWritableBody(body, `--body-file ${options.bodyFile}`, options.allowEmptyBody);
-    }
-    const heading = detectGrillEmbedHeading(body);
-    if (heading !== null) {
-      throw new Error(
-        `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: issue body embeds grill material under heading \`## ${heading}\`; ` +
-        `the raw grill transcript/synthesis/Q&A must stay in an ephemeral tmp artifact, not the durable issue body.`,
-      );
-    }
-    // Stdin (`--body-file -`) was consumed above to run the grill check; forward
-    // the resolved text inline so the core edit reuses it instead of re-reading
-    // the exhausted fd 0 (which would yield "" and throw).
-    if (options.bodyFile === "-") {
-      options.body = body;
-      options.bodyFile = undefined;
-    }
-  }
-  return coreEditIssue(options, { env, ghCommand, run });
 }
 
 export async function runCli(
@@ -355,7 +314,7 @@ export async function runCli(
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

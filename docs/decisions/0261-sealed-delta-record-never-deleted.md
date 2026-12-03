@@ -2,9 +2,13 @@
 
 ## Status
 
-Accepted, 2026-11-09 ([issue 3139](https://github.com/mfittko/dev-loops/issues/3139)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-30 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937)).
 
 Amends decisions 6, 7 and 9 of [ADR 0255](./0255-code-range-delta-without-fixer-plan.md). Every other decision of that record stays in force.
+
+Amends decision 2 of [ADR 0218](./0218-slice-a-cap-round-chain-and-single-child-join.md): `no_cap_round` is the one non-failure condition below the cap, and `cap_round_unresolved` is reported only for a cap reached with an unprovable ledger or a throw.
+
+Superseded by ADR 0324 (issue 3461), slice 2, for the chain and reviewer-only clauses: the code of those clauses is deleted.
 
 ## Context
 

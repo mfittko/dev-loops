@@ -12,10 +12,11 @@ const HEAD_A = "f1a62cf978ef9cd2ca42b9c8684101cd9d3f84cc";
 const HEAD_B = "bb7fa8c4e4d52155deeb6f5742a73df8bda0fcc3";
 const HEAD_CUR = "050d262a0000000000000000000000000000abcd";
 
-function markerReview(id, gate, head, { round = 3, minimized = false } = {}) {
+function markerReview(id, gate, head, { round = 3, minimized = false, viewerDidAuthor = true } = {}) {
   return {
     id,
     isMinimized: minimized,
+    viewerDidAuthor,
     body: `### Gate review: \`${gate}\`\n<!-- dev-loops:gate-findings-review ${gate} ${head} round=${round} -->\n\n**Reviewed head SHA:** \`${head}\`\n**Verdict:** findings_present`,
   };
 }
@@ -25,6 +26,7 @@ function bareReview(id, gate, head, { minimized = false } = {}) {
   return {
     id,
     isMinimized: minimized,
+    viewerDidAuthor: true,
     body: `### Gate review: \`${gate}\`\n\n**Reviewed head SHA:** \`${head}\`\n**Verdict:** clean`,
   };
 }
@@ -56,6 +58,14 @@ test("selects prior same-gate reviews, skips the current head, the other gate, a
   const { ids, overflow } = selectSupersededGateReviewIds({ reviews, gate: "draft_gate", currentHeadSha: HEAD_CUR });
   assert.deepEqual(ids.sort(), ["R_a", "R_b"]);
   assert.equal(overflow, 0);
+});
+
+test("a marker-bearing review the viewer did not write is never selected", () => {
+  const reviews = [
+    markerReview("R_mine", "draft_gate", HEAD_A),
+    markerReview("R_other", "draft_gate", HEAD_B, { viewerDidAuthor: false }),
+  ];
+  assert.deepEqual(selectSupersededGateReviewIds({ reviews, gate: "draft_gate", currentHeadSha: HEAD_CUR }).ids, ["R_mine"]);
 });
 
 test("a new pre_approval verdict folds only prior pre_approval verdicts, never draft", () => {

@@ -30,6 +30,8 @@
 // from @dev-loops/core, and jq-output sits on the release-script import closure
 // (verify-release-approval imports it), which the release workflows load with
 // bare `node` before any install. See scripts/lib/format-cli-error.mjs.
+import { mkdirSync, writeFileSync } from "node:fs";
+import { dirname } from "node:path";
 import { formatCliError } from "./format-cli-error.mjs";
 
 export class JqFilterError extends Error {
@@ -509,6 +511,9 @@ export const JQ_OUTPUT_PARSE_OPTIONS = {
   fields: { type: "string" },
 };
 
+// The error envelope line a script's USAGE documents; it mirrors formatCliError's keys (`hint` appears when the error carries usage, `recovery` when it carries a recovery command).
+export const JQ_OUTPUT_ERROR_ENVELOPE = '{ "ok": false, "error": "...", "recovery"?: "...", "hint"?: "..." }';
+
 // Shared USAGE fragment so every script documents the flags identically.
 export const JQ_OUTPUT_USAGE = `Output filtering:
   --jq <filter>             Apply a jq-subset filter to the result and print it
@@ -565,8 +570,16 @@ export function emitResult(
     stdout = process.stdout,
     stderr = process.stderr,
     ok = result?.ok !== false,
+    out = undefined,
   } = {},
 ) {
+  // `out` saves the full result JSON before any --jq/--silent handling, so a lane
+  // that cannot redirect stdout still hands the file to the next stage. A write
+  // error throws before anything reaches stdout.
+  if (out !== undefined) {
+    mkdirSync(dirname(out), { recursive: true });
+    writeFileSync(out, `${JSON.stringify(result)}\n`);
+  }
   if (fields !== undefined) {
     // --fields is a standalone read mode. Combining it with --jq or --silent has
     // no coherent meaning, so fail closed rather than silently pick a winner.
@@ -579,7 +592,7 @@ export function emitResult(
     }
     let line;
     try {
-      line = renderFieldsTsv(result, fields);
+      line = renderFieldsTsv(jqRoot ?? result, fields);
     } catch (error) {
       if (error instanceof JqFilterError) {
         stderr.write(`${formatFieldsErrorEnvelope(error)}\n`);
@@ -660,5 +673,5 @@ export async function runReadCommandCli(
   // value. Without --jq the output shape is unchanged.
   const inner = jqRootKey === undefined ? undefined : result?.[jqRootKey];
   const jqRoot = inner !== null && typeof inner === "object" && !Array.isArray(inner) ? { ...inner, ...result } : undefined;
-  return emitResult(result, { jq: options.jq, silent: options.silent, jqRoot, strictPaths: true, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, jqRoot, strictPaths: true, stdout, stderr });
 }

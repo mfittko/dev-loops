@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
 import os from "node:os";
 import path from "node:path";
@@ -11,7 +11,18 @@ import { fileURLToPath } from "node:url";
 import { compareSemver, createCliRuntime, fetchLatestPublishedVersion, isPlausibleDistTagVersion, runCli } from "../cli/index.mjs";
 import { EventEmitter } from "node:events";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
-import { writeGhStub } from "./_helpers.mjs";
+import { gitEnvNoDirOverrides } from "../scripts/loop/_repo-root-resolver.mjs";
+import { runGitFixture, writeGhStub } from "./_helpers.mjs";
+
+// createCliRuntime's git probes read the process env, so ambient repo redirects are removed for the whole file.
+const AMBIENT_GIT_VARS = ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"];
+const ambientGit = Object.fromEntries(AMBIENT_GIT_VARS.map((name) => [name, process.env[name]]));
+for (const name of AMBIENT_GIT_VARS) delete process.env[name];
+afterAll(() => {
+  for (const name of AMBIENT_GIT_VARS) {
+    if (ambientGit[name] !== undefined) process.env[name] = ambientGit[name];
+  }
+});
 
 const repoRoot = fileURLToPath(new URL("..", import.meta.url));
 
@@ -225,6 +236,7 @@ test("loop category exposes every running-app stage subcommand (five ui-review s
     "ui-review-diagnose",
     "ui-review-report",
     "ui-review-teardown",
+    "ui-review-converge",
     // The visual-grill capture is the sixth running-app stage: it ships in the
     // same tree and is routed the same way, so it belongs to the same contract.
     "visual-grill-capture",
@@ -559,11 +571,7 @@ exit 0
   await chmod(path.join(binDir, "gh"), 0o755);
   await chmod(path.join(binDir, "subagent"), 0o755);
 
-  const init = spawnSync("git", ["init", "-q"], {
-    cwd: repoDir,
-    encoding: "utf8",
-  });
-  assert.equal(init.status, 0, init.stderr);
+  runGitFixture(repoDir, ["init", "-q"]);
 
   const previousPath = process.env.PATH;
 
@@ -607,7 +615,7 @@ test("the recorder settings check reads the repo toplevel from a subdirectory an
   const tempRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-cli-recorder-settings-"));
   try {
     const repoDir = await realpath(tempRoot);
-    assert.equal(spawnSync("git", ["init", "-q"], { cwd: repoDir }).status, 0);
+    runGitFixture(repoDir, ["init", "-q"]);
     await mkdir(path.join(repoDir, ".claude"), { recursive: true });
     await mkdir(path.join(repoDir, "sub"), { recursive: true });
     const local = path.join(repoDir, ".claude/settings.local.json");
@@ -689,7 +697,7 @@ node "$(dirname "$0")/gh-impl.mjs" "$@"
   await chmod(ghPath, 0o755);
 
   try {
-    const env = { ...process.env, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
+    const env = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, PATH: `${binDir}${path.delimiter}${process.env.PATH ?? ""}` };
     const success = spawnSync("node", ["./cli/index.mjs", "project", "list", "--repo", "mfittko/dev-loops", "--project", "1", "--column", "Next Up"], {
       cwd: repoRoot,
       env,

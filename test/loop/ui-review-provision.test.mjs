@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { afterAll as after, test } from "bun:test";
-import { lstatSync, mkdirSync, mkdtempSync, readdirSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
+import { lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, symlinkSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -8,15 +8,16 @@ import { provisionAndBoot } from "@dev-loops/core/loop/ui-review-provision";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe, DEFAULT_DESTRUCTIVE_MIGRATION_PATTERN } from "@dev-loops/core/config";
 import { parseUiReviewProvisionCliArgs, ensureOwnNodeModules, inspectMigrations, assertNotPrimary, ensureWorktreeNoInstall, detectLockfile, detectDepDelta, installDeps, bootApp, tailLines } from "../../scripts/loop/ui-review-provision.mjs";
 import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
-import { execFileSync } from "node:child_process";
+import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 
-// The primary checkout, NOT the current worktree: `--show-toplevel` returns the
-// linked worktree's root when the suite runs from one (the mandated validation
-// flow), which broke these assertions. Resolve it the same way the code under
-// test does, so test and implementation agree by construction.
+// A throwaway primary checkout: the tests add and list worktrees, which must
+// never touch the operator's own checkout. Resolve its root the same way the
+// code under test does, so test and implementation agree by construction.
 function primaryCheckoutRoot() {
-  const listOutput = execFileSync("git", ["worktree", "list"], { encoding: "utf8" });
-  const root = parseMainWorktreePath(listOutput);
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "ui-prov-primary-")));
+  tempRoots.push(dir);
+  initGitFixture(dir);
+  const root = parseMainWorktreePath(runGitFixture(dir, ["worktree", "list"]));
   assert.ok(root, "could not parse the primary checkout from `git worktree list` output");
   return root;
 }
@@ -28,12 +29,12 @@ function primaryCheckoutRoot() {
 test("assertNotPrimary: exempts a genuinely-listed linked worktree under the loop namespace", () => {
   const repoRoot = primaryCheckoutRoot();
   const wt = path.join(repoRoot, "tmp", "worktrees", `test-1456-guard-${process.pid}`);
-  execFileSync("git", ["worktree", "add", "--detach", wt], { cwd: repoRoot, stdio: "ignore" });
+  runGitFixture(repoRoot, ["worktree", "add", "--detach", wt]);
   try {
     const r = assertNotPrimary({ worktreePath: wt, repoRoot });
     assert.equal(r.ok, true, "a real listed worktree in the loop namespace is exempted");
   } finally {
-    execFileSync("git", ["worktree", "remove", "--force", wt], { cwd: repoRoot, stdio: "ignore" });
+    runGitFixture(repoRoot, ["worktree", "remove", "--force", wt]);
   }
 });
 
@@ -110,8 +111,7 @@ uiReview:
 function baseSeams(root, overrides = {}) {
   const clock = fakeClock();
   const logs = [];
-  return {
-    seams: {
+  const merged = {
       ensureWorktree: async () => ({ path: root, created: true, reused: false }),
       assertNotPrimary: () => ({ ok: true, mainWorktreePath: "/some/main" }),
       detectDepDelta: async () => ({ changed: false, detail: "identical" }),
@@ -128,9 +128,15 @@ function baseSeams(root, overrides = {}) {
       delay: clock.delay,
       log: (m) => logs.push(m),
       ...overrides,
-    },
-    logs,
   };
+  // The pre-boot "is readyUrl already answering" probe reads false; the override
+  // probe applies only once bootApp has run. Tests of the pre-boot probe reassign
+  // seams.probe after this helper returns.
+  const { probe, bootApp } = merged;
+  let booted = false;
+  merged.bootApp = async (...args) => { booted = true; return bootApp(...args); };
+  merged.probe = (...args) => (booted ? probe(...args) : false);
+  return { seams: merged, logs };
 }
 
 // ensureWorktree's `branch` is a branch to CREATE off the default base when no
@@ -197,6 +203,78 @@ test("parseUiReviewProvisionCliArgs: parses pr, branch, ack flag", () => {
   assert.equal(o.pr, 12);
   assert.equal(o.branch, "b");
   assert.equal(o.ackDestructiveMigration, true);
+});
+
+test("parseUiReviewProvisionCliArgs: --out takes a value and rejects a missing one", () => {
+  const base = ["--repo-root", "/r", "--pr", "12"];
+  assert.equal(parseUiReviewProvisionCliArgs([...base, "--out", "/o/p.json"]).out, "/o/p.json");
+  assert.throws(() => parseUiReviewProvisionCliArgs([...base, "--out"]), /--out/);
+});
+
+test("ready-url-in-use: a readyUrl that already answers stops before migrations and boot", async () => {
+  const root = makeFixture(RECIPE_YAML);
+  let migrated = 0;
+  let booted = 0;
+  const { seams } = baseSeams(root, {
+    inspectMigrations: async () => { migrated += 1; return { pending: [], destructive: [], detail: "none" }; },
+    bootApp: async () => { booted += 1; return { pid: 1, detail: "spawned" }; },
+  });
+  seams.probe = async () => true;
+
+  const result = await provisionAndBoot({ repoRoot: "/main", pr: 9 }, seams);
+
+  assert.equal(result.ok, false);
+  assert.equal(result.stopped, true);
+  assert.equal(result.findings[0].kind, "ready-url-in-use");
+  assert.equal(result.findings[0].severity, "must-fix");
+  assert.match(result.findings[0].recovery, /loop ui-review-teardown --repo-root <p> --provision-result <earlier provision --out file>/);
+  assert.match(result.findings[0].recovery, /re-run provision with a new --out path/);
+  assert.match(result.findings[0].recovery, /only while that file still holds the earlier boot pid/);
+  assert.match(result.findings[0].recovery, /overwritten by this stop result or no earlier result file exists, stop the process that serves http/);
+  assert.ok(result.logs.some((l) => /pre-boot probe of .*: in use$/.test(l)));
+  assert.equal(result.recovery, result.findings[0].recovery);
+  assert.equal(result.boot, undefined);
+  assert.equal(migrated, 0);
+  assert.equal(booted, 0);
+});
+
+test("ready-url-in-use: a timed-out pre-boot probe continues to migrations and boot", async () => {
+  const root = makeFixture(RECIPE_WITH_MIGRATE_YAML);
+  let migrated = 0;
+  let timeouts = 0;
+  const { seams } = baseSeams(root, {
+    inspectMigrations: async () => { migrated += 1; return { pending: [], destructive: [], detail: "none" }; },
+    probe: async () => true,
+    // Only the pre-boot probe's cap fires; the pre-boot probe itself never resolves.
+    probeTimeout: () => { timeouts += 1; return timeouts === 1 ? Promise.resolve(false) : new Promise(() => {}); },
+  });
+  const bootProbe = seams.probe;
+  let calls = 0;
+  seams.probe = (...args) => (calls++ === 0 ? new Promise(() => {}) : bootProbe(...args));
+
+  const result = await provisionAndBoot({ repoRoot: "/main", pr: 9 }, seams);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.boot.ready, true);
+  assert.equal(migrated, 1);
+  assert.ok(result.logs.some((l) => /pre-boot probe of .*: timed out after 5000ms; continuing to boot/.test(l)));
+});
+
+test("ready-url-in-use: a throwing pre-boot probe continues to boot", async () => {
+  const root = makeFixture(RECIPE_YAML);
+  let calls = 0;
+  const { seams } = baseSeams(root, { probe: async () => true });
+  seams.probe = async () => {
+    calls += 1;
+    if (calls === 1) throw new Error("connection refused");
+    return true;
+  };
+
+  const result = await provisionAndBoot({ repoRoot: "/main", pr: 9 }, seams);
+
+  assert.equal(result.ok, true);
+  assert.equal(result.boot.ready, true);
+  assert.ok(result.logs.some((l) => /pre-boot probe of .*: threw; continuing to boot/.test(l)));
 });
 
 test("parseUiReviewProvisionCliArgs: --ack-destructive-migration=false does NOT ack (fail closed)", () => {
@@ -700,4 +778,17 @@ test("boot-exited: an exit during the interval wait stops at once and clears the
   const r = await provisionAndBoot({ repoRoot: "/main", pr: 1 }, seams);
   assert.ok(r.findings.some((x) => x.kind === "boot-exited" && x.exitCode === 2));
   assert.equal(cleared, true);
+});
+
+test("ready-url-in-use: the pre-boot probe is bounded by readyTimeoutMs, not readyIntervalMs", async () => {
+  // Real timers, default probeTimeout: the earlier app answers true after 150ms,
+  // more than readyIntervalMs (20) and less than readyTimeoutMs (2000).
+  const root = makeFixture(RECIPE_YAML.replace("readyTimeoutMs: 5000", "readyTimeoutMs: 2000").replace("readyIntervalMs: 1000", "readyIntervalMs: 20"));
+  const { seams } = baseSeams(root, {});
+  delete seams.probeTimeout;
+  seams.probe = () => new Promise((resolve) => setTimeout(() => resolve(true), 150));
+
+  const result = await provisionAndBoot({ repoRoot: "/main", pr: 9 }, seams);
+
+  assert.equal(result.findings[0].kind, "ready-url-in-use");
 });

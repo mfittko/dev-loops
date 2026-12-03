@@ -4,7 +4,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
   DEFAULT_POLL_INTERVAL_MS,
   COPILOT_REVIEW_WAIT_TIMEOUT_MS,
@@ -36,8 +36,6 @@ Required:
 Optional:
   --timeout <seconds>     Total wait budget (default ${DEFAULT_TIMEOUT_SECONDS}; 0 = single
                           immediate check, no wait; fractions allowed)
-  --timeout-ms <n>        Deprecated alias for --timeout (milliseconds); warns on
-                          stderr. Passing both flags fails closed.
   --poll <seconds>        Delay between polls (default ${DEFAULT_POLL_SECONDS})
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP). A longer --timeout
 returns status "timeout" with outcome "pending" (exit 2) and a "reissue" command
@@ -56,13 +54,18 @@ Output (stdout, JSON, the final per-check summary):
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",
     "failedChecks": [{ "name": "...", "conclusion"?: "..." }], "headSha": "...", "attempts": N,
     "excludedFailureDetails": ["gate-evidence", ...] }
+Optional "checkStateMismatches": [{ "name": "...", "status": "in_progress",
+  "conclusion": "success", "completed_at": "...", "reason": "..." }].
+Only visible, non-loop-derived current-head checks with a valid completion time
+are reported. This diagnostic grants no settlement or approval authority: the
+check remains pending because GitHub still reports in_progress. Omitted when empty.
 "changed" means the head SHA advanced during the wait; re-baseline and re-run.
 "stuck" means a zero-allocation stall bail (#1631): every check-run stayed
 QUEUED with zero jobs allocated for ~5 min; bailed early instead of the full
 budget.
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 Rate limit (JSON, exit 1):
   { "ok": false, "code": "RATE_LIMITED", "error": "...", "resetAt": "<ISO 8601>"|null,
     "budget": "primary_graphql"|"primary_core"|"secondary" }
@@ -107,7 +110,6 @@ export function parseWaitPrChecksCliArgs(argv) {
       repo: { type: "string" },
       pr: { type: "string" },
       timeout: { type: "string" },
-      "timeout-ms": { type: "string" },
       poll: { type: "string" },
       "baseline-sha": { type: "string" },
       "stall-started-at-ms": { type: "string" },
@@ -144,8 +146,8 @@ export function parseWaitPrChecksCliArgs(argv) {
       options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
-    if (token.name === "timeout" || token.name === "timeout-ms") {
-      rawTimeout[token.name === "timeout" ? "timeout" : "timeoutMs"] = requireTokenValue(token, parseError);
+    if (token.name === "timeout") {
+      rawTimeout.timeout = requireTokenValue(token, parseError);
       continue;
     }
     if (token.name === "poll") {
@@ -320,8 +322,8 @@ export async function runCli(
     const carry = { "--baseline-sha": baselineSha, "--stall-started-at-ms": stallStartedAtMs };
     result = { ...result, ...pendingFields({ remainingMs: pendingRemainingMs, command: scriptCommand(import.meta.url), argv, carry }) };
   }
-  if (options.jq !== undefined || options.silent) {
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: result.status === "success" });
+  if (options.jq !== undefined || options.silent || options.fields !== undefined) {
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.status === "success" });
   }
   stdout.write(`${JSON.stringify(result)}\n`);
   return exitCodeForWaitResult(result);

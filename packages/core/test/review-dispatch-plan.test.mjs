@@ -3,18 +3,12 @@ import { describe, test } from "bun:test";
 
 import {
   CACHE_BOUNDARY_AFTER_SHARED_PREFIX,
-  CACHE_BOUNDARY_VALUES,
-  HARNESS_DEFAULT_CAPABILITIES,
   INHERIT_MODEL_KEY,
-  TTL_INTENT_VALUES,
   buildAngleRequestGroups,
   buildReviewDispatchPlan,
   cacheReuseVeracity,
-  composeCacheAwareRequest,
   fingerprintRequestPrefix,
-  fingerprintStablePrefix,
   normalizeHarnessCapabilities,
-  opaqueMarker,
   sha256Hex,
   DISPATCH_PROMPT_LEADING_CAP_BYTES,
   composeReviewerPromptText,
@@ -24,8 +18,8 @@ import {
   classifyDiffFileExclusion,
   filterDiffForInline,
   splitDiffIntoParts,
-  matchesDiffExcludeGlob,
 } from "../src/loop/review-dispatch-plan.mjs";
+import { matchesGlob } from "../src/analysis/diff-analyzer.mjs";
 
 describe("normalizeHarnessCapabilities — explicit capability model (Section D)", () => {
   test("claude default posture is explicit, fixed TTL, telemetry available", () => {
@@ -111,15 +105,14 @@ describe("fingerprintRequestPrefix — complete observable prefix (Section A/AC-
     sharedArtifact: "tmp/gate-context/pre_approval_gate-abc.briefing-prefix.txt",
   };
 
-  test("covers model, tools, instructions, settings, blocks, bytes, ttl", () => {
+  test("returns a canonical sha256:<hex> fingerprint", () => {
     const { fingerprint } = fingerprintRequestPrefix(base);
     assert.match(fingerprint, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("is byte-deterministic: same input -> same fingerprint", () => {
-    const a = fingerprintRequestPrefix(base).fingerprint;
-    const b = fingerprintRequestPrefix({ ...base }).fingerprint;
-    assert.equal(a, b);
+  test("does not depend on the key order of the input", () => {
+    const reordered = Object.fromEntries(Object.entries(base).reverse());
+    assert.equal(fingerprintRequestPrefix(reordered).fingerprint, fingerprintRequestPrefix(base).fingerprint);
   });
 
   test("model change changes the fingerprint (heterogeneous routing is not conflated)", () => {
@@ -237,90 +230,6 @@ describe("fingerprintRequestPrefix — complete observable prefix (Section A/AC-
   });
 });
 
-describe("fingerprintStablePrefix — AC-1: changing only gateState does not change the shared prefix", () => {
-  const stablePrefix = "You are a review agent with sys tools.";
-  const briefing = "materialized shared briefing block bytes";
-
-  test("returned fingerprint is the stable prefix + briefing only", () => {
-    const r = fingerprintStablePrefix({ stablePrefix, briefingBlock: briefing });
-    assert.match(r.stableFingerprint, /^sha256:[0-9a-f]{64}$/);
-  });
-
-  test("stable fingerprint is identity across gateState-only changes (AC-1)", () => {
-    const a = fingerprintStablePrefix({ stablePrefix, briefingBlock: briefing }).stableFingerprint;
-    const b = fingerprintStablePrefix({ stablePrefix, briefingBlock: briefing }).stableFingerprint;
-    assert.equal(a, b);
-  });
-
-  test("changing the briefing changes the stable fingerprint (head-specific bytes matter)", () => {
-    const a = fingerprintStablePrefix({ stablePrefix, briefingBlock: briefing }).stableFingerprint;
-    const c = fingerprintStablePrefix({ stablePrefix, briefingBlock: briefing + "!" }).stableFingerprint;
-    assert.notEqual(a, c);
-  });
-});
-
-describe("composeCacheAwareRequest — stable/volatile separation (Section B)", () => {
-  const stablePrefix = "stable agent/system/tool prefix";
-  const briefing = "SHARED_BRIEFING_BLOCK";
-
-  test("cache boundary sits after stable prefix + briefing block, before volatile/angle", () => {
-    const r = composeCacheAwareRequest({
-      stablePrefix,
-      briefingBlock: briefing,
-      volatileState: { headSha: "deadbeef", ciStatus: "green", round: 3 },
-      angleSuffix: "correctness",
-    });
-    const slots = r.segments.map((s) => s.slot);
-    assert.deepEqual(slots, [
-      "stablePrefix",
-      "briefingBlock",
-      "<cache boundary>",
-      "volatileState",
-      "angleSuffix",
-    ]);
-    assert.equal(r.segments[r.boundaryIndex].slot, "<cache boundary>");
-  });
-
-  test("no volatile or angle cases keep a minimal 3-segment request", () => {
-    const r = composeCacheAwareRequest({ stablePrefix, briefingBlock: briefing });
-    assert.deepEqual(r.segments.map((s) => s.slot), ["stablePrefix", "briefingBlock", "<cache boundary>"]);
-  });
-
-  test("cache-boundary marker segment is byte-empty (no label leaked into request bytes)", () => {
-    const r = composeCacheAwareRequest({ stablePrefix, briefingBlock: briefing });
-    const marker = r.segments[r.boundaryIndex];
-    assert.equal(marker.slot, "<cache boundary>");
-    assert.equal(marker.bytes, "", "boundary label must not be injected into provider-visible prompt bytes");
-    // The label still lives in the separate cacheBoundary field.
-    assert.equal(r.cacheBoundary, CACHE_BOUNDARY_AFTER_SHARED_PREFIX);
-  });
-
-  test("invalid cacheBoundary / ttlIntent fail closed in composeCacheAwareRequest", () => {
-    assert.throws(() => composeCacheAwareRequest({ stablePrefix, briefingBlock: briefing, cacheBoundary: "5min" }));
-    assert.throws(() => composeCacheAwareRequest({ stablePrefix, briefingBlock: briefing, ttlIntent: "forever" }));
-  });
-
-  test("briefedBytes canonicalizes a Buffer stablePrefix (no Buffer.toJSON data array)", () => {
-    const r = composeCacheAwareRequest({ stablePrefix: Buffer.from("stable bytes"), briefingBlock: briefing });
-    assert.ok(!r.briefedBytes.includes('"type":"Buffer"'), "nested Buffer must not expand into a decimal data array");
-    assert.ok(r.briefedBytes.includes("__buffer:"), "nested Buffer canonicalized to a hex marker");
-    // Byte-deterministic across identical Buffer bytes.
-    assert.equal(
-      r.briefedBytes,
-      composeCacheAwareRequest({ stablePrefix: Buffer.from("stable bytes"), briefingBlock: briefing }).briefedBytes,
-    );
-  });
-
-  test("stable fingerprint is unchanged by volatile/angle changes (AC-1 + AC-3)", () => {
-    const base = { stablePrefix, briefingBlock: briefing };
-    const withVolatile = composeCacheAwareRequest({ ...base, volatileState: { tag: "x" } }).stableFingerprint;
-    const withAngle = composeCacheAwareRequest({ ...base, angleSuffix: "security" }).stableFingerprint;
-    const plain = composeCacheAwareRequest(base).stableFingerprint;
-    assert.equal(withVolatile, plain);
-    assert.equal(withAngle, plain);
-  });
-});
-
 describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact", () => {
   const fp = "sha256:" + "a".repeat(64);
   const plan = buildReviewDispatchPlan({
@@ -335,7 +244,7 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     capabilities: { harness: "claude" },
   });
 
-  test("records structure without duplicating briefing content", () => {
+  test("records the gate, head, shared prefix path, request groups and a plan hash", () => {
     assert.equal(plan.gate, "pre_approval_gate");
     assert.equal(plan.headSha, "abcdef1234567890");
     assert.ok(plan.sharedPrefixPath.endsWith("briefing-prefix.txt"));
@@ -344,17 +253,17 @@ describe("buildReviewDispatchPlan — AC-2: deterministic request-plan artifact"
     assert.match(plan.planHash, /^sha256:[0-9a-f]{64}$/);
   });
 
-  test("planHash is byte-deterministic", () => {
+  test("planHash does not depend on the key order of the input", () => {
     const b = buildReviewDispatchPlan({
-      gate: "pre_approval_gate",
-      headSha: "abcdef1234567890",
-      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
-      sharedPrefixHash: fp,
-      requestGroups: [
-        { model: "anthropic/claude-opus", requestPrefixFingerprint: fp, cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, ttlIntent: "5m", angles: ["correctness", "security"] },
-        { model: "anthropic/claude-haiku", requestPrefixFingerprint: fp, ttlIntent: "1h", angles: ["docs"] },
-      ],
       capabilities: { harness: "claude" },
+      requestGroups: [
+        { angles: ["correctness", "security"], ttlIntent: "5m", cacheBoundary: CACHE_BOUNDARY_AFTER_SHARED_PREFIX, requestPrefixFingerprint: fp, model: "anthropic/claude-opus" },
+        { angles: ["docs"], ttlIntent: "1h", requestPrefixFingerprint: fp, model: "anthropic/claude-haiku" },
+      ],
+      sharedPrefixHash: fp,
+      sharedPrefixPath: "tmp/gate-context/pre_approval_gate-abcdef1234567890.briefing-prefix.txt",
+      headSha: "abcdef1234567890",
+      gate: "pre_approval_gate",
     });
     assert.equal(b.planHash, plan.planHash);
   });
@@ -625,7 +534,7 @@ describe("buildAngleRequestGroups — angle -> model bucketing into requestGroup
   });
 });
 
-describe("sha256Hex — deterministic hashing + opaque markers", () => {
+describe("sha256Hex — deterministic hashing", () => {
   test("sha256Hex produces sha256:<64 hex> for a string", () => {
     assert.match(sha256Hex("x"), /^sha256:[0-9a-f]{64}$/);
   });
@@ -634,10 +543,6 @@ describe("sha256Hex — deterministic hashing + opaque markers", () => {
     const a = sha256Hex({ b: 1, a: 2 });
     const b = sha256Hex({ a: 2, b: 1 });
     assert.equal(a, b);
-  });
-
-  test("opaqueMarker marks harness-owned values as unverifiable", () => {
-    assert.match(opaqueMarker("model"), /^__opaque:/);
   });
 
   test("nested Buffers are canonicalized to hex (not Buffer.toJSON data array)", () => {
@@ -798,21 +703,21 @@ describe("verifyPromptLeadingAlignment — GATE-EXEC-BRIEFING-PREFIX layout chec
   });
 });
 
-describe("matchesDiffExcludeGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
+describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patterns (issue #1853)", () => {
   test("literal filename pattern matches only that exact path", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "package-lock.json"), false);
+    assert.equal(matchesGlob("package-lock.json", "package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "package-lock.json"), false);
   });
 
   test("**/ prefix matches the same basename at any depth, including the root", () => {
-    assert.equal(matchesDiffExcludeGlob("package-lock.json", "**/package-lock.json"), true);
-    assert.equal(matchesDiffExcludeGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("package-lock.json", "**/package-lock.json"), true);
+    assert.equal(matchesGlob("packages/app/package-lock.json", "**/package-lock.json"), true);
   });
 
   test("a single * matches within one path segment only", () => {
-    assert.equal(matchesDiffExcludeGlob("dist/foo.js", "dist/*.js"), true);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/*.js"), false);
-    assert.equal(matchesDiffExcludeGlob("dist/nested/foo.js", "dist/**"), true);
+    assert.equal(matchesGlob("dist/foo.js", "dist/*.js"), true);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/*.js"), false);
+    assert.equal(matchesGlob("dist/nested/foo.js", "dist/**"), true);
   });
 
   test("classifyDiffFileExclusion: DEFAULT_DIFF_EXCLUDE_GLOBS covers common lockfiles + generated trees", () => {

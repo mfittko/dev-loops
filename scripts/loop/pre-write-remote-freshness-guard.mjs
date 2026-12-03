@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runCommand } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { execFile } from "node:child_process";
 import { parseArgs, promisify } from "node:util";
 import { isBranchName, normalizeBaseBranch } from "../lib/anchor-base-ref.mjs";
@@ -10,6 +10,11 @@ const USAGE = `Usage: pre-write-remote-freshness-guard.mjs (--branch <name> | --
 const execFileAsync = promisify(execFile);
 const parseError = buildParseError(USAGE);
 const lines = (s) => s.split(/\r?\n/u).map((l) => l.trim()).filter((l) => l.length > 0);
+async function runGit(command, args, env, cwd) {
+  const result = await runChild(command, args, env, undefined, { cwd });
+  if (result.code !== 0) throw new Error(result.stderr.trim() || `${command} exited with code ${result.code}`);
+  return result.stdout;
+}
 
 /**
  * Stale-base preflight (issue 2885): fetch origin/<base> with an explicit refspec and report
@@ -20,7 +25,7 @@ export async function checkBaseFreshness({ base: rawBase, head: rawHead = "HEAD"
   // Scrub the git-dir overrides so every spawn targets cwd, never an inherited repository.
   const gitEnv = { ...env, GIT_TERMINAL_PROMPT: "0", LC_ALL: "C", LANGUAGE: "C" };
   for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
-  const git = async (args) => lines((await runCommand(gitCommand, args, { cwd, env: gitEnv })).stdout);
+  const git = async (args) => lines(await runGit(gitCommand, args, gitEnv, cwd));
   // `trusted`: the caller passes GitHub's baseRefName, which is always an origin branch, so skip the user-input remote-name probe.
   const base = trusted ? rawBase : normalizeBaseBranch(rawBase);
   const notBranch = (message) => ({ ok: false, error: "base_not_origin_branch", base: rawBase, message });
@@ -84,8 +89,8 @@ export async function staleBaseReason({ base, head, cwd, env = process.env, chec
     for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_COMMON_DIR"]) delete gitEnv[key];
     // No --short: it returns remotes/origin/<b> when a local branch named origin/<b> exists.
     const prefix = "refs/remotes/origin/";
-    base = await runCommand("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], { cwd, env: gitEnv })
-      .then(({ stdout }) => (stdout.trim().startsWith(prefix) ? stdout.trim().slice(prefix.length) : ""), () => "");
+    base = await runGit("git", ["symbolic-ref", "refs/remotes/origin/HEAD"], gitEnv, cwd)
+      .then((stdout) => (stdout.trim().startsWith(prefix) ? stdout.trim().slice(prefix.length) : ""), () => "");
     if (!base) return null;
   }
   const freshness = await check({ base, head, cwd, env, trusted: true });
@@ -131,20 +136,20 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
   if (options.base !== undefined) {
     const p = await checkBaseFreshness({ base: options.base, cwd, env, gitCommand });
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout: p.ok ? stdout : stderr, stderr });
+    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: p.ok ? stdout : stderr, stderr });
     if (!p.ok) process.exitCode = process.exitCode || 1;
     return p;
   }
-  await runCommand(gitCommand, ["fetch", "origin", options.branch], { cwd, env });
-  const { stdout: logOutput } = await runCommand(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], { cwd, env });
+  await runGit(gitCommand, ["fetch", "origin", options.branch], env, cwd);
+  const logOutput = await runGit(gitCommand, ["log", `HEAD..origin/${options.branch}`, "--oneline"], env, cwd);
   const newCommits = logOutput.split(/\r?\n/u).map(l => l.trim()).filter(l => l.length > 0);
   if (newCommits.length === 0) {
     const p = { ok: true, status: "up_to_date" };
-    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     return p;
   }
   const p = { ok: false, error: "remote_ahead", newCommits };
-  process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+  process.exitCode = emitResult(p, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
   return p;
 }
 

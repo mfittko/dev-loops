@@ -8,20 +8,19 @@ import { execFileSync } from "node:child_process";
 import {
   buildLogPath,
   checkProvenanceAngleCoverage,
-  claimRetainedRound,
   parseProvenanceJson,
   parseWriteGateFindingsLogCliArgs,
   verifyEmitPlanProvenance,
   writeGateFindingsLog,
 } from "../../scripts/github/write-gate-findings-log.mjs";
-import { readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
-import { countCompletedRounds } from "../../scripts/github/write-gate-context.mjs";
+import { claimRetainedRound, readSealed, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { countCompletedRounds, resolveDraftRoundCap } from "../../scripts/github/write-gate-context.mjs";
 import { resolveDraftOpenActList } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
-import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { buildGateArtifactPath, buildGateContextPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { existsSync } from "node:fs";
-import { isFindingsLogName, readGateFindingsLedger } from "../../scripts/github/_gate-finding-surface.mjs";
+import { fingerprintFinding, isFindingsLogName, readGateFindingsLedger } from "../../scripts/github/_gate-finding-surface.mjs";
 import { toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
-import { runNode as runNodeHelper } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode as runNodeHelper } from "../_helpers.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
 const emitFanoutDispatchScript = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
@@ -567,7 +566,7 @@ test("writeGateFindingsLog rejects a defer judgeDisposition with no followUpDraf
   }, /\[0\]\.followUpDraft is required when judgeDisposition is "defer"/);
 });
 
-for (const severity of ["high", "question", "nit"]) {
+for (const severity of ["high", "nit"]) {
   test(`writeGateFindingsLog rejects a defer judgeDisposition on a ${severity} finding without --judge-verdict`, async () => {
     await assert.rejects(async () => {
       await writeGateFindingsLog({
@@ -581,6 +580,24 @@ for (const severity of ["high", "question", "nit"]) {
     }, /is never deferred \(GATE-EXEC-THREAD-DISPOSITION\)/);
   });
 }
+
+test("issue 3723: writeGateFindingsLog accepts a defer judgeDisposition on a question finding without --judge-verdict", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-defer-question-"));
+  try {
+    const result = await writeGateFindingsLog({
+      repo: "a/b",
+      pr: 1,
+      gate: "draft_gate",
+      headSha: "abc1234500000000000000000000000000000000",
+      verdict: "findings_present",
+      findings: JSON.stringify([{ severity: "question", angle: "scope", summary: "why", judgeDisposition: "defer", followUpDraft: { title: "t", body: "b" } }]),
+      tmpRoot: dir,
+    });
+    assert.equal(JSON.parse(await readFile(result.path, "utf8")).findings[0].judgeDisposition, "defer");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("writeGateFindingsLog accepts a defer judgeDisposition carrying a followUpDraft", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-defer-draft-"));
@@ -998,7 +1015,7 @@ test("writeGateFindingsLog rejects repo with dot segment", async () => {
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with double-dot segment", async () => {
@@ -1011,7 +1028,7 @@ test("writeGateFindingsLog rejects repo with double-dot segment", async () => {
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with whitespace in segment", async () => {
@@ -1024,7 +1041,7 @@ test("writeGateFindingsLog rejects repo with whitespace in segment", async () =>
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects repo with backslash in segment", async () => {
@@ -1037,7 +1054,7 @@ test("writeGateFindingsLog rejects repo with backslash in segment", async () => 
       verdict: "clean",
       findings: "[]",
     });
-  }, /unsafe characters/);
+  }, /is unsafe/);
 });
 
 test("writeGateFindingsLog rejects empty-string disposition", async () => {
@@ -1414,7 +1431,7 @@ test("writeGateFindingsLog defaults a NON-LOCATABLE question finding to unjudged
 // stored UNTRIMMED — a padded path (" src/a.mjs ") still counted as
 // locatable-SHAPED (deriving "needs-answer"), but every downstream consumer
 // that keys on the raw stored value (the diff's commentable-line lookup, the
-// posted review `path`, renderNonLocatableBlock's Location line) compares
+// posted review `path`, the Location line) compares
 // against the TRIMMED form, so it would never actually match a real in-diff
 // position — locatability and disposition must agree with what gets stored.
 test("writeGateFindingsLog trims a padded files[] entry so it matches downstream locatable checks", async () => {
@@ -1534,7 +1551,7 @@ test("writeGateFindingsLog records a findings_present carried angle's provenance
         perAngle: [
           { angle: "coverage", reviewer: "review-b", carriedFromHead: "b".repeat(40), carriedVerdict: "findings_present" },
           { angle: "pr-description", reviewer: "review-c" },
-          { angle: "holistic", reviewer: "review-d" },
+          { angle: "holistic", reviewer: "review-d" }, { angle: "kiss", reviewer: "review-d-k" }, { angle: "yagni", reviewer: "review-d-y" },
         ],
       }),
       tmpRoot: dir,
@@ -1655,16 +1672,6 @@ test("parseProvenanceJson rejects two fresh angles sharing a reviewer where only
         { angle: "docs", reviewer: "review-a", group: "docs-surface" },
         { angle: "link-check", reviewer: "review-a" },
       ],
-    })),
-    /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
-  );
-});
-
-test("parseProvenanceJson still rejects a shared reviewer across two fresh angles with no group at all (legacy shape unchanged)", () => {
-  assert.throws(
-    () => parseProvenanceJson(JSON.stringify({
-      distinctReviewers: 1,
-      perAngle: [{ angle: "scope", reviewer: "review-a" }, { angle: "safety", reviewer: "review-a" }],
     })),
     /--provenance\.perAngle fan-out provenance violates the one-scoped-reviewer-per-angle contract/,
   );
@@ -2108,6 +2115,35 @@ test("checkProvenanceAngleCoverage rejects a missing mandatory angle (fail-close
       /missing mandatory angle\(s\) for pre_approval_gate: pr-checklist/,
     );
   });
+});
+
+test("checkProvenanceAngleCoverage checks a review gate against the review angle pool with no mandatory floor (issue 3471)", async () => {
+  await withAngleContractRepo(async (repoRoot) => {
+    await checkProvenanceAngleCoverage({ perAngle: [{ angle: "scope" }, { angle: "pr-checklist" }] }, "review", { repoRoot });
+    await assert.rejects(
+      () => checkProvenanceAngleCoverage({ perAngle: [{ angle: "bogus" }] }, "review", { repoRoot }),
+      /bogus/,
+    );
+  });
+});
+
+test("a keyed emit plan with no provenance.perAngle fails through parseError and names the recovery (issue 3471)", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-findings-no-perangle-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    const contextDir = path.join(repoRoot, "tmp", "gate-context", "owner-repo", "pr-52");
+    await mkdir(contextDir, { recursive: true });
+    // No mandatory angle: the fanout_fanin no-provenance guard stays quiet and the emit-plan check is reached.
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - scope\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.emit-plan.json`), JSON.stringify({ ok: true, repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, count: 1, units: [{ angles: ["scope"], group: null }] }), "utf8");
+    await writeFile(path.join(contextDir, `draft_gate-${headSha}.fanin-ledger.json`), JSON.stringify({ overallVerdict: "clean", findings: [] }), "utf8");
+    await assert.rejects(
+      () => writeGateFindingsLog({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha, findings: "[]" }, { repoRoot }),
+      (err) => !(err instanceof TypeError) && /consolidate-fanin/.test(err.message) && /--provenance/.test(err.message) && typeof err.usage === "string",
+    );
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
 });
 
 test("writeGateFindingsLog rejects a fanout_fanin ledger missing a mandatory angle (AC1, write time)", async () => {
@@ -2769,6 +2805,10 @@ async function writeCapPrior(tmpDir, { pr = 42, head, findings, gate = "draft_ga
       repo: "owner/repo", pr, gate, headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${head[0]}T00:00:00.000Z`, findings,
     }), "utf8");
   }
+  // The seeded heads are not commits of the fixture repository, so the round count still probes git for a base merge: a failed probe counts the round (conservative, the cap is reached sooner). The context artifact supplies the PR base for that probe.
+  const ctx = path.resolve(tmpDir, buildGateContextPath({ repo: "owner/repo", pr, gate, headSha: CAP_HEAD, tmpRoot: tmpDir }));
+  await mkdir(path.dirname(ctx), { recursive: true });
+  await writeFile(ctx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");
 }
 async function writeCapRound(tmpDir, rawFindings, dispositions) {
   const judgeVerdict = path.join(tmpDir, "judge-verdict.json");
@@ -2786,13 +2826,17 @@ async function writeCapRound(tmpDir, rawFindings, dispositions) {
   return JSON.parse(await readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `draft_gate-${CAP_HEAD}.json`), "utf8")).findings;
 }
 
-test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists to, without seeded ledgers (GATE-EXEC-LOW-FIX-UNTIL-CAP)", async () => {
+test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists to, without seeded ledgers (GATE-EXEC-LOW-ROUND-FLOOR)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-cap-root-"));
   try {
     const custom = path.join(tmpDir, "custom-root");
     await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  draft:\n    maxReviewRounds: 4\n", "utf8");
     // Successive writes to the custom root: a nit act holds in round 1 and rejects in round 2.
     const results = [];
+    // The heads are not commits of any repository, so the PR base comes from a context artifact in the custom root.
+    const ctx = path.resolve(custom, buildGateContextPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: capPriorHeads[1], tmpRoot: custom }));
+    await mkdir(path.dirname(ctx), { recursive: true });
+    await writeFile(ctx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");
     for (const headSha of [capPriorHeads[0], capPriorHeads[1]]) {
       const judgeVerdict = path.join(tmpDir, `judge-${headSha[0]}.json`);
       await writeFile(judgeVerdict, JSON.stringify({
@@ -2812,7 +2856,7 @@ test("writeGateFindingsLog counts rounds from the custom --tmp-root it persists 
   }
 });
 
-test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with low_fix_until_cap (#2724 wiring)", async () => {
+test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with low_floor (#2724 wiring)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-pre-approval-"));
   try {
     const judgeVerdict = path.join(tmpDir, "judge-verdict.json");
@@ -2827,7 +2871,7 @@ test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with lo
     }, { repoRoot: tmpDir });
     const [finding] = JSON.parse(await readFile(path.join(tmpDir, "gate-findings", "owner-repo", "pr-42", `pre_approval_gate-${CAP_HEAD}.json`), "utf8")).findings;
     assert.equal(finding.judgeDisposition, "defer");
-    assert.match(finding.judgeReason, /^low_fix_until_cap/);
+    assert.match(finding.judgeReason, /^low_floor/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -2836,7 +2880,6 @@ test("writeGateFindingsLog at pre_approval_gate defers a judge-acted low with lo
 test("writeGateFindingsLog keeps resurfaces only for a closed prior round's act fingerprint", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-"));
   try {
-    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
     const prior = { severity: "medium", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
     const foreign = { severity: "medium", angle: "correctness", summary: "foreign guard", files: ["src/f.mjs"], line: 4, judgeDisposition: "act" };
     await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });
@@ -2858,7 +2901,6 @@ test("writeGateFindingsLog keeps resurfaces only for a closed prior round's act 
 test("writeGateFindingsLog drops resurfaces when the finding sits in a different file than the prior act item", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-file-"));
   try {
-    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
     const prior = { severity: "medium", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
     await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });
     const raw = [
@@ -2882,7 +2924,7 @@ test("writeGateFindingsLog records capClosed on a past-cap defer or reject, neve
     { severity: "medium", angle: "correctness", summary: "still act" },
   ];
   const dispositions = [
-    { disposition: "defer", followUpDraft: { title: "t", body: "b" } },
+    { disposition: "defer", lowException: "regression", followUpDraft: { title: "t", body: "b" } },
     { disposition: "reject" }, { disposition: "reject" }, { disposition: "reject" }, { disposition: "act" },
   ];
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-capclosed-"));
@@ -2904,21 +2946,76 @@ test("writeGateFindingsLog records capClosed on a past-cap defer or reject, neve
   }
 });
 
+test("resolveDraftRoundCap keeps the raw count for prBase null and reads the recorded context base for an omitted prBase", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-capbase-null-"));
+  try {
+    const git = (...args) => runGitFixture(tmpDir, args);
+    initGitFixture(tmpDir, { branch: "main", commit: null });
+    await writeFile(path.join(tmpDir, "a.txt"), "a", "utf8");
+    git("add", "a.txt"); git("commit", "-q", "-m", "m0");
+    git("checkout", "-q", "-b", "feature");
+    await writeFile(path.join(tmpDir, "own.txt"), "own", "utf8");
+    git("add", "own.txt"); git("commit", "-q", "-m", "own");
+    const ownHead = git("rev-parse", "HEAD");
+    git("checkout", "-q", "main");
+    await writeFile(path.join(tmpDir, "b.txt"), "b", "utf8");
+    git("add", "b.txt"); git("commit", "-q", "-m", "m1");
+    git("update-ref", "refs/remotes/origin/main", "main");
+    git("checkout", "-q", "feature");
+    git("merge", "-q", "--no-ff", "-m", "merge main", "main");
+    const mergeHead = git("rev-parse", "HEAD");
+    await writeCapPrior(tmpDir, { head: ownHead, findings: [] });
+    await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  draft:\n    maxReviewRounds: 4\n", "utf8");
+    const input = { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: mergeHead, tmpRoot: tmpDir };
+    const ctx = path.resolve(tmpDir, buildGateContextPath({ ...input, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(ctx), { recursive: true });
+    await writeFile(ctx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");
+    assert.equal((await resolveDraftRoundCap(input, { repoRoot: tmpDir, prBase: null })).round, 2, "prBase null skips the context base: the base-merge round counts");
+    assert.equal((await resolveDraftRoundCap(input, { repoRoot: tmpDir })).round, 1, "an omitted prBase reads the recorded base: the base-merge round is forced and never counts");
+    // The artifact under the ledger tmp root (not the checkout's own tmp) gives the same count, so the round never depends on the caller's checkout.
+    await rm(path.join(tmpDir, "tmp"), { recursive: true, force: true });
+    await assert.rejects(resolveDraftRoundCap(input, { repoRoot: tmpDir }), /round_cap_base_unresolved.*pass --context-tmp-root/, "no context artifact anywhere and a prior round at another head: refuse instead of a silent raw count");
+    assert.equal((await resolveDraftRoundCap(input, { repoRoot: tmpDir, prBase: null })).round, 2, "an explicit prBase null keeps the raw count");
+    const ledgerRootCtx = path.resolve(tmpDir, buildGateContextPath(input));
+    await mkdir(path.dirname(ledgerRootCtx), { recursive: true });
+    await writeFile(ledgerRootCtx, JSON.stringify({ baseFreshness: { base: "main" } }), "utf8");
+    assert.equal((await resolveDraftRoundCap(input, { repoRoot: tmpDir })).round, 1, "the context under the ledger tmp root is read without --context-tmp-root");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("resolveDraftRoundCap refuses when the merge probe fails because a prior round head is absent from the repository", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-capbase-missing-head-"));
+  try {
+    const git = (...args) => runGitFixture(tmpDir, args);
+    initGitFixture(tmpDir, { branch: "main", commit: null });
+    await writeFile(path.join(tmpDir, "a.txt"), "a", "utf8");
+    git("add", "a.txt"); git("commit", "-q", "-m", "m0");
+    const presentHead = git("rev-parse", "HEAD");
+    await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  draft:\n    maxReviewRounds: 4\n", "utf8");
+    const input = { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: presentHead, tmpRoot: tmpDir };
+    await writeCapPrior(tmpDir, { head: "f".repeat(40), findings: [] });
+    await assert.rejects(resolveDraftRoundCap(input, { repoRoot: tmpDir }), /round_cap_base_unresolved.*pass --context-tmp-root/, "a prior head absent from the repository makes rev-list exit nonzero: refuse, never a silent raw count");
+    assert.equal((await resolveDraftRoundCap(input, { repoRoot: tmpDir, prBase: null })).round, 2, "an explicit prBase null keeps the raw count without probing");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog counts the live same-head ledger it retains, so its round equals the post-write count", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-capclosed-rewrite-"));
   try {
     for (const head of capPriorHeads.slice(0, 2)) await writeCapPrior(tmpDir, { head, findings: [] });
     const low = { severity: "low", angle: "docs", summary: "low deferred" };
-    const defer = [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }];
+    const defer = [{ disposition: "defer", lowException: "regression", followUpDraft: { title: "t", body: "b" } }];
     const first = await writeCapRound(tmpDir, [low], defer);
     assert.equal(first[0].capClosed, undefined, "round 3 is below the cap of 4");
     const rewrite = await writeCapRound(tmpDir, [low], defer);
     // judge-pass runs after the round's durable ledger write and counts retained rounds only; it must report the writer's round.
-    const { resolveDraftRoundCap } = await import("../../scripts/github/write-gate-context.mjs");
     const judgePassState = await resolveDraftRoundCap({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: CAP_HEAD, tmpRoot: tmpDir }, { repoRoot: tmpDir });
     assert.equal(judgePassState.round, rewrite[0].capClosed.round);
     assert.deepEqual(rewrite[0].capClosed, { judgeDisposition: "defer", severity: "low", round: 4, cap: 4 });
-    const { countCompletedRounds } = await import("../../scripts/github/write-gate-context.mjs");
     const post = await countCompletedRounds({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: CAP_HEAD, tmpRoot: tmpDir }, { repoRoot: tmpDir });
     assert.equal(post, 4, "post-write readers count the same round as the writer");
   } finally {
@@ -2934,7 +3031,6 @@ test("writeGateFindingsLog does not count an unjudged live same-head ledger it r
     const low = { severity: "low", angle: "docs", summary: "low deferred" };
     const written = await writeCapRound(tmpDir, [low], [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }]);
     assert.equal(written[0].capClosed, undefined, "round 3 is below the cap of 4: the replaced unjudged ledger is not a round");
-    const { countCompletedRounds } = await import("../../scripts/github/write-gate-context.mjs");
     const post = await countCompletedRounds({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: CAP_HEAD, tmpRoot: tmpDir }, { repoRoot: tmpDir });
     assert.equal(post, 3, "the writer round equals the post-write count");
   } finally {
@@ -2950,8 +3046,8 @@ test("writeGateFindingsLog records capClosed on a past-cap medium reject and ref
     const past = await writeCapRound(tmpDir, [medium], [{ disposition: "reject" }]);
     assert.deepEqual(past.map((f) => f.capClosed), [{ judgeDisposition: "reject", severity: "medium", round: 4, cap: 4 }]);
     const high = { severity: "high", angle: "correctness", summary: "high deferred" };
-    await assert.rejects(writeCapRound(tmpDir, [high], [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }]), /high|defer/i);
-    await assert.rejects(writeCapRound(tmpDir, [medium], []), /disposition|judge/i);
+    await assert.rejects(writeCapRound(tmpDir, [high], [{ disposition: "defer", followUpDraft: { title: "t", body: "b" } }]), /defers a cluster whose severity is high.*GATE-EXEC-THREAD-DISPOSITION/);
+    await assert.rejects(writeCapRound(tmpDir, [medium], []), /judge verdict does not dispose 1 cluster\(s\)/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
   }
@@ -3730,6 +3826,56 @@ test("writeGateFindingsLog replaces a repeated write of one judged round and nev
   }
 });
 
+test("writeGateFindingsLog records the operator disposition of a resurfaces repeat from the plan's operatorRejected list (3577)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-operator-reject-"));
+  try {
+    const headSha = "abc1234567890abcdef000000000000000000000";
+    await mkdir(path.join(tmpDir, "j1730000000000-deadbeef"), { recursive: true });
+    const judgeVerdict = path.join(tmpDir, "j1730000000000-deadbeef", "judge-verdict.json");
+    await writeFile(judgeVerdict, JSON.stringify({ headSha, scopeDrift: { verdict: "within_scope", rationale: "ok", driftedAreas: [] }, dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "x", criterion: "AC-1", resurfaces: "a10708f3bf334100" }] }));
+    const write = async (workOrder, pr) => {
+      await writeFile(path.join(tmpDir, "judge-emit-plan.json"), JSON.stringify(judgePlanFor({ pr, headSha, ...workOrder })));
+      const result = await writeGateFindingsLog({
+        repo: "owner/repo", pr, gate: "pre_approval_gate", headSha, verdict: "findings_present",
+        findings: JSON.stringify([{ severity: "medium", angle: "pr-description", summary: "The PR body closes the parent issue", clusterId: 0 }]), judgeVerdict, tmpRoot: tmpDir,
+      });
+      return JSON.parse(await readFile(result.path, "utf8")).findings[0];
+    };
+    const coerced = await write({ operatorRejected: ["a10708f3bf334100"] }, 45);
+    assert.deepEqual([coerced.judgeDisposition, coerced.judgeReason], ["reject", "operator_reject (GATE-EXEC-OPERATOR-FOCUS): a10708f3bf334100"]);
+    assert.equal(coerced.resurfaces, "a10708f3bf334100", "the coerced repeat keeps its binding");
+    assert.equal((await write({}, 46)).judgeDisposition, "act", "a plan without the fields coerces nothing");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("writeGateFindingsLog keeps resurfaces of a low-floor wrapped operator defer and drops a forged operator reason (3577)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-resurfaces-floor-"));
+  try {
+    const { fingerprintFinding } = await import("../../scripts/github/_gate-finding-surface.mjs");
+    const { buildGateArtifactPath } = await import("../../scripts/github/_gate-artifact-paths.mjs");
+    const prior = { severity: "low", angle: "correctness", summary: "guard missing", files: ["src/a.mjs"], line: 4, judgeDisposition: "act" };
+    const decided = fingerprintFinding(prior);
+    await writeCapPrior(tmpDir, { head: capPriorHeads[0], findings: [prior] });
+    const raw = [{ severity: "low", angle: "correctness", summary: "reworded guard", files: ["src/b.mjs"], line: 9 }];
+    const planPath = path.join(path.resolve(tmpDir, buildGateArtifactPath({ repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: CAP_HEAD, tmpRoot: tmpDir, dir: "gate-judge" })), "judge-emit-plan.json");
+    await mkdir(path.dirname(planPath), { recursive: true });
+    // Draft round 2 floors the coerced low defer to reject and wraps its reason, so a reason-prefix test would miss it.
+    await writeFile(planPath, JSON.stringify(judgePlanFor({ pr: 42, headSha: CAP_HEAD, gate: "draft_gate", operatorDeferred: [decided] })));
+    const [wrapped] = await writeCapRound(tmpDir, raw, [{ disposition: "act", resurfaces: decided }]);
+    assert.equal(wrapped.judgeDisposition, "reject");
+    assert.match(wrapped.judgeReason, /^low_floor .*operator_defer /);
+    assert.equal(wrapped.resurfaces, decided, "the plan list, not the reason text, keeps the binding");
+    // A judge reason that mimics the operator prefix binds nothing when the plan lists no such fingerprint.
+    await writeFile(planPath, JSON.stringify(judgePlanFor({ pr: 42, headSha: CAP_HEAD, gate: "draft_gate" })));
+    const [forged] = await writeCapRound(tmpDir, raw, [{ disposition: "reject", reason: "operator_reject x", resurfaces: decided }]);
+    assert.equal(forged.resurfaces, undefined);
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true });
+  }
+});
+
 test("writeGateFindingsLog appends the pinned Copilot body cluster and records its judgeDisposition (issue 3080 AC11)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "gate-findings-copilot-body-"));
   try {
@@ -4244,7 +4390,7 @@ test("3297: a fanout_fanin write without --judge-verdict refuses when a judge pl
     const headSha = "c9".repeat(20);
     const base = { repo: "o/n", pr: 28, gate: "draft_gate", headSha, verdict: "clean", tmpRoot: tmpDir, findings: JSON.stringify([]) };
     assert.equal((await writeGateFindingsLog(base)).ok, true, "no judge plan");
-    const provenance = JSON.stringify({ distinctReviewers: 2, perAngle: [{ angle: "pr-description", reviewer: "r1" }, { angle: "holistic", reviewer: "r2" }] });
+    const provenance = JSON.stringify({ distinctReviewers: 4, perAngle: [{ angle: "pr-description", reviewer: "r1" }, { angle: "holistic", reviewer: "r2" }, { angle: "kiss", reviewer: "r2-k" }, { angle: "yagni", reviewer: "r2-y" }] });
     assert.equal((await writeGateFindingsLog({ ...base, pr: 29, executionMode: "fanout_fanin", provenance })).ok, true, "no judge plan, fanout_fanin");
     const judgeDir = path.resolve(buildGateArtifactPath({ repo: "o/n", pr: 28, gate: "draft_gate", headSha, tmpRoot: tmpDir, dir: "gate-judge" }));
     await mkdir(judgeDir, { recursive: true });

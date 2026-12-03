@@ -1,6 +1,6 @@
 /**
  * watcher-exclusivity.mjs — dev-loop execution-cap watcher-exclusivity
- * resolver. Mirrors ./reviewer-unit-bound.mjs and ./role-budget-bound.mjs's
+ * resolver. Mirrors ./reviewer-unit-bound.mjs's
  * style: a bounded, deterministic primitive that resolves the current
  * watch-owner verdict for a (target, head, wait-kind) boundary from
  * caller-supplied lease/transition evidence, and always fails closed
@@ -22,7 +22,7 @@
  * tell whether the process invoking it IS the recorded lease owner — that
  * caller-identity check (verifying the calling runner matches
  * `evidence.owner`, and gating the wait before it starts) is the consumer's
- * responsibility and is deferred to the slice-b live wiring.
+ * responsibility; `scripts/loop/run-watch-cycle.mjs` enforces it live.
  *
  * Pure and offline: no runtime/harness adapter import, no file reads, no
  * network, no state held across calls. This primitive is a post-hoc verdict
@@ -32,6 +32,7 @@
  */
 
 import { EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY } from "./timeout-policy.mjs";
+import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
 
 /** Wait kinds this primitive recognizes. */
 export const WATCH_KINDS = Object.freeze(["copilot_review", "ci", "workflow_run"]);
@@ -60,29 +61,17 @@ const ADVANCING_TRANSITION_STATUSES = new Set(["changed", "completed"]);
 /** Transition statuses that keep a matching owner in a healthy wait (never advance). */
 const WAITING_TRANSITION_STATUSES = new Set(["timeout", "idle", "pending"]);
 
-/** @param {unknown} value @returns {boolean} */
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-/**
- * Recursively freeze a plain object/array value's own nested plain
- * objects/arrays. A shallow Object.freeze leaves nested values mutable.
- * Recurses into children even when the current container is already frozen.
- * A WeakSet cycle guard prevents infinite recursion on a cyclic object graph.
- * @param {unknown} value
- * @param {WeakSet<object>} [seen]
- * @returns {unknown} the same value, deep-frozen.
- */
-function deepFreeze(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== "object" || seen.has(value)) {
-    return value;
+/** Throw a TypeError unless `obj` carries a valid target, head and waitKind. */
+function assertIdentityFields(obj, label) {
+  if (!isNonEmptyString(obj.target)) {
+    throw new TypeError(`${label}.target must be a non-empty string`);
   }
-  seen.add(value);
-  for (const key of Object.keys(value)) {
-    deepFreeze(value[key], seen);
+  if (!isNonEmptyString(obj.head)) {
+    throw new TypeError(`${label}.head must be a non-empty string`);
   }
-  return Object.freeze(value);
+  if (!WATCH_KINDS.includes(obj.waitKind)) {
+    throw new TypeError(`${label}.waitKind must be one of ${WATCH_KINDS.join(", ")}, got ${JSON.stringify(obj.waitKind)}`);
+  }
 }
 
 /**
@@ -95,15 +84,7 @@ function validateBoundary(boundary) {
   if (!boundary || typeof boundary !== "object") {
     throw new TypeError("resolveWatchOwnership requires boundary to be an object");
   }
-  if (!isNonEmptyString(boundary.target)) {
-    throw new TypeError("boundary.target must be a non-empty string");
-  }
-  if (!isNonEmptyString(boundary.head)) {
-    throw new TypeError("boundary.head must be a non-empty string");
-  }
-  if (!WATCH_KINDS.includes(boundary.waitKind)) {
-    throw new TypeError(`boundary.waitKind must be one of ${WATCH_KINDS.join(", ")}, got ${JSON.stringify(boundary.waitKind)}`);
-  }
+  assertIdentityFields(boundary, "boundary");
   return { target: boundary.target.trim(), head: boundary.head.trim(), waitKind: boundary.waitKind };
 }
 
@@ -121,15 +102,7 @@ function validateOwner(owner) {
   if (!isNonEmptyString(owner.runId)) {
     throw new TypeError("evidence.owner.runId must be a non-empty string");
   }
-  if (!isNonEmptyString(owner.target)) {
-    throw new TypeError("evidence.owner.target must be a non-empty string");
-  }
-  if (!isNonEmptyString(owner.head)) {
-    throw new TypeError("evidence.owner.head must be a non-empty string");
-  }
-  if (!WATCH_KINDS.includes(owner.waitKind)) {
-    throw new TypeError(`evidence.owner.waitKind must be one of ${WATCH_KINDS.join(", ")}, got ${JSON.stringify(owner.waitKind)}`);
-  }
+  assertIdentityFields(owner, "evidence.owner");
   if (!isNonEmptyString(owner.updatedAt) || Number.isNaN(Date.parse(owner.updatedAt))) {
     throw new TypeError("evidence.owner.updatedAt must be a non-empty, Date.parse-able timestamp string");
   }
@@ -154,15 +127,7 @@ function validateTransition(transition) {
   if (typeof transition !== "object") {
     throw new TypeError("evidence.transition must be null or an object");
   }
-  if (!isNonEmptyString(transition.target)) {
-    throw new TypeError("evidence.transition.target must be a non-empty string");
-  }
-  if (!isNonEmptyString(transition.head)) {
-    throw new TypeError("evidence.transition.head must be a non-empty string");
-  }
-  if (!WATCH_KINDS.includes(transition.waitKind)) {
-    throw new TypeError(`evidence.transition.waitKind must be one of ${WATCH_KINDS.join(", ")}, got ${JSON.stringify(transition.waitKind)}`);
-  }
+  assertIdentityFields(transition, "evidence.transition");
   if (!isNonEmptyString(transition.status)) {
     throw new TypeError("evidence.transition.status must be a non-empty string");
   }

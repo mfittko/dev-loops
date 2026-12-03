@@ -16,7 +16,7 @@ import { assertWritableBody } from "../github/issue-ops.mjs";
  *
  * - Unknown options/positionals throw `Unknown argument: <raw>`.
  * - A string option whose value is missing or looks like another flag throws
- *   `Missing value for <--flag>` (matching {@link requireOptionValue}).
+ *   `Missing value for <--flag>`.
  *
  * Returns a Map of canonical option name -> value (last-wins for repeats, which
  * matches the legacy while/shift loops that simply reassigned on each match).
@@ -81,19 +81,10 @@ function toCliError(message, parseError) {
   return new Error(message);
 }
 
-export function requireOptionValue(args, flag, parseError = null, { flagPattern = /^--/u } = {}) {
-  const value = args.shift();
-  if (typeof value !== "string" || value.length === 0 || flagPattern.test(value)) {
-    throw toCliError(`Missing value for ${flag}`, parseError);
-  }
-  return value;
-}
-
 /**
- * Token-based equivalent of {@link requireOptionValue} for callers that have
- * migrated to node:util parseArgs with `tokens: true`. Validates the value
- * attached to a parsed option token, rejecting missing or flag-like values with
- * the same `Missing value for <--flag>` message the legacy parsers emitted.
+ * Validates the value attached to a parsed node:util parseArgs option token
+ * (`tokens: true`), rejecting missing or flag-like values with
+ * `Missing value for <--flag>`.
  *
  * @param {{ value?: string, rawName?: string }} token - a parseArgs option token
  * @param {(message: string) => Error} [parseError]
@@ -156,23 +147,24 @@ export function parseAllowedRefsCsv(value, flag, parseError = null) {
 // so a caller that needs stdin no longer has to reach for a second, separately
 // injected runner — every gh call in a script can route through the ONE
 // runChild its tests already stub.
-// `timeoutMs` is optional and additive: when set, spawn kills the child at the bound, so the close handler settles with a signal exit.
+// `timeoutMs` is optional and additive: when set, spawn kills the child at the bound, so the close handler settles with a signal exit and `timedOut: true`.
 // Every default-runner `gh` call takes a gh-throttle slot first.
-// A secondary rate limit backs off once, retakes a slot and retries; a second one throws RATE_LIMITED.
+// A secondary rate limit or pre-send transport failure backs off once, retakes a slot and retries; a second secondary limit throws RATE_LIMITED, and a second transport failure returns the failed result unchanged.
 // `sleep` is a test seam. gh-throttle and gh are imported lazily to avoid an import cycle.
-export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep } = {}) {
+// `cwd` is optional: it sets the child's working directory and the checkout the gh slot is taken for.
+export async function runChild(command, args, env = process.env, stdinText = undefined, { timeoutMs, sleep, cwd } = {}) {
   const once = async () => {
-    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env });
-    return spawnChild(command, args, env, stdinText, timeoutMs);
+    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd });
+    return spawnChild(command, args, env, stdinText, timeoutMs, cwd);
   };
   if (command !== "gh") return once();
   return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep });
 }
 
-function spawnChild(command, args, env, stdinText, timeoutMs) {
+function spawnChild(command, args, env, stdinText, timeoutMs, cwd) {
   return new Promise((resolve, reject) => {
     const startedAt = Date.now();
-    const child = spawn(command, args, { env, timeout: timeoutMs, killSignal: "SIGKILL", stdio: [stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
+    const child = spawn(command, args, { cwd, env, timeout: timeoutMs, killSignal: "SIGKILL", stdio: [stdinText === undefined ? "ignore" : "pipe", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
@@ -182,7 +174,8 @@ function spawnChild(command, args, env, stdinText, timeoutMs) {
     }
     child.on("error", reject);
     child.on("close", (code) => {
-      resolve({ code, stdout, stderr });
+      // `child.killed` is true only when this process sent the signal, so the spawn timer's kill is the one a signal death can be told from.
+      resolve(timeoutMs !== undefined && child.killed ? { code, stdout, stderr, timedOut: true } : { code, stdout, stderr });
       if (command === "gh") recordGhCall(args, { durationMs: Date.now() - startedAt, status: code ?? 1, stderr });
     });
   });
@@ -202,42 +195,40 @@ function spawnChild(command, args, env, stdinText, timeoutMs) {
  * @param {string} [input.body] — inline body value, returned as-is when no bodyFile
  * @param {string} [input.bodyFile] — path to read the body from ("-" = stdin, when allowStdin)
  * @param {boolean} [input.allowEmptyBody] — skip the empty/`null` refusal (`--allow-empty-body`); default false
+ * @param {string} [input.emptyBodyRemedy] — recovery text appended to the `null` refusal; default names `--allow-empty-body`
  * @param {boolean} [input.allowStdin] — honor `bodyFile === "-"` as stdin (fd 0); default false
  * @returns {Promise<string | undefined>}
  */
-export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false } = {}) {
+export async function resolveBodyOrFile({ body, bodyFile, allowStdin = false, allowEmptyBody = false, emptyBodyRemedy } = {}) {
   if (bodyFile === undefined || bodyFile === null) {
-    if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody);
+    if (body !== undefined) assertWritableBody(body, "--body", allowEmptyBody, emptyBodyRemedy);
     return body;
   }
   // fs/promises readFile does not accept an integer fd, so stdin (fd 0) is
   // read synchronously via readFileSync, which does accept one.
   const content = allowStdin && bodyFile === "-" ? readFileSync(0, "utf8") : await readFile(bodyFile, "utf8");
-  assertWritableBody(content, `--body-file ${bodyFile}`, allowEmptyBody);
+  assertWritableBody(content, `--body-file ${bodyFile}`, allowEmptyBody, emptyBodyRemedy);
   return content;
 }
 
-// Same gh pacing and one-retry secondary-limit backoff as runChild; `sleep` is the only test seam.
-export async function runCommand(command, args, { cwd = process.cwd(), env = process.env, sleep } = {}) {
-  const once = async () => {
-    if (command === "gh") await (await import("../github/gh-throttle.mjs")).takeGhSlot({ env, cwd });
-    return spawnCommand(command, args, cwd, env);
-  };
-  if (command !== "gh") return once();
-  return (await import("../github/gh.mjs")).withSecondaryLimitBackoff(once, { sleep });
+// POSIX single-quote a value so a pasted command reproduces the exact bytes; a value of only safe characters stays bare.
+export const shellQuote = (value) => {
+  const text = String(value);
+  return /^[\w./:=@-]+$/.test(text) ? text : `'${text.replaceAll("'", "'\\''")}'`;
+};
+
+export function assertPlausibleRef(ref, label, onError = (message) => new Error(message)) {
+  if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
+    throw onError(`${label} must be a plausible git ref (no leading '-', no '..')`);
+  }
 }
 
-function spawnCommand(command, args, cwd, env) {
-  return new Promise((resolve, reject) => {
-    const child = spawn(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
-    let stdout = "";
-    let stderr = "";
-    child.stdout.on("data", (chunk) => { stdout += String(chunk); });
-    child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", reject);
-    child.on("close", (code) => {
-      if (code === 0) { resolve({ stdout, stderr }); return; }
-      reject(new Error(stderr.trim().length > 0 ? stderr.trim() : `${command} exited with code ${code}`));
-    });
-  });
+/** One assertion for every gh invocation that returns a runChild result. */
+export function assertGhSuccess(result, label = "gh command") {
+  if (result.code !== 0) {
+    throw new Error(`${label} failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
+  }
 }
+
+/** A boolean CLI flag value: absent or bare means true, `true`/`1` mean true, anything else (`false`, `0`) means false. */
+export const booleanFlagValue = (v) => v === undefined || v === true || /^(?:true|1)$/iu.test(String(v));

@@ -10,8 +10,6 @@ import {
   decideEnqueueRefinementGate,
   detectAcDodMatrix,
   detectIssueRefinementArtifact,
-  detectLinkedRefinementDoc,
-  detectGrillMarker,
   detectGrillEmbedHeading,
   derivePrChecklistsFromIssueMatrix,
   diffPrBodyAgainstIssue,
@@ -20,7 +18,6 @@ import {
   extractUncheckedChecklistItems,
   isGateOutcomeItem,
   parseMarkdownSections,
-  summarizeRefinementGateCheck,
   validatePrBodySpec,
 } from "../src/loop/issue-refinement-artifact.mjs";
 
@@ -187,8 +184,8 @@ test("detectAcDodMatrix accepts a 3-column matrix with a leading index column, r
   assert.equal(m.rowCount, 2);
   // criterion/evidence read from the NAMED columns, never the index cell.
   assert.deepEqual(m.rows, [
-    { criterion: "The schema accepts the documented config.", evidence: "QueueConfig accepts statusColumns and stateColumnMap." },
-    { criterion: "A consumer config loads.", evidence: "Config load reports no validation error." },
+    { criterion: "The schema accepts the documented config.", evidence: "QueueConfig accepts statusColumns and stateColumnMap.", rowNumber: 1 },
+    { criterion: "A consumer config loads.", evidence: "Config load reports no validation error.", rowNumber: 2 },
   ]);
 });
 
@@ -205,7 +202,7 @@ test("detectAcDodMatrix accepts a 3-column matrix with an empty leading header c
   assert.equal(m.valid, true);
   assert.equal(m.rowCount, 1);
   assert.deepEqual(m.rows, [
-    { criterion: "The parser accepts indexed rows.", evidence: "A unit test covers the indexed shape." },
+    { criterion: "The parser accepts indexed rows.", evidence: "A unit test covers the indexed shape.", rowNumber: 1 },
   ]);
 });
 
@@ -235,6 +232,25 @@ test("detectAcDodMatrix still fails closed on an empty (header-only) indexed mat
   assert.equal(m.found, true);
   assert.equal(m.valid, false);
   assert.match(m.reason, /empty/);
+});
+
+test("detectAcDodMatrix keeps an escaped pipe inside a cell and drops the backslash", () => {
+  const body = [
+    "## Acceptance criteria / Definition of Done", "",
+    "| Acceptance criterion | Definition of Done |",
+    "|---|---|",
+    "| AC1 the grep alternation finds both words | D1 a test greps for `foo\\|bar` and passes |",
+    "| AC2 a path like C:\\dir is kept as is | D2 the cell ends with \\| |",
+    "",
+  ].join("\n");
+  const m = detectAcDodMatrix(body);
+  assert.equal(m.valid, true);
+  assert.equal(m.rowCount, 2);
+  assert.equal(m.rows.length, 2);
+  assert.equal(m.rows[1].criterion, "AC2 a path like C:\\dir is kept as is");
+  assert.equal(m.rows[1].evidence, "D2 the cell ends with |");
+  assert.equal(m.rows[0].criterion, "AC1 the grep alternation finds both words");
+  assert.equal(m.rows[0].evidence, "D1 a test greps for `foo|bar` and passes");
 });
 
 // ---------------------------------------------------------------------------
@@ -433,13 +449,6 @@ test("#1951 AC2: a malformed/identifier-only matrix fails closed with malformed_
   assert.equal(result.source, REFINEMENT_SOURCE.ISSUE_BODY_MATRIX);
 });
 
-test("#1951: a valid matrix without an explicit Non-goals section fails closed with missing_explicit_non_goals", () => {
-  const result = detectIssueRefinementArtifact({ body: "## Problem\n\nX\n" + MATRIX });
-  assert.equal(result.hasACs, false);
-  assert.equal(result.source, REFINEMENT_SOURCE.ISSUE_BODY_MATRIX);
-  assert.equal(result.finding, MISSING_EXPLICIT_NON_GOALS_FINDING);
-});
-
 test("#1951: interactive issue-side checklists alongside the matrix do not change the pass, and take precedence for acItems", () => {
   const body = [
     "## Acceptance criteria", "", "- [ ] AC1 checklist item", "",
@@ -458,6 +467,7 @@ test("detectIssueRefinementArtifact detects a linked refinement doc path (a comp
   const result = detectIssueRefinementArtifact({
     body: "## Problem\n\nX\n\nSee `tmp/refinement/532-plan.md` for the matrix.\n" + NGOALS,
     issueNumber: 532,
+    resolveLinkedDoc: () => true,
   });
   assert.equal(result.hasACs, true);
   assert.equal(result.source, REFINEMENT_SOURCE.LINKED_DOC);
@@ -476,46 +486,6 @@ test("detectIssueRefinementArtifact rejects a Refinement section without explici
   assert.equal(result.finding, "missing_refinement_artifact");
 });
 
-test("detectIssueRefinementArtifact returns finding for empty body", () => {
-  const result = detectIssueRefinementArtifact({ body: "" });
-  assert.equal(result.hasACs, false);
-  assert.equal(result.source, REFINEMENT_SOURCE.MISSING);
-  assert.equal(result.finding, "missing_refinement_artifact");
-});
-
-test("detectLinkedRefinementDoc finds explicit tmp/refinement path", () => {
-  const linked = detectLinkedRefinementDoc("See `tmp/refinement/532-plan.md` for ACs.");
-  assert.equal(linked.found, true);
-  assert.equal(linked.path, "tmp/refinement/532-plan.md");
-});
-
-// ---------------------------------------------------------------------------
-// summarizeRefinementGateCheck (draft-gate wrapper)
-// ---------------------------------------------------------------------------
-
-test("summarizeRefinementGateCheck maps to clean verdict when the matrix + Non-goals are present", () => {
-  const summary = summarizeRefinementGateCheck({ body: "## Problem\n\nX\n" + MATRIX + NGOALS });
-  assert.equal(summary.verdict, "clean");
-  assert.equal(summary.finding, null);
-  assert.equal(summary.blocking, false);
-});
-
-test("summarizeRefinementGateCheck blocks when the mapping matrix is missing", () => {
-  const summary = summarizeRefinementGateCheck({
-    body: "## Acceptance criteria\n\n- [ ] AC1\n\n## Definition of done\n\n- [ ] done\n" + NGOALS,
-  });
-  assert.equal(summary.verdict, "blocked");
-  assert.equal(summary.finding, MISSING_AC_DOD_MATRIX_FINDING);
-  assert.equal(summary.blocking, true);
-});
-
-test("summarizeRefinementGateCheck maps to blocked verdict when artifact missing", () => {
-  const summary = summarizeRefinementGateCheck({ body: "## Problem\n\nX\n" });
-  assert.equal(summary.verdict, "blocked");
-  assert.equal(summary.finding, "missing_refinement_artifact");
-  assert.equal(summary.blocking, true);
-});
-
 // ---------------------------------------------------------------------------
 // decideEnqueueRefinementGate
 // ---------------------------------------------------------------------------
@@ -529,6 +499,7 @@ test("decideEnqueueRefinementGate enqueues a matrix-refined issue into the picku
 test("decideEnqueueRefinementGate enqueues a linked-doc-only refined issue into the pickup column", () => {
   const artifact = detectIssueRefinementArtifact({
     body: "## Plan\n\nSee tmp/refinement/10-plan.md for details.\n" + NGOALS,
+    resolveLinkedDoc: () => true,
   });
   const decision = decideEnqueueRefinementGate({ artifact, targetIsPickup: true, auto: false });
   assert.deepEqual(decision, { action: "enqueue" });
@@ -672,13 +643,32 @@ test("#1951 a resolvable linked doc WITHOUT an explicit Non-goals section fails 
   assert.equal(artifact.finding, MISSING_EXPLICIT_NON_GOALS_FINDING);
 });
 
-test("#1866 without resolveLinkedDoc the predicate stays pure and unchanged (no resolves field)", () => {
-  const artifact = detectIssueRefinementArtifact({
-    body: "## Plan\n\nSee tmp/refinement/532-plan.md for details.\n" + NGOALS,
-  });
-  assert.equal(artifact.hasACs, true);
-  assert.equal(artifact.linkedDoc.found, true);
-  assert.equal("resolves" in artifact.linkedDoc, false);
+test("a linked doc with no resolveLinkedDoc callback does not satisfy the floor; a confirming callback does", () => {
+  const body = "## Plan\n\nSee tmp/refinement/532-plan.md for details.\n" + NGOALS;
+  const unconfirmed = detectIssueRefinementArtifact({ body });
+  assert.equal(unconfirmed.hasACs, false);
+  assert.equal(unconfirmed.linkedDoc.found, true);
+  assert.equal("resolves" in unconfirmed.linkedDoc, false);
+
+  const confirmed = detectIssueRefinementArtifact({ body, resolveLinkedDoc: () => true });
+  assert.equal(confirmed.hasACs, true);
+  assert.equal(confirmed.source, REFINEMENT_SOURCE.LINKED_DOC);
+});
+
+test("validatePrBodySpec accepts AC and DoD checkboxes nested under a ### sub-heading", () => {
+  const body = [
+    "## Objective", "", "Why.", "",
+    "## In scope", "", "- thing", "",
+    "## Non-goals", "", "- nothing else", "",
+    "## Acceptance criteria", "", "### Behavior", "", "- [ ] nested AC", "",
+    "## Definition of done", "", "### Checks", "", "- [ ] nested DoD", "",
+    "## Open questions", "", "- none", "",
+    "Closes #12", "",
+  ].join("\n");
+  const result = validatePrBodySpec({ body, expectedIssue: 12 });
+  assert.deepEqual(result.errors, []);
+  assert.deepEqual(result.acItems, ["nested AC"]);
+  assert.deepEqual(result.dodItems, ["nested DoD"]);
 });
 
 test("#1866 an unresolved linked doc falls back to the matrix artifact when present", () => {
@@ -709,6 +699,7 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
     stderr: "",
   });
 
+  const emptyRoot = mkdtempSync(pathMod.join(tmpdir(), "refine-empty-"));
   try {
     const decision = await runPickupRefinementGate({
       issueNumber: 532,
@@ -726,10 +717,33 @@ test("#1866 runPickupRefinementGate anchors linked-doc resolution to the repoRoo
           repo: "o/r",
           env: {},
           runChild,
-          repoRoot: mkdtempSync(pathMod.join(tmpdir(), "refine-empty-")),
+          repoRoot: emptyRoot,
         }),
       (err) => err.code === "MISSING_REFINEMENT_ARTIFACT",
     );
+  } finally {
+    rmSync(repoRoot, { recursive: true, force: true });
+    rmSync(emptyRoot, { recursive: true, force: true });
+  }
+});
+
+test("startup readiness and the pickup gate agree on a linked-doc-only issue (resolveLinkedDoc)", async () => {
+  const { runPickupRefinementGate, buildGrillFactsSnapshot } = await import("../src/loop/issue-refinement-artifact.mjs");
+  const { mkdtempSync, mkdirSync, writeFileSync, rmSync, existsSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const pathMod = await import("node:path");
+
+  const repoRoot = mkdtempSync(pathMod.join(tmpdir(), "refine-agree-"));
+  mkdirSync(pathMod.join(repoRoot, "tmp", "refinement"), { recursive: true });
+  writeFileSync(pathMod.join(repoRoot, "tmp", "refinement", "agree-plan.md"), "# plan\n");
+  const body = "## Plan\n\nSee tmp/refinement/agree-plan.md for details.\n" + NGOALS;
+  const runChild = async () => ({ code: 0, stdout: JSON.stringify({ body }), stderr: "" });
+  try {
+    const decision = await runPickupRefinementGate({ issueNumber: 532, repo: "o/r", env: {}, runChild, repoRoot });
+    assert.equal(decision.action, "enqueue");
+    const resolveLinkedDoc = (p) => existsSync(pathMod.resolve(repoRoot, p));
+    assert.equal(buildGrillFactsSnapshot({ body, resolveLinkedDoc }).openGapCount, 0);
+    assert.equal(buildGrillFactsSnapshot({ body }).openGapCount, 1);
   } finally {
     rmSync(repoRoot, { recursive: true, force: true });
   }
@@ -808,12 +822,6 @@ test("#1621 detectIssueRefinementArtifact surfaces uncheckedAcItems alongside ac
   assert.deepEqual(artifact.acItems, ["done AC", "open AC one", "open AC two"]);
   // Only unticked AC checkboxes (NOT the DoD item, NOT the ticked AC).
   assert.deepEqual(artifact.uncheckedAcItems, ["open AC one", "open AC two"]);
-});
-
-test("GRILL-SUBLOOP (#1628): detectGrillMarker finds the sanctioned loop-grill marker", () => {
-  assert.equal(detectGrillMarker("<!-- loop-grill: 2026-08-14T00:00:00Z mode:interactive -->\n\n## Acceptance criteria\n\n- [ ] ac"), true);
-  assert.equal(detectGrillMarker("## Acceptance criteria\n\n- [ ] ac"), false);
-  assert.equal(detectGrillMarker(""), false);
 });
 
 test("GRILL-SUBLOOP (#1628): detectGrillEmbedHeading finds grill transcript/synthesis/Q&A embed headings", () => {
@@ -1347,7 +1355,7 @@ test("diffPrBodyAgainstIssue reads content under deeper sub-headings of a spec s
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n\n### Platforms\n\n- Beta wide" }), issueBody }), []);
   const drift = diffPrBodyAgainstIssue({ prBody: prWith({ scope: "- Alpha\n- Beta wide" }), issueBody: issueWith({ scope: "- Alpha\n- Beta wide\n\n### Platforms\n\n- Gamma" }) });
   assert.deepEqual(drift.map((h) => h.site), ["issue-body/in-scope:3"]);
-  const nested = prWith().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n### Details\n").replace("## Definition of done", "## Definition of done");
+  const nested = prWith().replace("## Acceptance criteria\n", "## Acceptance criteria\n\n### Details\n");
   assert.deepEqual(diffPrBodyAgainstIssue({ prBody: nested, issueBody: issueWith() }), []);
 });
 

@@ -359,6 +359,35 @@ test("CLI: parses required args, submit-authorized and dry-run default off", () 
   assert.throws(() => parseUiReviewReportCliArgs(["--diagnose-result", "d.json", "--html-output", "o.html"]), /Missing required --pr/);
 });
 
+test("CLI: --submit-authorized=false and --dry-run=false read as false", () => {
+  const base = ["--pr", "42", "--diagnose-result", "d.json", "--html-output", "o.html"];
+  const off = parseUiReviewReportCliArgs([...base, "--submit-authorized=false", "--dry-run=false"]);
+  assert.equal(off.submitAuthorized, false);
+  assert.equal(off.dryRun, false);
+  const on = parseUiReviewReportCliArgs([...base, "--submit-authorized", "--dry-run=true"]);
+  assert.equal(on.submitAuthorized, true);
+  assert.equal(on.dryRun, true);
+});
+
+test("runCli refuses when the live head is unknown and names the recovery", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "ui-review-nohead-"));
+  const diagPath = writeDiagnose(dir);
+  const sink = { write: () => true };
+  await assert.rejects(
+    runCli(
+      ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", path.join(dir, "r.html")],
+      { stdout: sink, stderr: sink, env: {}, loadLiveHead: () => null },
+    ),
+    /Live PR head is unknown.*Re-run the report once `loop info --pr 42` returns the head/s,
+  );
+});
+
+test("CLI: --out takes a value and rejects a missing one", () => {
+  const base = ["--pr", "42", "--diagnose-result", "d.json", "--html-output", "o.html"];
+  assert.equal(parseUiReviewReportCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
+  assert.throws(() => parseUiReviewReportCliArgs([...base, "--out"]), /--out/);
+});
+
 test("named states: 0-finding HTML has one labeled img per state; unreadable and oversize states get a stated cap (#2855)", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "ui-review-states-"));
   const prefixLen = "data:image/png;base64,".length;
@@ -422,7 +451,7 @@ test("runCli: a 0-finding diagnose with two states writes two <img under Named s
   const sink = { write: () => true };
   await runCli(
     ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath],
-    { stdout: sink, stderr: sink, env: {}, run: makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n" }]).runChild, loadLiveHead: () => null, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
+    { stdout: sink, stderr: sink, env: {}, run: makeGhMock([{ stdout: "https://gist.github.com/o/abc123\n" }]).runChild, loadLiveHead: () => HEAD_SHA, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
   );
   const html = readFileSync(htmlPath, "utf8");
   assert.match(html, /Named states/);
@@ -527,7 +556,7 @@ test("runCli off-Claude: publishes a gist and the review body links the gist + r
   const sink = { write: () => true };
   await runCli(
     ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath],
-    { stdout: sink, stderr: sink, env: {}, run: runChild, loadLiveHead: () => null, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
+    { stdout: sink, stderr: sink, env: {}, run: runChild, loadLiveHead: () => HEAD_SHA, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
   );
 
   const reviewInput = JSON.parse(readFileSync(`${htmlPath}.review.json`, "utf8"));
@@ -547,7 +576,7 @@ test("runCli off-Claude: a failed gist publish fails closed — unhosted body, s
   const stderr = { write: (s) => { errText += s; return true; } };
   await runCli(
     ["--pr", "42", "--repo", "o/n", "--diagnose-result", diagPath, "--html-output", htmlPath],
-    { stdout: { write: () => true }, stderr, env: {}, run: runChild, loadLiveHead: () => null, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
+    { stdout: { write: () => true }, stderr, env: {}, run: runChild, loadLiveHead: () => HEAD_SHA, postReview: () => ({ reviewId: 1, reviewUrl: "u", commitSha: HEAD_SHA }) },
   );
 
   const reviewInput = JSON.parse(readFileSync(`${htmlPath}.review.json`, "utf8"));

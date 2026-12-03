@@ -8,6 +8,8 @@
  * Pure and side-effect free.
  */
 
+import path from "node:path";
+
 /**
  * The dev-loops repo itself. Retained ONLY for the Pi extension's
  * (`extension/post-merge-update.ts`) dev-loops-repo SELF-UPDATE scoping (`markPendingUpdate` /
@@ -483,34 +485,6 @@ function extractPrNumberFromSegment(segment, verb) {
   return null;
 }
 
-/** Extract repo flag from a single already-isolated segment. */
-function extractRepoFlagFromSegment(segment, verb) {
-  const re = ghPrVerbRegex(verb);
-  if (!segment || !re.test(segment)) return null;
-  const remainder = segment.replace(re, "").trim();
-  if (!remainder) {
-    return null;
-  }
-  const tokens = remainder.split(/\s+/);
-  for (let i = 0; i < tokens.length; i++) {
-    const token = tokens[i];
-    const lower = token.toLowerCase();
-    if (lower === "-r" || lower === "--repo") {
-      if (i + 1 < tokens.length && !tokens[i + 1].startsWith("-")) {
-        return stripSurroundingQuotes(tokens[i + 1]);
-      }
-    }
-    const repoEqMatch = token.match(/^(?:--repo|-R)=(.+)$/i);
-    if (repoEqMatch) {
-      return stripSurroundingQuotes(repoEqMatch[1]);
-    }
-  }
-  // No explicit --repo/-R flag: fall back to an inline GH_REPO= env assignment (flag wins,
-  // mirroring gh's own precedence). Applied here too so gh pr ready/merge/create scope checks get
-  // consistent GH_REPO handling — the root-cause fix, not just the external-write path.
-  return extractGhRepoEnvAssignment(segment);
-}
-
 /** First-segment extractor for `gh pr <verb>` PR number — Pi extension public API. */
 function extractPrNumberFromGhPrVerb(command, verb) {
   return extractPrNumberFromSegment(firstShellSegment(command), verb);
@@ -518,7 +492,7 @@ function extractPrNumberFromGhPrVerb(command, verb) {
 
 /** First-segment extractor for `gh pr <verb>` --repo flag — Pi extension public API. */
 function extractRepoFlagFromGhPrVerb(command, verb) {
-  return extractRepoFlagFromSegment(firstShellSegment(command), verb);
+  return extractRepoFlagFromSubcmdSegment(firstShellSegment(command), "pr", verb);
 }
 
 /** @param {string} command @returns {boolean} */
@@ -572,7 +546,7 @@ export function extractPrNumberFromGhPrReadyAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrReadyAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "ready"), "ready");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "ready"), "pr", "ready");
 }
 
 /** Extract PR number from `gh pr merge` in any shell segment — PreToolUse gate use only. */
@@ -582,7 +556,7 @@ export function extractPrNumberFromGhPrMergeAnywhere(command) {
 
 /** @param {string} command @returns {string|null} */
 export function extractRepoFlagFromGhPrMergeAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "merge"), "merge");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "merge"), "pr", "merge");
 }
 
 /**
@@ -600,7 +574,7 @@ export function commandContainsGhPrCreate(command) {
 
 /** Extract repo flag from `gh pr create` in any shell segment — PreToolUse gate use only. */
 export function extractRepoFlagFromGhPrCreateAnywhere(command) {
-  return extractRepoFlagFromSegment(findGhPrVerbSegment(command, "create"), "create");
+  return extractRepoFlagFromSubcmdSegment(findGhPrVerbSegment(command, "create"), "pr", "create");
 }
 
 /**
@@ -1037,6 +1011,315 @@ function writeTargets(seg) {
   return targets.filter((t) => t && !/^\d+$|^-$/.test(t)).map((t) => t.replace(/^\.\//, ""));
 }
 
+export const UNRESOLVABLE_WORD_RE =/[$`*?[{]|^~/;
+/** Wrapper binaries whose first argument is the real command to classify. */
+const WRAPPER_BINARIES = new Set(["sudo", "env", "xargs", "time", "nice", "command", "nohup", "exec", "stdbuf", "setsid", "ionice", "busybox"]);
+// One list owns wrapper heads: WRAPPER_BINARIES plus the timeouts and `builtin`.
+const LAUNCHER_NAMES = new Set([...WRAPPER_BINARIES, "timeout", "gtimeout", "builtin"]);
+const LAUNCHER_RE = { test: (name) => LAUNCHER_NAMES.has(name) };
+/** Launcher flags that take the next word as their value. */
+const LAUNCHER_VALUE_FLAG_RE = {
+  env: /^(?:-[uCS]|--(?:unset|chdir|split-string))$/,
+  sudo: /^-[ughpCDRTU]$/,
+  timeout: /^-[sk]$/,
+  gtimeout: /^-[sk]$/,
+  xargs: /^(?:-[InPLsdEa]|--(?:max-args|max-procs|delimiter|arg-file))$/,
+  nice: /^-n$/,
+};
+const SCRIPT_VALUE_FLAG_RE = /^(?:--import|--require|-r|--loader|--experimental-loader|--cwd|--repo-root|--env-file|--conditions|-C)$/;
+const EXEC_FLAG_WORD_RE = /^-(?:exec|execdir|ok|okdir)$/;
+
+/**
+ * Splits an unquoted word at each embedded redirect operator (`x>f`, `x&>f`, `cat>f`, `2>/dev/null>f`); a quoted or substituted `>` stays data.
+ * A piece starts at its operator, with the fd digits when they make up the whole piece start. shortcut: `<` is not split (the tokenizer already splits `<<`).
+ */
+function splitAtRedirects(raw) {
+  const cuts = [];
+  let quote = null, depth = 0, last = 0;
+  for (let i = 0; i < raw.length; i++) {
+    const c = raw[i];
+    if (quote === "'") { if (c === "'") quote = null; continue; }
+    if (c === "\\") { i++; continue; }
+    if (quote === '"') { if (c === '"') quote = null; continue; }
+    if (c === "'" || c === '"') quote = c;
+    else if (c === "$" && raw[i + 1] === "(") { depth++; i++; }
+    else if (c === ")" && depth > 0) depth--;
+    else if (c === ">" && depth === 0) {
+      let start = raw[i - 1] === "&" ? i - 1 : i;
+      let s = start;
+      while (s > last && /\d/.test(raw[s - 1])) s--;
+      if (raw.slice(last, start) === raw.slice(s, start)) start = s;
+      if (start > last) { cuts.push(start); last = start; }
+      while (/[>&|]/.test(raw[i + 1] ?? "")) i++;
+    }
+  }
+  return [0, ...cuts].map((from, j, all) => raw.slice(from, all[j + 1]));
+}
+const SED_IN_PLACE_RE = /^(?:-[a-zA-Z]*i|--in-place)/;
+const PERL_IN_PLACE_RE = /^-[0-9pnalswWtTuUSc]*i/;
+const TMP_SCRIPT_RE = /(?:^|\/)tmp\//;
+
+/**
+ * Write targets of one segment: redirect words (an operator is read from the raw word, so a quoted `">"` is data) and the program's own operands.
+ * `place` joins a word to the last literal `cd` and flags it unresolvable. shortcut: `cp`/`mv -t DIR` and `dd of=`, `install`, `ln`, `touch` are not read; extend when a lane shows one.
+ */
+function segmentWriteTargets(seg, place) {
+  const out = [];
+  const operands = [];
+  const unparen = (v) => v.replace(/^\(+|\)+$/g, "");
+  // Quoted and escaped characters are data, so they never count as parens.
+  const parenDelta = (raw) => {
+    const bare = raw.replace(/'[^']*'|"(?:\\.|[^"\\])*"|\\./g, "");
+    return bare.split("(").length - bare.split(")").length;
+  };
+  // `close` ends the raw word with unescaped characters (an even run of backslashes before it).
+  const closes = (raw, close) => raw.endsWith(close) && (raw.slice(0, -close.length).match(/\\*$/)[0].length % 2 === 0);
+  // A `(( ... ))` or `[[ ... ]]` group that opens at command position and closes in this segment holds comparisons, so its `>` is no redirect. An unclosed `((` stays visible (it may be a subshell).
+  // A `((` group is arithmetic only when its unquoted parens never go below zero before a closing `))` at a word end; otherwise bash reads nested subshells (`((cat) > f < <(x))`).
+  const arithEnd = (from) => {
+    let depth = 0;
+    for (let j = from; j < seg.words.length; j++) {
+      const x = seg.words[j];
+      if (x.op) continue;
+      const raw = j === from ? x.raw.slice(2) : x.raw;
+      let q = null;
+      for (let k = 0; k < raw.length; k++) {
+        const c = raw[k];
+        if (q === "'") { if (c === "'") q = null; continue; }
+        if (c === "\\") { k++; continue; }
+        if (q === '"') { if (c === '"') q = null; continue; }
+        if (c === "'" || c === '"') q = c;
+        else if (c === "(") depth++;
+        else if (c === ")") {
+          if (depth > 0) depth--;
+          else return raw[k + 1] === ")" && k + 2 === raw.length ? j : -1;
+        }
+      }
+    }
+    return -1;
+  };
+  const noTests = [];
+  let atCommand = true;
+  for (let i = 0; i < seg.words.length; i++) {
+    const w = seg.words[i];
+    const end = !atCommand || w.op ? -1 : w.raw.startsWith("((") ? arithEnd(i) : w.raw === "[[" ? seg.words.findIndex((x, j) => j > i && !x.op && closes(x.raw, "]]")) : -1;
+    if (end >= 0) i = end;
+    else {
+      noTests.push(w);
+      atCommand &&= !w.op && (ENV_ASSIGNMENT_WORD_RE.test(w.raw) || /^(?:!|if|elif|while|until|do|then|else)$/.test(w.raw));
+    }
+  }
+  // The words of a `>(cmd args)` / `<(cmd args)` process substitution after its opening word are a command, not operands.
+  // The text after the unquoted `)` that brings `depth` to zero is outside the substitution (`<(a)>f`), so a redirect there is still read.
+  const afterClose = (raw, depth) => {
+    let q = null;
+    for (let k = 0; k < raw.length; k++) {
+      const c = raw[k];
+      if (q === "'") { if (c === "'") q = null; continue; }
+      if (c === "\\") { k++; continue; }
+      if (q === '"') { if (c === '"') q = null; continue; }
+      if (c === "'" || c === '"') q = c;
+      else if (c === "(") depth++;
+      else if (c === ")" && --depth === 0) return { depth, rest: raw.slice(k + 1) };
+    }
+    return { depth, rest: null };
+  };
+  let substDepth = 0;
+  const emit = (w) => {
+    if (w.op) return [w];
+    const pieces = splitAtRedirects(w.raw);
+    return pieces.length === 1 ? [w] : pieces.map((raw) => ({ raw, value: tokenizeShellCommand(raw).segments[0]?.words[0]?.value ?? raw }));
+  };
+  const words = noTests.flatMap((w) => {
+    if (substDepth > 0) {
+      const { depth, rest } = afterClose(w.raw, substDepth);
+      substDepth = depth;
+      return rest ? emit({ raw: rest, value: tokenizeShellCommand(rest).segments[0]?.words[0]?.value ?? rest }) : [];
+    }
+    if (!w.op && /^\d*[<>]\(/.test(w.raw)) substDepth = Math.max(0, parenDelta(w.raw));
+    return emit(w);
+  });
+  // A value is literal when every word that spells it is fully single-quoted, so `'tmp/a[1].md'` is no glob while `tmp/a[1].md` is.
+  const literal = new Map();
+  for (const w of words) {
+    if (w.op) continue;
+    const m = REDIRECT_RE.exec(w.raw);
+    const [value, raw] = m?.[1] ? [REDIRECT_RE.exec(w.value)?.[1] ?? "", m[1]] : [unparen(w.value), w.raw];
+    literal.set(value, (literal.get(value) ?? true) && /^'[^']*'$/.test(raw));
+  }
+  const at = (value) => place(value, literal.get(value) === true);
+  for (let k = 0; k < words.length; k++) {
+    const w = words[k];
+    // An input redirect (`<`, `<<`, `<<<`) consumes the next word, a file or a delimiter.
+    if (w.op || /^\d*<$/.test(w.raw)) { if (!w.op || w.op.startsWith("<")) k++; continue; }
+    const m = REDIRECT_RE.exec(w.raw);
+    if (!m) { operands.push({ ...w, value: unparen(w.value) }); continue; }
+    const named = m[1] ? REDIRECT_RE.exec(w.value)?.[1] ?? "" : words[++k]?.value ?? "";
+    const target = unparen(named);
+    // `>(cmd)` / `<(cmd)` is a process substitution, not a file (tested before `unparen` strips its paren).
+    if (target && !/^\d+$|^-$/.test(target) && !/^\(|^[<>]\(/.test(named)) out.push({ ...at(target), op: "write" });
+  }
+  let i = 0;
+  let launched = false;
+  const base = (o) => o?.value.split("/").pop() ?? "";
+  while (operands[i] && ENV_ASSIGNMENT_WORD_RE.test(operands[i].raw)) i++;
+  for (;;) {
+    const name = base(operands[i]);
+    if (name === "find") {
+      // The command after `-exec`/`-execdir` runs up to its `;` or `+` terminator.
+      const e = operands.findIndex((o, j) => j > i && EXEC_FLAG_WORD_RE.test(o.value));
+      if (e < 0) break;
+      const end = operands.findIndex((o, j) => j > e && /^[;+]$/.test(o.value));
+      operands.splice(end < 0 ? operands.length : end);
+      i = e + 1;
+      launched = true;
+    } else if (LAUNCHER_RE.test(name)) {
+      launched ||= name === "xargs";
+      for (i++; operands[i]?.value.startsWith("-") || ENV_ASSIGNMENT_WORD_RE.test(operands[i]?.raw ?? ""); i++) if (LAUNCHER_VALUE_FLAG_RE[name]?.test(operands[i].value)) i++;
+      if (name === "timeout" || name === "gtimeout") i++;
+    } else break;
+  }
+  const head = base(operands[i]);
+  const args = operands.slice(i + 1).map((o) => o.value);
+  const flags = args.filter((a) => a.startsWith("-"));
+  const dashes = args.indexOf("--");
+  // A `-e`/`-f` flag takes the next word as its script, not as a file.
+  // sed's letter run stops before `i` (the rest is a backup suffix); only perl reads `-E` as a script flag.
+  const scriptFlag = head === "perl" ? "[efE]" : "[ef]";
+  const flagRun = head === "sed" ? "[a-hj-zA-Z]*" : "[a-zA-Z]*";
+  const attachedScriptRe = new RegExp(`^-${flagRun}${scriptFlag}.`);
+  const takesScript = (a) => (head === "sed" || head === "perl") && (new RegExp(`^-${flagRun}${scriptFlag}$`).test(a) || /^--(?:expression|file)$/.test(a));
+  const positional = args.filter((a, j) => a && (!a.startsWith("-") || (dashes >= 0 && j > dashes)) && !takesScript(args[j - 1] ?? ""));
+  const add = (value, op) => out.push({ ...at(value), op });
+  if (head === "tee") positional.forEach((p) => add(p, "write"));
+  else if (head === "sed" || head === "perl") {
+    // Without `-e`/`-f` the first positional is the script; with one, every positional is a file.
+    if (flags.some((f) => (head === "sed" ? SED_IN_PLACE_RE : PERL_IN_PLACE_RE).test(f))) {
+      const files = positional.slice(flags.some((f) => takesScript(f) || /^--(?:expression|file)=/.test(f) || attachedScriptRe.test(f)) ? 0 : 1);
+      files.forEach((p) => add(p, "write"));
+      // An in-place edit behind `xargs` or `find -exec` takes its files from the pipe, so no literal file means an unresolvable target.
+      if (launched && !files.length) out.push({ path: "<stdin>", unresolvable: true, op: "write" });
+    }
+  } else if (head === "cp" || head === "mv") {
+    // shortcut: `-t DIR` / `--target-directory` puts the destination first and is not read.
+    if (positional.length >= 2 && !flags.some((f) => /^-[a-zA-Z]*t$|^--target-directory/.test(f))) {
+      if (head === "mv") positional.slice(0, -1).forEach((p) => add(p, "remove"));
+      out.push({ ...at(positional.at(-1)), op: "copy", sources: positional.slice(0, -1) });
+    }
+  } else if (head === "rm") positional.forEach((p) => add(p, "remove"));
+  else if (/^(?:dev-loops-run|node|bun)$/.test(head)) {
+    // The script word: skip flags, their values and `run`; a placed path with a `tmp/` segment is a candidate for the hook to confirm.
+    const script = args.find((a, j) => !a.startsWith("-") && a !== "run" && !SCRIPT_VALUE_FLAG_RE.test(args[j - 1] ?? ""));
+    const placed = script && at(script);
+    // `dev-loops-run` resolves a relative script against a checkout root, never the shell cwd, so a `tmp/` script word needs no `cd` join or cwd check (`launcher`).
+    if (head === "dev-loops-run" && script && /^(?:\.\/)?tmp\//.test(script)) out.push({ path: script.replace(/^\.\//, ""), unresolvable: false, op: "run", launcher: true });
+    else if (placed && TMP_SCRIPT_RE.test(placed.path)) out.push({ ...placed, op: "run" });
+  }
+  return out;
+}
+
+/**
+ * OPS-EDITOR-TOOL-WRITES: the files a shell command writes, as `{ path, op, unresolvable }` in command order.
+ * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`).
+ * Walks the tokenizer's segments, so heredoc bodies and quoted data yield no target, and recurses into payload words (`bash -c`, `eval`) and substitutions.
+ * A relative path joins the last literal `cd` of the command. A word holding `$`, a backtick, a glob character or a leading `~` (unless the word is fully single-quoted), or a relative path after a `cd` with a non-literal argument, is `unresolvable`.
+ * A `copy` entry also carries `sources`, the `cp`/`mv` source words; the hook resolves a directory destination to `<dir>/<basename(source)>` with them.
+ * The caller resolves the remaining relative paths against its cwd and judges them.
+ * shortcut: a `cd` inside a `( ... )` group or a pipe stage leaks into later segments; the leak joins a path to the wrong directory, and extend the model when a lane shows one.
+ * @param {string} command @returns {{ path: string, op: "write"|"copy"|"remove"|"run", unresolvable: boolean, sources?: string[], launcher?: boolean }[]} `sources` is present for `op: "copy"`; `launcher` marks a `dev-loops-run` script resolved against a checkout root.
+ */
+export function shellWriteTargets(command) {
+  const out = [];
+  const walk = (segments, state) => {
+    for (const seg of segments) {
+      const place = (value, literal = false) => {
+        const unresolvable = !literal && UNRESOLVABLE_WORD_RE.test(value);
+        if (path.posix.isAbsolute(value)) return { path: value, unresolvable };
+        if (state.cdBad) return { path: value, unresolvable: true };
+        return { path: state.cd ? path.posix.join(state.cd, value) : value.replace(/^\.\//, ""), unresolvable };
+      };
+      if (segmentHead(seg).replace(/^\(+/, "") === "cd") {
+        const arg = seg.words.slice(1).find((w) => !w.op && !w.value.startsWith("-"))?.value.replace(/\)+$/, "");
+        if (!arg || arg === "-" || UNRESOLVABLE_WORD_RE.test(arg)) state.cdBad = true;
+        else if (path.posix.isAbsolute(arg)) Object.assign(state, { cd: arg, cdBad: false });
+        else state.cd = state.cd ? path.posix.join(state.cd, arg) : arg;
+      }
+      out.push(...segmentWriteTargets(seg, place));
+      seg.words.forEach((w, k) => {
+        if (isPayloadWord(seg.words, k)) walk(tokenizeShellCommand(w.value).segments, { ...state });
+        for (const sub of w.subs) walk(sub.segments, { ...state });
+      });
+    }
+  };
+  walk(tokenizeShellCommand(command).segments, { cd: null, cdBad: false });
+  return out;
+}
+
+const MERGE_SCRIPT_WORD_RE = /(?:^|[/=])merge-pr(?:\.mjs)?$/;
+const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls", "diff", "jq"]);
+const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
+const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
+/**
+ * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
+ * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
+ * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
+ * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
+ * @param {string} command @returns {boolean}
+ */
+export function commandRunsMergeScript(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
+  // One segment rule: the command word is the first word after env assignments and shell keywords.
+  const runs = (words) => {
+    const vals = [];
+    const opens = [];
+    let open = false;
+    let envNamed = false;
+    for (const w of words) {
+      if (w.op) continue;
+      // An env-assignment word is never the command word, but it can still name the script (NODE_OPTIONS=--import=merge-pr.mjs).
+      if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) {
+        // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
+        envNamed ||= w.value.includes("merge-pr");
+        continue;
+      }
+      const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text
+      const v = (paren ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, "");
+      open ||= paren;
+      if (!v) continue;
+      vals.push(v);
+      opens.push(open);
+      open = false;
+    }
+    const named = (v) => MERGE_SCRIPT_WORD_RE.test(v);
+    // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
+    const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
+    // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
+    const readOnly = (h) => {
+      const tool = vals[h].split("/").pop();
+      if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
+      // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
+      let g = h + 1;
+      while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
+      return READ_ONLY_GIT_SUBCOMMANDS.has(vals[g]);
+    };
+    return starts.some((s) => {
+      let h = s;
+      while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
+      return h < vals.length && (envNamed || vals.slice(h).some(named)) && !readOnly(h);
+    });
+  };
+  const walk = (segments) => segments.some((seg) => {
+    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727, extend the tokenizer when a lane shows it.
+    if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
+    // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
+    const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
+    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+  });
+  // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
+  return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
+}
+
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;
 const TEXT_FLAG_ATTACHED_RE = /^--(?:message|body|title|notes)=/;
 /** A `git commit` segment whose head is the bare name: the only host whose text flag value is inert. `gh` hosts are excluded. */
@@ -1246,7 +1529,8 @@ export function tokenizeShellCommand(command) {
         word.value += decodeAnsiC(command.slice(i + 2, j));
         spans.push({ start: i + 1, end: j + 1, kind: "ansi" });
         i = j + 1;
-      } else if (c === '"') word.value += readDouble(word);
+      } else if (c === "$" && next === '"') i++; // locale quoting `$"..."`: bash drops the `$`
+      else if (c === '"') word.value += readDouble(word);
       else if (c === "$" && next === "(") word.value += readSub(word);
       else if (c === "`") word.value += readTicks();
       else { word.value += c; i++; }
@@ -1311,6 +1595,9 @@ export function tokenizeShellCommand(command) {
   return { segments, spans, ticks, comments, incomplete: incompleteAt >= 0, incompleteAt };
 }
 
+/** A loop keyword as a whole word that no hyphen touches (`git for-each-ref` is not a loop). */
+const LOOP_KEYWORD_RE = /(?<![\w-])(?:while|until|for)(?![\w-])/i;
+
 /**
  * Whether COMMAND is (or contains) a sleep-poll loop over `gh`/`loop-state` — a `while`/`until`/
  * `for` loop whose body contains both a `sleep` and a `gh` or `loop-state` call. Checked on the
@@ -1324,7 +1611,7 @@ export function tokenizeShellCommand(command) {
 export function commandIsSleepPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /\bgh(?=\s|$)|(?:^|[;&|(])\s*loop-state(?=\s|$)/.test(whole)
   );
@@ -1347,7 +1634,7 @@ export function commandIsSleepPollLoop(command) {
 export function commandIsFileMarkerPollLoop(command) {
   const whole = stripQuotedLiterals(command.trim());
   return (
-    /(?:while|until|for)\b/i.test(whole) &&
+    LOOP_KEYWORD_RE.test(whole) &&
     /\bsleep\b/.test(whole) &&
     /(?:\[\[?|\btest\b)\s+(?:!\s+)?-[a-hkprsuwxGLNOS]\b/.test(whole)
   );
@@ -1369,7 +1656,7 @@ const SLEEP_LOOP_SHELLS = new Set(["sh", "bash", "zsh", "dash", "ksh"]);
  */
 export function commandIsSleepLoop(command) {
   const { segments, incomplete } = tokenizeShellCommand(command);
-  if (incomplete) return /\b(?:while|until|for)\b/.test(command) && /\bsleep\b/.test(command);
+  if (incomplete) return LOOP_KEYWORD_RE.test(command) && /\bsleep\b/.test(command);
   const heads = [];
   const SKIP = /^(?:do|then|\{|command|builtin|!|else|elif|if|\()$/;
   // Index past SKIP words, assignments and leading redirections (`2>/dev/null`, `> f`) at or after k.
@@ -1571,8 +1858,6 @@ export function commandContainsTimeoutWrappedSanctionedTool(command) {
   });
 }
 
-/** Wrapper binaries whose first argument is the real command to classify. */
-const WRAPPER_BINARIES = new Set(["sudo", "env", "xargs", "time", "nice", "command", "nohup", "exec", "stdbuf", "setsid", "ionice", "busybox"]);
 // A bare wrapper flag (`-n`, `--user`) takes the next word as its argument, unless that word is itself the command.
 const WRAPPER_FLAG_TARGETS = new Set([...WRAPPER_BINARIES, ...SLEEP_LOOP_SHELLS, "timeout", "gtimeout", "sleep"]);
 // The decision-recorder scan also keeps a launcher word after a bare wrapper flag (`sudo -n node ...`). The shared set leaves it out so `sudo -u node node -e` still shifts the user name.
@@ -1853,6 +2138,9 @@ const PACKAGE_MANAGER_VERIFY_RUN_RE = new RegExp(
  */
 const VITEST_RE = new RegExp(`^${VERIFY_EXEC_PREFIX}(?:(?:npx|bunx)\\s+|bun\\s+x\\s+)?vitest(?:\\s|$)`, "i");
 
+/** The sanctioned test wrapper `dev-loops-run [--repo-root <wt>] scripts/run-bun-test.mjs`, which runs the same checks as `bun test`. */
+const RUN_BUN_TEST_RE = new RegExp(`^${VERIFY_EXEC_PREFIX}dev-loops-run\\s+(?:--repo-root\\s+\\S+\\s+)?(?:\\S*/)?scripts/run-bun-test\\.mjs(?:\\s|$)`, "i");
+
 /**
  * COORDINATOR-VERIFY-BOUNDARY: whether `command` contains a known code-verification/
  * build entrypoint in ANY shell segment — `bun test`/`bun run verify`/`bun run build`, `vitest`,
@@ -1867,11 +2155,11 @@ const VITEST_RE = new RegExp(`^${VERIFY_EXEC_PREFIX}(?:(?:npx|bunx)\\s+|bun\\s+x
  * @param {string} command @returns {boolean}
  */
 export function commandContainsCodeVerificationEntrypoint(command) {
-  return shellSegments(command).some((segment) => PACKAGE_MANAGER_VERIFY_RUN_RE.test(segment) || VITEST_RE.test(segment));
+  return shellSegments(command).some((segment) => PACKAGE_MANAGER_VERIFY_RUN_RE.test(segment) || VITEST_RE.test(segment) || RUN_BUN_TEST_RE.test(segment));
 }
 
 /**
- * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed. A segment names the recorder when,
+ * Decision-recorder classification (OPERATOR-DECISION-RECORDER). Fails closed on literal spellings only (ADR 0344). A segment names the recorder when,
  * after quotes and backslashes are stripped and backslash-newline continuations are joined, it holds a word ending
  * in `record-operator-decision.mjs`, or the words `decision record` next to a launcher word (`dev-loops`,
  * `dev-loops-run`, or a `cli/index.mjs` entrypoint under any runner). `canonical` is true only for a raw segment
@@ -1898,94 +2186,10 @@ export function classifyDecisionRecorderCommand(command) {
     const script = !fileCommand && words.some((w) => w.endsWith("record-operator-decision.mjs"));
     const at = words.findIndex((w, i) => w === "decision" && words[i + 1] === "record");
     const cli = !fileCommand && at >= 0 && words.slice(0, at).some((w) => /(?:^|\/)(?:dev-loops(?:-run)?|index\.mjs)$/.test(w));
-    if (!script && !cli && !stripped.some((s) => hasUnreadableLauncherWord(s.split(/\s+/)))) continue;
+    if (!script && !cli) continue;
     const canonical = !script && !continued && segments.length === 1 && segment.startsWith("dev-loops-run cli/index.mjs decision record ");
     found = { canonical: found?.canonical !== false && canonical };
   }
   return found;
 }
 
-/**
- * Whether a `*`/`?` glob matches `target` or a `/`-suffix of it, in linear time (no backtracking RegExp, so no ReDoS).
- */
-function globMatchesSuffix(glob, target) {
-  const starts = [0, ...[...target].flatMap((c, i) => (c === "/" ? [i + 1] : []))];
-  return starts.some((start) => {
-    const gl = glob;
-    const t = target.slice(start);
-    let g = 0, i = 0, star = -1, mark = 0;
-    while (i < t.length) {
-      if (g < gl.length && (gl[g] === "?" || gl[g] === t[i])) { g++; i++; }
-      else if (g < gl.length && gl[g] === "*") { star = g++; mark = i; }
-      else if (star >= 0) { g = star + 1; i = ++mark; }
-      else return false;
-    }
-    while (gl[g] === "*") g++;
-    return g === gl.length;
-  });
-}
-
-/**
- * Whether a `dev-loops-run`, `node`, `bun` or bare `dev-loops` segment has a script word, or namespace and action words after `cli/index.mjs`, that the
- * shell could expand to the recorder: a word outside `^[A-Za-z0-9_./-]+$` (`decision$IFS record`, `$'decision' record`,
- * `{decision,} record`) or a glob that matches the recorder script or the words `decision` and `record`
- * (`record-operator-*.mjs`). A glob that cannot match them (`scripts/*\/validate-decision-records.mjs`) stays allowed.
- */
-function hasUnreadableLauncherWord(rawWords) {
-  const raw = rawWords.map((w) => w.toLowerCase());
-  // Only a segment head counts (callers strip env assignments and launch wrappers with stripLeadingWrappers), so quoted prose that mentions a launcher stays allowed.
-  const at = 0;
-  const head = raw[at];
-  const isRunner = /(?:^|\/)(?:node|bun)$/.test(head);
-  const isRun = /(?:^|\/)dev-loops-run$/.test(head);
-  const isBare = /(?:^|\/)dev-loops$/.test(head);
-  if (!isRunner && !isRun && !isBare) return false;
-  let i = at + 1;
-  if (isRun && raw[i] === "--repo-root") {
-    // The value is one shell word: a quoted value spans to its closing quote, so a checkout path with a space stays one word.
-    let end = i + 1;
-    const quote = /^["']/.test(raw[end] ?? "") ? raw[end][0] : null;
-    if (quote && !raw[end].includes(quote, 1)) {
-      // The closing quote may sit inside a word (`"/a b"/r`); no closing word before the end is unreadable, so deny.
-      while (end < raw.length - 1 && !raw[++end].includes(quote));
-      if (!raw[end].includes(quote, end === i + 1 ? 1 : 0)) return true;
-    }
-    i = end + 1;
-  }
-  const hides = (w, target) => {
-    if (w === undefined || /^[A-Za-z0-9_./-]+$/.test(w)) return false;
-    if (!/^[A-Za-z0-9_./*?[\]-]+$/.test(w)) return true;
-    // A word with many wildcards is not a plausible program argument, so it fails closed.
-    if (w.replace(/[^*?]/g, "").length > 8) return true;
-    // A bare `*.ext` glob has no literal stem, so it is data for the program, not the recorder.
-    if (/^[*?]+\.[A-Za-z?*]+$/.test(w)) return false;
-    // A bracket class could match the recorder word, so it fails closed.
-    return w.includes("[") || globMatchesSuffix(w, target);
-  };
-  // Whether a word outside `^[A-Za-z0-9_./-]+$` could expand to `target`: a run of unreadable characters (`~`, `$E`) counts as `*`, and a `~`, `$HOME` or absolute prefix before a literal `cli/` or `scripts/` segment is dropped.
-  const couldBe = (w, target) => {
-    const s = w.replace(/^.*\/(?=(?:cli|scripts)\/)/, "").replace(/\$\{?[A-Za-z0-9_]+\}?/g, "*").replace(/[^A-Za-z0-9_./*?[\]-]+/g, "*");
-    return s.includes("[") || globMatchesSuffix(s, target);
-  };
-  // A word that could expand to `cli/index.mjs` is the entrypoint (fail closed). Only a following `decision record` denies it.
-  const isCli = (w) => !w.startsWith("-") && (w.endsWith("cli/index.mjs") || (!/^[A-Za-z0-9_./-]+$/.test(w) && couldBe(w, "cli/index.mjs")));
-  // A word with a literal part that could expand to the recorder script. A bare `*.ext` glob or an all-unreadable word has no literal stem, so it is data.
-  const hitsScript = (w) => !/^[A-Za-z0-9_./-]+$/.test(w) && /[A-Za-z0-9]/.test(w.replace(/\$\{?[A-Za-z0-9_]+\}?/g, "*")) && !/^[*?]+\.[A-Za-z?*]+$/.test(w) && couldBe(w, "scripts/github/record-operator-decision.mjs");
-  if (isRunner) {
-    // Scan to the first word that is a cli/index.mjs entrypoint or a glob or unreadable word, so runner flag values need no grammar. An inline-code flag, a `bun x` package binary or another script word ends the scan: what follows is data for that program.
-    // Every candidate is checked, so an empty-expanding `$X` before a glob entrypoint hides nothing.
-    for (let j = at + 1; j < raw.length; j++) {
-      const w = raw[j];
-      if (/^(?:-[ep]|--eval|--print)$/.test(w) || (w === "x" && raw[j - 1] === head)) break;
-      if (hitsScript(w)) return true;
-      if (isCli(w) && (hides(raw[j + 1], "decision") || hides(raw[j + 2], "record") || (raw[j + 1] === "decision" && raw[j + 2] === "record"))) return true;
-      // A script word right after a flag is that flag's value (`--loader ./l.mjs`), so the scan goes on.
-      if (/\.[cm]?[jt]s$/.test(w) && !/^-/.test(raw[j - 1])) break;
-    }
-    return false;
-  }
-  if (raw[i] === undefined) return false;
-  if (isBare) return hides(raw[i], "decision") || (raw[i] === "decision" && hides(raw[i + 1], "record"));
-  if (hides(raw[i], "scripts/github/record-operator-decision.mjs") || hitsScript(raw[i])) return true;
-  return isCli(raw[i]) && (hides(raw[i + 1], "decision") || hides(raw[i + 2], "record") || (raw[i + 1] === "decision" && raw[i + 2] === "record"));
-}

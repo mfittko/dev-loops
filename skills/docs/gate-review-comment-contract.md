@@ -39,6 +39,7 @@ the batched deferral comment (`<!-- dev-loops:deferred-summary -->`) that `judge
 linked spec issue (ADR 0092, `GATE-EXEC-DEFERRAL-RECORD`) on lifecycle gates; the standalone `review` gate posts no deferral comment on any target (`REVIEW-GATE-JUDGE-PHASE`). When the target is the PR itself no
 deferral comment is posted: a folded entry is recorded by its marker in the group it renders under in `Details`, a stamped thread by its thread marker plus resolving reply.
 
+<!-- rule: GATE-COMMENT-SUPERSEDE-OUTDATED -->
 `GATE-COMMENT-SUPERSEDE-OUTDATED`: When a new `draft_gate` (resp. `pre_approval_gate`) verdict
 is created, `upsert-checkpoint-verdict.mjs` folds the SAME gate's prior verdict reviews recorded
 at EARLIER heads via GitHub's `minimizeComment(classifier: OUTDATED)`. It runs only when the
@@ -72,8 +73,8 @@ whatever its disposition, because it blocks `clean`. A finding with no judge dis
 without a judge) keeps the severity rule: it is visible when it ranks at or above
 `gates.<gate>.inlineSeverityFloor`. The floor's valid values are `medium` (default), `low`, `nit`.
 The severity rank order is high, question, medium, low, nit. A `question` NEVER folds at any
-floor, because its resolvable thread blocks gate-close until answered
-(`GATE-EXEC-THREAD-DISPOSITION`). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
+floor, so the operator sees it; a judge-deferred question closes through a `close-gate-findings` rerun
+(`GATE-EXEC-THREAD-DISPOSITION`, ADR 0345). A locatable finding at or above the inline floor, or visible by the rule above, keeps its inline thread whatever its judge disposition (inline thread creation keeps its rules on a create; an update cannot add inline comments). Every other finding FOLDS into the
 verdict body's one `Details` block, grouped by disposition: `Deferred (N)`, `Rejected (N)` and
 `Not judged (N)`. Each folded entry renders as a `file:line`-prefixed (when known)
 severity/angle/summary bullet plus its own INVISIBLE fingerprint marker (`disposition=deferred` only on a folded entry the judge disposed `defer`; Rejected and Not judged markers carry no `disposition` field, and neither does a folded `high`, possible only when `blockCleanOnFindingSeverities` excludes `high`, like a body-filed `high` marker) at
@@ -97,7 +98,7 @@ renders in the verdict body (remaining gate blocker items render as a visible li
 part holds the gate name, `Reviewed head SHA`, the verdict, the findings summary line, the visible
 findings and `Next action`. `Next action` derives from the visible set: with no `act` finding, no
 blocking-severity finding, no other visible finding (a `question`, an unrecognized severity, or an unjudged finding at or above the floor) and no gate blocker, it never reads `stay draft and fix`; it reads
-`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout, except that it also hides the `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
+`rerun gate`. `stay draft and fix` stays when any visible finding, posted this round or suppressed from an earlier round (any visible suppressed finding), remains, or a gate blocker exists. The visible-versus-renderer-only split applies to the main verdict renderer and the `--findings-json` path, which hides the renderer-only lines and places its Clean roster in the one Details block; the fallback poster keeps its own layout and renders no `Blocking severities` line. The `Execution mode` and `Blocking severities` lines are renderer-only. They render
 inside one HTML comment (`<!--` and `-->` on their own lines, one field per line) so the posted body
 carries both values and the reader does not see them.
 
@@ -183,8 +184,7 @@ variant matches) as a non-candidate UNLESS it also carries the producer-owned ve
 heading. Within its OWN claim key each tool keys identity as it needs (the findings comment's
 marker is deliberately gate-only).
 
-<!-- rule: GATE-COMMENT-SCOPE-ONLY -->
-`GATE-COMMENT-SCOPE-ONLY`: This document owns the visible checkpoint verdict evidence contract only.
+This document owns the visible checkpoint verdict evidence contract only.
 The relevant workflow skill owns the full PR follow-up procedure, and
 [PR Lifecycle Contract](./pr-lifecycle-contract.md) owns the lifecycle that consumes this evidence.
 
@@ -192,12 +192,8 @@ The relevant workflow skill owns the full PR follow-up procedure, and
 
 This contract covers exactly two gates with distinct lifecycle semantics:
 
-- `draft_gate` — **one-time transition boundary.** Runs right before `gh pr ready`
-  (draft → ready-for-review boundary). Once a clean comment exists and the PR leaves
-  draft, the gate is permanently satisfied; later head changes must not re-trigger it.
-- `pre_approval_gate` — **recurring per-head gate.** Runs right before final approval /
-  merge readiness on the current head SHA. A new pass is required for each new head
-  after post-draft changes.
+- `draft_gate`: the one-time transition boundary, right before `pr ready-for-review`, per `GATE-COMMENT-DRAFT-REQUIREMENTS`.
+- `pre_approval_gate`: the recurring per-head gate, right before final approval / merge readiness; each new head after post-draft changes needs a new pass.
 
 A THIRD gate, `review` (`GATE_NAMES`, `scripts/github/_gate-names.mjs`), is a standalone,
 on-demand review pass with no lifecycle obligation ([Review skill](../review/SKILL.md)). It posts
@@ -246,6 +242,28 @@ round creates a fresh review at the current head. `--submit discard` deletes the
 pending review regardless of head. The submit path detects the own pending review directly off
 the raw reviews list, because the same-head marker scan (`summarizeExistingComment`) cannot see an
 author-only review.
+
+The same one-pending-review limit applies to a `draft_gate` or `pre_approval_gate` verdict post. When
+its review create fails because the caller has an own PENDING review, the poster reads the reviews list.
+A PENDING review whose body starts with `Reviewer-loop draft verdict:` is a tool draft (the UI review's):
+the poster submits it with event `COMMENT`, which keeps its inline comments, and posts the verdict. Any
+other PENDING review is a human draft, so the post refuses with error text that names `own_pending_review_blocks_post` and
+the review id (the CLI prints no `reason` field) and a `recovery` that names the review. A post with no PENDING review makes no extra call.
+
+Human-style review (part of `GATE-REVIEW-SUBMIT-MODES`): `--gate review --submit <comment|approve>
+--human-opener-file <path> --interactive-confirm` submits the own same-head pending draft in place
+(same review id, no create or discard call) with a body of two parts. The visible part is the opener
+file content with trailing whitespace removed and leading indentation kept. The draft's existing body follows unchanged inside a collapsed
+`<details>` block with the summary `dev-loops review details` and a blank line after `</summary>`,
+so the gate header, head SHA, verdict, `Next action` line and every marker sit inside the block.
+A `review` verdict is never lifecycle evidence, so the kept markers stay safe. The mode is refused,
+before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm`,
+with any `--submit` other than `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
+no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
+refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
+counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
+counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
+`pre_approval_gate` keep their inline rules.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,
@@ -312,7 +330,7 @@ A clean `pre_approval_gate` comment does **not** retroactively replace the requi
 | **Verdict** | `clean`, `findings_present`, or `blocked` |
 | **Blocking severities** | (non-clean verdicts only) Which severity levels must be clean per gate config. Renders inside an HTML comment (`GATE-COMMENT-INLINE-SEVERITY-FLOOR`). |
 | **Findings summary** | Short truthful audit summary. Use `no issues found` only when the reviewed head needed no corrective change for that gate pass. |
-| **Next action** | One of: `stay draft and fix`, `rerun gate`, `mark ready for review`, `await final human approval`. A clean `draft_gate` derives `mark ready for review` and ignores the caller value. The standalone `review` gate ignores the caller's `--next-action` and derives it from the judge act list: `fix the N item(s) this review lists`, `no change requested`, `the review could not complete; rerun it` (a `blocked` verdict) or `read the findings, none was judged`, each followed by `; this review does not approve or block the PR`. N counts distinct act items (one per cluster). |
+| **Next action** | One of: `stay draft and fix`, `rerun gate`, `mark ready for review`, `await final human approval`. A clean `draft_gate` derives `mark ready for review` and ignores the caller value. A clean `pre_approval_gate` uses `await final human approval` when the caller passes none. The standalone `review` gate ignores the caller's `--next-action` and derives it from the judge act list: `fix the N item(s) this review lists`, `no change requested`, `the review could not complete; rerun it` (a `blocked` verdict) or `read the findings, none was judged`, each followed by `; this review does not approve or block the PR`. N counts distinct act items (one per cluster). |
 
 ## Optional size-budget fields
 
@@ -344,22 +362,24 @@ machine, reads absent size evidence as "human approval required", never as a sil
 
 ## Optional converged field
 
-A `draft_gate` comment updated by `GATE-EXEC-LOW-NIT-CONVERGENCE` (ADR 0168) renders one more line
+A `draft_gate` comment updated by the body-only converged post of `GATE-EXEC-NO-DEAD-END` renders one more line
 beyond `GATE-COMMENT-REQUIRED-FIELDS`: `**Converged:** fixer <sha> delta sha256:<digest>`. The
-`<sha>` is the full fixer commit and the digest is the sha256 of the clean pre-push delta result.
-The line appears only on a `clean` `draft_gate` comment, and it marks the two cases where `clean`
-stands over open judge act items (the first case is all low or nit, at the cap round or later; below the cap the poster refuses a converged post and the next full round runs; the second case is the `GATE-EXEC-NO-DEAD-END` body-only post below, ADR 0271). A body without the line reads back as absent
+`<sha>` is the full fixer commit and the digest is the sha256 of the body-only post record.
+The line appears only on a `clean` `draft_gate` comment, and it marks the one case where `clean`
+stands over open judge act items: the `GATE-EXEC-NO-DEAD-END` body-only post below, ADR 0271, valid at any `draft_gate` round up to the cap and at cap 0, ADR 0332. A body without the line reads back as absent
 (unchanged). A present line that does not match the format reads back as malformed, and
 `buildPreMergeGateCheck` fails closed on it. Gate coordination treats a valid line as the
 `draft_gate` marker of the fixer commit's head. The marker also carries from the fixer commit to a later base merge that the full base-merge carry classifier accepts (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`). The line is not merge evidence: merge still needs a
 clean current-head `pre_approval_gate`.
 
-A body-only cap round (`GATE-EXEC-NO-DEAD-END`, ADR 0271) renders the same line at the reviewed head with
+A body-only round (`GATE-EXEC-NO-DEAD-END`, ADR 0271, ADR 0332) renders the same line at the reviewed head with
 the fixer commit equal to the PR head, or to a commit that a later base merge carries from under the full base-merge carry classifier (`convergedCarryAccepts`, ADR 0294; see
 `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` for the converged carry origin); its digest is the sha256 of the body-only evidence (the reviewed and
-live PR-body digests and the act list), not a delta result.
+live PR-body digests and the act list).
 
 ## Verdict definitions
+
+<!-- term: gate:pre_approval_gate --> `pre_approval_gate` is the review gate that runs after Copilot convergence and before final approval or merge claims. It governs only final approval readiness for the reviewed head. The [PR Lifecycle Contract](pr-lifecycle-contract.md#2-pre_approval_gate) owns its boundary rules.
 
 <!-- rule: GATE-COMMENT-VERDICT-VALUES -->
 `GATE-COMMENT-VERDICT-VALUES`: The verdict field MUST be one of the following values, each
@@ -367,9 +387,12 @@ with the fixed meaning below:
 
 | Verdict | Meaning |
 |---|---|
-| `clean` | A fully judged round (every finding carries a judge disposition) has an empty judge act list, whatever the severities; a round with an unjudged finding keeps the fan-in verdict, so no finding at a `blockCleanOnFindingSeverities` severity may remain. `GATE-EXEC-LOW-NIT-CONVERGENCE` (ADR 0168) and the `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) are the two exceptions |
+| `clean` | A fully judged round (every finding carries a judge disposition) has an empty judge act list, whatever the severities; a round with an unjudged finding keeps the fan-in verdict, so no finding at a `blockCleanOnFindingSeverities` severity may remain. The `GATE-EXEC-NO-DEAD-END` body-only post (ADR 0271, medium, low or nit PR-body act items that are not fail-open and not from a security angle) is the one exception |
 | `findings_present` | A fully judged round has a non-empty judge act list; a round with an unjudged finding has an issue at a blocking severity or a non-empty act list; fixes are required before the gate boundary can be crossed |
 | `blocked` | The gate could not complete or a hard blocker prevented a verdict |
+
+<!-- rule: GATE-COMMENT-BLOCKED-BY -->
+`GATE-COMMENT-BLOCKED-BY`: A `blocked` verdict composed over a completed ledger names its causes in one `**Blocked by:**` line, a comma-separated list of `findings`, `unticked_checkboxes`, `size_budget` and `ci`. `upsert-checkpoint-verdict.mjs` renders the line only on a `blocked` verdict with at least one cause, and `summarizeGateReviewCommentMarkers` parses it into `blockedBy` and drops an unknown cause. The line is additive: a parser that does not know it ignores it. When `blockedBy` holds no `findings` entry, the derived next action is the operator step (tick the verified PR-body checkboxes, grant a size waiver or split the PR, or wait for CI), and `emit-fixer-work-order.mjs` refuses a fix round with `blocked_without_findings` that names that step. ADR 0322 records this rule.
 
 Enforcement at write time and post time:
 
@@ -386,15 +409,15 @@ Enforcement at write time and post time:
   ([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#phase-35--judge-relevance-disposition-1525)).
   After a judge pass the log's `overallVerdict` and `verdict` are `findings_present` whenever the
   judge act list is non-empty (`blocked` stays `blocked`), so a verdict derived from the log is
-  `findings_present`. `GATE-EXEC-LOW-NIT-CONVERGENCE` still posts `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
+  `findings_present`. The body-only post of `GATE-EXEC-NO-DEAD-END` still posts `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
   while a `j<id>/judge-verdict.json` exists for the round (a judge emitted before the round's
   fan-out emit plan, or one emitted at or before a judge execution that a live or retained same-head ledger
   already stamps as a completed `roundIdentity.judgeExecution`, belongs to an earlier same-head round and is ignored, ADR 0275).
 - `upsert-checkpoint-verdict.mjs` composes the ledger's `overallVerdict` with its open judge act
   items (ADR 0089) for the same head and gate (#1616), so a non-empty act list yields
-  `findings_present` (except `GATE-EXEC-LOW-NIT-CONVERGENCE` (ADR 0168), for a fully judged round only). A fully judged round takes its verdict from the act list alone, and a round with an unjudged finding keeps the ledger `overallVerdict`. It derives the verdict by default (passing no `--verdict` is valid),
+  `findings_present` (except the `GATE-EXEC-NO-DEAD-END` body-only post, for a fully judged round only). A fully judged round takes its verdict from the act list alone, and a round with an unjudged finding keeps the ledger `overallVerdict`. It derives the verdict by default (passing no `--verdict` is valid),
   accepts a matching explicit value, and refuses a contradiction citing this rule. A ledger
-  without `overallVerdict` still refuses an explicit `clean` while its act list is not empty, except `GATE-EXEC-LOW-NIT-CONVERGENCE` (ADR 0168).
+  without `overallVerdict` still refuses an explicit `clean` while its act list is not empty, except the `GATE-EXEC-NO-DEAD-END` body-only post.
 - The act list for a verdict post comes from judge-enriched data: the ledger written with
   `--judge-verdict`, or a judge-enriched `--findings-json` (its open act items also yield
   `findings_present` over a ledger). A durable log written before the judge pass carries no
@@ -444,7 +467,7 @@ satisfies the gate.
 
 <!-- rule: GATE-COMMENT-DRAFT-REQUIREMENTS -->
 `GATE-COMMENT-DRAFT-REQUIREMENTS`: The PR MUST NOT leave draft unless a visible, current-head
-`clean` `draft_gate` checkpoint verdict comment exists, per the rules below. Exception: `GATE-EXEC-LOW-NIT-CONVERGENCE` lets the converged `draft_gate` comment at head A that names the fixer commit stand as the comment for the fixer head, and for a later base merge that the full base-merge carry classifier accepts from it (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
+`clean` `draft_gate` checkpoint verdict comment exists, per the rules below. Exception: the `GATE-EXEC-NO-DEAD-END` body-only post lets the converged `draft_gate` comment at head A that names the fixer commit stand as the comment for the fixer head, and for a later base merge that the full base-merge carry classifier accepts from it (ADR 0294, `GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
 
 **One-time transition boundary.** `draft_gate` records exactly one decision point: the
 draft → ready-for-review transition. Once a clean `draft_gate` comment exists on the PR and the
@@ -454,7 +477,7 @@ follow-up relies on normal review/fix loops and the recurring per-head `pre_appr
 - **Skip rule:** skip the draft gate entirely only when a clean `draft_gate` comment exists on
   the PR (any head) AND the PR has already left draft. Do not re-post it on later heads.
 - While the PR is still draft, a checkpoint verdict comment for an older head SHA does not
-  satisfy the current head. A new head requires a new current-head `draft_gate` comment, except that the converged comment of `GATE-EXEC-LOW-NIT-CONVERGENCE` at head A satisfies the fixer commit head it names and a later base-merge head carried from it (`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
+  satisfy the current head. A new head requires a new current-head `draft_gate` comment, except that the converged comment of the `GATE-EXEC-NO-DEAD-END` body-only post at head A satisfies the fixer commit head it names and a later base-merge head carried from it (`GATE-EXEC-BASE-MERGE-VERDICT-CARRY`).
 - When the `draft_gate` runs (while the PR is still draft and no clean evidence exists
   for the current head), the PR MUST receive a visible checkpoint verdict comment.
 - If the `draft_gate` verdict is `findings_present` or `blocked`, the comment MUST
@@ -485,7 +508,7 @@ comment is the required auditable evidence, per the rules below.
 
 <!-- rule: GATE-COMMENT-RERUN-RULES -->
 `GATE-COMMENT-RERUN-RULES`: A gate rerun MUST follow the same-head vs. new-head handling
-defined below, scoped per gate recurrence (`GATE-COMMENT-SCOPE-ONLY` above): this table
+defined below, scoped per gate recurrence: this table
 governs the **recurring** `pre_approval_gate`; the **one-time** `draft_gate` is exempt from
 the new-head row once its one-time transition record exists (`GATE-COMMENT-DRAFT-REQUIREMENTS`)
 so the two rules do not conflict.

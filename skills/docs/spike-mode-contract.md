@@ -8,6 +8,7 @@ The spike artifact lives outside the tracker. It is exempt from the production-g
 
 | Stage | Helper script | Pure logic |
 |---|---|---|
+| Scaffold | `scripts/refine/scaffold-spike-file.mjs --question <text> --out <path>` | A section builder and file writer (in the script); writes a startable artifact with the Recommendation left open |
 | Validate | `scripts/refine/validate-spike-file.mjs` | `validateSpikeFile` / `validateSpikeExplorationSections` (in the helper script) |
 | Start | `scripts/loop/resolve-dev-loop-startup.mjs --spike <path>` | `buildSpikeInput` (in the script) + `evaluateSpikeIntakeState` (`@dev-loops/core/loop/spike-intake-contract`) |
 | Exit | `scripts/refine/exit-spike.mjs` | `evaluateSpikeExit` / `buildGraduatedPlanBody` (`@dev-loops/core/loop/spike-exit-contract`) |
@@ -91,6 +92,10 @@ The recommendation is "pursue this". `buildGraduatedPlanBody` builds a #947-cons
 - A fixed Explicit non-goals block keeps the plan from re-opening the concluded exploration.
 
 The emitted body carries the four plan-file base sections (`## Status`, `## Objective`, `## In scope`, `## Explicit non-goals` — see [Plan-file Contract](local-planning.md#plan-file-contract)), so it passes `validatePlanFile` and enters the local-first plan→PR promotion path (#952) unchanged: refine it, hold the local human-review checkpoint, then `promote-plan.mjs`. Graduation is idempotent — `buildGraduatedPlanBody` is pure, so re-running reproduces the same plan file, and it fails closed (throws) on an empty required section, so a graduate exit cannot emit a plan the validator would reject.
+
+## Spike PR
+
+`pr create --spike-file <findings.md>` opens a no-merge reference draft PR for a spike whose size follows from the exploration. The findings file must carry non-empty `Question`, `Approach` and `Findings` sections. The flag skips the pre-creation size refusal and stamps the `<!-- dev-loops:spike-pr no-merge -->` marker as the last non-empty line of the PR body. `pr ready-for-review` and `merge-pr` refuse a marked PR, so the PR never merges. A graduated plan file is the only route from a spike to a merge. ADR 0293 (`docs/decisions/0293-spike-pr-skips-the-pre-creation-size-refusal.md`) owns the decision, and `PRE-PR-SIZE-CHECK` in the [Pre-PR Review Contract](pre-pr-review-contract.md) names the exemption.
 
 ## Relaxed gate profile
 
@@ -234,3 +239,4 @@ This plan file passes `validatePlanFile` and follows the promotion path above; s
 ## Non-goals
 
 - Defining a tracker-backed spike — a spike is local by construction.
+- Opening a PR for spike work, except the no-merge reference draft PR of [Spike PR](#spike-pr).

@@ -277,11 +277,3 @@ export function reconcileEntriesFromBoard(queue, nextUpTargets) {
   return { queue, added };
 }
 
-// ── Bug injection ────────────────────────────────────────────────────
-
-export function appendBugIssue(queue, issueNumber, dependsOn = null) {
-  const entry = createEntry(issueNumber, "issue", dependsOn ? [dependsOn] : []);
-  entry.status = "queued";
-  queue.entries.push(entry);
-  return entry;
-}

@@ -38,7 +38,7 @@ Optional:
 - `--root <path>` — override the repo root to scan (used by deterministic tests and local dry-runs against another checkout)
 
 Contract:
-- scans these markdown sources only: `README.md`, `PLAN.md`, `AGENTS.md`, `scripts/README.md`, `extension/README.md`, `docs/**/*.md` (excluding `docs/archive/**`), `skills/**/*.md`, and `agents/**/*.md`
+- scans these markdown sources only: `README.md`, `AGENTS.md`, `scripts/README.md`, `extension/README.md`, `docs/**/*.md` (excluding `docs/archive/**`), `skills/**/*.md`, and `agents/**/*.md`
 - validates inline relative markdown links after resolving them from the containing file
 - strips any `#fragment` before checking the filesystem
 - treats existing files and directories as valid targets
@@ -118,12 +118,13 @@ Contract:
 - the verification read is eventually consistent: an immediate read can still see stale (empty) state right after a genuinely successful request, so the helper retries the read on a fixed backoff (~30s total) before declaring failure; the requested_reviewers POST itself is issued exactly once and never re-issued per probe. A verification read that throws (transient gh failure) also consumes a scheduled retry instead of failing immediately; only a throw on the final attempt propagates, as the raw underlying error
 - does **not** rely on `gh pr view --json reviewRequests`, which can be incomplete for Copilot reviewer state
 - a fail-soft GraphQL cross-check (`gh api graphql`) is additionally consulted once, right after the initial post-request read: it observes an active `reviewRequests` entry for the Copilot bot login and/or a Copilot review node in any state (including PENDING) at the current head — surfaces the two REST reads above can miss (#1980). A GraphQL error is treated as "not observed," never a throw
-- when the POST already returned exit 0 but nothing is observable via REST or GraphQL within the bounded verification window, the helper reports `requested` with an eventually-consistent `detail` instead of throwing (#1980); a genuine 422 is still classified `unavailable`
+- when the POST already returned exit 0 but nothing is observable via REST or GraphQL within the bounded verification window, the helper reports `requested` with an eventually-consistent `detail` below 2 unobservable requests on the head and `copilot_unavailable` at 2 or more (gate coordination then continues to `pre_approval_gate` without Copilot); the helper does not throw (#1980); a genuine 422 is still classified `unavailable`
 - normalizes known repository/tooling limitations into a machine-readable `unavailable` result instead of forcing callers to parse ad hoc stderr
 
 Success output shape:
-- `{ "ok": true, "status": "requested"|"already-requested"|"unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_post_convergence_docs_only"|"suppressed_draft", "repo": "owner/name", "pr": 17, "reviewer": "Copilot", ... }`
+- `{ "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_post_convergence_docs_only"|"suppressed_draft", "repo": "owner/name", "pr": 17, "reviewer": "Copilot", ... }`
 - An incomplete fixer disposition never blocks a request (`GATE-EXEC-FIXER-DISPOSITION-BOUNDARY` is advisory, ADR 0155); the result carries `fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment`.
+- `copilot_unavailable`: 2 requests on this head were accepted but never observable (`request_not_observable`); continue to `pre_approval_gate` without Copilot
 - `unavailable` also includes a `detail` string with the normalized GitHub/CLI limitation
 - `round_cap_reached` includes `completedRounds` and `maxRounds` fields
 - `suppressed_post_convergence` is the default converged-once suppression (`refinement.requireCopilotConvergenceAtLatestHead: false`, ADR 0090): the latest Copilot review converged on an earlier head, zero review threads are unresolved, and no request is outstanding, so no fresh round is opened below the cap, at the cap, or under `--force-rerequest-review`, whatever the delta. An operator suppression marker in this mode also returns this status. The round-cap return carries `completedRounds` and `maxRounds`; the below-cap return omits both fields
@@ -254,7 +255,7 @@ Optional:
   `detect-reviewer-loop-state.mjs --local-state` use
 
 Contract:
-- reads a merged reviewer result JSON file (for example output derived from `mergeReviewerResults`)
+- reads a merged reviewer result JSON file
 - builds a deterministic pending-review payload pinned to the review package `headSha`
 - posts the pending review to `repos/<owner>/<name>/pulls/<pr>/reviews` without an `event` field so GitHub keeps it pending
 - returns the draft review id/url/commit sha
@@ -337,7 +338,6 @@ Required:
 
 Optional:
 - `--timeout <seconds>` (non-negative number, fractions allowed; default `1800`, i.e. 30 minutes)
-- `--timeout-ms <n>` is a deprecated alias: it warns on stderr and converts to seconds. Passing both flags fails closed.
 
 Contract:
 - captures a baseline snapshot, then performs a bounded number of follow-up polls
@@ -398,7 +398,6 @@ Required:
 
 Optional:
 - `--auto-resume` — inspect documented pi-subagents async/session artifacts on disk, detect orphaned open PR follow-up runs, and emit deterministic resume plans without executing `subagent({ action: "resume" })`
-- `--skip-status-check` — skip the cheap GitHub-status pre-flight that gates `--auto-resume` (also skipped via `DEVLOOPS_SKIP_GITHUB_STATUS_CHECK=1`). The pre-flight curls the GitHub status API and bails before listing PRs when GitHub is degraded, so an auto-resume schedule firing during a GitHub outage costs near-zero instead of burning a dev-loop startup (#1633).
 
 Contract:
 - lists all open PRs via `gh pr list --state open --limit 1000` to avoid GitHub CLI default truncation
@@ -419,12 +418,10 @@ Contract:
 - matches exited runs to open PRs only by PR number parsed from artifact text; branch names, issue numbers, or worktree paths alone are never sufficient identity
 - fail-closes to `needsManualAttention` when PR identity, artifact state, or resume inputs are missing, contradictory, or ambiguous
 - `--auto-resume` remains single-shot only; it does not poll, sleep, watch, or execute the resume itself
-- when `--auto-resume` is present and the status check is not skipped, a degraded GitHub status (anything other than `good`) bails with `queueStatus: "github_degraded"`, `githubDegraded: true`, a `githubStatus: { status, detail }` field, and zero resume plans, so the auto-resume schedule never dispatches a dev-loop run during an outage (#1633); a status-endpoint fetch error is fail-open (the normal `listOpenPrs` flow is the backstop)
-- `DEVLOOPS_GITHUB_STATUS_URL` overrides the GitHub status endpoint (default `https://api.github.com/status`); `DEVLOOPS_SKIP_GITHUB_STATUS_CHECK=1` skips the pre-flight entirely
 
 Success output shape:
 - default:
-  - `{ "ok": true, "repo": "owner/name", "checkedAt": "...", "prCount": 2, "queueStatus": "queue_complete"|"monitoring"|"attention_needed"|"github_degraded", "needsAttentionCount": 0, "summary": { "waiting": 0, "needsAttention": 0, "blocked": 0, "done": 0 }, "prs": [...] }`
+  - `{ "ok": true, "repo": "owner/name", "checkedAt": "...", "prCount": 2, "queueStatus": "queue_complete"|"monitoring"|"attention_needed", "needsAttentionCount": 0, "summary": { "waiting": 0, "needsAttention": 0, "blocked": 0, "done": 0 }, "prs": [...] }`
 - with `--auto-resume`:
   - adds
     `{ "autoResumeRequested": true, "orphanedPrCount": 1, "resumePlanCount": 1, "manualAttentionCount": 0, "resumePlans": [...], "needsManualAttention": [...] }`
@@ -638,14 +635,11 @@ Required:
 - `--repo <owner/name>`
 - `--pr <number>`
 
-Optional:
-- `--probe-only` — use a single immediate recheck (`timeoutMs: 0`) for explicit status probes only
-
 Contract:
 - runs `copilot-pr-handoff.mjs` first and preserves its current state / next action / watch args
 - when handoff stays in watch mode, checks Copilot session activity on the PR head branch via `detect-copilot-session-activity.mjs`
 - when activity is `active`, blocks on `gh run watch <run-id>` and then continues with the same emitted persistent watch budget instead of silently degrading to a zero-timeout probe
-- when handoff returns `action: "watch"`, runs `probe-copilot-review.mjs` with the emitted `watchArgs`; zero-timeout probes are reserved for explicit `--probe-only` status checks
+- when handoff returns `action: "watch"`, runs `probe-copilot-review.mjs` with the emitted `watchArgs`
 - treats `waiting_for_copilot_review` as a persistence boundary, not a completion boundary
 - for explicit async loop entry/continuation, `cycleDisposition: "pending"` with `terminal: false` means stay attached and run another watch boundary rather than exiting as clean success
 - after a follow-up fix / reply-resolve / re-request path returns to `waiting_for_copilot_review`, resume this helper again instead of treating the re-request handoff as completion
@@ -684,12 +678,6 @@ Two modes:
   `failed` statuses that are not observable from static GitHub state alone.
 
 Optional (auto-detect mode only):
-- `--steering-state-file <path>`
-  Overlay the detected state with the current persisted steering contract state.
-  The detector stays read-only: it does not promote queued steering or write the
-  steering file. This is available only in `--repo/--pr` mode; snapshot `--input`
-  mode does not accept steering files because repo/pr target identity cannot be
-  proven from the snapshot alone.
 - `--review-request-status <requested|already-requested|unavailable|none|failed>`
   Override the Copilot review-request status with a known prior result. Skips the
   `requested_reviewers` API call and injects the provided value directly into the snapshot.
@@ -731,8 +719,6 @@ Key behavioral guarantees:
 - When `agentFixStatus` is `"applied"` and unresolved threads exist, the state is `already_fixed_needs_reply_resolve`, and `allowedTransitions` includes only `ready_to_rerequest_review`
 - When the current head has clean convergence (a submitted Copilot review, zero unresolved and actionable threads, and CI not blocked), automatic same-head re-request is suppressed until a meaningful remediation event occurs
 - If review-thread state cannot be determined during auto-detect, the script fails closed instead of assuming zero unresolved threads
-- When `--steering-state-file` is provided, steering is surfaced as a read-only overlay;
-  queued steering promotion/persistence is owned explicitly by `steer-loop.mjs promote`
 
 ### `scripts/github/upsert-checkpoint-verdict.mjs`
 
@@ -746,12 +732,10 @@ Required:
 - `--repo <owner/name>`
 - `--pr <number>`
 - `--gate <draft_gate|pre_approval_gate>`
-- `--head-sha <sha>` — the FULL current head commit SHA (40 or 64 hex chars), or with `--gate draft_gate` and a clean verdict the head of a completed clean cap round that the PR head descends from; a short prefix is rejected (the gate marker is keyed by it and the pre-merge check resolves the full head SHA)
+- `--head-sha <sha>` — the FULL current head commit SHA (40 or 64 hex chars); a short prefix is rejected (the gate marker is keyed by it and the pre-merge check resolves the full head SHA)
 - `--verdict <clean|findings_present|blocked>`
 - `--findings-summary <text>`
 - `--next-action <text>`
-
-Alternate form: `--repo <owner/name> --pr <number> --gate draft_gate --post-sealed-cap-round` posts the sealed clean cap-round verdict that was never posted (`clean_cap_verdict_unposted`). It derives head, verdict, findings, next action and execution mode from the sealed ledger and refuses `--head-sha`, `--verdict`, `--findings-*`, `--next-action` and `--execution-mode` at parse time, so the Required list above does not apply to it.
 
 Optional:
 - `--force --force-reason <text>` — narrow operator-authorized CI override for the helper-local gate-entry refusal only; `--force-reason` is required with `--force`, `--force-reason` without `--force` is rejected, and the reason text is whitespace-normalized for machine-readable output
@@ -829,9 +813,9 @@ Required:
 - `--pr <number>`
 
 Success output shape:
-- `{ "ok": true, "repo": "owner/repo", "pr": 266, "currentHeadSha": "...", "mergeStateStatus": string|null, "conflictFiles": ["path"]|[], "lifecycleState": string, "loopDisposition": string, "gateBoundary": string, "draftGate": { ... }, "preApprovalGate": { ... }, "draftGateAlreadySatisfied": true, "allowedNextActions": [ ... ], "forbiddenActions": [ ... ], "nextAction": string, "reason": "...", "toolchain": { "root": "...", "headSha": string|null, "selfHosting": boolean }, "capRoundFailure"?: string, "runnerRelease"?: { "status": "skipped_no_async_run_id", "remedy": "..." } }`
-- `toolchain` (`root`, `headSha`, `selfHosting`) is always emitted (issue 3139): the toolchain checkout that answered, its `HEAD`, and whether the PR changes the gate toolchain of this repository; `headSha` is `null` when `selfHosting` is `false`
-- `capRoundFailure` is the failed cap-round-fixed condition (`resolveCapRoundFixed`, ADR 0218), or `clean_cap_verdict_unposted` (a clean cap round whose `draft_gate` verdict is not posted; its remedy is `gate upsert-verdict --repo <owner/name> --pr <n> --gate draft_gate --post-sealed-cap-round`). It is present only on a ready PR that lacks clean `draft_gate` evidence and whose cap round exists but is not proven fixed, and then the result is `report_blocked` with that condition's one exit (`agentRemedy` or `blockedOn`). A PR with no cap round (below the round cap) carries no `capRoundFailure` and gets `reconcile_draft_gate` alone
+- `{ "ok": true, "repo": "owner/repo", "pr": 266, "currentHeadSha": "...", "mergeStateStatus": string|null, "conflictFiles": ["path"]|[], "lifecycleState": string, "loopDisposition": string, "gateBoundary": string, "draftGate": { ... }, "preApprovalGate": { ... }, "draftGateAlreadySatisfied": true, "allowedNextActions": [ ... ], "forbiddenActions": [ ... ], "nextAction": string, "reason": "...", "toolchain": { "root": "...", "headSha": string|null, "selfHosting": boolean }, "runnerRelease"?: { "status": "skipped_no_async_run_id", "remedy": "..." } }`
+- `toolchain` (`root`, `headSha`, `selfHosting`) is always emitted (issue 3139): the toolchain checkout that answered, its `HEAD`, and whether the PR changes the gate toolchain of this repository; `headSha` is `null` when `selfHosting` is `false`. `selfHosting` is `true` only when all of these hold: the toolchain root is a dev-loops checkout and its own git top level, the PR is open, the `origin` remote of the toolchain root names the PR's repository, and the PR changes a path under `scripts/`, `packages/` or `cli/`. A self-hosting PR whose head is neither the toolchain `HEAD` nor one of its ancestors is refused with `toolchain_head_mismatch`
+- A ready PR that lacks clean `draft_gate` evidence gets `reconcile_draft_gate` alone, whatever its cap round state (issue 3461)
 - `fixerDispositionWarning` (`{ "warning": "...", "incomplete": [...] }`) is present only when the fixer disposition is incomplete; it is advisory (ADR 0155) and blocks nothing
 - `blockedOn` and `agentRemedy` (`{ "command": "...", "summary": "..." }`) are present only on `report_blocked` results, at most one per result (a `reconcile_draft_gate` result carries neither); results listed in `KNOWN_GAPS` in `packages/core/src/loop/gate-no-dead-end.mjs` carry neither until the issue 3105 slices that remove them land
 - `runnerRelease` (`{ "status": "skipped_no_async_run_id", "remedy": "..." }`) is present only on a terminal action when the automatic release status is `skipped_no_async_run_id`; `remedy` names the explicit `handoff --run-id` command
@@ -1029,7 +1013,6 @@ Contract:
 - reports not-found or unavailable targets as structured success output with `statusClass: "unknown"`
   rather than by throwing a synthetic blocked-run error
 - looks for checkpoints at the repo-qualified default path `tmp/copilot-loop/<owner>/<repo>/pr-<n>/outer-loop-state.json`
-- during transition, may read the legacy default path `tmp/copilot-loop/pr-<n>/outer-loop-state.json` only when the checkpoint file's embedded `repo` and `pr` match the explicit target
 - surfaces steering as a best-effort drill-down layer when `--steering-state-file` is provided,
   including latest acknowledgement plus queued/effective stop summaries for the current run,
   without exposing full steering history/detail or raw steering-file locator paths

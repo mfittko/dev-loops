@@ -149,7 +149,8 @@ describe("withdraw-copilot-review-request", () => {
     it("a PENDING Copilot review does not count as a submitted prior review", async () => {
       const gh = ghStub({
         copilotRequested: true,
-        reviews: [{ author: { login: "Copilot" }, state: "PENDING" }],
+        reviews: [{ author: { login: "Copilot" }, state: "PENDING", commit: { oid: "currentsha" } }],
+        threads: [],
       });
       const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild });
       assert.equal(result.status, "refused");
@@ -169,7 +170,9 @@ describe("withdraw-copilot-review-request", () => {
       for (const state of [undefined, null, "", "pending", "WEIRD_NEW_STATE"]) {
         const gh = ghStub({
           copilotRequested: true,
-          reviews: [{ author: { login: "Copilot" }, state }],
+          // Same-head commit and no threads: without the whitelist this PR would be withdrawable.
+          reviews: [{ author: { login: "Copilot" }, state, commit: { oid: "currentsha" } }],
+          threads: [],
         });
         const result = await main({ repo: "o/n", pr: 10 }, { env: {}, repoRoot: REPO_ROOT, runChild: gh.runChild });
         assert.equal(result.status, "refused", `state ${JSON.stringify(state)} must not count as submitted`);
@@ -589,6 +592,18 @@ describe("withdraw-copilot-review-request", () => {
       const stderr = collectingStream();
       await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: gh.runChild });
       assert.equal(process.exitCode, 1);
+      process.exitCode = prevExitCode;
+    });
+
+    it("a requested-reviewers payload without a users array exits 1 and names the recovery", async () => {
+      const prevExitCode = process.exitCode;
+      const stdout = collectingStream();
+      const stderr = collectingStream();
+      await runCli(["--repo", "o/n", "--pr", "10"], { stdout, stderr, env: {}, runChild: async () => ({ code: 0, stdout: "{}", stderr: "" }) });
+      assert.equal(process.exitCode, 1);
+      const error = JSON.parse(stderr.text());
+      assert.match(error.error, /no users array/);
+      assert.match(error.recovery, /^re-run withdraw-copilot-review-request\.mjs after `gh api repos\/o\/n\/pulls\/10\/requested_reviewers` returns a `users` array/);
       process.exitCode = prevExitCode;
     });
 

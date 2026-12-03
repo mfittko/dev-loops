@@ -59,7 +59,7 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
       const source = `agents/${entry}`;
       const raw = fs.readFileSync(path.join(repoRoot, source), "utf8");
       const base = entry.slice(0, -".agent.md".length);
-      assets.push({ target: `.claude/agents/${base}.md`, content: transformAgent({ source, raw, version }) });
+      assets.push({ target: `.claude/agents/${base}.md`, content: transformAgent({ source, raw }) });
     }
   }
 
@@ -72,7 +72,7 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
       const source = `commands/${entry}`;
       const raw = fs.readFileSync(path.join(repoRoot, source), "utf8");
       const base = entry.slice(0, -".command.md".length);
-      assets.push({ target: `.claude/commands/${base}.md`, content: transformCommand({ source, raw, version }) });
+      assets.push({ target: `.claude/commands/${base}.md`, content: transformCommand({ source, raw }) });
     }
   }
 
@@ -88,7 +88,7 @@ export function collectGeneratedAssets({ repoRoot = process.cwd() } = {}) {
       if (isSkillExcludedFromClaude(frontmatter)) {
         continue;
       }
-      assets.push({ target: `.claude/skills/${entry.name}/SKILL.md`, content: transformSkill({ source, raw, version }) });
+      assets.push({ target: `.claude/skills/${entry.name}/SKILL.md`, content: transformSkill({ source, raw }) });
     }
   }
 
@@ -148,6 +148,8 @@ const HOOK_BUNDLE = [
   { source: "packages/core/src/loop/work-order-digest.mjs", target: ".claude/hooks/_work-order-digest.mjs", rewrites: [] },
   // One retirement predicate for the pull and the fixer hooks (ADR 0107).
   { source: "packages/core/src/loop/gate-round-retirement.mjs", target: ".claude/hooks/_gate-round-retirement.mjs", rewrites: [] },
+  // Ask-dialog merge approval record and its path guard (ADR 0315).
+  { source: "packages/core/src/github/ask-merge-approval.mjs", target: ".claude/hooks/_ask-merge-approval.mjs", rewrites: [] },
 ];
 
 /** Generated hook-mirror paths; the size budget counts their `packages/core` sources instead. */

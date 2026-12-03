@@ -7,6 +7,7 @@ import path from "node:path";
 import { requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, readJsonIfExists } from "../_core-helpers.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { loadDevLoopConfig, resolveRefinement } from "@dev-loops/core/config";
 import { autoDetectSnapshot } from "./detect-copilot-loop-state.mjs";
 import {
   buildHandoffContractForResumeAction,
@@ -15,6 +16,7 @@ import {
 } from "./_handoff-contract.mjs";
 import { interpretLoopState, summarizeLoopInterpretation } from "@dev-loops/core/loop/copilot-loop-state";
 import { listOpenPrs } from "./_loop-pr-aggregation.mjs";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 const USAGE = `Usage: conductor-monitor.mjs --repo <owner/name> [--auto-resume]
@@ -24,17 +26,13 @@ Required:
 Optional:
   --auto-resume         Inspect documented async run artifacts, detect orphaned
                         PR follow-up runs, and emit deterministic resume plans.
-  --skip-status-check   Skip the cheap GitHub-status pre-flight (the near-zero-cost
-                        gate that bails --auto-resume when GitHub is degraded so
-                        the schedule never dispatches a dev-loop run during an
-                        outage). Also skipped via DEVLOOPS_SKIP_GITHUB_STATUS_CHECK=1.
 Success output (stdout, JSON):
   {
     "ok": true,
     "repo": "owner/repo",
     "checkedAt": "...",
     "prCount": 2,
-    "queueStatus": "queue_complete"|"monitoring"|"attention_needed"|"github_degraded",
+    "queueStatus": "queue_complete"|"monitoring"|"attention_needed",
     "needsAttentionCount": 1,
     "summary": {
       "waiting": 1,
@@ -75,29 +73,10 @@ Additional success fields when --auto-resume is present:
     "resumePlans": [...],
     "needsManualAttention": [...]
   }
-GitHub-degraded bail (--auto-resume only, near-zero-cost pre-flight #1633):
-  When the GitHub status API reports anything other than "good", the run bails
-  BEFORE listing PRs or building reports, so no resume plans are emitted and
-  the auto-resume schedule never dispatches a dev-loop run during an outage:
-  {
-    "ok": true,
-    "repo": "owner/repo",
-    "queueStatus": "github_degraded",
-    "autoResumeRequested": true,
-    "githubDegraded": true,
-    "githubStatus": { "status": "minor", "detail": "GitHub status: minor" },
-    "orphanedPrCount": 0,
-    "resumePlanCount": 0,
-    "resumePlans": [],
-    "needsManualAttention": []
-  }
-  A fetch error on the status endpoint itself is fail-open (the normal
-  listOpenPrs flow is the backstop); only a clear degraded status bails.
 Queue status values:
   queue_complete   No open PRs remain in the repo queue
   monitoring       Open PRs exist, but all are in healthy wait states
   attention_needed At least one open PR needs human-in-the-loop follow-up
-  github_degraded  --auto-resume bailed: GitHub status API reported degraded (#1633)
 Error output (stderr, JSON):
   Argument/usage errors:
     { "ok": false, "error": "...", "usage": "..." }
@@ -142,74 +121,11 @@ const MANUAL_REASON = {
   HANDOFF_CONTRACT_MISMATCH: "handoff_contract_mismatch",
 };
 
-/** GitHub status API endpoint. Returns `{ "status": "good"|"minor"|"major"|... }`.
- *  `good` = all systems operational; anything else = degraded. */
-const DEFAULT_GITHUB_STATUS_URL = "https://api.github.com/status";
-const STATUS_CHECK_TIMEOUT_MS = 5_000;
-
-/** Cheap GitHub-health pre-flight for `--auto-resume`. Curls the GitHub status
- *  API and bails BEFORE any `gh` API call or dev-loop dispatch when GitHub is
- *  degraded, so an auto-resume schedule firing during a GitHub Actions outage
- *  costs near-zero (one HTTP GET) instead of burning a dev-loop startup.
- *  Fail-open on fetch error (the status endpoint itself being unreachable is
- *  ambiguous; the normal `listOpenPrs` flow is the backstop there). */
-export async function fetchGithubStatus({
-  fetchImpl = fetch,
-  statusUrl = DEFAULT_GITHUB_STATUS_URL,
-  timeoutMs = STATUS_CHECK_TIMEOUT_MS,
-} = {}) {
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeoutMs);
-  try {
-    const response = await fetchImpl(statusUrl, {
-      signal: controller.signal,
-      headers: { Accept: "application/json" },
-    });
-    if (!response.ok) {
-      return { ok: false, degraded: false, status: "unknown", detail: `status endpoint HTTP ${response.status}` };
-    }
-    const payload = await response.json();
-    const degraded = typeof payload?.status === "string" && payload.status !== "good";
-    const status = typeof payload?.status === "string" ? payload.status : "unknown";
-    const detail = degraded ? `GitHub status: ${status}` : (status === "unknown" ? "status endpoint returned no string status field" : "GitHub status: good");
-    return { ok: true, degraded, status, detail };
-  } catch (error) {
-    return { ok: false, degraded: false, status: "unknown", detail: error instanceof Error ? error.message : String(error) };
-  } finally {
-    clearTimeout(timer);
-  }
-}
-
-/** Near-zero-cost bail result when GitHub is degraded: no PRs listed, no resume
- *  plans, so the auto-resume schedule never dispatches a dev-loop run. */
-function buildGithubDegradedResult(repo, statusCheck) {
-  return {
-    ok: true,
-    repo,
-    checkedAt: new Date().toISOString(),
-    prCount: 0,
-    queueStatus: "github_degraded",
-    needsAttentionCount: 0,
-    summary: { waiting: 0, needsAttention: 0, blocked: 0, done: 0 },
-    prs: [],
-    autoResumeRequested: true,
-    githubDegraded: true,
-    githubStatus: { status: statusCheck.status, detail: statusCheck.detail },
-    orphanedPrCount: 0,
-    resumePlanCount: 0,
-    manualAttentionCount: 0,
-    resumePlans: [],
-    needsManualAttention: [],
-    localPhaseOrphanedCount: 0,
-    localPhaseResumePlans: [],
-  };
-}
 function parseCliArgs(argv) {
   const options = {
     help: false,
     repo: undefined,
     autoResume: false,
-    skipStatusCheck: false,
   };
   const { tokens } = parseArgs({
     args: [...argv],
@@ -217,7 +133,6 @@ function parseCliArgs(argv) {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
       "auto-resume": { type: "boolean" },
-      "skip-status-check": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -241,10 +156,6 @@ function parseCliArgs(argv) {
     }
     if (token.name === "auto-resume") {
       options.autoResume = true;
-      continue;
-    }
-    if (token.name === "skip-status-check") {
-      options.skipStatusCheck = true;
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -301,11 +212,11 @@ function buildPrReport(pr, interpretation, interpretationSummary, snapshot) {
     },
   };
 }
-async function buildPrReports(prs, { repo, env, ghCommand, runChild }) {
+async function buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig }) {
   const reports = [];
   for (const pr of prs) {
     const snapshot = await autoDetectSnapshot({ repo, pr: pr.number }, { env, ghCommand, runChild });
-    const interpretation = interpretLoopState(snapshot);
+    const interpretation = interpretLoopState(snapshot, refinementConfig);
     const interpretationSummary = summarizeLoopInterpretation(interpretation);
     reports.push(buildPrReport(pr, interpretation, interpretationSummary, snapshot));
   }
@@ -1917,7 +1828,7 @@ function applyAutoResumeToBaseResult(baseResult, autoResume) {
   };
 }
 export async function runConductorMonitor(
-  { repo, autoResume = false, skipStatusCheck = false },
+  { repo, autoResume = false },
   {
     env = process.env,
     ghCommand = "gh",
@@ -1926,22 +1837,8 @@ export async function runConductorMonitor(
     sessionRoots,
     asyncRunRoots,
     asyncResultRoots,
-    fetchImpl = fetch,
-    statusUrl = env.DEVLOOPS_GITHUB_STATUS_URL || DEFAULT_GITHUB_STATUS_URL,
-    statusCheckTimeoutMs = STATUS_CHECK_TIMEOUT_MS,
   } = {},
 ) {
-  // Honor the env-var escape hatch in-core (not just in runCli) so programmatic
-  // callers that set DEVLOOPS_SKIP_GITHUB_STATUS_CHECK=1 also skip the network
-  // pre-flight — consistent with DEVLOOPS_GITHUB_STATUS_URL being read here too.
-  const effectiveSkipStatusCheck = skipStatusCheck
-    || (env.DEVLOOPS_SKIP_GITHUB_STATUS_CHECK ?? "").trim() === "1";
-  if (autoResume && !effectiveSkipStatusCheck) {
-    const statusCheck = await fetchGithubStatus({ fetchImpl, statusUrl, timeoutMs: statusCheckTimeoutMs });
-    if (statusCheck.degraded) {
-      return buildGithubDegradedResult(repo, statusCheck);
-    }
-  }
   const prs = await listOpenPrs({ repo }, { env, ghCommand, runChild });
   if (prs.length === 0) {
     const baseResult = buildBaseResult(repo, []);
@@ -1967,7 +1864,8 @@ export async function runConductorMonitor(
       localPhaseResumePlans: localPhaseRuns.map((run) => buildLocalPhaseResumePlan(run)),
     });
   }
-  const reports = await buildPrReports(prs, { repo, env, ghCommand, runChild });
+  const { config } = await loadDevLoopConfig({ repoRoot: resolveRepoRoot(repoRoot) });
+  const reports = await buildPrReports(prs, { repo, env, ghCommand, runChild, refinementConfig: resolveRefinement(config) });
   const baseResult = buildBaseResult(repo, reports);
   if (!autoResume) {
     return baseResult;
@@ -1995,7 +1893,7 @@ export async function runCli(
     ghCommand,
     repoRoot: cwd,
   });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseCliArgs(process.argv.slice(2)).help);

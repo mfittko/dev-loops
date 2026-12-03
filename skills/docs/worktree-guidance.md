@@ -141,7 +141,7 @@ branch (git's advertised `origin/HEAD`, resolved fresh on every install from
 (an operator's flag, or the `.devloops` `workflow.baseBranch` the resolver
 injects as one) when it differs. Linked worktrees run the same hooks, but a
 worktree's own branch is normally neither guarded name. Override for a
-sanctioned release or reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`.
+sanctioned reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`.
 
 This is **not an unconditional guarantee**. The `guard` result reports each
 path that leaves a hook unable to fire. Refused entirely (`guard.ok: false`,
@@ -186,15 +186,14 @@ contract at commit time instead of leaving it to agent discipline:
   `Co-Authored-By: Claude <model> <noreply@anthropic.com>` in every
   repository, and carries a `Claude-Session:` trailer only when the
   repository opts in (the key bullet below). omp sets `OMPCODE=1` alongside
-  a compatibility `CLAUDECODE=1`; its own marker takes precedence, so omp
-  commits are not forced to carry false Claude attribution. A Codex-authored
+  a compatibility `CLAUDECODE=1`; its own marker takes precedence. A Codex-authored
   commit (non-empty `CODEX_THREAD_ID`, even with an inherited `CLAUDECODE=1`)
   carries `Co-Authored-By: Codex <model> <noreply@openai.com>` instead of
   the Claude trailers. A Claude Code session started from a Codex shell
   inherits `CODEX_THREAD_ID`, a known limitation: such a commit needs the
   operator-only waiver line, so an agent in that session stops and hands the
   commit to the operator.
-  Plain human commits are also exempt from the Claude-specific trailers. All
+  Plain human commits are exempt from the Claude-specific trailers. All
   commits still undergo the subject and issue-reference checks below.
 - The key `worktree.commitMsgGuard.requireClaudeSession` opts a repository in
   to the `Claude-Session:` check. Its default is `false`. The value is read
@@ -366,11 +365,10 @@ or valid from the main checkout's `node_modules`; run the repository-pinned
 Bun 1.4.1 command `bun install --frozen-lockfile` inside the worktree whenever
 it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). If the frozen install reports manifest/`bun.lock` drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
-`scripts/run-bun-test.mjs` refuses to start a test run (before spawning) when
-`@dev-loops/core` does not resolve, walking up from the checkout root like node,
-to that checkout's own `packages/core`: `worktree_core_unresolved` when nothing
-resolves and `worktree_core_escapes` when it resolves elsewhere, typically the
-main checkout's copy through a missing worktree `node_modules`. Fix with
+`scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
+resolve to that checkout's own `packages/core` (walking up from the checkout root like
+node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
+resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile` in the worktree.
 
 ## Coordination and collision checks
@@ -414,11 +412,11 @@ merge and re-check. Never rebase a pushed branch and never force-push it: merge 
 push the merge and re-check at the new head. The merge procedure is owned by `GATE-EXEC-BASE-REFRESH` in
 [Gate review sub-loop contract](gate-review-sub-loop-contract.md#base-refresh-before-a-gate-round).
 Run `dev-loops-run --repo-root <worktree> scripts/loop/pre-write-remote-freshness-guard.mjs --base <base>`
-before validation, before push and before every gate dispatch. It exits nonzero with
+before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatch. A `draft_gate` round needs no base merge. The guard script exits nonzero with
 `base_stale_integrate_first`, the newer commits and any `foreignFiles` (files that differ from
 `origin/<base>` only because the base moved), with `base_fetch_failed` when the fetch fails or times
-out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref.
-Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewed PR head against `origin/<PR base>`. A `draft_gate` or `pre_approval_gate` run refuses with `base_stale_integrate_first`, `base_fetch_failed` or `base_head_unresolved`, writing no artifact. A `review` run records the non-current status in `baseFreshness` and continues. An unreadable PR base (`base_unresolved`) refuses on every gate.
+out, or with `base_not_origin_branch` for a SHA, revision expression or non-origin remote ref. `loop validation-record` still refuses at a stale head.
+Every `write-gate-context.mjs` run, with or without `--base`, checks the reviewed PR head against `origin/<PR base>`. A `pre_approval_gate` run refuses with `base_stale_integrate_first`, `base_fetch_failed` or `base_head_unresolved`, writing no artifact. A `draft_gate` run refuses with `base_fetch_failed` or `base_head_unresolved` and records `base_stale_integrate_first` in `baseFreshness` and continues. A `review` run records any non-current status in `baseFreshness` and continues. An unreadable PR base (`base_unresolved`) refuses on every gate.
 
 ## Fallback when worktrees are unavailable
 

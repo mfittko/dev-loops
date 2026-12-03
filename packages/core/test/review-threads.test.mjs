@@ -1,49 +1,24 @@
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 import {
-  isActionableComment,
-  isActionableThread,
+  parseJsonText,
   parseReviewThreads,
 } from "../src/github/review-threads.mjs";
 
-const fixturePath = path.resolve("packages/core/test/fixtures/github/review-threads/mixed-threads.json");
+test("parseJsonText names the label in its error, and says 'input' without one", () => {
+  assert.throws(() => parseJsonText("{", { label: "gh issue view" }), /^Error: Invalid JSON from gh issue view$/);
+  assert.throws(() => parseJsonText("{"), /^Error: Invalid JSON input$/);
+  assert.deepEqual(parseJsonText("[1]", { label: "x" }), [1]);
+});
+
+const fixturePath = fileURLToPath(new URL("./fixtures/github/review-threads/mixed-threads.json", import.meta.url));
 
 async function loadFixture() {
   return JSON.parse(await readFile(fixturePath, "utf8"));
 }
-
-test("isActionableComment filters bot and empty comments deterministically", () => {
-  assert.equal(
-    isActionableComment({ body: "Please add a test", author: { login: "reviewer", __typename: "User" } }),
-    true,
-  );
-  assert.equal(
-    isActionableComment({ body: "Automated note", author: { login: "copilot[bot]", __typename: "Bot" } }),
-    false,
-  );
-  assert.equal(isActionableComment({ body: "   ", author: { login: "reviewer", __typename: "User" } }), false);
-  assert.equal(isActionableComment({ body: "System event", author: null }), false);
-});
-
-test("isActionableThread requires an unresolved thread with at least one actionable comment", () => {
-  assert.equal(
-    isActionableThread({
-      isResolved: false,
-      comments: { nodes: [{ body: "Needs a test", author: { login: "reviewer", __typename: "User" } }] },
-    }),
-    true,
-  );
-  assert.equal(
-    isActionableThread({
-      isResolved: true,
-      comments: { nodes: [{ body: "Needs a test", author: { login: "reviewer", __typename: "User" } }] },
-    }),
-    false,
-  );
-});
 
 test("parseReviewThreads normalizes fixture-backed review thread data", async () => {
   const payload = await loadFixture();

@@ -25,11 +25,11 @@ import { execFileSync } from "node:child_process";
 import { readdirSync } from "node:fs";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { resolveWorktreePath, WORKTREE_NAMESPACE } from "@dev-loops/core/loop/handoff-envelope";
 import { WORKTREE_CLEANUP_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
-import { canonicalize } from "./_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { gitEnvNoDirOverrides, listWorktreeEntries } from "./_repo-root-resolver.mjs";
 import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -63,12 +63,6 @@ ${JQ_OUTPUT_USAGE}`.trim();
 
 const parseError = buildParseError(USAGE);
 
-function parsePositiveInt(value, flag) {
-  const n = Number(value);
-  if (!Number.isInteger(n) || n < 1) throw parseError(`${flag} must be a positive integer`);
-  return n;
-}
-
 export function parseCleanupWorktreeCliArgs(argv) {
   const options = { help: false, repoRoot: undefined, issue: undefined, pr: undefined, path: undefined, branch: undefined, headSha: undefined };
   const { tokens } = parseArgs({
@@ -99,11 +93,11 @@ export function parseCleanupWorktreeCliArgs(argv) {
       continue;
     }
     if (token.name === "issue") {
-      options.issue = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue");
+      options.issue = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--issue", parseError);
       continue;
     }
     if (token.name === "pr") {
-      options.pr = parsePositiveInt(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr");
+      options.pr = parsePositiveInteger(requireTokenValue(token, parseError, { flagPattern: /^-/u }), "--pr", parseError);
       continue;
     }
     if (token.name === "path") {
@@ -143,9 +137,9 @@ export function parseCleanupWorktreeCliArgs(argv) {
 const within = (child, parent) => child === parent || child.startsWith(parent + path.sep);
 
 function isUnderNamespace(target, repoRoot) {
-  const realRoot = canonicalize(repoRoot);
-  const nsRoot = canonicalize(path.join(repoRoot, WORKTREE_NAMESPACE));
-  const real = canonicalize(target);
+  const realRoot = realpathNearestExisting(repoRoot);
+  const nsRoot = realpathNearestExisting(path.join(repoRoot, WORKTREE_NAMESPACE));
+  const real = realpathNearestExisting(target);
   // Namespace must resolve inside the repo (refuses a symlinked-out namespace),
   // and the target must resolve inside that namespace.
   return within(nsRoot, realRoot) && within(real, nsRoot);
@@ -261,8 +255,8 @@ export function cleanupWorktree(
     };
   }
 
-  const realTarget = canonicalize(target);
-  const inside = protectedPaths.find((p) => within(canonicalize(p), realTarget));
+  const realTarget = realpathNearestExisting(target);
+  const inside = protectedPaths.find((p) => within(realpathNearestExisting(p), realTarget));
   if (inside !== undefined) {
     return { ok: true, removed: null, reason: `skipped: ${inside} is inside ${target}` };
   }
@@ -320,7 +314,7 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
   // non-jq path, even when `ok:false` (path refused) — it must never break a
   // merge-completion caller. Force ok:true here so the default path keeps that
   // contract; --jq/--silent can still read the real `ok` field explicitly.
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: true });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: true });
 }
 
 if (isDirectCliRun(import.meta.url)) {

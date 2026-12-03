@@ -1,13 +1,13 @@
 #!/usr/bin/env node
-import { readFile, stat } from "node:fs/promises";
+import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
 import { guardCommentBodyNoIssuePrIds, neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
+import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot-helpers";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateAngleContract, resolveGateConfig, resolveLightMode, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
-import { isRoundRefused } from "@dev-loops/core/loop/review-round-cap";
-import { GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
-import { composeBodyOnlyConvergedDraftGate, composeConvergedDraftGate, convergedActItemKey, isDeltaBodyItem } from "@dev-loops/core/loop/pre-push-delta-review";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
+import { composeBodyOnlyConvergedDraftGate, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
 import { parseAllowedRefsCsv, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
@@ -15,8 +15,9 @@ import { readPrViewOnce } from "./_pr-view-memo.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghGraphql as runGhGraphql, ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { minimizeSupersededGateReviews } from "./_minimize-superseded-verdicts.mjs";
-import { deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
+import { declineClosedActFps, deletePrGateCoordinationSnapshot, fetchLiveThreadCounts, loadPrGateCoordinationContext, loadPrGateCoordinationContextReusingSnapshot, loadRefinementArtifact } from "../loop/detect-pr-gate-coordination-state.mjs";
 import { fetchIssueBody } from "../loop/detect-issue-refinement-artifact.mjs";
+import { closedFingerprints, readOperatorFocusFile } from "../loop/_operator-focus.mjs";
 import { CHECKBOX_ROW_RE, checklistLineScopes, checklistSectionLineIndices, detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { applyTick } from "./tick-verified-checkboxes.mjs";
 import { editPr } from "./edit-pr.mjs";
@@ -35,7 +36,6 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { VALID_DISPOSITIONS } from "./write-gate-findings-log.mjs";
-import { OUT_OF_BAND_WRITE } from "./_gate-artifact-seal.mjs";
 import {
   buildCommentableLineSet,
   buildNonLocatableFindingMarker,
@@ -44,11 +44,14 @@ import {
   createGateReview,
   discardPendingReview,
   fetchPrFiles,
+  fetchThreadsWithFullBodies,
+  findOwnPendingDraft,
   findOwnPendingReview,
   findOwnSubmittedReview,
   fingerprintFinding,
   filterTrustedRoundInputs,
   isBelowInlineFloor,
+  isDeferredGateThread,
   isVisibleFinding,
   isLocatableFinding,
   listPrReviews,
@@ -61,17 +64,119 @@ import {
   updateGateReview,
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
+import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
-import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts } from "../loop/_repo-root-resolver.mjs";
-import { countPrOwnCommits as realCountPrOwnCommits } from "../loop/check-pre-push-delta.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
-import { buildValidationResultsPath, countCompletedRounds, isCleanCapRound, ledgerTmpRoot, prBodySha256, readGateContext, readReviewedBodySha256, resolveCapRound, resolveDraftCapRoundFact } from "./write-gate-context.mjs";
+import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { spawnSync } from "node:child_process";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
+import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
+import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
+
+function gitRevParse(worktree, rev) {
+  const out = spawnSync("git", ["-C", worktree, "rev-parse", "--verify", `${rev}^{commit}`], {
+    encoding: "utf8", env: gitEnvNoDirOverrides(),
+  });
+  if (out.status !== 0) throw new Error(`git rev-parse ${rev} failed in ${worktree}: ${out.stderr.trim()}`);
+  return out.stdout.trim();
+}
+
+function gitIsAncestor(worktree, ancestor, descendant) {
+  const out = spawnSync("git", ["-C", worktree, "merge-base", "--is-ancestor", ancestor, descendant], {
+    encoding: "utf8", env: gitEnvNoDirOverrides(),
+  });
+  if (out.status === 0) return true;
+  if (out.status === 1) return false;
+  throw new Error(`git merge-base --is-ancestor failed in ${worktree}: ${out.stderr.trim()}`);
+}
+
+function gitRevList(worktree, from, to, extra = []) {
+  const out = spawnSync("git", ["-C", worktree, "rev-list", ...extra, `${from}..${to}`], { encoding: "utf8", env: gitEnvNoDirOverrides(), maxBuffer: 64 * 1024 * 1024 });
+  if (out.status !== 0) throw new Error(`git rev-list ${from}..${to} failed in ${worktree}: ${out.stderr.trim()}`);
+  return out.stdout.split("\n").filter(Boolean);
+}
+
+// `git show --remerge-diff` of a two-parent merge: the merge against an automatic remerge of its parents, with the merge settings and output formats pinned.
+const gitRemergeShow = (repoRoot, merge, outputFlags, encoding) => spawnSync("git", ["-C", repoRoot, "-c", "core.quotePath=false", "-c", "merge.renames=true", "-c", "merge.directoryRenames=false", "-c", "merge.conflictStyle=merge", "-c", "merge.renameLimit=7000", "show", "--remerge-diff", "--format=", ...outputFlags, "--no-renames", "--ignore-submodules=none", "--submodule=short", merge], { encoding, env: gitEnvNoDirOverrides(), maxBuffer: 64 * 1024 * 1024 });
+
+const replacementRemedy = () => renderCliText("node <dev-loops-package-root>/cli/index.mjs pr create --head <new-branch> --allow-replacement-pr <this PR number> while this PR is still open");
+
+// Refreshes origin/<base> and requires it to resolve: a stale or absent base ref fails here, before any measurement against it.
+function fetchAndResolveBase(worktree, base, { revParse, fetchBase }) {
+  const repoRoot = resolveRepoRoot(worktree);
+  // RECOVERY-COMMAND-REQUIRED: the fetch acts on the repository this run read (the resolved worktree), never on the caller's cwd.
+  const gitC = `git -C ${shellQuote(path.resolve(worktree))}`;
+  try { fetchBase(base, { repoRoot }); } catch (error) { throw new Error(`body-only post: git fetch origin ${base} failed (${error?.message}); cannot trust the local origin/${base} ref. Run \`${gitC} fetch origin ${base}\` and rerun`); }
+  try { revParse(worktree, `origin/${base}`); } catch { throw new Error(`body-only post: origin/${base} does not exist in ${worktree}; run \`${gitC} fetch origin ${base}\` and rerun`); }
+}
+
+// The PR-own commit count of baseline..head: non-merge commits origin/<base> lacks plus non-base-only merges whose remerge diff names a path.
+// A clean merge whose parents overlap adds review paths and counts as one PR-own commit: the body-only post must not carry a verdict across it unreviewed.
+export async function countPrOwnCommits(worktree, baseline, head, base, { revParse = gitRevParse, baseOnlyMerge = isBaseOnlyMergeSince, revList = gitRevList, fetchBase = defaultFetchOrigin, isAncestor = gitIsAncestor } = {}) {
+  fetchAndResolveBase(worktree, base, { revParse, fetchBase });
+  // A head that does not descend from the baseline (reset or force-pushed backward) has an empty baseline..head range, which must not read as "no PR-own commit".
+  if (baseline !== head && !isAncestor(worktree, baseline, head)) throw new Error(`own_commit_in_range: ${head} does not descend from the reviewed head ${baseline}; the head moved backward or sideways, so the range holds code the cap round never reviewed`);
+  const { ownCommits, resolvedMerges, overlapMerges } = await prOwnCommitRange(worktree, baseline, head, { revParse, baseOnlyMerge, revList, base });
+  return ownCommits + resolvedMerges.length + overlapMerges;
+}
+const realCountPrOwnCommits = countPrOwnCommits;
+
+async function prOwnCommitRange(worktree, baseline, head, { revParse, baseOnlyMerge, revList, base }) {
+  const repoRoot = resolveRepoRoot(worktree);
+
+  const ownCommits = revList(worktree, baseline, head, ["--no-merges", `^origin/${base}`]).length;
+  // A merge that is not base-only is reviewed through its resolution diff (`git show --remerge-diff`: the merge against an automatic remerge of its parents), whose paths join the PR-own paths.
+  const resolvedMerges = [];
+  let overlapMerges = 0;
+  for (const merge of revList(worktree, baseline, head, ["--merges", `^origin/${base}`])) {
+    if (await baseOnlyMerge({ fromHead: revParse(worktree, `${merge}^1`), head: merge, mainRef: `origin/${base}`, repoRoot })) continue;
+    const parents = spawnSync("git", ["-C", repoRoot, "rev-list", "--parents", "-n", "1", merge], { encoding: "utf8", env: gitEnvNoDirOverrides() });
+    const shown = parents.status === 0 && parents.stdout.trim().split(" ").length === 3
+      ? gitRemergeShow(repoRoot, merge, ["--name-only", "-z"], "utf8") : null;
+    if (shown?.status !== 0) throw new Error(`non_base_only_merge: merge ${merge} in ${baseline}..${head} ${shown || parents.status !== 0 ? "has a resolution diff or parents that cannot be read" : `is an octopus merge (${parents.stdout.trim().split(" ").length - 1} parents)`} (${((shown ?? parents).stderr ?? "").trim() || (shown ?? parents).error?.message}); the body-only post fails closed. Only the replacement-PR restart remains: ${replacementRemedy()}`);
+    const paths = shown.stdout.split("\0").filter(Boolean);
+    if (paths.length === 0) {
+      // A clean merge adds no change of its own, but the files both parents changed since their merge base are reviewed: the range covers where main and the PR meet.
+      const [, p1, p2] = parents.stdout.trim().split(" ");
+      // Criss-cross history has several best bases (the ort merge used a virtual base of all of them): union the overlap over every one.
+      const mb = spawnSync("git", ["-C", repoRoot, "merge-base", "--all", p1, p2], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: gitEnvNoDirOverrides() });
+      const fail = (why) => new Error(`non_base_only_merge: cannot read the paths merge ${merge} brought in (${why}); the body-only post fails closed. Only the replacement-PR restart remains: ${replacementRemedy()}`);
+      // Each side is listed with rename detection, as the ort merge applies one side's edit of a renamed file to its destination.
+      const sideNames = (mergeBase, tip) => {
+        const r = spawnSync("git", ["-C", repoRoot, "diff", "-M", "--no-relative", "--no-ext-diff", "--ignore-submodules=none", "--name-status", "-z", mergeBase, tip], { encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: gitEnvNoDirOverrides() });
+        if (r.status !== 0) throw fail((r.stderr ?? "").trim() || r.error?.message);
+        const fields = r.stdout.split("\0").filter(Boolean), names = [], renames = [];
+        for (let i = 0; i < fields.length;) {
+          const copyOrRename = /^[RC]/.test(fields[i]);
+          if (fields[i].startsWith("R")) renames.push([fields[i + 1], fields[i + 2]]);
+          names.push(...fields.slice(i + 1, i + (copyOrRename ? 3 : 2)));
+          i += copyOrRename ? 3 : 2;
+        }
+        return { names, renames };
+      };
+      if (mb.status !== 0 || !mb.stdout.trim()) throw new Error(`non_base_only_merge: cannot read the merge base of merge ${merge} (${(mb.stderr ?? "").trim() || mb.error?.message}); the body-only post fails closed. Only the replacement-PR restart remains: ${replacementRemedy()}`);
+      const overlap = new Set();
+      for (const mergeBase of mb.stdout.split("\n").map((l) => l.trim()).filter(Boolean)) {
+        const pr = sideNames(mergeBase, p1), main = sideNames(mergeBase, p2);
+        const mainSet = new Set(main.names), prSet = new Set(pr.names);
+        for (const f of pr.names) if (mainSet.has(f)) overlap.add(f);
+        for (const [from, to] of pr.renames) if (mainSet.has(from)) overlap.add(to);
+        for (const [from, to] of main.renames) if (prSet.has(from)) overlap.add(to);
+      }
+      if (overlap.size > 0) overlapMerges += 1;
+      continue;
+    }
+    resolvedMerges.push(merge);
+  }
+  return { ownCommits, resolvedMerges, overlapMerges };
+}
 const GATE_EXECUTION_MODES = new Set(["fanout_fanin", "inline_single_agent"]);
 // The `review` gate's submit-mode vocabulary, scoped to --gate review only.
 // Mapped to the GitHub create-review `event` value in
@@ -148,7 +253,7 @@ const REMOVED_FLAGS = new Set([
   "--force",
   "--force-reason",
 ]);
-// GATE-EXEC-BASE-REFRESH proof that only the base moved: every same-head round's write-gate-context refuses at a stale base, so a base_current context for this gate and head proves the head held the base when that context was written.
+// GATE-EXEC-BASE-REFRESH proof that only the base moved: every same-head pre_approval_gate round's write-gate-context refuses at a stale base, so a base_current context for this gate and head proves the head held the base when that context was written.
 // Only the reviewed worktree (the first checkout) counts: a context in another checkout belongs to an earlier same-head round (as in readReviewedBodySha256).
 // A missing or unreadable context, or one for another base, is no proof (fail closed).
 async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
@@ -162,10 +267,11 @@ async function roundStartedAtCurrentBase(options, headSha, repoRoot, base) {
   return false;
 }
 
-const roundCapReachedError =(round, cap) => new Error(`round_cap_reached: this would be draft_gate round ${round} and the cap is ${cap} (GATE-EXEC-ROUND-CAP, ADR 0208). Round N+1 never runs and no fixer follows. After the cap round's fixer pass lands and its pre-push delta clears, run \`pr ready-for-review\`; pre_approval_gate judges what remains. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`);
+const roundCapReachedError = (round, cap, { fingerprints = [], notClearable = false } = {}) => Object.assign(new Error(`round_cap_reached: this would be draft_gate round ${round} and the cap is ${cap}; the scoped final round (round ${cap + 1}) has run (GATE-EXEC-CAP-BRAKES). Report blocked with blockedOn operator_decision; ${notClearable ? "this act set already had its one re-open, so the decision stays with the operator" : "the operator clears it with an operator focus item whose decision names the act items by fingerprint"}. When every open act item is a PR-body item, edit the PR body and run \`--converged-json\` with \`{ fixerCommit, actList, bodyOnly: true }\` instead (ADR 0271).`), {
+  recovery: notClearable ? `operator: this act set already ran a scoped round, so no focus file clears it (${fingerprints.join(", ")}); hand back to the operator (GATE-EXEC-CAP-BRAKES).` : `stop: report_blocked with blockedOn operator_decision (round_cap_reached); the operator clears it with --operator-focus-file <path> deciding every act fingerprint of the cap round (${fingerprints.join(", ") || "none recorded"}).`,
+});
 
-const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on --gate review, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
-   or: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --gate draft_gate --post-sealed-cap-round (head, verdict and findings derive from the sealed clean cap-round ledger)
+const USAGE = `Usage: upsert-checkpoint-verdict.mjs --repo <owner/name> --pr <number> --head-sha <sha> --verdict <clean|findings_present|blocked> (--findings-summary <text> | --findings-file <path> | --findings-json <path>; on every gate, --findings-ledger alone suffices; a draft_gate post requires --findings-ledger carrying overallVerdict while gates.draft.maxReviewRounds > 0) [--next-action <text> (required except on --gate review or with --findings-ledger)] [--gate <draft_gate|pre_approval_gate|review>] [--findings-ledger <path>]
 The --findings-json structured per-angle path is preferred for --execution-mode fanout_fanin, except on --gate draft_gate while gates.draft.maxReviewRounds > 0 (GATE-EXEC-ROUND-CAP): there --findings-ledger carrying overallVerdict is the only accepted input, and --findings-json and --findings-file posts are refused (an inline clean with only --findings-summary stays accepted, as reconcile-draft-gate posts it, except at round N+1, where every post but --converged-json is refused with round_cap_reached, ADR 0208).
 Post the gate round's SINGLE visible surface: one PR review of type COMMENT whose
 body carries the checkpoint verdict fields and, with --findings-ledger, the
@@ -188,7 +294,7 @@ force a fresh review round instead.
 Required:
   --repo <owner/name>
   --pr <number>
-  --head-sha <sha>                            FULL current head commit SHA (40 or 64 hex chars), except with --post-sealed-cap-round, which refuses it — a short prefix is rejected (with --gate draft_gate and a clean verdict, the head of a completed clean cap round that the PR head descends from is also accepted)
+  --head-sha <sha>                            FULL current head commit SHA (40 or 64 hex chars) — a short prefix is rejected
   --verdict <clean|findings_present|blocked>   Optional when --findings-ledger
                                             carries the consolidator's
                                             overallVerdict (the durable
@@ -202,8 +308,7 @@ Required:
                                             GATE-COMMENT-VERDICT-VALUES).
                                             Required otherwise.
   --findings-summary <text>                 Findings summary as a single argument
-                                            (use --findings-file for multi-line;
-                                            refused with --post-sealed-cap-round)
+                                            (use --findings-file for multi-line)
   --findings-file <path>                    Read findings summary from file;
                                             alternative to --findings-summary.
                                             Refused on draft_gate while
@@ -262,27 +367,27 @@ Required:
                                             interpret this finding" is
                                             distinguishable from "this finding is
                                             not blocking".
-  --next-action <text>                      (Required except on --gate review, which derives the next
-                                            action from the judge act list and ignores any value. A clean
-                                            draft_gate still requires the flag, ignores its value and derives
-                                            "mark ready for review".)
+  --next-action <text>                      (Required unless --findings-ledger is given, which derives it
+                                            from the ledger. On --gate review the next action comes from
+                                            the judge act list and any value is ignored. A clean draft_gate
+                                            without --findings-ledger still requires the flag, ignores its
+                                            value and derives "mark ready for review".)
 Optional:
-  --converged-json <path>                   draft_gate low/nit convergence
-                                            (GATE-EXEC-LOW-NIT-CONVERGENCE):
-                                            { fixerCommit, actList, deltaResult }.
-                                            A cap round whose open act items are
+  --operator-focus-file <path>              GATE-EXEC-OPERATOR-FOCUS JSON naming each act fingerprint of the cap round with a decision; it clears the round_cap_reached refusal of a draft_gate post (GATE-EXEC-CAP-BRAKES) and is accepted on a pre_approval_gate post. An item with decision defer, or a decision that starts with reject:, is closed for routing at any draft_gate or pre_approval_gate round and does not block a clean verdict; the clean post replies to and resolves the gate thread of each closed item.
+  --converged-json <path>                   draft_gate body-only post
+                                            { fixerCommit, actList, bodyOnly: true }.
+                                            A round whose open act items are
                                             all PR-body items (no file named, or
                                             remedyKind pr_body)
-                                            clears with no commit through
-                                            { fixerCommit, actList, bodyOnly: true }
-                                            and no deltaResult (ADR 0271); it
+                                            clears with no commit (ADR 0271); it
                                             refuses body_item_locatable,
                                             body_unchanged, own_commit_in_range,
-                                            body_read_unrecorded (no cap-round
+                                            body_read_unrecorded (no round
                                             pr-body read: fix with a commit and
-                                            check-pre-push-delta.mjs --reviewer-only),
-                                            or blocked_item. A bodyOnly input
-                                            with a deltaResult is refused. Requires --gate draft_gate and
+                                            push it, the next draft_gate round
+                                            runs at the new head),
+                                            or blocked_item. A file without
+                                            bodyOnly: true is refused. Requires --gate draft_gate and
                                             --findings-ledger, with
                                             --head-sha the reviewed head A and
                                             the PR head equal to fixerCommit, or a
@@ -290,11 +395,7 @@ Optional:
                                             base-merge carry classifier accepts
                                             (ADR 0294).
                                             Updates A's comment to clean and
-                                            records the fixer commit + delta
-                                            digest. Refused unless every act
-                                            item is low/nit and the delta result
-                                            is fresh and locally_clear with no
-                                            new findings. Also needs --verdict
+                                            records the fixer commit. Also needs --verdict
                                             clean (or omitted when
                                             --findings-ledger carries an
                                             overallVerdict), and refuses when
@@ -401,12 +502,24 @@ Optional:
   --interactive-confirm                    The explicit interactive-confirmation
                                             token for --submit
                                             approve|request-changes|discard
-                                            (#1888/#1912).
+                                            (#1888/#1912). It is also required
+                                            with --human-opener-file.
                                             Pass it ONLY from the review skill's
                                             interactive multiple-choice submit
                                             step after a human made the choice;
                                             it is not a headless bypass and is
                                             refused together with --auto.
+  --human-opener-file <path>               SCOPED TO --gate review ONLY. Human-style
+                                            review: submit the own same-head pending
+                                            draft in place with the file's content as
+                                            the visible opener and the draft body in a
+                                            collapsed details block. Requires
+                                            --interactive-confirm and --submit
+                                            comment|approve; refused with --auto, an
+                                            opener with an unclosed code fence, an
+                                            HTML comment, declaration, processing
+                                            instruction (<?) or block tag, or a
+                                            gate, head SHA or verdict field line.
   --new-round                              SCOPED TO --gate review ONLY. Bypass
                                             the same-head submitted-review dedup
                                             and force a FRESH review round even
@@ -417,16 +530,6 @@ Optional:
                                             hatch when a correction needs a new
                                             inline comment a submitted review
                                             cannot carry.
-  --post-sealed-cap-round                   Requires --gate draft_gate. Post the
-                                            sealed CLEAN cap-round verdict that
-                                            was never posted: head, verdict,
-                                            findings ledger and mode all derive
-                                            from the sealed ledger, so --head-sha,
-                                            --verdict, --findings-*,
-                                            --next-action, --execution-mode,
-                                            --inline-reason and --converged-json
-                                            are not passed. Refuses
-                                            when no sealed clean cap round exists.
   --auto                                   Headless/non-interactive run (mirrors
                                             scripts/projects/add-queue-item.mjs's
                                             --auto). Only meaningful together with
@@ -440,7 +543,8 @@ Optional:
   --findings-severity-counts <json>         JSON object mapping severity to count
                                              (e.g. '{"high":0,"medium":0}').
                                              Required for --verdict clean when
-                                             blockCleanOnFindingSeverities is configured.
+                                             blockCleanOnFindingSeverities is configured,
+                                             unless a clean --findings-ledger supplies them.
                                              Also, when given alongside --findings-json, its
                                              known-severity (high/medium/low/question/nit)
                                              values are SUMMED and used as the posted
@@ -462,7 +566,8 @@ Optional:
                                             short reason recorded for why the gate
                                             ran inline. A bare call with neither
                                             --execution-mode nor --inline-reason
-                                            errors. Optional and ignored (dropped)
+                                            errors, except that with --findings-ledger
+                                            the ledger's executionMode decides. Optional and ignored (dropped)
                                             for --execution-mode fanout_fanin.
   --allowed-refs <csv>                      Comma-separated numeric issue/PR ids to
                                             allow as deliberate cross-references in
@@ -729,6 +834,17 @@ export function summarizeCheckpointVerdictText(value, limit = MAX_GATE_COMMENT_T
   const verboseSummary = buildVerboseValidationSummary(lines);
   return enforcePostedCommentLimit(verboseSummary ?? flat, limit, "findings summary");
 }
+// One home for the --human-opener-file flag refusals; the parse path and postCheckpointVerdict both call it.
+function assertHumanOpenerFlags(options, submit, makeError) {
+  const interactiveRecovery = "run the interactive submit choice (--interactive-confirm with --submit comment or approve, never --auto)";
+  const refuse = (reason, recovery) => Object.assign(makeError(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
+  if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "pass --gate review");
+  if (options.auto) throw refuse("it is refused with --auto.", interactiveRecovery);
+  if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
+  if (submit == null) throw refuse("it requires --submit comment or --submit approve.", interactiveRecovery);
+  if (submit !== "comment" && submit !== "approve") throw refuse(`--submit ${submit} is not supported (only comment or approve).`, interactiveRecovery);
+}
+
 export function parseUpsertCheckpointVerdictCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
@@ -743,6 +859,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       "findings-file": { type: "string" },
       "findings-json": { type: "string" },
       "findings-ledger": { type: "string" },
+      "operator-focus-file": { type: "string" },
       "converged-json": { type: "string" },
       "next-action": { type: "string" },
       "findings-severity-counts": { type: "string" },
@@ -753,9 +870,9 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       "size-budget-json": { type: "string" },
       submit: { type: "string" },
       "new-round": { type: "boolean" },
-      "post-sealed-cap-round": { type: "boolean" },
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
+      "human-opener-file": { type: "string" },
       "spec-authority": { type: "string" },
       "judge-spec-source": { type: "string" },
       "judge-unavailable-reason": { type: "string" },
@@ -777,6 +894,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     findingsFile: undefined,
     findingsJson: undefined,
     findingsLedger: undefined,
+    operatorFocusFile: undefined,
     convergedJson: undefined,
     nextAction: undefined,
     findingsSeverityCounts: undefined,
@@ -787,9 +905,9 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     sizeBudgetJson: undefined,
     submit: undefined,
     newRound: false,
-    postSealedCapRound: false,
     auto: false,
     interactiveConfirm: false,
+    humanOpenerFile: undefined,
     specAuthority: undefined,
     judgeSpecSource: undefined,
     judgeUnavailableReason: undefined,
@@ -875,6 +993,12 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.findingsLedger = rawPath;
       continue;
     }
+    if (token.name === "operator-focus-file") {
+      const trimmed = requireTokenValue(token, parseError).trim();
+      if (trimmed.length === 0) throw parseError("--operator-focus-file must not be empty/whitespace-only");
+      options.operatorFocusFile = trimmed;
+      continue;
+    }
     if (token.name === "converged-json") {
       const rawPath = requireTokenValue(token, parseError).trim();
       if (rawPath.length === 0) {
@@ -947,10 +1071,6 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.newRound = true;
       continue;
     }
-    if (token.name === "post-sealed-cap-round") {
-      options.postSealedCapRound = true;
-      continue;
-    }
     if (token.name === "auto") {
       options.auto = true;
       continue;
@@ -963,6 +1083,10 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       // --confirm: destructives stay gated unless truly asked.
       const confirmValue = token.value === undefined ? undefined : token.value.trim();
       options.interactiveConfirm = confirmValue === undefined || (confirmValue !== "" && !/^(false|0|no)$/iu.test(confirmValue));
+      continue;
+    }
+    if (token.name === "human-opener-file") {
+      options.humanOpenerFile = requireTokenValue(token, parseError).trim();
       continue;
     }
     if (token.name === "spec-authority") {
@@ -988,23 +1112,16 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // Default execution mode to inline_single_agent when omitted. inlineReason is
   // only meaningful for inline mode; drop it for fanout_fanin to avoid recording
   // a misleading reason.
-  // The sealed cap-round ledger supplies head, verdict, findings and mode at run time (a cap-round ledger is fan-out).
-  if (options.postSealedCapRound) {
-    if (options.gate !== "draft_gate") throw parseError("--post-sealed-cap-round requires --gate draft_gate");
-    // The sealed ledger supplies these; a caller-supplied value would be silently replaced or passed through.
-    const supplied = ["headSha", "verdict", "findingsJson", "findingsFile", "findingsLedger", "findingsSummary", "findingsSeverityCounts", "nextAction", "executionMode", "inlineReason", "convergedJson"].filter((key) => options[key] !== undefined);
-    if (supplied.length > 0) throw parseError(`--post-sealed-cap-round derives head, verdict, findings, next action and execution mode from the sealed ledger; do not pass ${supplied.join(", ")}`);
-    options.executionMode = "fanout_fanin";
-  }
+  if (options.operatorFocusFile !== undefined && options.gate !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw parseError("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
   options.executionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   if (options.executionMode !== "inline_single_agent") {
     options.inlineReason = undefined;
   }
-  const missing = ["repo", "pr", ...(options.postSealedCapRound ? [] : ["headSha", "verdict", "findingsSummary"]), ...(options.gate === "review" || options.postSealedCapRound ? [] : ["nextAction"])]
+  const missing = ["repo", "pr", "headSha", "verdict", "findingsSummary", ...(options.gate === "review" || options.findingsLedger ? [] : ["nextAction"])]
     .filter((key) => options[key] === undefined);
-  // --findings-file and --findings-json (and --findings-ledger on --gate review)
+  // --findings-file, --findings-json and --findings-ledger (every gate)
   // each provide the findings body, so any of them satisfies the findingsSummary requirement.
-  if (options.findingsFile || options.findingsJson || (options.gate === "review" && options.findingsLedger)) {
+  if (options.findingsFile || options.findingsJson || options.findingsLedger) {
     const fsIdx = missing.indexOf("findingsSummary");
     if (fsIdx !== -1) missing.splice(fsIdx, 1);
   }
@@ -1021,7 +1138,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     if (vIdx !== -1) missing.splice(vIdx, 1);
   }
   if (missing.length > 0) {
-    throw parseError("upsert-checkpoint-verdict requires --repo, --pr, --head-sha, --verdict (or --findings-ledger carrying the consolidator's overallVerdict), --findings-summary (or --findings-file or --findings-json, or --findings-ledger on --gate review), and --next-action (except on --gate review)");
+    throw parseError("upsert-checkpoint-verdict requires --repo, --pr, --head-sha, --verdict (or --findings-ledger carrying the consolidator's overallVerdict), --findings-summary (or --findings-file or --findings-json, or --findings-ledger on any gate), and --next-action (except on --gate review or with --findings-ledger)");
   }
   if (options.convergedJson && (options.gate !== "draft_gate" || !["clean", undefined].includes(options.verdict))) {
     throw parseError("--converged-json requires --gate draft_gate and --verdict clean (or omitted)");
@@ -1031,10 +1148,9 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // to inline without a reason errors here. fanout_fanin does not require a
   // reason. Checked after required-field validation so an incomplete call still
   // reports the missing-field error first.
-  if (options.executionMode === "inline_single_agent" && options.inlineReason === undefined) {
-    throw parseError(
-      "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline.",
-    );
+  // With --findings-ledger the ledger's recorded mode decides, so the runtime repeats this check after the ledger read.
+  if (!options.findingsLedger && options.executionMode === "inline_single_agent" && options.inlineReason === undefined) {
+    throw parseError(INLINE_REASON_REQUIRED_MESSAGE);
   }
   // --submit is SCOPED TO --gate review ONLY. --gate review is never
   // auto-resolved (must be passed explicitly), so this covers both an
@@ -1077,6 +1193,8 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // required approvals / blocking merge) independent of any dev-loops gate,
   // so automation must never reach them — they are reachable only via the
   // review skill's interactive multiple-choice.
+  // Human-style refusals come first so they carry the human-style wording and a `recovery`.
+  if (options.humanOpenerFile !== undefined) assertHumanOpenerFlags(options, options.submit, (message) => parseError(message));
   if (options.gate === "review" && options.auto && options.submit !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(options.submit)) {
     throw parseError(
       `--submit ${options.submit} is not allowed with --auto (headless review runs may only leave a review pending or submit it as a comment); approve/request-changes/discard are reachable only via the interactive submit choice.`,
@@ -1733,7 +1851,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -1756,10 +1874,11 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
     ...(gate === "draft_gate" && normalizeFullHeadSha(closureFromHead ?? "") ? [`closure round: diff from ${normalizeFullHeadSha(closureFromHead)}`] : []),
     ...(staleBaseNote ? [`**Base freshness:** stale; ${staleBaseNote}`] : []),
     ...(Array.isArray(gateBlockers) && gateBlockers.length > 0 ? [`**Gate blockers:** ${formatGateBlockerCounts(gateBlockers)}`] : []),
+    ...(verdict === "blocked" && Array.isArray(blockedBy) && blockedBy.length > 0 ? [`**Blocked by:** ${blockedBy.join(", ")}`] : []),
     ...(judgeSpecSource ? [judgeSpecSource === "unavailable" ? JUDGE_UNAVAILABLE_LINES[judgeUnavailableReason] : JUDGE_SPEC_LINES[judgeSpecSource]] : []),
     ...(judgeSkippedNoFindings && !judgeSpecSource ? ["**Judge:** skipped, the round has no findings to dispose"] : []),
     ...renderSizeBudgetLines({ sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy }),
-    // GATE-EXEC-LOW-NIT-CONVERGENCE: rendered only for a validated converged draft_gate post.
+    // Rendered only for a validated body-only converged draft_gate post.
     ...(gate === "draft_gate" && verdict === "clean" && converged ? [`**Converged:** fixer \`${converged.fixerCommit}\` delta \`${converged.deltaDigest}\``] : []),
   );
   // Renderer-only lines: only the renderer reads them, so they sit in an HTML comment, one
@@ -1878,32 +1997,15 @@ function resolveRequestedHeadSha(requestedHeadSha, currentHeadSha) {
   }
   throw new Error(`Requested head SHA ${requestedHeadSha} does not match the current PR head SHA ${currentHeadSha}; refuse to mutate stale gate evidence.`);
 }
-// A completed cap round whose sealed ledger is clean posts at its own head once the PR head has moved past it (a refused post at that head leaves no visible record for CI).
-async function resolveCleanCapRoundHead({ options, cap, currentHeadSha, repoRoot, runChild, env }) {
-  if (options.gate !== "draft_gate" || !(cap > 0) || !/^[0-9a-f]{7,64}$/i.test(options.headSha)) return null;
-  // A seal mismatch is a tamper signal: let it reach the operator; any other failure reads as no cap round.
-  const capRound = await resolveCapRound({ repo: options.repo, pr: options.pr, headSha: currentHeadSha }, { repoRoot }).catch((error) => { if (error?.code === OUT_OF_BAND_WRITE) throw error; return null; });
-  const roundHead = normalizeFullHeadSha(capRound?.log?.headSha ?? "");
-  if (!isCleanCapRound(capRound) || !roundHead || !roundHead.startsWith(options.headSha.toLowerCase())) return null;
-  // readSealed accepts a missing seal as legacy; the catch-up post requires the selected artifact's own seal file (live or retained; the read above verified it when present).
-  if (!(await stat(`${capRound.ledgerPath}.seal`).then(() => true, () => false))) return null;
-  const ancestry = await runChild("git", ["-C", repoRoot, "merge-base", "--is-ancestor", roundHead, currentHeadSha], env);
-  if (ancestry.code === 1) return null;
-  if (ancestry.code !== 0) throw new Error(`git merge-base --is-ancestor failed (exit ${ancestry.code}) for cap-round head ${roundHead} and PR head ${currentHeadSha}; run \`git fetch origin ${roundHead} ${currentHeadSha}\` and retry.`);
-  return { roundHead, ledgerPath: capRound.ledgerPath };
-}
-// The cap-round waiver holds only when the PR is neither done nor blocked and the draft-PR re-evaluation does not forbid the action.
-export function capRoundWaives(coordination, draftReevaluation, action) {
-  return !coordination.allowedNextActions.some((a) => a === PR_CHECKPOINT_ACTION.REPORT_DONE || a === PR_CHECKPOINT_ACTION.REPORT_BLOCKED)
-    && !draftReevaluation.forbiddenActions.includes(action);
-}
 function resolveGateAction(gate) {
   return gate === "draft_gate"
     ? PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE
     : PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE;
 }
-function buildGateEntryRefusalError({ options, coordination }) {
-  return `Cannot enter ${options.gate} on ${options.repo}#${options.pr}: ${coordination.reason}`;
+function buildGateEntryRefusalError({ options, coordination, env }) {
+  const error = new Error(`Cannot enter ${options.gate} on ${options.repo}#${options.pr}: ${renderCliText(coordination.reason, { env })}`);
+  error.recovery = `Run \`loop gate-coordination --repo ${options.repo} --pr ${options.pr}\` to re-read the boundary; the refused coordination nextAction is ${coordination.nextAction}.`;
+  return error;
 }
 function selectGateEvidence(evidence, gate) {
   if (gate === "draft_gate") {
@@ -2122,8 +2224,6 @@ export function buildCoordinationEvaluatorInput({
   draftGateConfig,
   preApprovalGateConfig,
   reviewMode,
-  draftCapRoundFixed = false,
-  draftCapRoundFailure = null,
 }) {
   return {
     repo: coordinationContext.repo,
@@ -2153,10 +2253,14 @@ export function buildCoordinationEvaluatorInput({
     // verified once in loadPrGateCoordinationContext (_copilot-convergence-carry.mjs)
     // — see detect-pr-gate-coordination-state.mjs.
     postConvergenceReviewSuppressed: coordinationContext.postConvergenceReviewSuppressed === true,
+    // The detector's flag (GATE-EXEC-THREAD-DISPOSITION): only stale judge-act gate threads are open, so the routed round may post.
+    staleGateRoundThreadsOnly: coordinationContext.staleGateRoundThreadsOnly === true,
     // Independent gate-ENTRY re-check: fed alongside (not derived from)
     // sameHeadCleanConverged, so an outstanding request on the current head refuses
     // RUN_PRE_APPROVAL_GATE even if sameHeadCleanConverged were somehow stale/wrong.
     copilotReviewRequestStatus: coordinationContext.snapshot?.copilotReviewRequestStatus ?? "none",
+    // Without it the evaluator refuses gate entry for an unavailable Copilot that the lifecycle state already reports.
+    copilotRequestNotObservable: coordinationContext.snapshot?.copilotRequestNotObservable === true,
     draftGateRequireCi: draftGateConfig.requireCi,
     preApprovalRequireCi: preApprovalGateConfig.requireCi,
     draftGate: coordinationContext.gateEvidence.draftGate,
@@ -2165,8 +2269,6 @@ export function buildCoordinationEvaluatorInput({
     preApprovalGate: coordinationContext.gateEvidence.preApprovalGate,
     preApprovalGateMarker: coordinationContext.gateEvidence.preApprovalGateMarker,
     ...(reviewMode ? { reviewMode } : {}),
-    draftCapRoundFixed,
-    draftCapRoundFailure,
   };
 }
 
@@ -2177,7 +2279,7 @@ export function buildCoordinationEvaluatorInput({
 // acceptance predicate (buildFanoutEnforcement + evaluateInlineFanoutMode) so
 // the two boundaries can never drift apart. Throws when the candidate does
 // not qualify; resolves silently otherwise.
-async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, ledgerPath = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
+async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inlineReason, headSha, convergedFixerCommit = null, config }, { env, ghCommand, repoRoot, runChild, prViewMemo }) {
   let hasFullLabel = false;
   let baseRef = null;
   // Light-mode facts only matter for an inline candidate under active
@@ -2206,7 +2308,7 @@ async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inline
   // (buildFanoutEnforcement only reads .visible/.executionMode/.inlineReason/
   // .headSha off it). The other gate is marked invisible so only the gate
   // actually being posted is evaluated this call.
-  // A converged post (GATE-EXEC-LOW-NIT-CONVERGENCE) is shaped like the posted marker: headSha is the fixer commit B,
+  // A converged post (the body-only exit) is shaped like the posted marker: headSha is the fixer commit B,
   // convergedFromHeadSha the reviewed head A whose ledger backs it, so scope and risk are judged at B.
   const markerHeadSha = convergedFixerCommit ?? headSha;
   const candidateMarker = {
@@ -2214,8 +2316,6 @@ async function enforcePostTimeFanoutMode({ repo, pr, gate, executionMode, inline
     executionMode,
     inlineReason: inlineReason ?? null,
     headSha: markerHeadSha,
-    // A cap-round catch-up post reads the selected (possibly retained) artifact, not the live path.
-    ...(ledgerPath ? { ledgerPath } : {}),
     ...(convergedFixerCommit ? { convergedFromHeadSha: headSha } : {}),
   };
   const inactiveMarker = { visible: false };
@@ -2276,8 +2376,9 @@ function enforceForeignAngles(foreignAngles, { sourceLabel, gate, gateKey, confi
     process.stderr.write(`WARNING: ${message} (gates.rejectForeignAngles is false; recorded as a warning)\n`);
   }
 }
+const INLINE_REASON_REQUIRED_MESSAGE = "--inline-reason is required for executionMode inline_single_agent (the default). Pass --execution-mode fanout_fanin for fan-out/fan-in runs, or --inline-reason \"<why>\" to record why the gate ran inline.";
 function unjudgedLedgerMessage(options, headSha, count) {
-  return `--findings-ledger "${options.findingsLedger}" for ${options.gate} @ ${headSha} has ${count} finding(s) with no judgeDisposition, so the judge act list is unknown (GATE-COMMENT-VERDICT-VALUES, ADR 0089). Re-write the log with write-gate-findings-log --judge-verdict after the judge pass (the full enriched ledger, judge-pass --ledger-out, not the --out act list), or also pass a --findings-json with the full per-angle input (every finding with its judgeDisposition, covering every mandatory angle under fanout_fanin).`;
+  return `--findings-ledger "${options.findingsLedger}" for ${options.gate} @ ${headSha} has ${count} finding(s) with no judgeDisposition, so the judge act list is unknown (GATE-COMMENT-VERDICT-VALUES, ADR 0089). Re-write the log with write-gate-findings-log --judge-verdict after the judge pass (its input is the enriched judge-pass --ledger-out file; the durable output path of that write is the --findings-ledger value), or also pass a --findings-json with the full per-angle input (every finding with its judgeDisposition, covering every mandatory angle under fanout_fanin).`;
 }
 // Read `--findings-ledger` and confirm it is THIS round's ledger (same
 // repo/pr/gate/head), not a stale or foreign one. Shared by the finding-surface
@@ -2288,6 +2389,18 @@ function promoteLedgerFanout(options, ledger) {
   if (ledger.executionMode !== "fanout_fanin") return;
   options.executionMode = "fanout_fanin";
   options.inlineReason = undefined;
+}
+
+// Severity counts of the findings a clean floor reads: every unjudged finding plus every open act item.
+function unresolvedSeverityCounts(findings) {
+  const counts = { high: 0, medium: 0, low: 0, question: 0, nit: 0 };
+  const open = new Set(listOpenActItems(findings));
+  for (const f of findings) {
+    if (f?.judgeDisposition && !open.has(f)) continue;
+    const sev = normalizeSeverity(f?.severity);
+    counts[sev] = (counts[sev] ?? 0) + 1;
+  }
+  return counts;
 }
 
 async function loadMatchingFindingsLedger(options, headSha) {
@@ -2350,12 +2463,15 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     issueComments: filterTrustedRoundInputs(issueComments, login),
     repoRoot,
   });
-  const candidates = ledger.findings.filter((f) => !suppressed.has(fingerprintFinding(f)));
+  // A non-act repeat that the judge bound to a posted fingerprint through `resurfaces` opens no new thread.
+  const isSuppressed = (f) => suppressed.has(fingerprintFinding(f)) || (f.judgeDisposition !== undefined && f.judgeDisposition !== "act" && suppressed.has(f.resurfaces));
+  const candidates = ledger.findings.filter((f) => !isSuppressed(f));
   // The judge's verdict decides BODY visibility only (GATE-COMMENT-INLINE-SEVERITY-FLOOR):
   // a non-locatable finding that fails isVisibleFinding folds into the verdict body's
   // Details block (see renderVerdictDetailsBlock). Inline threads keep today's rules: on a
   // create, a locatable finding at or above the inline floor, or visible (e.g. an act
-  // below the floor), takes the inline track whatever its judge disposition.
+  // below the floor), takes the inline track whatever its judge disposition, except on
+  // --gate review, where only an act or unjudged finding goes inline (see inlineAllowed).
   const visibility = { floor: inlineSeverityFloor, blockingSeverities };
   const visible = (f) => isVisibleFinding(f, visibility);
   const inlineEligible = (f) => visible(f) || !isBelowInlineFloor(f.severity, inlineSeverityFloor);
@@ -2367,7 +2483,7 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
     round,
     suppressedCount: ledger.findings.length - candidates.length,
     // Suppressed (earlier-round) findings that are still actionable by the same classification.
-    suppressedActionable: ledger.findings.some((f) => suppressed.has(fingerprintFinding(f)) && visible(f)),
+    suppressedActionable: ledger.findings.some((f) => isSuppressed(f) && visible(f)),
     locatable: [],
     nonLocatable: nonFolded,
     folded,
@@ -2385,8 +2501,10 @@ async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, pre
   const commentableSet = buildCommentableLineSet(await fetchPrFiles({ repo: options.repo, pr: options.pr }, gh));
   surface.locatable = [];
   surface.nonLocatable = [];
+  // On the review gate only an act or unjudged finding takes the inline track; a defer or reject finding is listed in the body.
+  const inlineAllowed = (f) => options.gate !== "review" || !f.judgeDisposition || f.judgeDisposition === "act";
   for (const finding of nonFolded) {
-    if (isLocatableFinding(finding, commentableSet)) surface.locatable.push(finding);
+    if (inlineAllowed(finding) && isLocatableFinding(finding, commentableSet)) surface.locatable.push(finding);
     else if (visible(finding)) surface.nonLocatable.push(finding);
     else surface.folded.push(finding);
   }
@@ -2594,6 +2712,17 @@ export function composeCheckpointVerdict({ reviewVerdict, blockers = [] }) {
   return reviewVerdict;
 }
 
+// GATE-COMMENT-BLOCKED-BY: the causes of a composed `blocked` verdict. The blockers prove unticked boxes, `sizeOutcome` and `ciStatus` prove the size-budget and
+// CI causes, and a blocked round with any other blocker or an open act item names `findings`. A blocked round with no other cause names `findings` as well.
+export function composeBlockedBy({ verdict, blockers = [], hasActItems = false, sizeOutcome = null, sizeWaiverGranted = false, ciStatus = null }) {
+  if (verdict !== "blocked") return [];
+  const unticked = blockers.some((b) => PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind));
+  const size = ["escalate", "block"].includes(sizeOutcome) && sizeWaiverGranted !== true;
+  const ci = ["failure", "pending"].includes(ciStatus);
+  const findings = hasActItems || blockers.some((b) => !PRE_APPROVAL_BLOCKER_SOURCES.some(([, kind]) => kind === b.kind)) || !(unticked || size || ci);
+  return [...(findings ? ["findings"] : []), ...(unticked ? ["unticked_checkboxes"] : []), ...(size ? ["size_budget"] : []), ...(ci ? ["ci"] : [])];
+}
+
 // The `**Gate blockers:**` line and the verdict-contradiction error state only
 // the count per kind; the item text lives in the visible list below.
 function formatGateBlockerCounts(blockers) {
@@ -2620,7 +2749,7 @@ function renderGateBlockerItemsList(blockers) {
 // lifecycle gate returns null for a `clean` verdict only on pre_approval_gate
 // (the caller's value is accepted unchanged); a clean draft_gate derives
 // `mark ready for review`.
-export function deriveEffectiveNextAction(verdict, gate, actItems = [], unjudgedFindings = false) {
+export function deriveEffectiveNextAction(verdict, gate, actItems = [], unjudgedFindings = false, blockedBy = []) {
   if (gate === "review") {
     // Count distinct act items: the ledger and --findings-json can carry the same finding, and a cluster is one item.
     const stamped = actItems.length > 0 && actItems.every((f) => Number.isInteger(f?.clusterId));
@@ -2634,6 +2763,8 @@ export function deriveEffectiveNextAction(verdict, gate, actItems = [], unjudged
     // A clean draft_gate has one legal next step; "request Copilot review while draft" is refused by request-copilot-review.mjs (suppressed_draft).
     return gate === "draft_gate" && verdict === "clean" ? "mark ready for review" : null;
   }
+  // GATE-COMMENT-BLOCKED-BY: a blocked verdict with no findings cause has no fix round; its next step is the operator's.
+  if (verdict === "blocked" && blockedBy.length > 0 && !blockedBy.includes("findings")) return `operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`;
   // draft_gate: the PR stays draft and fixes are required before retrying.
   // pre_approval_gate: follow-up fixes are required before final approval —
   // address the findings and re-run the gate.
@@ -2755,19 +2886,41 @@ export async function assertGateValidationArtifact({ repo, pr, gate, headSha, re
   );
 }
 
+// GATE-EXEC-OPERATOR-FOCUS: once a clean draft_gate or pre_approval_gate verdict stands, the gate thread of each operator-deferred or operator-rejected fingerprint closes with a reply naming the decision, so it does not block the ready flip.
+// A thread closes only when every fingerprint on it is deferred; every other gate thread stays open.
+export async function resolveDeferredGateThreads(result, options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || options.operatorFocusFile === undefined) return result;
+  if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
+  const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
+  if (deferred.size === 0) return result;
+  const gh = { env, ghCommand, runChild };
+  const login = await resolveAuthenticatedLogin(gh);
+  const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo: options.repo, pr: options.pr }, gh);
+  const body = `Operator decision (GATE-EXEC-OPERATOR-FOCUS): the operator decided to defer or reject this finding, so the clean ${options.gate} verdict at head ${result.headSha} stands and this thread closes without a fix.`;
+  let resolved = 0;
+  for (const thread of threads) {
+    if (thread.isResolved || thread.author !== login || !isDeferredGateThread(thread.body, deferred)) continue;
+    await replyAndMaybeResolve({ repo: options.repo, pr: options.pr, commentId: thread.commentId, threadId: thread.threadId, body, resolve: true, validatedSnapshot: snapshot, allowedRefs: options.allowedRefs }, gh);
+    resolved += 1;
+  }
+  return resolved > 0 ? { ...result, deferredThreadsResolved: resolved } : result;
+}
+
 export async function upsertCheckpointVerdict(options, runtime = {}) {
+  // One absolute path for every reader of the focus file (the deferral read, the cap clear and the thread close), as the detector resolves it.
+  if (options.operatorFocusFile !== undefined) options.operatorFocusFile = path.resolve(options.operatorFocusFile);
   try {
-    return await postCheckpointVerdict(options, runtime);
+    return await resolveDeferredGateThreads(await postCheckpointVerdict(options, runtime), options, runtime);
   } finally {
     // A refused or failed post leaves no snapshot either, so a retry loads fresh instead of re-reading frozen values.
     await deletePrGateCoordinationSnapshot({ repo: options.repo, pr: options.pr }, { repoRoot: runtime.repoRoot ?? process.cwd(), runChild: runtime.runChild, coordinationSnapshotRoot: runtime.coordinationSnapshotRoot });
   }
 }
 
-async function postCheckpointVerdict(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, detectStale = detectStaleRunner, countPrOwnCommits = realCountPrOwnCommits, checkBaseFreshness, coordinationSnapshotRoot } = {}) {
+async function postCheckpointVerdict(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild, evaluatePrSizeBudget = realEvaluatePrSizeBudget, detectStale = detectStaleRunner, countPrOwnCommits = realCountPrOwnCommits, checkBaseFreshness, coordinationSnapshotRoot, checkpointDir } = {}) {
   // One memo per invocation: the three baseRefOid,labels reads share one gh read; the write-guard re-reads stay live.
   const prViewMemo = new Map();
-  const gh = { env, ghCommand, repoRoot, runChild, coordinationSnapshotRoot, prViewMemo };
+  const gh = { env, ghCommand, repoRoot, runChild, coordinationSnapshotRoot, checkpointDir, prViewMemo };
   // Optional --spec-authority stamps the RETURNED result (this script's
   // durable verdict record — it posts no file of its own) with the pinned
   // revision identity, via the ONE shared stamp helper (ADR 0061). Read up
@@ -2790,18 +2943,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
   if (Array.isArray(configErrors) && configErrors.length > 0) {
     throw new Error(`This worktree's config (repoRoot ${JSON.stringify(repoRoot)}) could not be fully loaded/validated; refusing to post a gate verdict: ${JSON.stringify(configErrors)}`);
-  }
-  // --post-sealed-cap-round: derive the post from the sealed clean cap-round ledger, then take the cap-round catch-up path below.
-  if (options.postSealedCapRound) {
-    const { headRefOid } = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"], { env, ghCommand, runChild });
-    const capRound = await resolveCapRound({ repo: options.repo, pr: options.pr, headSha: headRefOid }, { repoRoot });
-    if (!isCleanCapRound(capRound)) throw new Error(`--post-sealed-cap-round: ${options.repo}#${options.pr} has no sealed clean draft_gate cap round at ${headRefOid} to post (the cap round is missing, unreadable or has act items).`);
-    const findings = capRound.log.findings ?? [];
-    const n = findings.length;
-    // A clean cap round holds no open act item, so the unresolved severity counts the clean floor reads are the act items per severity (zero).
-    const findingsSeverityCounts = { high: 0, medium: 0, low: 0, question: 0, nit: 0 };
-    for (const f of listOpenActItems(findings)) findingsSeverityCounts[normalizeSeverity(f.severity)] = (findingsSeverityCounts[normalizeSeverity(f.severity)] ?? 0) + 1;
-    options = { ...options, headSha: capRound.log.headSha, findingsLedger: capRound.ledgerPath, nextAction: "mark ready for review", findingsSummary: `${n} ${n === 1 ? "finding" : "findings"} from the findings ledger.`, findingsSeverityCounts };
   }
   // Root cause 1: allow resurrected sessions to claim ownership when the previous
   // run's coordination record is stale. Without this, a new run ID is rejected even
@@ -2843,6 +2984,37 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // fail-closed guard is re-enforced here structurally — never trust
   // the caller's self-identification.
   const reviewSubmitMode = isReviewGate ? (options.submit ?? DEFAULT_REVIEW_SUBMIT_MODE) : undefined;
+  // Human-style review: fail closed before any GitHub call, each refusal naming its recovery.
+  let humanOpener;
+  if (options.humanOpenerFile !== undefined) {
+    const refuse = (reason, recovery) => Object.assign(new Error(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
+    assertHumanOpenerFlags(options, options.submit, (message) => new Error(message));
+    const editRecovery = "edit the opener file";
+    try {
+      humanOpener = await readFile(options.humanOpenerFile, "utf8");
+    } catch (error) {
+      throw refuse(`the opener file cannot be read (${error?.code ?? "unknown error"}).`, editRecovery);
+    }
+    if (humanOpener.trim() === "") throw refuse("the opener file is empty.", "edit the opener file so it holds the opener text");
+    // Leading indentation is kept; only trailing whitespace is dropped.
+    humanOpener = humanOpener.trimEnd();
+    if (/<!|<\?|<\/?(details|summary|pre|script|style|textarea)\b/i.test(humanOpener)) throw refuse("the opener holds an HTML comment, declaration or block tag that would break the wrapper.", editRecovery);
+    // The parser keeps the first column-0 match per field, so an opener gate, head SHA or verdict line would win over the review header and make the review parse as gate evidence.
+    // The marker parser needs both a gate and a head SHA, so probe each field with a synthetic partner line.
+    if (parseGateReviewCommentMarkerBody(`Head SHA: aaaaaaa\n${humanOpener}`) || parseGateReviewCommentMarkerBody(`${humanOpener}\nGate: draft_gate`)) throw refuse("the opener holds a gate, head SHA or verdict field line that the gate parser would read as evidence.", editRecovery);
+    // A fence left open at the end swallows the details wrapper. CommonMark: a close needs the same character, at least the opening length and no info string.
+    let openFence = null;
+    for (const line of humanOpener.split("\n")) {
+      const match = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+      if (!match) continue;
+      const [, run, info] = match;
+      if (openFence === null) {
+        if (run[0] === "`" && info.includes("`")) continue; // inline code span, not a fence
+        openFence = run;
+      } else if (run[0] === openFence[0] && run.length >= openFence.length && info.trim() === "") openFence = null;
+    }
+    if (openFence !== null) throw refuse("the opener holds an unclosed code fence that would swallow the wrapper.", editRecovery);
+  }
   if (isReviewGate && reviewSubmitMode !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(reviewSubmitMode)) {
     if (options.auto) {
       throw new Error(
@@ -2864,16 +3036,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   let evidence = null;
   let coordination = null;
   let canonicalHeadSha = options.headSha;
-  let capRoundHead = null;
-  let capRoundLedgerPath = null;
   let draftGateConfig = null;
+  let preApprovalCap = 0;
   let preApprovalGateConfig = null;
   // The post-time fan-out enforcement descriptor (buildFanoutEnforcement's
   // result) captured from enforcePostTimeFanoutMode, so the durable-ledger
   // refusal below reuses its already-computed per-gate ledgerExists/ledgerPath.
   let postTimeFanoutEnforcement = null;
   let preloadedFindingsLedger;
-  // GATE-EXEC-LOW-NIT-CONVERGENCE: { fixerCommit, actList, deltaResult } from --converged-json; null otherwise.
+  // The body-only post { fixerCommit, actList, bodyOnly: true } from --converged-json; null otherwise.
   let convergedInput = null;
   if (options.convergedJson) {
     try {
@@ -2881,79 +3052,66 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     } catch (err) {
       throw new Error(`Cannot read --converged-json "${options.convergedJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (convergedInput === null || typeof convergedInput !== "object" || Array.isArray(convergedInput)) {
-      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, deltaResult }`);
+    if (convergedInput === null || typeof convergedInput !== "object" || Array.isArray(convergedInput) || convergedInput.bodyOnly !== true) {
+      throw new Error(`--converged-json "${options.convergedJson}" must be a JSON object { fixerCommit, actList, bodyOnly: true }: the body-only post is the only converged shape; an act list with a file goes to a fix commit and the next draft_gate round`);
     }
   }
-  // The ONLY two paths that let a clean verdict stand over open act items: a validated low/nit convergence and the GATE-EXEC-NO-DEAD-END body-only post
-  // (composeConvergedDraftGate throws on anything else; the body-only post is checked in composeBodyOnlyConvergedDraftGate). Items compare by severity and trimmed summary as a multiset: the ledger and
+  // The only path that lets a clean verdict stand over open act items is the GATE-EXEC-NO-DEAD-END body-only post, checked in composeBodyOnlyConvergedDraftGate. Items compare by severity and trimmed summary as a multiset: the ledger and
   // --findings-json can carry the same finding.
   let convergedMarker = null;
+  // GATE-EXEC-OPERATOR-FOCUS: an act item the operator deferred or rejected is closed for routing, so it does not guard a clean verdict. The focus file is read once.
+  const deferred = closedFingerprints(await readOperatorFocusFile(options.operatorFocusFile));
   const guardedActItems = async (findings) => {
+    // An act item the coordinator declined for this head's round is closed the same way (GATE-EXEC-THREAD-DISPOSITION), read through the detector's helper.
+    const declined = coordinationContext?.resolvedGateThreads?.length
+      ? declineClosedActFps(coordinationContext, await readClosedPriorRoundLogs({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, includeLiveCurrentHead: true }), listOpenActItems([...(preloadedFindingsLedger?.findings ?? []), ...findings]))
+      : new Set();
+    const notDeferred = (items) => items.filter((f) => !deferred.has(fingerprintFinding(f)) && !declined.has(fingerprintFinding(f)));
     // A converged round's act items are the union of A's ledger and the passed (judge-enriched) findings, so a caller cannot list a subset.
     // The ledger is required unconditionally; a missing or unreadable one already refused when it was loaded (naming the path and error).
     if (convergedInput && !preloadedFindingsLedger) {
       throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs --findings-ledger: the ledger at A defines the round's act items.`);
     }
-    const items = listOpenActItems(convergedInput ? [...(preloadedFindingsLedger.findings ?? []), ...findings] : findings);
+    const items = notDeferred(listOpenActItems(convergedInput ? [...(preloadedFindingsLedger.findings ?? []), ...findings] : findings));
     if (!convergedInput) return items;
     // Multiset per key: the larger of the ledger's and the passed findings' counts (callers may re-pass ledger objects, dropped by identity).
     const ledgerFindings = preloadedFindingsLedger.findings ?? [];
     const group = (list) => list.reduce((m, f) => m.set(convergedActItemKey(f), [...(m.get(convergedActItemKey(f)) ?? []), f]), new Map());
-    const fromLedger = group(listOpenActItems(ledgerFindings));
-    const fromPassed = group(listOpenActItems(findings.filter((f) => !ledgerFindings.includes(f))));
+    const fromLedger = group(notDeferred(listOpenActItems(ledgerFindings)));
+    const fromPassed = group(notDeferred(listOpenActItems(findings.filter((f) => !ledgerFindings.includes(f)))));
     const roundActItems = [...new Set([...fromLedger.keys(), ...fromPassed.keys()])]
       .flatMap((k) => ((fromLedger.get(k)?.length ?? 0) >= (fromPassed.get(k)?.length ?? 0) ? fromLedger.get(k) : fromPassed.get(k)));
-    const round = await countCompletedRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot });
+    // GATE-EXEC-ROUND-CAP: the same cap-round count as every other draft consumer, so a base-merge-forced round never counts toward the cap.
+    const round = await countCapRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot, prBase: coordinationContext?.prData?.baseRefName });
     const capacity = { gate: options.gate, headSha: canonicalHeadSha, round, cap: draftGateConfig?.maxReviewRounds ?? 0, roundActItems, converged: convergedInput };
-    if (convergedInput.bodyOnly !== undefined && typeof convergedInput.bodyOnly !== "boolean") throw new Error(`--converged-json bodyOnly must be a boolean, got ${JSON.stringify(convergedInput.bodyOnly)}`);
-    if (convergedInput.bodyOnly === true) {
-      // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the cap round's context recorded at A.
-      const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
-      // The same count check-pre-push-delta.mjs uses (fetches origin/<base>, base-only-merge test, resolution merges).
-      const composeInput = {
-        ...capacity,
-        // The ledger plus the passed findings, as for the act items: the cap-round blocking set reads the whole round.
-        roundFindings: [...(preloadedFindingsLedger.findings ?? []), ...findings.filter((f) => !(preloadedFindingsLedger.findings ?? []).includes(f))],
-        reviewedBodySha: await readReviewedBodySha256(options, canonicalHeadSha, repoRoot),
-        liveBodySha: prBodySha256(live.body),
-      };
-      // The pure checks run first so a typed refusal wins over a git failure in the count below.
-      composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits: 0 });
-      const ownCommits = convergedInput.fixerCommit === canonicalHeadSha ? 0
-        : await countPrOwnCommits(repoRoot, canonicalHeadSha, convergedInput.fixerCommit, live.baseRefName)
-          .catch((err) => { if (err instanceof Error && err.message.startsWith("own_commit_in_range:")) throw err; throw new Error(`--converged-json bodyOnly: cannot count PR-own commits in ${canonicalHeadSha}..${convergedInput.fixerCommit}: ${err instanceof Error ? err.message : String(err)}`); });
-      convergedMarker = composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits });
-    } else {
-      // One property, two lists: the posted round items and converged.actList must agree on which items are PR-body items (convergedActItemKey ignores the file field).
-      if (Array.isArray(convergedInput.actList)) {
-        const bodyCounts = (list) => list.reduce((m, f) => (isDeltaBodyItem(f) ? m.set(convergedActItemKey(f), (m.get(convergedActItemKey(f)) ?? 0) + 1) : m), new Map());
-        const roundBody = bodyCounts(roundActItems);
-        const listBody = bodyCounts(convergedInput.actList);
-        const differs = [...new Set([...roundBody.keys(), ...listBody.keys()])].filter((k) => (roundBody.get(k) ?? 0) !== (listBody.get(k) ?? 0));
-        if (differs.length > 0) throw new Error(`--converged-json actList and the round's act items (ledger at ${canonicalHeadSha} plus --findings-json) disagree on which items are PR-body items (no file, or remedyKind pr_body): ${differs.join("; ")}. Give each item the same file and remedyKind in both lists.`);
-      }
-      // A mixed list holds PR-body items the delta reviewer never sees: pass the digests of the body-only route's body-change check.
-      const bodyDigests = roundActItems.some(isDeltaBodyItem) ? {
-        reviewedBodySha: await readReviewedBodySha256(options, canonicalHeadSha, repoRoot),
-        liveBodySha: prBodySha256((await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body"], { env, ghCommand, runChild })).body),
-      } : {};
-      convergedMarker = composeConvergedDraftGate({ ...capacity, ...bodyDigests });
-    }
+    // ADR 0271: the narrow facts the body-only exit checks; the pr-body digest is the one the round's context recorded at A.
+    const live = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "body,baseRefName"], { env, ghCommand, runChild });
+    const composeInput = {
+      ...capacity,
+      // The ledger plus the passed findings, as for the act items: the blocking set reads the whole round.
+      roundFindings: [...(preloadedFindingsLedger.findings ?? []), ...findings.filter((f) => !(preloadedFindingsLedger.findings ?? []).includes(f))],
+      reviewedBodySha: await readReviewedBodySha256(options, canonicalHeadSha, repoRoot),
+      liveBodySha: prBodySha256(live.body),
+    };
+    // The pure checks run first so a typed refusal wins over a git failure in the count below.
+    composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits: 0 });
+    const ownCommits = convergedInput.fixerCommit === canonicalHeadSha ? 0
+      : await countPrOwnCommits(repoRoot, canonicalHeadSha, convergedInput.fixerCommit, live.baseRefName)
+        .catch((err) => { if (err instanceof Error && err.message.startsWith("own_commit_in_range:")) throw err; throw new Error(`--converged-json bodyOnly: cannot count PR-own commits in ${canonicalHeadSha}..${convergedInput.fixerCommit}: ${err instanceof Error ? err.message : String(err)}`); });
+    convergedMarker = composeBodyOnlyConvergedDraftGate({ ...composeInput, ownCommits });
     return [];
   };
-  // GATE-EXEC-BASE-REFRESH (issue 2885): a clean draft_gate or pre_approval_gate never records at a head that lacks origin/<base>.
+  // GATE-EXEC-BASE-REFRESH: a clean pre_approval_gate never records at a head that lacks origin/<base>; a draft_gate verdict records at a stale head.
   // An injected runChild test double skips the fetch unless the test injects the checker too.
   let staleBaseNote = null;
-  const refuseStaleBase = async (verdict = options.verdict) => {
+  const refuseStaleBase = async () => {
     const checkFreshness = checkBaseFreshness ?? (runChild === defaultRunChild ? defaultCheckBaseFreshness : null);
     const prBase = coordinationContext?.prData?.baseRefName;
-    if (verdict === "clean" && !isReviewGate && checkFreshness && typeof prBase === "string" && prBase.trim()) {
-      // A converged or cap-round catch-up post records at the reviewed head; the base check belongs to the current PR head (the fixer commit, or a base merge after it).
+    if (options.verdict === "clean" && options.gate === "pre_approval_gate" && checkFreshness && typeof prBase === "string" && prBase.trim()) {
       let seen;
-      const stale = await staleBaseReason({ base: prBase.trim(), head: convergedInput || capRoundHead ? evidence.currentHeadSha : canonicalHeadSha, cwd: repoRoot, env, check: async (input) => (seen = await checkFreshness(input)) });
+      const stale = await staleBaseReason({ base: prBase.trim(), head: canonicalHeadSha, cwd: repoRoot, env, check: async (input) => (seen = await checkFreshness(input)) });
       // Only the base moved during the round: post the verdict with a visible note; the base-merge carry decides whether it stands at the new head.
-      if (stale && !convergedInput && !capRoundHead && await roundStartedAtCurrentBase(options, canonicalHeadSha, repoRoot, prBase.trim())) {
+      if (stale && await roundStartedAtCurrentBase(options, canonicalHeadSha, repoRoot, prBase.trim())) {
         staleBaseNote = `origin/${prBase.trim()} moved during the round (${seen.newerCommits.length} newer commit(s)). Merge it via scripts/loop/resolve-pr-conflicts.mjs; the base-merge carry decides whether this verdict stands at the new head.`;
         return;
       }
@@ -3003,7 +3161,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (convergedInput) {
       // A clean base merge after the fixer commit leaves the PR patch unchanged, so the fixer commit still stands for the PR head.
       const baseName = coordinationContext.prData?.baseRefName;
-      // Refresh origin/<base> first so the classifier reads the same base tip as the freshness check; the result is ignored here.
+      // Refresh origin/<base> first so the classifier reads the current base tip; the result is ignored here.
       const refreshBase = checkBaseFreshness ?? (runChild === defaultRunChild ? defaultCheckBaseFreshness : null);
       if (convergedInput.fixerCommit !== evidence.currentHeadSha && refreshBase && typeof baseName === "string" && baseName.trim()) {
         await refreshBase({ base: baseName.trim(), head: evidence.currentHeadSha, cwd: repoRoot, env, trusted: true }).catch(() => null);
@@ -3015,19 +3173,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       canonicalHeadSha = options.headSha;
     }
     draftGateConfig = resolveGateConfig(config, "draft");
+    preApprovalCap = resolveGateConfig(config, "preApproval").maxReviewRounds;
     if (!convergedInput) {
-      try {
-        canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
-      } catch (error) {
-        const capCatchUp = await resolveCleanCapRoundHead({ options, cap: draftGateConfig.maxReviewRounds, currentHeadSha: evidence.currentHeadSha, repoRoot, runChild, env });
-        capRoundHead = capCatchUp?.roundHead ?? null;
-        capRoundLedgerPath = capCatchUp?.ledgerPath ?? null;
-        if (!capRoundHead) {
-          const reason = options.gate === "draft_gate" && draftGateConfig.maxReviewRounds > 0 ?" (no clean cap round at that head, or it is not an ancestor of the PR head)" : "";
-          throw new Error(`${error.message}${reason}`);
-        }
-        canonicalHeadSha = capRoundHead;
-      }
+      canonicalHeadSha = resolveRequestedHeadSha(options.headSha, evidence.currentHeadSha);
     }
     preApprovalGateConfig = resolveGateConfig(config, "preApproval");
     const maxCopilotRounds = options.lightweight === true
@@ -3046,11 +3194,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // Non-fatal: internal-only detection failure is best-effort.
       // Proceed with the default (external Copilot review) mode.
     }
-    // ADR 0208: the same cap-round-fixed proof the detector resolves, so a ready cap-fixed PR can enter pre_approval_gate; fail closed on error.
-    const { capRoundFixed: draftCapRoundFixed, failure: draftCapRoundFailure } = await resolveDraftCapRoundFact({ ...coordinationContext, repo: options.repo, pr: options.pr }, { repoRoot, requirePostedCleanCap: !(options.postSealedCapRound || capRoundHead), trustRuntime: { env, ghCommand, runChild } });
     coordination = evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-      draftCapRoundFixed,
-      draftCapRoundFailure,
       coordinationContext,
       maxCopilotRounds,
       draftGateConfig,
@@ -3065,12 +3209,13 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       } else if (coordination.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE)) {
         options.gate = "draft_gate";
       } else {
-        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${coordination.reason})`);
+        throw new Error(`Cannot auto-resolve gate for ${options.repo}#${options.pr}: no gate action is currently allowed (${renderCliText(coordination.reason, { env })})`);
       }
     }
+    if (options.operatorFocusFile !== undefined && options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") throw new Error("--operator-focus-file applies only to a draft_gate or pre_approval_gate post");
     const requestedGateAction = resolveGateAction(options.gate);
     const prIsDraft = Boolean(coordinationContext.prData?.isDraft);
-    if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied && !(capRoundHead && !(coordinationContext.gateEvidence?.draftGate?.visible && coordinationContext.gateEvidence.draftGate.verdict === "clean"))) {
+    if (options.gate === "draft_gate" && coordination.draftGateAlreadySatisfied) {
       // The draft gate is a one-time boundary: a non-draft PR with clean draft_gate
       // evidence (on any head) has already passed it, and the pre-merge gate check
       // accepts that evidence. Re-posting is therefore a no-op, not an error —
@@ -3127,13 +3272,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       && !coordination.draftGateAlreadySatisfied
       && coordination.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE)
     ) {
-      // Refuse before the transition mutates the PR (draft conversion and restore). Without --verdict the ledger verdict stands in, composed like the later derivation except that it omits the past-cap draft_gate blockers: a fully judged ledger is clean when it has no open act item, whatever its severity overallVerdict says. On a past-cap round a ledger that would compose blocked there is still refused at a stale head, and the merge remedy applies before any post. With --findings-json the act items are not loaded yet, so the final verdict can be findings_present (unchanged by this refusal) and clean (still refused): the early check is skipped and the post-transition refuseStaleBase call decides, restoring ready on error.
-      let earlyVerdict = options.verdict;
-      if (earlyVerdict === undefined && options.findingsLedger && !options.findingsJson) {
+      if (options.findingsLedger) {
+        // The ledger decides the execution mode, so the inline-reason refusal runs before the transition.
         const earlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
-        earlyVerdict = composeReviewVerdict(earlyLedger.overallVerdict, earlyLedger.findings ?? []);
+        promoteLedgerFanout(options, earlyLedger);
+        if ((options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent" && options.inlineReason === undefined) {
+          throw new Error(INLINE_REASON_REQUIRED_MESSAGE);
+        }
       }
-      await refuseStaleBase(earlyVerdict);
       return await postDraftGateViaDraftTransition(options, { env, ghCommand, repoRoot, runChild, checkBaseFreshness, coordinationSnapshotRoot });
     }
     // Fail closed on a lagged draft-state read: we are re-entering FROM
@@ -3156,19 +3302,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { env },
       );
     }
-    // A --converged-json update only amends the existing draft_gate comment, so the cap-fixed RUN_DRAFT_GATE ban does not apply to it; its own validation still runs.
-    // The waiver holds only when the cap-fixed proof is the sole reason: without it, coordination would not forbid the action.
-    const forbidOnlyByCapFixed = options.convergedJson && draftCapRoundFixed && requestedGateAction === PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE
-      && !evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-        draftCapRoundFixed: false, coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig, reviewMode,
-      })).forbiddenActions.includes(requestedGateAction);
-    // A clean cap-round post at its own head overrides only the ready-PR and cap-fixed refusals: it stays refused when the PR is closed, blocked or done, or when coordination re-evaluated as a draft PR without the cap-fixed proof still forbids the action (for example CI not green).
-    const capRoundWaiver = capRoundHead && capRoundWaives(coordination, evaluatePrGateCoordination({
-      ...buildCoordinationEvaluatorInput({ draftCapRoundFixed: false, coordinationContext, maxCopilotRounds, draftGateConfig, preApprovalGateConfig, reviewMode }),
-      prDraft: true,
-    }), requestedGateAction);
-    if (gateActionForbidden && !forbidOnlyByCapFixed && !capRoundWaiver) {
-      throw new Error(buildGateEntryRefusalError({ options, coordination }));
+    if (gateActionForbidden) {
+      throw buildGateEntryRefusalError({ options, coordination, env });
     }
     // Post-time fan-out evidence enforcement: refuse an under-qualified inline
     // verdict here, before it is posted, for every verdict value. No override
@@ -3178,15 +3313,24 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (options.findingsLedger) {
       preloadedFindingsLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
       promoteLedgerFanout(options, preloadedFindingsLedger);
+      // The parser skipped this check because the ledger's mode was unknown; refuse before any later gate check or gh call.
+      if ((options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent" && options.inlineReason === undefined) {
+        throw new Error(INLINE_REASON_REQUIRED_MESSAGE);
+      }
     }
     // GATE-EXEC-ROUND-CAP: with the cap on, the judged ledger is the only draft_gate input. One choke point
     // refuses every other shape before any cap logic runs. The one exception is an inline clean without findings content (--findings-summary text only, as reconcile-draft-gate posts):
     // it holds no finding, so the cap has nothing to count or block.
     if (options.gate === "draft_gate" && draftGateConfig.maxReviewRounds > 0) {
-      // ADR 0208: round N+1 never runs, whatever the post shape (the inline exception below included); a converged post is the one carve-out.
-      // A cap-round catch-up post publishes the already-completed cap round, never a new one.
-      const roundNo = options.convergedJson ? 0 : capRoundHead ? draftGateConfig.maxReviewRounds : await countCompletedRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: options.findingsLedger ? ledgerTmpRoot(options.findingsLedger) : undefined }, { repoRoot });
-      if (isRoundRefused(roundNo, draftGateConfig.maxReviewRounds)) throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds);
+      // GATE-EXEC-CAP-BRAKES: a round after the scoped final round never runs, whatever the post shape (the inline exception below included), unless the operator cleared it; a converged post is the one carve-out.
+      const roundOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: options.findingsLedger ? ledgerTmpRoot(options.findingsLedger) : undefined, operatorFocusFile: options.operatorFocusFile };
+      const roundBase = coordinationContext?.prData?.baseRefName;
+      const roundNo = options.convergedJson ? 0 : await countCapRounds(roundOptions, { repoRoot, prBase: roundBase });
+      const reviewedBodySha = await readReviewedBodySha256(options, canonicalHeadSha, repoRoot).catch(() => null);
+      if (await refusesPastScopedRound(roundOptions, { repoRoot, prBase: roundBase, cap: draftGateConfig.maxReviewRounds, round: roundNo, bodySha256: reviewedBodySha })) {
+        const stop = await capStopFacts(roundOptions, { repoRoot, prBase: roundBase, cap: draftGateConfig.maxReviewRounds });
+        throw roundCapReachedError(roundNo, draftGateConfig.maxReviewRounds, stop);
+      }
       const inlineVerdictOnlyClean = !options.findingsJson && !options.findingsLedger && !options.findingsFile && options.verdict === "clean"
         && (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent";
       const refused = inlineVerdictOnlyClean ? null : options.findingsJson ? "--findings-json"
@@ -3205,7 +3349,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         inlineReason: options.inlineReason,
         headSha: canonicalHeadSha,
         convergedFixerCommit: convergedInput?.fixerCommit ?? null,
-        ledgerPath: capRoundLedgerPath,
         config,
       },
       { env, ghCommand, repoRoot, runChild, prViewMemo },
@@ -3239,10 +3382,19 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     // The angle checks, tick and recorded marker all key on options.executionMode, so a ledger-declared
     // fan-out is promoted onto it rather than enforced only for this local check.
     promoteLedgerFanout(options, preloadedFindingsLedger);
-    // A ledger-only review post has no --findings-summary: derive a counts digest from the ledger.
-    if (options.gate === "review" && !options.findingsSummary) {
+    // The review gate skips the non-review block above, so repeat the inline-reason refusal here for every gate.
+    if ((options.executionMode ?? DEFAULT_EXECUTION_MODE) === "inline_single_agent" && options.inlineReason === undefined) {
+      throw new Error(INLINE_REASON_REQUIRED_MESSAGE);
+    }
+    // A ledger-only post has no --findings-summary: derive a counts digest from the ledger.
+    if (!options.findingsSummary) {
       const n = (preloadedFindingsLedger.findings ?? []).length;
       options.findingsSummary = `${n} ${n === 1 ? "finding" : "findings"} from the findings ledger.`;
+    }
+    // A clean ledger without --findings-severity-counts: its unjudged findings and open act items give them (an empty list still needs counts for the clean floor).
+    // Other verdicts keep the verdict-based blocking-severity fallback.
+    if (!options.findingsSeverityCounts && preloadedFindingsLedger.overallVerdict === "clean") {
+      options.findingsSeverityCounts = unresolvedSeverityCounts(preloadedFindingsLedger.findings ?? []);
     }
     const fanout = (options.executionMode ?? DEFAULT_EXECUTION_MODE) === "fanout_fanin";
     if (options.gate !== "review" && fanout) {
@@ -3451,18 +3603,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       : composeReviewVerdict(preloadedFindingsLedger.overallVerdict, [...roundFindings.filter((f) => !isOpenActItem(f)), ...guardedRoundActs]);
     // GATE-COMMENT-VERDICT-VALUES: the ledger carries the REVIEW verdict; for
     // pre_approval_gate it composes with the deterministic AC/DoD blockers.
-    // ADR 0208: round N+1 (count cap+1) never runs; every post but --converged-json is refused with round_cap_reached, and the cap round's fixer pass leads to ready.
-    const cap = draftGateConfig?.maxReviewRounds ?? 0;
-    const completedRound = options.gate === "draft_gate" && !convergedInput && cap > 0
-      ? (capRoundHead ? cap : await countCompletedRounds({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { repoRoot }))
-      : 0;
-    // ADR 0208: round N+1 never runs; the cap round's fixer pass is the last draft step and the PR goes ready.
-    if (isRoundRefused(completedRound, cap)) {
-      throw roundCapReachedError(completedRound, cap);
-    }
+    // GATE-EXEC-CAP-BRAKES: both gates share the cap. The round after the cap round is the scoped final round, whose every act item goes to the operator (the choke point above refuses a later draft_gate round).
+    const cap = convergedInput ? 0 : options.gate === "pre_approval_gate" ? preApprovalCap : options.gate === "draft_gate" ? (draftGateConfig?.maxReviewRounds ?? 0) : 0;
+    const capOptions = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, tmpRoot: ledgerTmpRoot(options.findingsLedger) };
+    const capBase = coordinationContext?.prData?.baseRefName;
+    const capRound = cap > 0 ? await countCapRounds(capOptions, { repoRoot, prBase: capBase }) : 0;
     const gateBlockers = [
       ...collectPreApprovalGateBlockers(options.gate, coordinationContext?.refinementArtifact),
-      ...(isPastRoundCap(completedRound, cap) ? pastCapBlockers(roundFindings, { round: completedRound, cap }) : []),
+      ...(isPastRoundCap(capRound, cap) ? pastCapBlockers([...roundFindings.filter((f) => !isOpenActItem(f)), ...guardedRoundActs], { round: capRound, cap, scoped: capRound > cap }) : []),
     ];
     const composedVerdict = composeCheckpointVerdict({ reviewVerdict: ledgerVerdict, blockers: gateBlockers });
     if (options.verdict === undefined) {
@@ -3492,7 +3640,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // else: a matching explicit --verdict is accepted unchanged.
     if (composedVerdict !== ledgerVerdict) {
-      checkpointComposition = { reviewVerdict: ledgerVerdict, blockers: gateBlockers };
+      // The size fields resolve later in this call, so `recomposeBlockedBy` runs the same composition again once they are set (AC8).
+      const recomposeBlockedBy = () => composeBlockedBy({ verdict: composedVerdict, blockers: gateBlockers, hasActItems: guardedRoundActs.length > 0, sizeOutcome: options.sizeOutcome, sizeWaiverGranted: options.sizeWaiverGranted, ciStatus: coordinationContext?.snapshot?.ciStatus });
+      checkpointComposition = { reviewVerdict: ledgerVerdict, blockers: gateBlockers, blockedBy: recomposeBlockedBy(), recomposeBlockedBy };
     }
   } else if (options.verdict === undefined) {
     // --findings-ledger absent OR present without overallVerdict (a legacy/
@@ -3508,10 +3658,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     throw new Error(`--verdict "clean" for ${options.gate} @ ${canonicalHeadSha} contradicts ${actItems.length} open judge act item(s) in --findings-ledger "${options.findingsLedger}" (GATE-COMMENT-VERDICT-VALUES, skills/docs/gate-review-comment-contract.md; ADR 0089): ${actItems.map((f) => `[${f.severity}] ${f.summary}`).join("; ")}. Post "findings_present" or fix the act items first.`);
   }
   if (convergedInput && (convergedMarker === null || options.verdict !== "clean")) {
-    throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated low/nit act list (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
-  }
-  if (capRoundHead && options.verdict !== "clean") {
-    throw new Error(`GATE-EXEC-ROUND-CAP-CATCH-UP-POST: a post at the earlier cap-round head ${canonicalHeadSha} must compose a clean verdict (got ${JSON.stringify(options.verdict)}); post a non-clean round at the current PR head.`);
+    throw new Error(`--converged-json for ${options.gate} @ ${canonicalHeadSha} needs a clean composed verdict over a validated body-only act list (got verdict ${JSON.stringify(options.verdict)}); post a full round instead.`);
   }
   await refuseStaleBase();
   // A fully judged round takes its verdict from the judge's act list alone, so the severity floor never overrides it. A partly judged ledger keeps the floor.
@@ -3600,10 +3747,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const ledgerActItems = listOpenActItems(preloadedFindingsLedger?.findings ?? []);
   const ledgerActFingerprints = new Set(ledgerActItems.map((f) => fingerprintFinding(f ?? {})));
   const nextActionItems = [...ledgerActItems, ...enrichedActItems.filter((f) => !ledgerActFingerprints.has(fingerprintFinding(f ?? {})))];
-  const derivedNextAction = deriveEffectiveNextAction(options.verdict, options.gate, nextActionItems, (preloadedFindingsLedger?.findings?.length ?? 0) > 0 && !judgedRound);
-  if (derivedNextAction !== null) {
-    options.nextAction = derivedNextAction;
-  }
+  const applyDerivedNextAction = () => {
+    const derivedNextAction = deriveEffectiveNextAction(options.verdict, options.gate, nextActionItems, (preloadedFindingsLedger?.findings?.length ?? 0) > 0 && !judgedRound, checkpointComposition?.blockedBy);
+    if (derivedNextAction !== null) {
+      options.nextAction = derivedNextAction;
+    } else if (options.gate === "pre_approval_gate" && options.verdict === "clean" && options.nextAction === undefined) {
+      options.nextAction = "await final human approval";
+    }
+  };
+  applyDerivedNextAction();
   // The clean-verdict guard above trusts --findings-severity-counts alone, so a
   // caller could hand-type an all-zero counts object even when --findings-json's
   // own per-angle findings carry a blocking severity. Cross-check directly
@@ -3768,6 +3920,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     applySizeBudgetFields(options, sizeBudget, `auto-derived size budget (evaluatePrSizeBudget, base ${baseRef})`);
   }
+  if (checkpointComposition) {
+    checkpointComposition.blockedBy = checkpointComposition.recomposeBlockedBy();
+    applyDerivedNextAction();
+  }
   // The findings-summary the comment is compared/round-tripped against. With a
   // structured render this is the single-line digest (what the marker parser
   // recovers from the `**Findings summary:**` line); otherwise the free-text path.
@@ -3862,6 +4018,12 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
+    if (humanOpener !== undefined && !ownPending?.sameHead) {
+      throw Object.assign(
+        new Error("--human-opener-file refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice."),
+        { recovery: "post --submit pending first, then run the interactive submit choice" },
+      );
+    }
     if (reviewSubmitMode === "discard") {
       // Discard deletes the caller's own pending review (any head); with none
       // present it is a no-op (nothing to delete) and must NOT fall through to
@@ -3879,8 +4041,20 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // comment | request-changes | approve: submit the existing same-head
       // pending review via /events with the mapped event, preserving its inline
       // comments.
+      let wrappedBody;
+      if (humanOpener !== undefined) {
+        wrappedBody = `${humanOpener}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${ownPending.body}\n\n</details>\n`;
+        try {
+          guardCommentBodyNoIssuePrIds(wrappedBody, { ref: "human-style review body", allowedRefs: options.allowedRefs });
+        } catch (error) {
+          const recovery = /OPERATOR-OWNED-LINE/.test(error.message)
+            ? "edit the opener file to remove the operator-owned line"
+            : "edit the opener file to remove the issue or PR reference, or repeat the original --allowed-refs";
+          throw Object.assign(new Error(`--human-opener-file refused: ${error.message} Recovery: ${recovery}.`), { recovery });
+        }
+      }
       const submitted = await submitPendingReview(
-        { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode) },
+        { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode), body: wrappedBody },
         gh,
       );
       return { ...baseResult, action: "submitted", commentId: submitted.reviewId, commentUrl: submitted.reviewUrl };
@@ -3915,8 +4089,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     },
     gh,
   );
-  // The catch-up post carries the cap round's own number (CI looks up the exact cap header), whatever the ledger-file or header count says.
-  if (capRoundHead && findingSurface) findingSurface.round = draftGateConfig.maxReviewRounds;
   // Next action follows the visible set: a non-clean round with no visible finding and no gate
   // blocker has nothing to fix, so the fix-oriented action would point at nothing. A round whose
   // findings were all suppressed by an earlier round keeps its action only when a suppressed finding is still actionable.
@@ -3938,8 +4110,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
     blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
-    ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers } : {}),
-    ...(capRoundHead && !findingSurface ? { round: draftGateConfig.maxReviewRounds } : {}),
+    ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers, blockedBy: checkpointComposition.blockedBy } : {}),
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
@@ -4207,7 +4378,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       ...compositionResultFields,
     };
   }
-  const createdReview = await createGateReview({
+  const createReview = () => createGateReview({
     repo: options.repo,
     pr: options.pr,
     headSha: canonicalHeadSha,
@@ -4222,6 +4393,27 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),
   }, gh);
+  let createdReview;
+  try {
+    createdReview = await createReview();
+  } catch (error) {
+    // GitHub allows one pending review per user per PR, so the caller's own pending review 422s this create.
+    // Read the reviews list only then, so a post without one costs no extra call. The review gate resolves its own above.
+    // gh keeps the 422 detail in the stdout body, so match it as well as the message.
+    if (isReviewGate || !/one pending review/i.test(`${error?.message ?? ""}\n${error?.stdout ?? ""}`)) throw error;
+    const ownDraft = await findOwnPendingDraft({ repo: options.repo, pr: options.pr }, gh);
+    if (!ownDraft) throw error;
+    // A tool draft (the UI review's) is submitted as a COMMENT review, which keeps its inline comments; a human draft is not ours to publish.
+    if (!ownDraft.isToolDraft) {
+      const recovery = `submit or discard your pending review ${ownDraft.id} on the pull request, then rerun the post`;
+      throw Object.assign(
+        new Error(`Cannot post the ${options.gate} verdict for ${options.repo}#${options.pr}: your own pending review ${ownDraft.id} blocks it (own_pending_review_blocks_post). Recovery: ${recovery}.`),
+        { reason: "own_pending_review_blocks_post", reviewId: ownDraft.id, recovery },
+      );
+    }
+    await submitPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownDraft.id, event: "COMMENT" }, gh);
+    createdReview = await createReview();
+  }
   const created = { commentId: createdReview.reviewId, commentUrl: createdReview.reviewUrl };
   // Post-creation verification: verify the review is retrievable before returning.
   // GitHub API can have brief eventual-consistency windows where a just-posted
@@ -4254,7 +4446,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // a prior same-gate verdict at a different head (the created path guarantees any
   // visible prior verdict is at a different head, since a same-head one would have
   // taken the `existing` branch). This saves a call on a first-ever verdict.
-  const hasSupersededPrior = !isReviewGate && !capRoundHead && (
+  const hasSupersededPrior = !isReviewGate && (
     (gateEvidence?.strict?.visible === true && !!gateEvidence.strict.headSha && gateEvidence.strict.headSha !== canonicalHeadSha)
     || (gateEvidence?.marker?.visible === true && !!gateEvidence.marker.headSha && gateEvidence.marker.headSha !== canonicalHeadSha)
   );

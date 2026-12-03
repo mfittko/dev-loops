@@ -5,11 +5,17 @@
  * Extracted from `scripts/loop/pre-commit-branch-guard.mjs` so that both the
  * pre-commit guard and the new pre-flight gate share one implementation.
  *
- * This module is intentionally pure and side-effect free.
+ * This module is intentionally side-effect free; `classifyRepoMutation` only reads (git and the filesystem).
  */
 
-import { realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
+
+/** realpath of `p`, or `p` itself when it cannot be resolved. */
+function realpathOr(p) {
+  try { return realpathSync(p); } catch { return p; }
+}
 
 // ---------------------------------------------------------------------------
 // Worktree path helpers
@@ -54,12 +60,8 @@ export function parseMainWorktreePath(worktreeListOutput) {
  */
 export function isMainCheckout(cwd, mainWorktreePath) {
   if (!mainWorktreePath) return false;
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  let resolvedMain;
-  try { resolvedMain = realpathSync(mainWorktreePath); } catch { resolvedMain = mainWorktreePath; }
-  const normalizedCwd = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
-  const normalizedMain = resolvedMain.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedCwd = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedMain = realpathOr(mainWorktreePath).replace(/\\/g, "/").replace(/\/+$/u, "");
   return normalizedCwd === normalizedMain || normalizedCwd.startsWith(normalizedMain + "/");
 }
 
@@ -100,13 +102,9 @@ export function parseAllWorktreePaths(worktreeListOutput) {
  * @returns {boolean}
  */
 export function isListedWorktree(cwd, worktreePaths) {
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  const normalized = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalized = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
   return worktreePaths.some((p) => {
-    let resolvedP;
-    try { resolvedP = realpathSync(p); } catch { resolvedP = p; }
-    const normalizedP = resolvedP.replace(/\\/g, "/").replace(/\/+$/u, "");
+    const normalizedP = realpathOr(p).replace(/\\/g, "/").replace(/\/+$/u, "");
     // Only match worktree paths that are under tmp/worktrees/ (exclude main checkout).
     if (!isUnderWorktreePath(normalizedP)) return false;
     // Accept exact match or cwd is a subdirectory of a listed worktree root.
@@ -132,14 +130,10 @@ export function isListedWorktree(cwd, worktreePaths) {
  * @returns {string | null} The worktree root path, or null when `cwd` is not inside a listed worktree.
  */
 export function resolveContainingWorktreeRoot(cwd, worktreePaths) {
-  let resolvedCwd;
-  try { resolvedCwd = realpathSync(cwd); } catch { resolvedCwd = cwd; }
-  const normalizedCwd = resolvedCwd.replace(/\\/g, "/").replace(/\/+$/u, "");
+  const normalizedCwd = realpathOr(cwd).replace(/\\/g, "/").replace(/\/+$/u, "");
   let best = null;
   for (const p of worktreePaths) {
-    let resolvedP;
-    try { resolvedP = realpathSync(p); } catch { resolvedP = p; }
-    const normalizedP = resolvedP.replace(/\\/g, "/").replace(/\/+$/u, "");
+    const normalizedP = realpathOr(p).replace(/\\/g, "/").replace(/\/+$/u, "");
     if (normalizedCwd === normalizedP || normalizedCwd.startsWith(normalizedP + "/")) {
       if (best === null || normalizedP.length > best.length) best = normalizedP;
     }
@@ -300,6 +294,52 @@ export function realpathNearestExisting(p, realpath = realpathSync.native) {
 }
 
 /**
+ * Classify an absolute target path for the Write guard and the Bash gate's shell-write rule (one function for both hooks).
+ *
+ * A repo mutation is a path inside the working tree of the repository that CONTAINS it (not the caller's cwd) and not gitignored there,
+ * or any path under a `.git` segment (a hook write is code execution; rev-parse can fail there or return a toplevel that does not contain a submodule git dir).
+ * A linked worktree under a gitignored directory of the main checkout is its own repository, so its tracked files count.
+ * Fails closed: an unreadable ignore status leaves `isRepoMutation` true, a failed git-dir lookup leaves `inLinkedWorktree` false.
+ *
+ * @param {string} abs - Absolute or cwd-relative path (possibly not yet existing).
+ * `repoRoot` is the scrubbed `rev-parse --show-toplevel` of the nearest existing directory, or null when the lookup failed.
+ * @returns {{ isRepoMutation: boolean, inLinkedWorktree: boolean, targetReal: string, repoRoot: string|null }}
+ */
+export function classifyRepoMutation(abs) {
+  let isRepoMutation = false;
+  let inLinkedWorktree = false;
+  let repoRoot = null;
+  const targetReal = realpathNearestExisting(abs);
+  try {
+    const gitOpts = { encoding: "utf8", env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined, GIT_INDEX_FILE: undefined }, stdio: ["ignore", "pipe", "ignore"], timeout: 10_000 };
+    let dir = targetReal;
+    while (!statSync(dir, { throwIfNoEntry: false })?.isDirectory() && path.dirname(dir) !== dir) dir = path.dirname(dir);
+    repoRoot = execFileSync("git", ["-C", dir, "rev-parse", "--show-toplevel"], gitOpts).trim();
+    if (targetReal === repoRoot || targetReal.startsWith(repoRoot + "/")) {
+      try {
+        // `git check-ignore -q` exits 0 when ignored, 1 when not ignored.
+        execFileSync("git", ["check-ignore", "-q", "--", targetReal], { ...gitOpts, cwd: repoRoot });
+        isRepoMutation = false;
+      } catch {
+        isRepoMutation = true;
+      }
+      try {
+        const gitDirs = ["--git-dir", "--git-common-dir"].map((flag) =>
+          path.resolve(repoRoot, execFileSync("git", ["-C", repoRoot, "rev-parse", flag], gitOpts).trim()));
+        inLinkedWorktree = gitDirs[0] !== gitDirs[1];
+      } catch {
+        inLinkedWorktree = false;
+      }
+    }
+  } catch (err) {
+    // Outside every repo: not a mutation (the `.git` rule below still applies). A killed or timed-out git says nothing about the repo, so it fails closed.
+    if (err?.code === "ETIMEDOUT" || err?.signal) isRepoMutation = true;
+  }
+  if (targetReal.split("/").includes(".git")) isRepoMutation = true;
+  return { isRepoMutation, inLinkedWorktree, targetReal, repoRoot };
+}
+
+/**
  * Map a `git check-ignore -q` outcome to whether a MAIN-checkout target must be
  * treated as a guarded (non-gitignored) file, failing SAFE on an unresolvable
  * outcome.
@@ -313,9 +353,7 @@ export function realpathNearestExisting(p, realpath = realpathSync.native) {
  * @returns {boolean} true when the target should be guarded (not-ignored, or unresolvable → fail-safe); false only when it is confirmed gitignored (exit 0).
  */
 export function resolveTrackedFromCheckIgnore(checkIgnoreStatus) {
-  if (checkIgnoreStatus === 0) return false; // confirmed gitignored — not guarded
-  if (checkIgnoreStatus === 1) return true; // confirmed not-ignored — guarded
-  return true; // unresolvable — fail safe (AC4)
+  return checkIgnoreStatus !== 0; // only a confirmed gitignored (0) is unguarded; exit 1 and unresolvable fail safe (AC4)
 }
 
 
@@ -332,9 +370,6 @@ export function resolveTrackedFromCheckIgnore(checkIgnoreStatus) {
  */
 export const DEVLOOPS_SUBAGENT_AVAILABLE_VAR = "DEVLOOPS_SUBAGENT_AVAILABLE";
 
-/** Availability env var names. */
-export const SUBAGENT_AVAILABLE_VARS = Object.freeze([DEVLOOPS_SUBAGENT_AVAILABLE_VAR]);
-
 /**
  * Detect whether subagent dispatch is available in the current runtime.
  *
@@ -348,11 +383,5 @@ export const SUBAGENT_AVAILABLE_VARS = Object.freeze([DEVLOOPS_SUBAGENT_AVAILABL
  * @returns {boolean}
  */
 export function detectSubagentAvailability({ env = process.env } = {}) {
-  for (const name of SUBAGENT_AVAILABLE_VARS) {
-    const raw = (env[name] ?? "").trim();
-    if (raw.length > 0) {
-      return raw === "1";
-    }
-  }
-  return false;
+  return (env[DEVLOOPS_SUBAGENT_AVAILABLE_VAR] ?? "").trim() === "1";
 }

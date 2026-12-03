@@ -49,8 +49,8 @@ test("loop startup delegates to the checkout and names both versions", async () 
 
 test("a flag the installed CLI would not know reaches the checkout unchanged", async () => {
   const root = makeCheckout(ECHO_ENTRY);
-  const result = await run(["loop", "pre-push-delta", "--site-coverage", "x"], root);
-  assert.deepEqual(JSON.parse(result.stdout).argv, ["loop", "pre-push-delta", "--site-coverage", "x"]);
+  const result = await run(["loop", "startup", "--unknown-flag", "x"], root);
+  assert.deepEqual(JSON.parse(result.stdout).argv, ["loop", "startup", "--unknown-flag", "x"]);
 });
 
 test("gate and pr categories delegate", async () => {
@@ -182,13 +182,19 @@ test("delegation inherits stdio only for the real process streams", () => {
 
 test("the delegation guard is removed from process.env but still skips delegation", async () => {
   const root = makeCheckout(ECHO_ENTRY);
-  process.env.DEVLOOPS_CHECKOUT_DELEGATED = "1";
-  const stdout = collector();
-  await runCli({ argv: ["--version"], cwd: root, stdout, stderr: collector() });
-  assert.equal(process.env.DEVLOOPS_CHECKOUT_DELEGATED, undefined);
-  process.env.DEVLOOPS_CHECKOUT_DELEGATED = "1";
-  const out = collector();
-  await runCli({ argv: ["loop"], cwd: root, stdout: out, stderr: collector() });
-  assert.doesNotMatch(out.text, /"delegated"/);
-  assert.equal(process.env.DEVLOOPS_CHECKOUT_DELEGATED, undefined);
+  const prior = process.env.DEVLOOPS_CHECKOUT_DELEGATED;
+  try {
+    process.env.DEVLOOPS_CHECKOUT_DELEGATED = "1";
+    const stdout = collector();
+    await runCli({ argv: ["--version"], cwd: root, stdout, stderr: collector() });
+    assert.equal(process.env.DEVLOOPS_CHECKOUT_DELEGATED, undefined);
+    process.env.DEVLOOPS_CHECKOUT_DELEGATED = "1";
+    const out = collector();
+    await runCli({ argv: ["loop"], cwd: root, stdout: out, stderr: collector() });
+    assert.doesNotMatch(out.text, /"delegated"/);
+    assert.equal(process.env.DEVLOOPS_CHECKOUT_DELEGATED, undefined);
+  } finally {
+    if (prior === undefined) delete process.env.DEVLOOPS_CHECKOUT_DELEGATED;
+    else process.env.DEVLOOPS_CHECKOUT_DELEGATED = prior;
+  }
 });

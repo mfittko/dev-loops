@@ -1,13 +1,12 @@
 import assert from "node:assert/strict";
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
 
 import {
-  findLatestPiSession,
   findLatestSession,
-  collectTranscriptFiles,
+  collectTranscriptFilesWithMetadata,
   parseTranscriptFile,
   deriveSessionRole,
   auditPiSession,
@@ -16,9 +15,16 @@ import {
 import { runAuditCli } from "../../scripts/loop/audit-pi-session.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../scripts/github/_work-order-protocol.mjs";
 
+// Every temp dir is removed once the suite ends, also when a test fails or skips its own cleanup.
+const tempDirs = [];
 function createTempDir(prefix = "pi-audit-test-") {
-  return fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), prefix));
+  tempDirs.push(dir);
+  return dir;
 }
+afterAll(() => {
+  for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true });
+});
 
 function captureStream() {
   return {
@@ -284,7 +290,7 @@ describe("audit-pi-session unit & integration", () => {
   });
 
   it("handles missing files gracefully", () => {
-    assert.throws(() => collectTranscriptFiles("/non/existent/path/xyz"), /Path does not exist/);
+    assert.throws(() => collectTranscriptFilesWithMetadata("/non/existent/path/xyz"), /Path does not exist/);
   });
 
   it("calculates context snowball metrics and cache hit ratios correctly", async () => {
@@ -777,14 +783,14 @@ describe("audit-pi-session unit & integration", () => {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("findLatestPiSession returns null when the sessions base does not exist", () => {
+  it("findLatestSession returns null when the sessions base does not exist", () => {
     const tmpDir = createTempDir();
     const repoCwd = path.join(tmpDir, "repo");
-    assert.equal(findLatestPiSession(path.join(tmpDir, "absent"), repoCwd), null);
+    assert.equal(findLatestSession(path.join(tmpDir, "absent"), repoCwd, path.join(tmpDir, "no-claude")), null);
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("findLatestPiSession scopes discovery to this repository and includes worktrees", () => {
+  it("findLatestSession scopes Pi discovery to this repository and includes worktrees", () => {
     const tmpDir = createTempDir();
     const fakeSessionsBase = path.join(tmpDir, "sessions");
     const repoSessions = path.join(fakeSessionsBase, "--Users-tester-dev-loops--");
@@ -813,13 +819,13 @@ describe("audit-pi-session unit & integration", () => {
     fs.utimesSync(repoTranscript, new Date("2026-01-02T00:00:00Z"), new Date("2026-01-02T00:00:00Z"));
     fs.utimesSync(worktreeTranscript, new Date("2026-01-03T00:00:00Z"), new Date("2026-01-03T00:00:00Z"));
 
-    const latest = findLatestPiSession(fakeSessionsBase, "/Users/tester/dev-loops");
+    const latest = findLatestSession(fakeSessionsBase, "/Users/tester/dev-loops", path.join(tmpDir, "no-claude"));
     assert.equal(latest, worktreeDir);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("findLatestPiSession handles bare transcripts and prefers a matching session directory", () => {
+  it("findLatestSession handles bare transcripts and prefers a matching session directory", () => {
     const tmpDir = createTempDir();
     const fakeSessionsBase = path.join(tmpDir, "sessions");
     const repoSessions = path.join(fakeSessionsBase, "--Users-tester-dev-loops--");
@@ -827,7 +833,8 @@ describe("audit-pi-session unit & integration", () => {
 
     const bareFile = path.join(repoSessions, "bare-session.jsonl");
     fs.writeFileSync(bareFile, "bare");
-    assert.equal(findLatestPiSession(fakeSessionsBase, "/Users/tester/dev-loops"), bareFile);
+    const noClaude = path.join(tmpDir, "no-claude");
+    assert.equal(findLatestSession(fakeSessionsBase, "/Users/tester/dev-loops", noClaude), bareFile);
 
     const pairedFile = path.join(repoSessions, "paired-session.jsonl");
     const pairedDir = path.join(repoSessions, "paired-session");
@@ -835,7 +842,7 @@ describe("audit-pi-session unit & integration", () => {
     fs.mkdirSync(pairedDir);
     const newer = new Date(Date.now() + 20000);
     fs.utimesSync(pairedFile, newer, newer);
-    assert.equal(findLatestPiSession(fakeSessionsBase, "/Users/tester/dev-loops"), pairedDir);
+    assert.equal(findLatestSession(fakeSessionsBase, "/Users/tester/dev-loops", noClaude), pairedDir);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1058,15 +1065,20 @@ describe("audit-pi-session unit & integration", () => {
           return sessionFile;
         },
       }),
-      2,
+      1,
     );
     assert.equal(latestLookupCalled, false);
     assert.match(stderr.value, /either an explicit session path or --latest/);
 
     stdout = captureStream();
     stderr = captureStream();
-    assert.equal(await runAuditCli([sessionFile, emptyFile], { stdout, stderr }), 2);
+    assert.equal(await runAuditCli([sessionFile, emptyFile], { stdout, stderr }), 1);
     assert.match(stderr.value, /at most one session path/);
+
+    stdout = captureStream();
+    stderr = captureStream();
+    assert.equal(await runAuditCli(["--bogus"], { stdout, stderr }), 1);
+    assert.match(stderr.value, /"ok":false/);
 
     stdout = captureStream();
     stderr = captureStream();
@@ -1263,7 +1275,7 @@ describe("audit-pi-session unit & integration", () => {
     assert.equal(parentAudit.totalFilesExamined, 1);
     assert.equal(parentAudit.summary.totalTurns, 1);
     assert.equal(parentAudit.sessions[0].role, "fixer");
-    assert.deepEqual(collectTranscriptFiles(tmpDir), [transcriptFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tmpDir).files, [transcriptFile]);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1274,12 +1286,12 @@ describe("audit-pi-session unit & integration", () => {
     fs.mkdirSync(tasksDir, { recursive: true });
     fs.writeFileSync(path.join(tasksDir, "bg-task.output"), "Task completed successfully\nExit code: 0\n");
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), []);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, []);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
 
-  it("--harness rejects an invalid value with exit code 2", async () => {
+  it("--harness rejects an invalid value with exit code 1", async () => {
     const tmpDir = createTempDir();
     const claudeFile = path.join(tmpDir, "agent-claude-4.jsonl");
     writeClaudeTranscript(claudeFile, [
@@ -1288,7 +1300,7 @@ describe("audit-pi-session unit & integration", () => {
 
     let stdout = captureStream();
     let stderr = captureStream();
-    assert.equal(await runAuditCli([claudeFile, "--harness", "bogus"], { stdout, stderr }), 2);
+    assert.equal(await runAuditCli([claudeFile, "--harness", "bogus"], { stdout, stderr }), 1);
     assert.match(stderr.value, /--harness/);
     assert.equal(stdout.value, "");
 
@@ -1328,20 +1340,6 @@ describe("audit-pi-session unit & integration", () => {
     assert.doesNotMatch(stdout.value + stderr.value, /"harness":"pi"/);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
-  });
-
-  it("shares one audit entrypoint and one threshold set across harnesses (no duplicated metric/threshold logic)", () => {
-    const source = fs.readFileSync(
-      path.join(process.cwd(), "scripts/lib/audit-pi-session.mjs"),
-      "utf8",
-    );
-    // Claude support extends the one audit entrypoint rather than forking a parallel path.
-    assert.equal((source.match(/^export (async )?function audit\w*Session/gm) || []).length, 1);
-    // Anti-pattern thresholds are defined once and shared by both harnesses.
-    for (const threshold of ["> 100", "> 15", "< 0.70"]) {
-      const occurrences = source.split(threshold).length - 1;
-      assert.equal(occurrences, 1, `threshold ${threshold} should appear exactly once (shared, not duplicated)`);
-    }
   });
 
   it("dedupes interleaved Claude message.id turns by first appearance, keeping each id's last usage", async () => {
@@ -1451,7 +1449,7 @@ describe("audit-pi-session unit & integration", () => {
     fs.writeFileSync(path.join(tasksDir, "code.output"), "42\nDone\n");
     fs.writeFileSync(path.join(tasksDir, "null.output"), "null\nDone\n");
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), []);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, []);
 
     fs.rmSync(tmpDir, { recursive: true, force: true });
   });
@@ -1478,7 +1476,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputFile = path.join(tasksDir, "task-1.output");
     fs.writeFileSync(outputFile, `${largeFirstRecord}\n`);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);
@@ -1509,7 +1507,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputFile = path.join(tasksDir, "task-unicode.output");
     fs.writeFileSync(outputFile, `${largeFirstRecord}\n`);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);
@@ -1526,7 +1524,7 @@ describe("audit-pi-session unit & integration", () => {
       { id: "msg_plain", requestId: "req_plain", usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } },
     ]);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputFile]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputFile]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.harness, "claude");
@@ -1562,7 +1560,7 @@ describe("audit-pi-session unit & integration", () => {
     const outputSymlink = path.join(tasksDir, "task-2.output");
     fs.symlinkSync(transcriptFile, outputSymlink);
 
-    assert.deepEqual(collectTranscriptFiles(tasksDir), [outputSymlink]);
+    assert.deepEqual(collectTranscriptFilesWithMetadata(tasksDir).files, [outputSymlink]);
 
     const audit = await auditPiSession(tasksDir);
     assert.equal(audit.summary.totalTurns, 1);

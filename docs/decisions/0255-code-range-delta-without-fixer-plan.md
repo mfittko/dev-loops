@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2, except the typing of `cap_round_unresolved` as an operator decision (decision 8) and the remedy row that ADR 0271 amends, which stay in force: the code of the reviewer-only route and the chain extension is deleted.
+
 Accepted, 2026-11-05 ([issue 3122](https://github.com/mfittko/dev-loops/issues/3122), [issue 3105](https://github.com/mfittko/dev-loops/issues/3105)).
 
 Amends the remedy of [ADR 0254](./0254-cap-chain-delta-extension.md). Every other decision of that record stays in force, and the record stays unedited.
@@ -9,6 +11,8 @@ Amends the remedy of [ADR 0254](./0254-cap-chain-delta-extension.md). Every othe
 Amended by [ADR 0261](./0261-sealed-delta-record-never-deleted.md), which replaces the `rm -f` remedy of decisions 6, 7 and 9 for a sealed record.
 
 Amended by [ADR 0298](./0298-clean-overlapping-merge-is-not-base-only.md), which adds the overlap paths of a clean merge to decision 3.
+
+Amended by [ADR 0317](./0317-cap-round-coverage-is-the-chain-union.md), which adds the cover run (`--reviewer-only --cover-uncovered`): a reviewer-only run at the cap-round head that verifies only the uncovered act refs and seals a separate record per ref.
 
 ## Context
 

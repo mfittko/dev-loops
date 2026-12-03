@@ -1,15 +1,17 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
-import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { buildCreateArgs as coreBuildCreateArgs, createIssue as coreCreateIssue } from "@dev-loops/core/github/issue-ops";
+import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
+import { createIssue as coreCreateIssue } from "@dev-loops/core/github/issue-ops";
 import { enqueueBoardItem } from "./create-pr.mjs";
 import { parseArgs } from "node:util";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
@@ -32,7 +34,7 @@ Optional:
 Output (stdout, JSON):
   { "ok": true, "issueNumber": 42, "url": "https://github.com/owner/repo/issues/42" }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -159,19 +161,13 @@ export function parseCreateIssueCliArgs(argv) {
   return options;
 }
 
-// Build the `gh issue create` args. A --body-file path is forwarded straight to
-// gh so large bodies avoid command-length limits.
-export function buildCreateArgs(options) {
-  return coreBuildCreateArgs(options);
-}
-
 export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   return coreCreateIssue(options, { env, ghCommand, run });
 }
 
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd() } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), detectOriginSlug = detectRepoSlug } = {},
 ) {
   let options;
   try {
@@ -190,6 +186,8 @@ export async function runCli(
   // that already succeeded -> a caller retry double-creates).
   const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
     result = await createIssue(options, { env, ghCommand, run });
@@ -203,18 +201,23 @@ export async function runCli(
   // Fail-open by design (non-goal): a board outage must never block issue
   // creation, so an enqueue failure is reported, not fatal.
   const issueNumber = Number.isInteger(result.issueNumber) ? result.issueNumber : null;
-  const board = await enqueueBoardItem({
-    repo: options.repo,
-    itemNumber: issueNumber,
-    column: "Backlog",
-    cwd,
-    env,
-    runChild: run,
-  });
+  // The board belongs to the current checkout's repository: an issue created in
+  // another repository must not land on it.
+  const originSlug = detectOriginSlug(cwd);
+  const board = originSlug !== null && !repoSlugEquals(originSlug, options.repo)
+    ? { enqueued: false, reason: "cross-repo" }
+    : await enqueueBoardItem({
+      repo: options.repo,
+      itemNumber: issueNumber,
+      column: "Backlog",
+      cwd,
+      env,
+      runChild: run,
+    });
   if (!board.enqueued) {
     stderr.write(`[create-issue] Board note: issue not enqueued (${board.reason}).\n`);
   }
-  return emitResult({ ...result, board }, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult({ ...result, board }, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

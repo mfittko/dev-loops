@@ -11,8 +11,11 @@ import { isClaudeHarness } from "./run-context.mjs";
  * @returns {string}
  */
 export function renderCliText(text, { env = process.env } = {}) {
+  // The launcher form is rendered before a quoted `--title '` value, so quoted PR title data keeps its bytes.
+  const at = String(text).indexOf(" --title '");
+  if (at >= 0) return renderCliText(String(text).slice(0, at), { env }) + String(text).slice(at);
   return isClaudeHarness(env)
-    ? rewriteWrapperInvocation(String(text).split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run --repo-root <checkout> cli/index.mjs"), "dev-loops-run --repo-root <checkout>")
+    ? rewriteWrapperInvocation(String(text).split("node <dev-loops-package-root>/cli/index.mjs").join("dev-loops-run --repo-root <checkout> cli/index.mjs").split("node <dev-loops-package-root>/scripts/").join("dev-loops-run --repo-root <checkout> scripts/"), "dev-loops-run --repo-root <checkout>")
     : String(text);
 }
 

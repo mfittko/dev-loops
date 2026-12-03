@@ -10,7 +10,8 @@ import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
 import { pathsMissingFromMatrix } from "../../scripts/github/waive-adr-tripwire.mjs";
-import { indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
+import { detectSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
+import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintMergeConditionRows, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
 const tempDirs = [];
@@ -23,8 +24,8 @@ afterEach(async () => {
 const FORECAST = "\n\n## Simplest design\n\nMinimal.\n\n## Size forecast\n\n- forecast: slice=1 wloc=200 files=a.mjs\n";
 const lint = ({ body, repoRoot }) => lintSpec({ body: `${body}${FORECAST}`, repoRoot });
 
-function record(status) {
-  return `# Title\n\n## Status\n\n${status}\n\n## Context\n\nText.\n`;
+function record(status, context = "Text.") {
+  return `# Title\n\n## Status\n\n${status}\n\n## Context\n\n${context}\n`;
 }
 
 async function fixtureRepo({ rules = { requiredRules: [{ id: "KNOWN-RULE-ID" }], optOutRules: [] }, decisions = {} } = {}) {
@@ -37,7 +38,7 @@ async function fixtureRepo({ rules = { requiredRules: [{ id: "KNOWN-RULE-ID" }],
   if (decisions !== null) {
     await mkdir(path.join(root, "docs", "decisions"), { recursive: true });
     for (const [name, status] of Object.entries(decisions)) {
-      await writeFile(path.join(root, "docs", "decisions", name), record(status));
+      await writeFile(path.join(root, "docs", "decisions", name), Array.isArray(status) ? record(...status) : record(status));
     }
   }
   return root;
@@ -137,6 +138,32 @@ test("records numbered 1000 or higher create amendment edges", async () => {
   ]);
 });
 
+test("an Amends sentence that opens the Context section creates the edge", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0001-base.md": "Accepted — 2026-01-01",
+      "0002-amender.md": ["Accepted — 2026-01-02", "Amends [0001](./0001-base.md): it changes the clause."],
+      "0003-other.md": ["Accepted — 2026-01-03", "The background first. Amends [0001](./0001-base.md) later in the paragraph."],
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
+  assert.deepEqual([...records.get("0002").amends], ["0001"]);
+  assert.deepEqual([...records.get("0001").amendedBy], ["0002"]);
+  assert.equal(records.get("0003").amends.size, 0);
+});
+
+test("the Amends: NNNN colon form in the Status section creates the edge", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0001-base.md": "Accepted — 2026-01-01",
+      "0002-amender.md": "Accepted — 2026-01-02\n\nAmends: 0001 ([record](./0001-base.md)): it keeps the rest of that decision.",
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
+  assert.deepEqual([...records.get("0002").amends], ["0001"]);
+  assert.deepEqual([...records.get("0001").amendedBy], ["0002"]);
+});
+
 test("a year in a Status section creates no edge without a matching record", async () => {
   const root = await fixtureRepo({
     decisions: {
@@ -148,17 +175,26 @@ test("a year in a Status section creates no edge without a matching record", asy
   assert.deepEqual([...records.values()].map((r) => [r.id, [...r.amends], [...r.amendedBy]]), [["0001", [], []], ["0002", [], []]]);
 });
 
-test("the amendment parser matches this repo's decision records", async () => {
-  const records = await indexDecisionRecords(path.join(repoRoot, "docs", "decisions"));
+test("the amendment parser reads several amended records from one sentence and ignores plain mentions", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0021-a.md": "Accepted — 2026-01-01",
+      "0070-b.md": "Accepted — 2026-01-01",
+      "0039-c.md": "Accepted — 2026-01-01",
+      "0086-multi.md": "Accepted — 2026-01-02\n\nAmends [0021](./0021-a.md) and [0070](./0070-b.md); see also [0039](./0039-c.md).",
+      "0100-none.md": "Accepted — 2026-01-03\n\nBuilds on ADR 0021 without changing it.",
+    },
+  });
+  const records = await indexDecisionRecords(path.join(root, "docs", "decisions"));
   const amends = (id) => records.get(id).amends;
-  for (const target of ["0021", "0070"]) assert.ok(amends("0086").has(target), `0086 amends ${target}`);
-  for (const target of ["0086", "0048", "0056", "0083", "0047"]) assert.ok(amends("0095").has(target), `0095 amends ${target}`);
-  assert.ok(!amends("0095").has("0039"));
-  assert.ok(amends("0069").has("0056"));
-  assert.ok(!amends("0069").has("0049"));
+  assert.deepEqual([...amends("0086")].sort(), ["0021", "0070"]);
   assert.equal(amends("0100").size, 0);
-  assert.ok(amends("0081").has("0074"));
-  assert.ok(amends("0072").has("0048"), "0072 amends 0048");
+});
+
+test("the usage text names the deletionDiscount wloc formula (AC3)", async () => {
+  const stdout = buffer();
+  assert.equal(await main(["--help"], { stdout: stdout.stream, stderr: buffer().stream }), 0);
+  assert.match(stdout.read(), /added code \+ deletionDiscount \* removed code \+ testDiscount \* test/);
 });
 
 test("a missing or non-directory --repo-root exits 1", async () => {
@@ -195,16 +231,23 @@ test("a wrong-shape registry exits 2 as malformed", async () => {
   }
 });
 
-test("the #2438 and #2528 failures reproduce against this repo", async () => {
+test("the #2438 and #2528 failures reproduce against a fixture repo", async () => {
+  const fixture = await fixtureRepo({
+    rules: { requiredRules: [{ id: "VALIDATE-TARGETED-FIRST" }], optOutRules: [] },
+    decisions: {
+      "0070-cap.md": "Accepted — 2026-01-01",
+      "0086-amend.md": "Accepted — 2026-01-02\n\nAmends [0070](./0070-cap.md).",
+    },
+  });
   const rules = await lint({
     body: "Cites GATE-EXEC-VALIDATION-ARTIFACT, COORDINATOR-VERIFY-DELEGATION and VALIDATE-TARGETED-FIRST.",
-    repoRoot,
+    repoRoot: fixture,
   });
   assert.deepEqual(rules.findings.map(({ kind, id }) => `${kind}:${id}`), [
     "unknown_rule_id:GATE-EXEC-VALIDATION-ARTIFACT",
     "unknown_rule_id:COORDINATOR-VERIFY-DELEGATION",
   ]);
-  const adrs = await lint({ body: "The ADR 0070 entry cap applies.", repoRoot });
+  const adrs = await lint({ body: "The ADR 0070 entry cap applies.", repoRoot: fixture });
   const amended = adrs.findings.find((f) => f.kind === "adr_amended" && f.id === "0070");
   assert.ok(amended.detail.amenders.some((a) => a.id === "0086" && a.amenderCited === false));
 });
@@ -324,20 +367,20 @@ test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse
   // The guard forbids a SECOND LINT ENTRY POINT (authority drift), not helper reuse:
   // `lintSpec` and the `loop spec-lint` argv are the lint surface, while e.g.
   // scripts/loop/implementation-brief.mjs imports only pure parsers (citedAdrNumbers,
-  // indexDecisionRecords, loadKnownRuleIds, stripFencedCode), which is not an entry point.
+  // indexDecisionRecords, loadKnownRuleIds), which is not an entry point.
   // Match the entry symbol, a quoted spec-lint argv/module-path token (runCli / execFile /
   // spawn / import), and a `[dev-loops] loop spec-lint` shell invocation (including the
   // `cli/index.mjs loop spec-lint` forms) — a prose mention of the subcommand is not
   // wiring. If spec-lint's entry export is ever renamed, update the `lintSpec` token here
   // together with the export.
   const consumer = /lintSpec\b|["'`](?:[^"'`\s]*\/)?spec-lint(?:\.mjs)?["'`]|\b(?:dev-loops\s+)?loop\s+spec-lint\b|cli\/index\.mjs\s+loop\s+spec-lint\b/u;
-  // The one declared pure-helper consumer: it may import only these parsers, never the
+  // The declared pure-helper consumers (the implementation brief and the cap-brakes growth read): they may import only these parsers, never the
   // entry points `lintSpec` or `main`, and its comments may name the subcommand.
-  const HELPER_CONSUMER = "scripts/loop/implementation-brief.mjs";
-  const PURE_HELPERS = new Set(["citedAdrNumbers", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds", "stripFencedCode"]);
+  const HELPER_CONSUMERS = new Set(["scripts/loop/implementation-brief.mjs", "scripts/loop/detect-pr-gate-coordination-state.mjs"]);
+  const PURE_HELPERS = new Set(["citedAdrNumbers", "forecastWlocs", "indexDecisionRecords", "inForceAmenders", "loadKnownRuleIds"]);
   const IMPORT_RE = /import\s*\{([^}]*)\}\s*from\s*"\.\/spec-lint\.mjs";/u;
   const wired = (f, source) => {
-    if (f !== HELPER_CONSUMER) return consumer.test(source);
+    if (!HELPER_CONSUMERS.has(f)) return consumer.test(source);
     const imported = (IMPORT_RE.exec(source)?.[1] ?? "").split(",").map((n) => n.trim()).filter(Boolean);
     if (imported.some((n) => !PURE_HELPERS.has(n))) return true;
     const code = source.replace(/^\s*\/\*[\s\S]*?\*\//gmu, "").replace(/^\s*\/\/.*$/gmu, "").replace(IMPORT_RE, "");
@@ -349,11 +392,11 @@ test("only cli/index.mjs wires the spec-lint lint surface; other files may reuse
     assert.match(form, consumer, form);
   }
   // The helper-consumer carve-out stays narrow: an entry-point import or an invocation is flagged.
-  assert.ok(wired(HELPER_CONSUMER, 'import { main } from "./spec-lint.mjs";'));
-  assert.ok(wired(HELPER_CONSUMER, 'import { stripFencedCode } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(wired(HELPER_CONSUMER, 'import { stripFencedCode } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
-  assert.ok(!wired(HELPER_CONSUMER, '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { stripFencedCode } from "./spec-lint.mjs";'));
-  assert.ok(!wired(HELPER_CONSUMER, '// runs `loop spec-lint`\nimport { stripFencedCode } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { main } from "./spec-lint.mjs";'));
+  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(wired("scripts/loop/implementation-brief.mjs", 'import { citedAdrNumbers } from "./spec-lint.mjs";\nconst USAGE = `skills/docs/*-contract.md`;\n/** doc */\nspawn("node", ["scripts/loop/spec-lint.mjs"]);'));
+  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '/** runs `loop spec-lint` */\n  /* indented `loop spec-lint` */\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
+  assert.ok(!wired("scripts/loop/implementation-brief.mjs", '// runs `loop spec-lint`\nimport { citedAdrNumbers } from "./spec-lint.mjs";'));
   assert.doesNotMatch("// the grill (refine-plan-file, spec-lint) reads it", consumer);
 });
 
@@ -365,7 +408,7 @@ test("lintSpec reports simplest_design_missing for a Size forecast body without 
   assert.deepEqual(await kinds(`${forecast}\n\n## Simplest design\n\nMinimal approach.`), []);
 });
 
-test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cited by the grill, refiner and four agents", async () => {
+test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cited by the grill, refiner and nine agents", async () => {
   const read = (rel) => readFile(path.join(repoRoot, rel), "utf8");
   assert.match(await read("skills/docs/structural-quality.md"), /<!-- rule: DESIGN-SIMPLEST-FIRST -->\n`DESIGN-SIMPLEST-FIRST`: before any code[\s\S]{0,400}rejects[\s\S]{0,200}cost/);
   assert.ok(JSON.parse(await read("skills/docs/required-rules.json")).requiredRules.some((r) => r.id === "DESIGN-SIMPLEST-FIRST"));
@@ -374,15 +417,39 @@ test("DESIGN-SIMPLEST-FIRST is registered, owned by structural-quality, and cite
   }
   assert.match(await read("agents/refiner.agent.md"), /`## Simplest design` section per issue and per slice/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /The synthesized body and every slice also carry a `## Simplest design` section/);
-  assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,200}`size_forecast_\*` and `contract_doc_not_in_matrix` findings only/);
+  assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing`[\s\S]{0,120}grill or a re-grill[\s\S]{0,400}needs one more grill before its zero-iteration exit/);
   assert.match(await read("skills/loop-grill/SKILL.md"), /`simplest_design_missing` is also not disposable[\s\S]{0,80}only by writing/);
-  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_malformed`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
-  for (const file of ["developer", "fixer", "review", "judge"]) {
-    assert.match(await read(`agents/${file}.agent.md`), /DESIGN-SIMPLEST-FIRST/, file);
+  assert.match(await read("skills/loop-grill/SKILL.md"), /`size_forecast_\*`, `simplest_design_missing` or `contract_doc_not_in_matrix` finding blocks `grill-clean`/);
+  assert.match(await read("skills/docs/structural-quality.md"), /binds every role[\s\S]{0,200}proposes it to the operator and does not add it/);
+  for (const file of ["dev-loop", "developer", "docs", "fixer", "gate-coordinator", "judge", "quality", "refiner", "review"]) {
+    const text = await read(`agents/${file}.agent.md`);
+    const cite = text.indexOf("DESIGN-SIMPLEST-FIRST");
+    assert.ok(cite >= 0 && cite < text.search(/^## /m), `${file} cites the rule before its first heading`);
   }
   for (const file of ["review", "judge"]) {
     assert.match(await read(`agents/${file}.agent.md`), /no AC row[\s\S]{0,40}at least `medium`/, file);
   }
+  assert.match(await read("agents/judge.agent.md"), /new file, persisted state or a recovery path that no AC row names[\s\S]{0,60}`defer` on a medium or low cluster[\s\S]{0,80}`act` with the smallest remedy[\s\S]{0,40}on a high cluster[\s\S]{0,40}`reject` on an all-nit cluster/);
+  assert.match(await read("agents/fixer.agent.md"), /An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names[\s\S]{0,80}Review Workflow step 4/);
+  const grill = await read("skills/loop-grill/SKILL.md");
+  const grillCite = grill.indexOf("`DESIGN-SIMPLEST-FIRST` binds the grill");
+  assert.ok(grillCite >= 0 && grillCite < grill.indexOf("## State machine"));
+  assert.match(grill, /`DESIGN-SIMPLEST-FIRST` binds the grill[\s\S]{0,300}Under `--auto`, the grill fills a gap only inside the approach the target already states[\s\S]{0,100}results comment[\s\S]{0,60}does not write it into the body/);
+});
+
+// GRILL-SUBLOOP-SIMPLICITY-REVIEW: the skill places the review, names the prompt source and documents the line the detector accepts.
+test("the loop-grill skill schedules the simplicity review after synthesis and documents the accepted line", async () => {
+  const skill = await readFile(path.join(repoRoot, "skills/loop-grill/SKILL.md"), "utf8");
+  const review = skill.indexOf("**Simplicity review (issue surface, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`):**");
+  assert.ok(review > skill.indexOf("## Step 4"), "the review sits inside Step 4");
+  assert.ok(review < skill.indexOf("issue edit --repo <owner/repo> --issue <n> --body-file"), "the review runs before the body write");
+  assert.ok(review < skill.indexOf("comment-issue.mjs --repo <owner/repo> --issue <n>"), "the review runs before the comment write");
+  assert.match(skill, /gate resolve-role --gate review --angle <role>` for every role in `refinement\.roles`/);
+  assert.match(skill, /5\. On an issue, a `grill-clean` results comment has the `simplicity-review:/);
+  const line = skill.match(/`(simplicity-review: <n> findings, <n> corrected, <n> rejected)`/)?.[1];
+  assert.ok(line, "the documented line exists");
+  const results = (text) => [{ body: `## 🔬 Grill / refinement results\n\n${text}`, createdAt: "2026-11-06T10:00:00Z" }];
+  assert.equal(detectSimplicityReview(results(line.replace("<n> findings", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
 });
 
 test("size forecast: a null waiverLoc never reports size_forecast_split_required", () => {
@@ -609,4 +676,43 @@ test("state_recovery_rows_missing: lintSpec and the CLI report the finding", asy
 
 test("state_recovery_rows_missing: an empty row yields no finding", () => {
   assert.deepEqual(lintStateRecoveryRows(recoverySpec(["", "unit test"])), []);
+});
+
+test("merge_condition_row: a row holding a merge-time phrase is flagged by row number with the prose-line recovery", async () => {
+  const body = recoverySpec(
+    ["The parser rejects bad input", "unit test"],
+    ["Size is recorded", "the operator's size approval is recorded on the PR"],
+    ["Gate passes", "Gate Evidence At The Final Head is clean"],
+  );
+  const flagged = lintMergeConditionRows(body);
+  assert.deepEqual(flagged.map((f) => [f.kind, f.id]), [["merge_condition_row", "2"], ["merge_condition_row", "3"]]);
+  assert.ok(flagged.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
+  const linted = (await lintSpec({ body: `${body}\n${FORECAST}`, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row");
+  assert.deepEqual(linted.map((f) => f.id), ["2", "3"]);
+  assert.ok(linted.every((f) => f.detail.reason.includes("Merge conditions, outside the checklist:")));
+});
+
+test("merge_condition_row: an identifier-only row before the flagged row does not shift the id", () => {
+  const flagged = lintMergeConditionRows(recoverySpec(["AC1", "D1"], ["Size recorded", "the operator's size approval is recorded"]));
+  assert.deepEqual(flagged.map((f) => f.id), ["2"]);
+  assert.match(flagged[0].detail.reason, /matrix row 2 /);
+});
+
+test("merge_condition_row: the phrase matcher accepts the typographic apostrophe and rejects near-misses", () => {
+  const accepted = ["the operator's size approval", "the operator’s size approval", "Operator's Size Approval", "gate evidence at the final head"];
+  const rejected = ["", "operators size approval", "operator size approval"];
+  for (const evidence of accepted) assert.equal(lintMergeConditionRows(recoverySpec(["Row", evidence])).length, 1, evidence);
+  for (const evidence of rejected) assert.deepEqual(lintMergeConditionRows(recoverySpec(["Row", evidence])), [], evidence);
+});
+
+test("merge_condition_row: the prose line after the matrix yields no finding", async () => {
+  const body = `${recoverySpec(["The verdict is blocked while a row is unticked", "test/gate.test.mjs asserts a `blocked` gate verdict"])}\nMerge conditions, outside the checklist: the operator's size approval and gate evidence at the final head.\n${FORECAST}`;
+  assert.deepEqual(lintMergeConditionRows(body), []);
+  assert.deepEqual((await lintSpec({ body, repoRoot: await fixtureRepo() })).findings.filter((f) => f.kind === "merge_condition_row"), []);
+});
+
+test("forecastWlocs returns the wloc of every forecast line under Size forecast, in order, and nothing outside it (GATE-EXEC-CAP-BRAKES growth)", () => {
+  assert.deepEqual(forecastWlocs("## Size forecast\n\n- forecast: slice=1 wloc=120 files=a.mjs\n- forecast: slice=2 wloc=380 files=b.mjs,c.mjs\n"), [120, 380]);
+  assert.deepEqual(forecastWlocs("## Problem\n\n- forecast: slice=1 wloc=999 files=a.mjs\n"), []);
+  assert.deepEqual(forecastWlocs("## Size forecast\n\n```\n- forecast: slice=1 wloc=50 files=a.mjs\n```\n"), []);
 });

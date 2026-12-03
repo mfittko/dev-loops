@@ -116,6 +116,29 @@ test("parseUiReviewDriveCliArgs: collects repeatable --changed-path", () => {
   assert.deepEqual(o.changedPaths, ["app/a.rb", "app/b.rb"]);
 });
 
+test("parseUiReviewDriveCliArgs: --out takes a value and rejects a missing one", () => {
+  const base = ["--repo-root", "/r", "--app-url", "http://x", "--output-dir", "/o"];
+  assert.equal(parseUiReviewDriveCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
+  assert.throws(() => parseUiReviewDriveCliArgs([...base, "--out"]), /--out/);
+});
+
+test("runCli: --out writes the same JSON the stdout line carries", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "drive-out-"));
+  after(() => rmSync(dir, { recursive: true, force: true }));
+  writeFileSync(
+    path.join(dir, ".devloops.json"),
+    JSON.stringify({ version: 1, uiReview: { run: { command: "bin/app", readyUrl: "http://127.0.0.1:4000/healthz" } } }),
+  );
+  let out = "";
+  const stdout = { write: (s) => { out += s; return true; } };
+  const stderr = { write: () => true };
+  const outFile = path.join(dir, "nested", "drive.json");
+  await runCli(["--repo-root", dir, "--app-url", "http://127.0.0.1:4000", "--output-dir", path.join(dir, "out"), "--out", outFile], { stdout, stderr });
+  process.exitCode = 0;
+
+  assert.equal(readFileSync(outFile, "utf8"), out);
+});
+
 // ─ The AC test: a swallowed error response is captured by the listener AND log ─
 
 test("swallowed error response: the response listener AND the server-log tail both capture a hidden 500", async () => {
@@ -332,14 +355,18 @@ test("openServerLogTail: absent path is a no-op; missing file reads once created
   assert.match(await tail.read(), /boot line/);
 });
 
-test("openServerLogTail: a present-but-unreadable log is surfaced as a note, not silent empty", async () => {
-  if (typeof process.getuid === "function" && process.getuid() === 0) return; // root bypasses file perms
+// root bypasses file permissions, so the unreadable-file case cannot occur there
+test.skipIf(process.getuid?.() === 0)("openServerLogTail: a present-but-unreadable log is surfaced as a note, not silent empty", async () => {
   const p = path.join(tempDir(), "locked.log");
   writeFileSync(p, "ERROR 500 boom\n"); // present, with content a review would want
   chmodSync(p, 0o000); // now unreadable
   const notes = [];
-  const out = await openServerLogTail(p, { log: (m) => notes.push(m) }).read();
-  chmodSync(p, 0o600); // restore so temp cleanup can remove it
+  let out;
+  try {
+    out = await openServerLogTail(p, { log: (m) => notes.push(m) }).read();
+  } finally {
+    chmodSync(p, 0o600); // restore so temp cleanup can remove it
+  }
   assert.equal(out, "", "degrades to an empty tail (never throws)");
   assert.ok(notes.some((m) => /unreadable/.test(m)), "a genuinely unreadable log is surfaced, not silently treated as empty");
 });

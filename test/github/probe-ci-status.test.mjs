@@ -3,7 +3,6 @@ import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { captureStderr } from "../_helpers.mjs";
 import { runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { parseCiWatchCliArgs, runCli, watchCiStatus, watchCommitCiStatus } from "../../scripts/github/probe-ci-status.mjs";
@@ -148,6 +147,31 @@ test("watch-ci returns timeout when CI stays pending past the budget", async () 
   );
 });
 
+test("watch-ci reports its last poll on timeout without a further head and checks read", async () => {
+  let headReads = 0;
+  let checkRunReads = 0;
+  let statusReads = 0;
+  await withGhStub(
+    {
+      routes: [
+        { match: ["pr", "view"], stdout: () => { headReads += 1; return prView("sha-a", ["build"]); } },
+        { match: ["check-runs"], stdout: () => { checkRunReads += 1; return checkRuns([{ status: "in_progress", conclusion: null, name: "build" }]); } },
+        { match: ["/status"], stdout: () => { statusReads += 1; return statuses([]); } },
+      ],
+    },
+    async (env) => {
+      const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 25 }, fastDeps(env));
+      assert.equal(result.status, "timeout");
+      assert.equal(result.headSha, "sha-a");
+      // One baseline read plus one read per poll: none after the last poll.
+      assert.equal(headReads, result.attempts + 1);
+      // Each poll reads checks and status once; none follows the last poll.
+      assert.equal(checkRunReads, result.attempts);
+      assert.equal(statusReads, result.attempts);
+    },
+  );
+});
+
 test("watch-ci returns changed when the head SHA advances mid-wait", async () => {
   // Poll 1 sees sha-a (pending); poll 2 sees the advanced sha-b -> changed.
   await withGhStub(
@@ -264,7 +288,6 @@ test("watch-ci treats expected-but-unreported checks (rollup) as pending, not no
       // waits out the budget (timeout) instead of fabricating a success.
       assert.equal(result.status, "timeout");
       assert.equal(result.settled, false);
-      assert.notEqual(result.status, "success");
     },
   );
 });
@@ -283,7 +306,6 @@ test("watch-ci never fabricates success from a gh-api error on check-runs", asyn
     async (env) => {
       const result = await watchCiStatus({ repo: "owner/repo", pr: 7, pollIntervalMs: 10, timeoutMs: 30 }, fastDeps(env));
       assert.equal(result.status, "timeout");
-      assert.notEqual(result.status, "success");
       assert.equal(result.ciStatus, "pending");
     },
   );
@@ -438,7 +460,7 @@ test("watch-ci parses defaults and flags", () => {
   assert.equal(defaults.repo, "owner/repo");
   assert.equal(defaults.pr, 7);
 
-  const custom = parseCiWatchCliArgs(["--repo", " owner/repo ", "--pr", "7", "--timeout-ms", "0", "--poll-interval-ms", "5000"]);
+  const custom = parseCiWatchCliArgs(["--repo", " owner/repo ", "--pr", "7", "--timeout", "0", "--poll-interval-ms", "5000"]);
   assert.equal(custom.repo, "owner/repo");
   assert.equal(custom.timeoutMs, 0);
   assert.equal(custom.pollIntervalMs, 5000);
@@ -449,9 +471,9 @@ test("watch-ci rejects malformed arguments deterministically", async () => {
   assert.equal(missingPr.code, 1);
   assert.match(JSON.parse(missingPr.stderr).error, /requires --repo.*and either --pr.*or --commit/i);
 
-  const badTimeout = await runNode(["--repo", "owner/repo", "--pr", "7", "--timeout-ms", "-1"]);
+  const badTimeout = await runNode(["--repo", "owner/repo", "--pr", "7", "--timeout", "-1"]);
   assert.equal(badTimeout.code, 1);
-  assert.match(JSON.parse(badTimeout.stderr).error, /--timeout-ms must be a non-negative integer/);
+  assert.match(JSON.parse(badTimeout.stderr).error, /--timeout must be a non-negative number of seconds/);
 
   const badInterval = await runNode(["--repo", "owner/repo", "--pr", "7", "--poll-interval-ms", "0"]);
   assert.equal(badInterval.code, 1);
@@ -464,7 +486,7 @@ test("watch-ci --help prints usage and exits 0", async () => {
   assert.equal(helpLong.stderr, "");
   assert(helpLong.stdout.includes("probe-ci-status.mjs"));
   assert(helpLong.stdout.includes("--repo"));
-  assert(helpLong.stdout.includes("--timeout-ms"));
+  assert(helpLong.stdout.includes("--timeout <seconds>"));
 
   const helpShort = await runNode(["-h"]);
   assert.equal(helpShort.code, 0);
@@ -1211,17 +1233,11 @@ test("watch-ci single check (timeout-ms 0) on an all-queued run reports pending,
   );
 });
 
-test("probe-ci-status parses --timeout in seconds; --timeout-ms is a deprecated alias; both fail closed", () => {
+test("probe-ci-status parses --timeout in seconds", () => {
   const base = ["--repo", "o/r", "--pr", "1"];
   assert.equal(parseCiWatchCliArgs([...base, "--timeout", "0"]).timeoutMs, 0);
   assert.equal(parseCiWatchCliArgs([...base, "--timeout", "0.1"]).timeoutMs, 100);
   assert.equal(parseCiWatchCliArgs([...base, "--timeout", "60"]).timeoutMs, 60_000);
-  assert.throws(() => parseCiWatchCliArgs([...base, "--timeout", "1", "--timeout-ms", "1000"]), /mutually exclusive/);
-});
-
-test("probe-ci-status warns on stderr for deprecated --timeout-ms", () => {
-  const err = captureStderr(() => parseCiWatchCliArgs(["--repo", "o/r", "--pr", "1", "--timeout-ms", "1500"]));
-  assert.match(err, /--timeout-ms is deprecated; use --timeout 1.5/);
 });
 
 test("probe-ci-status --baseline-sha accepts a 40-hex SHA and rejects empty, blank, short, 64-hex and uppercase values", () => {

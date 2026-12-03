@@ -4,7 +4,7 @@
 
 Accepted — 2026-11-18 ([issue 3249](https://github.com/mfittko/dev-loops/issues/3249))
 
-Extends [0154](./0154-pr-create-refuses-oversize-before-creation.md).
+Amends [0154](./0154-pr-create-refuses-oversize-before-creation.md) and [0022](./0022-spike-mode-relaxed-gate-carveout.md).
 
 ## Context
 

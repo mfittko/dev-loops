@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runCommand } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import {
   isUnderWorktreePath, parseMainWorktreePath, isMainCheckout,
@@ -54,12 +54,16 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
 
   const emit = (payload, target) => {
-    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: target, stderr });
+    process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: target, stderr });
     return payload;
   };
 
-  const { stdout: branchOutput } = await runCommand(gitCommand, ["branch", "--show-current"], { cwd, env });
-  const currentBranch = branchOutput.trim();
+  const git = async (args) => {
+    const result = await runChild(gitCommand, args, env, undefined, { cwd });
+    if (result.code !== 0) throw new Error(result.stderr.trim() || `${gitCommand} exited with code ${result.code}`);
+    return result.stdout;
+  };
+  const currentBranch = (await git(["branch", "--show-current"])).trim();
   if (currentBranch !== options.expectedBranch) {
     return emit({ ok: false, error: "branch_mismatch", current: currentBranch, expected: options.expectedBranch }, stderr);
   }
@@ -68,7 +72,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   if (options.requireWorktree || options.blockMainCheckout) {
     let mainWorktreePath = null;
     if (options.blockMainCheckout) {
-      try { const { stdout: wtOutput } = await runCommand(gitCommand, ["worktree", "list"], { cwd, env }); mainWorktreePath = parseMainWorktreePath(wtOutput); } catch {}
+      try { mainWorktreePath = parseMainWorktreePath(await git(["worktree", "list"])); } catch (error) {
+        return emit({
+          ok: false,
+          error: "worktree_list_failed",
+          detail: error.message,
+          recovery: "Run the guard again from the PR worktree once `git worktree list` succeeds.",
+        }, stderr);
+      }
     }
     if (options.requireWorktree) {
       worktreeOk = isUnderWorktreePath(cwd);

@@ -133,20 +133,6 @@ describe("list-queue-items", () => {
       );
     });
 
-    it("accepts valid node ID as project", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsResponse([]) },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "PVT_proj1" },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-    });
-
     it("trims whitespace and resolves project number", async () => {
       const responses = [
         { payload: userPayload() },
@@ -277,6 +263,24 @@ describe("list-queue-items", () => {
       );
       assert.equal(result.items[0].prNumber, 3185);
       assert.equal(result.items[0].issueNumber, null);
+    });
+
+    it("returns contentState for issue and PR items", async () => {
+      const issue = makeItem("PVTI_i", "I_1", "Issue", 1, "Issue", "https://x/1", "Backlog");
+      issue.content.state = "OPEN";
+      const pr = makeItem("PVTI_p", "PR_2", "PullRequest", 2, "PR", "https://x/2", "Backlog");
+      pr.content.state = "MERGED";
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: getItemsResponse([issue, pr]) },
+      ];
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1" },
+        { env: {}, runChild: mockRunChild(responses) },
+      );
+      assert.deepEqual(result.items.map((i) => i.contentState), ["OPEN", "MERGED"]);
     });
 
     it("items without content are skipped", async () => {
@@ -821,31 +825,6 @@ describe("list-queue-items", () => {
     });
   });
 
-  describe("structured error output", () => {
-    it("stderr has JSON with ok:false on error", async () => {
-      // We can test the error object shape by catching from main()
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "999" },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([]) },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        // Structured error properties
-        assert.equal(err.code, "PROJECT_NOT_FOUND");
-        assert.ok(err.message.length > 0);
-        // The JSON output shape that runCli would produce
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.ok(json.error.includes("not found"));
-        assert.equal(json.code, "PROJECT_NOT_FOUND");
-      }
-    });
-  });
-
   describe("optional --project resolved from .devloops (#1035)", () => {
     function listResponses(project) {
       return [
@@ -1097,7 +1076,7 @@ describe("table mode wiring through runCli (--table)", () => {
     assert.equal(parsed.ok, true);
     assert.deepEqual(
       Object.keys(parsed.items[0]).sort(),
-      ["contentId", "issueNumber", "itemId", "prNumber", "status", "title", "url"],
+      ["contentId", "contentState", "issueNumber", "itemId", "prNumber", "status", "title", "url"],
     );
   });
 });

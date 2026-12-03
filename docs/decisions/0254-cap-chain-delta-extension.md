@@ -2,6 +2,8 @@
 
 ## Status
 
+Superseded by ADR 0324 (issue 3461), slice 2: the code of this record is deleted.
+
 Accepted, 2026-11-05 ([issue 3105](https://github.com/mfittko/dev-loops/issues/3105), [issue 3049](https://github.com/mfittko/dev-loops/issues/3049)).
 
 Amends [ADR 0224](./0224-cap-round-proof-for-adr-waiver-and-docs-tests-chain-extension.md) and [ADR 0250](./0250-clean-cap-round-chain-extension.md). Every other decision of those records stays in force, and the records stay unedited.

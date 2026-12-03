@@ -50,6 +50,9 @@
  *     records its agent_id as the binding the Write/Edit guard checks (ADR 0107); a modified
  *     fixer pull line (prefix, suffix, redirect, `cd`) is denied with the exact line to run.
  *     The fixer Bash commit/push boundary is owned by issue 2534.
+ *   - a shell write to a repository file (`OPS-EDITOR-TOOL-WRITES`, issue 2683): a redirect, `tee`, `sed -i`, `perl -i`, a `cp`/`mv`/`rm`
+ *     target, or a `tmp/` script run, from a coordinator (`DEVLOOPS_COORDINATOR_READONLY=1`) or a developer or fixer (always on).
+ *     `shellWriteTargets` reads the targets; the hook classifies each with `classifyRepoMutation`; `decideBashGate` applies the role table.
  *   - every command from the read-only `judge` subagent except its sanctioned work-order pull
  *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115),
  *     its decision check (`check-judge-decision.mjs`) and its read-only search commands (ADR 0269).
@@ -60,14 +63,18 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { decideBashGate, FIXER_AGENT_TYPE, normalizeAgentType, parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { listCheckouts, parseFixerPullCommand, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
   commandContainsGhPrMerge,
   extractPrNumberFromGhPrReadyAnywhere,
   extractPrNumberFromGhPrMergeAnywhere,
   normalizeGitHubRepoSlug,
+  shellWriteTargets,
   tokenizeShellCommand,
+  UNRESOLVABLE_WORD_RE,
 } from "./_bash-command-classify.mjs";
+import { classifyRepoMutation } from "./_worktree-guard.mjs";
 
 import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
 
@@ -285,8 +292,34 @@ if (inManagedContext) {
 // as boundary 3 of pre-tool-use-write-guard.mjs (decideCoordinatorWriteGuard).
 const enforceCoordinator = process.env.DEVLOOPS_COORDINATOR_READONLY === "1";
 
+// OPS-EDITOR-TOOL-WRITES (issue 2683): resolve each shell write target against cwd and classify it with the Write guard's repo-mutation test.
+// Only the guarded roles pay the git calls. An unresolvable target stays unclassified (the decider denies it fail closed).
+// A `run` target counts only under the `tmp/` directory of the repository that holds the script (a worktree script is not a tmp script).
+const shellWrites = typeof command === "string" && (/(?:^|:)(?:developer|fixer)$/.test(agentType ?? "") || (enforceCoordinator && /(?:^|:)(?:dev-loop|gate-coordinator)$/.test(agentType ?? "")))
+  ? shellWriteTargets(command).flatMap((target) => {
+    if (target.unresolvable) return [{ ...target, repoMutation: true, existingFile: false }];
+    // A throw here (statSync on ENAMETOOLONG, ELOOP, EACCES) would crash the hook and let the command run, so it denies fail closed.
+    // A launcher `run` target (`dev-loops-run tmp/...`) resolves against a checkout root, not cwd, so it needs no classification.
+    if (target.launcher) return [{ ...target, repoMutation: true, existingFile: false }];
+    try {
+      const abs = path.resolve(cwd, target.path);
+      const { isRepoMutation, targetReal, repoRoot } = classifyRepoMutation(abs);
+      if (target.op === "run") return repoRoot !== null && targetReal.startsWith(`${repoRoot}/tmp/`) ? [{ ...target, repoMutation: true, existingFile: false }] : [];
+      const stat = fs.statSync(abs, { throwIfNoEntry: false });
+      // A copy into an existing directory lands on `<dir>/<basename(source)>`; a glob or `$` source names no file, so it is unresolvable.
+      const into = target.op === "copy" && stat?.isDirectory() === true;
+      if (into && isRepoMutation && (target.sources ?? []).some((s) => UNRESOLVABLE_WORD_RE.test(s))) return [{ ...target, unresolvable: true, repoMutation: true, existingFile: false }];
+      const existingFile = isRepoMutation && (into ? (target.sources ?? []).some((s) => fs.existsSync(path.join(abs, path.basename(s)))) : stat !== undefined);
+      return [{ ...target, repoMutation: isRepoMutation, existingFile, gitDir: targetReal.split("/").includes(".git") }];
+    } catch {
+      return [{ ...target, unresolvable: true, repoMutation: true, existingFile: true }];
+    }
+  })
+  : [];
+
 const bashGateFacts = {
   command,
+  shellWrites,
   repoSlug,
   managedRepoSlug,
   inManagedContext,
@@ -296,29 +329,33 @@ const bashGateFacts = {
   humanMergeOnly,
   enforceCoordinator,
 };
-const COMMENT_REASON =
+const COMMENT_TEXT =
   "OPERATOR-OWNED-LINE: this command holds the tokens of a raw GitHub comment or review write (gh, issue or pr, comment and a body or editor flag; pr review and a body flag; close or reopen with a comment flag; or a gh api graphql addComment, updateIssueComment or addPullRequestReview mutation, or a REST issues comment write; a `$'...'` ANSI-C word in a command that holds one of the comment, review, close or reopen words is denied too, because the decoded flag is not judged), so it is blocked for every actor. " +
   "Post a new comment with `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <n> --body-file <f>` and edit one with `dev-loops-run scripts/github/edit-comment.mjs`. " +
   "To read comments, use `gh pr view <n> --json comments`.";
+const COMMENT_REASON = withHookMarker("OPERATOR-OWNED-LINE", COMMENT_TEXT);
 const decision = decideBashGate(bashGateFacts);
 // The decider decides first. Only the decider's raw write denies (the body-write rule and the generic subagent external write deny) are replaced by the comment reason;
 // a registered rule such as COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY keeps its own remedy.
 if (decision.decision === "deny") {
   // The decision object carries no rule ID, so the reason prefix identifies the rule.
-  const genericRawWrite = /^(?:ADR-TRIPWIRE-STANDING-WAIVER:|Ad-hoc GitHub issue\/PR creation)/.test(decision.reason ?? "");
-  emitDeny(writeKind === "comment" && genericRawWrite ? COMMENT_REASON : decision.reason);
+  // The ADR-TRIPWIRE deny gets the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
+  const reason = decision.reason ?? "";
+  const replacement = reason.startsWith("ADR-TRIPWIRE-STANDING-WAIVER:") ? COMMENT_REASON
+    : reason.startsWith("Ad-hoc GitHub issue/PR creation") ? withHookMarker("SUBAGENT_EXTERNAL_WRITE", COMMENT_TEXT) : null;
+  emitDeny(writeKind === "comment" && replacement ? replacement : decision.reason);
 }
 if (writeKind === "comment") {
   emitDeny(COMMENT_REASON);
 }
 if (writeKind === "body") {
-  emitDeny(
+  emitDeny(withHookMarker("ADR-TRIPWIRE-STANDING-WAIVER",
     "ADR-TRIPWIRE-STANDING-WAIVER: this command holds the gh, pr, edit or create and body-flag tokens, or the gh, api and body-field (or --input) tokens, or the gh, api, graphql and updatePullRequest, updateIssue or body tokens, or a brace expansion too large to read, so it is blocked as a raw PR or issue body write. " +
     "To read a body, use `gh pr view <n> --json body`. " +
     "Write a PR body through the launcher: `dev-loops-run cli/index.mjs pr create` or `dev-loops-run cli/index.mjs pr edit` (it refuses a hand-written adr-tripwire:allow line). " +
     "Edit an issue body through `dev-loops-run cli/index.mjs issue edit`. " +
     "If the launcher command itself was denied because its title or body text holds the word gh, rephrase the title or move the text into the body file. " +
     "If a data word with many comma brace groups (a JSON or jq argument) tripped the size limit, write the data to a file and let a launcher command read it.",
-  );
+  ));
 }
 emitAllow();

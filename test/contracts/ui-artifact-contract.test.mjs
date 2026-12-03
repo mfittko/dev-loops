@@ -32,21 +32,16 @@ test('ui artifact contract doc defines named-state artifacts and auto-scoped CI 
   // Canonical artifact directory layout anchor.
   assert.match(doc, /test-results\/ui-smoke\/<sliceId>\/named-states\/<state-slug>/i);
 
-  // Both tiers are documented: screenshot-alone vs the required bundle. Match the
+  // Manual screenshot-alone artifacts are documented. Match the
   // durable tokens so a legitimate reword of the surrounding prose does not break.
   assert.match(doc, /screenshot alone/i);
-  assert.match(doc, /bundle is required/i);
 
-  // Auto-scoped (not opt-in / promoted) CI enforcement — the durable `auto-scoped`
-  // token also backs the section anchor other docs link to. Keep the negation so a
-  // polarity flip ("auto-scoped and promoted") still trips the guard.
-  assert.match(doc, /auto-scoped[^.]*not promoted/i);
+  // Auto-scoped CI enforcement: the level 3 artifacts name the durable `auto-scoped` token.
+  assert.match(doc, /auto-scoped into CI/i);
   assert.match(doc, /ui-e2e-scoping-step\.md/i);
-  assert.match(doc, /UI_E2E_CHECK_NAMES/i);
 
   // Fail-closed on missing/malformed required artifacts.
   assert.match(doc, /missing or malformed/i);
-  assert.match(doc, /viewer-smoke/i);
   assert.match(indexDoc, /ui-artifact-contract\.md/i);
   assert.match(localImplementationSkill, /\.\.\/docs\/ui-artifact-contract\.md/i);
   assert.match(ciWorkflow, /viewer-smoke:/i);

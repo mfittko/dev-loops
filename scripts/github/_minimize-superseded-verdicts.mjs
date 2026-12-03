@@ -68,7 +68,7 @@ function sameHead(a, b) {
  * gate check.
  *
  * @param {object} params
- * @param {Array<{ id: string, isMinimized: boolean, body: string }>} params.reviews
+ * @param {Array<{ id: string, isMinimized: boolean, viewerDidAuthor: boolean, body: string }>} params.reviews
  * @param {string} params.gate - "draft_gate" | "pre_approval_gate"
  * @param {string} params.currentHeadSha
  * @param {number} [params.max]
@@ -80,7 +80,8 @@ export function selectSupersededGateReviewIds({ reviews, gate, currentHeadSha, m
   }
   const matched = [];
   for (const review of reviews) {
-    if (!review || review.isMinimized === true || typeof review.id !== "string") {
+    // Only the viewer's own verdicts: a marker-bearing review by anyone else is never folded.
+    if (!review || review.isMinimized === true || review.viewerDidAuthor !== true || typeof review.id !== "string") {
       continue;
     }
     const parsed = parseGateReviewHeadAndGate(review.body);
@@ -96,7 +97,7 @@ export function selectSupersededGateReviewIds({ reviews, gate, currentHeadSha, m
   return { ids: matched.slice(0, cap), overflow: Math.max(0, matched.length - cap) };
 }
 
-const LIST_REVIEWS_QUERY = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviews(first:100){nodes{id isMinimized body}}}}}`;
+const LIST_REVIEWS_QUERY = `query($owner:String!,$name:String!,$pr:Int!){repository(owner:$owner,name:$name){pullRequest(number:$pr){reviews(first:100){nodes{id isMinimized viewerDidAuthor body}}}}}`;
 const MINIMIZE_MUTATION = `mutation($id:ID!){minimizeComment(input:{subjectId:$id,classifier:OUTDATED}){minimizedComment{isMinimized}}}`;
 
 async function defaultListReviews({ owner, name, pr }, { env, runChild, ghGraphqlImpl }) {

@@ -1,5 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { shellQuote } from '@dev-loops/core/cli/primitives';
 import type { ExtensionHarnessAdapter, HarnessContext, HarnessExecResult } from './harness-types.ts';
 import {
   TARGET_REPO_SLUG,
@@ -53,7 +55,8 @@ type UserBashResultLike = {
 };
 
 export const POST_MERGE_UPDATE_COMMAND = 'pi update git:github.com/mfittko/dev-loops';
-export const PRE_PR_READY_GATE_SCRIPT = 'node scripts/loop/pre-pr-ready-gate.mjs';
+// The toolchain path comes from this module, not the guarded repo's cwd, which may hold no scripts/.
+export const PRE_PR_READY_GATE_SCRIPT = `node ${shellQuote(fileURLToPath(new URL('../scripts/loop/pre-pr-ready-gate.mjs', import.meta.url)))}`;
 
 const MERGE_COMMAND_TIMEOUT_MS = 15 * 60 * 1000;
 const POST_MERGE_UPDATE_TIMEOUT_MS = 10 * 60 * 1000;

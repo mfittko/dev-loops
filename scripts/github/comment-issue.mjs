@@ -6,9 +6,11 @@ import { commentIssue as coreCommentIssue, resolveCommentBody } from "@dev-loops
 import { parseArgs } from "node:util";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JQ_OUTPUT_USAGE,
   emitResult,
   matchJqOutputToken,
+  preflightFieldsSpec,
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
@@ -35,7 +37,7 @@ OPERATOR-OWNED-LINE, exit 1, no GitHub write. \`--allowed-refs\` never clears it
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "issue": 17, "commentUrl": "https://github.com/owner/repo/issues/17#issuecomment-123" }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -160,6 +162,8 @@ export async function runCli(
   // that already succeeded -> a caller retry double-posts).
   const jqSyntaxError = preflightJqFilter(options.jq, { stderr });
   if (jqSyntaxError !== undefined) return jqSyntaxError;
+  const fieldsError = preflightFieldsSpec(options.fields, { jq: options.jq, silent: options.silent, stderr });
+  if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
     result = await commentIssue(options, { env, ghCommand, run });
@@ -167,7 +171,7 @@ export async function runCli(
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

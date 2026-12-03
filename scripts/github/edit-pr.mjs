@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { parsePrNumber, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
+import { booleanFlagValue, parsePrNumber, requireTokenValue, resolveBodyOrFile, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { CHECKBOX_ROW_RE, checklistLineScopes, detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
 import {
@@ -12,7 +12,7 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { hasSpikePrMarker } from "./_spike-pr-marker.mjs";
 import { parseArgs } from "node:util";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-pr.mjs --repo <owner/name> --pr <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--milestone <m>] [--base <branch>]
 Edit PR title/body/assignees/milestone/base. Thin wrapper over \`gh pr edit\` — use this
@@ -65,15 +65,13 @@ body that adds it to a PR without it. Only \`pr create --spike-file\` binds it.
 Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "pr": 17, "edited": ["title", "body", ...] }
 Error output (stderr, JSON):
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
   1  Argument error or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
-
-export const booleanFlagValue = (v) => v === undefined || v === true || /^(?:true|1)$/iu.test(String(v));
 
 export function parseEditPrCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -199,7 +197,7 @@ export function parseEditPrCliArgs(argv) {
       continue;
     }
     if (token.name === "enforce-grill") {
-      options.enforceGrill = true;
+      options.enforceGrill = booleanFlagValue(token.value);
       continue;
     }
     if (token.name === "allow-empty-body") {
@@ -246,12 +244,34 @@ export function parseEditPrCliArgs(argv) {
   return options;
 }
 
-async function resolveBody(options) {
-  // Fail closed on an empty / whitespace-only file so a blank --body-file cannot
-  // silently clear the PR body unless --allow-empty-body (USAGE promises
-  // --body/--title reject empties).
-  // allowStdin: `--body-file -` reads stdin (fd 0).
-  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
+// Fail closed on an empty / whitespace-only file so a blank --body-file cannot
+// silently clear the PR body unless --allow-empty-body (USAGE promises
+// --body/--title reject empties). allowStdin: `--body-file -` reads stdin (fd 0).
+const resolveBody = (options) => resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
+
+// PR-only (ADR 0293): the spike no-merge marker must not change. editIssue never calls this.
+function assertSpikeMarkerUnchanged({ baseline, body, subject }) {
+  if (typeof baseline !== "string") return; // assertBodyWriteAllowed refuses an unreadable baseline
+  if (hasSpikePrMarker(baseline) && !hasSpikePrMarker(body)) throw new Error(`refusing to remove the spike no-merge marker from ${subject} or move it off the last non-empty body line.`);
+  if (!hasSpikePrMarker(baseline) && hasSpikePrMarker(body)) throw new Error(`refusing to add the spike no-merge marker to ${subject}: only spike PR creation binds it.`);
+}
+
+// The shared body-write guard of edit-pr and edit-issue: the baseline body must be readable and, unless
+// the caller is the waiver writer, the body may not change an `adr-tripwire:allow` line or untick a
+// checked row. `subject` names the target.
+export function assertBodyWriteAllowed({ baseline, body, subject, viewCommand, waiverWriter = false, allowUntick = false }) {
+  if (typeof baseline !== "string") {
+    throw new Error(
+      `ADR-TRIPWIRE-STANDING-WAIVER: cannot read the current body of ${subject} (${viewCommand} failed), so its \`adr-tripwire:allow\` lines cannot be compared — refusing on ambiguity (fail closed).`,
+    );
+  }
+  if (waiverWriter) return;
+  const waiverRefusal = waiverLineChangeRefusal({ currentBody: baseline, nextBody: body, action: "write" });
+  if (waiverRefusal) throw new Error(waiverRefusal);
+  const unticked = untickedRows(baseline, body);
+  if (unticked.length > 0 && !allowUntick) {
+    throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on ${subject} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. Edit from the current body, or pass --allow-untick for a deliberate change.`);
+  }
 }
 
 // Read the PR's own facts needed to resolve the issue it is expected to close:
@@ -281,26 +301,17 @@ async function defaultFetchPrContext(options, { run, ghCommand, env }) {
 
 // Build the `gh pr edit` args and the parallel `edited` list (which fields were
 // touched) so callers get a stable summary without re-reading the PR.
-async function buildEditArgs(options) {
+function buildEditArgs(options, body) {
   const args = ["pr", "edit", String(options.pr), "--repo", options.repo];
   const edited = [];
   if (options.title !== undefined) {
     args.push("--title", options.title);
     edited.push("title");
   }
-  // resolveBody still runs for validation (reads the file, throws on empty /
-  // whitespace-only). A REAL --body-file path is handed straight to gh so large
-  // bodies avoid command-length limits. But `--body-file -` (stdin) was already
-  // consumed by resolveBody reading fd 0; re-emitting `--body-file -` makes gh
-  // re-read an exhausted stdin and clear the body, so pass the resolved string
-  // inline via --body instead.
-  const body = await resolveBody(options);
+  // The body was resolved and checked once; forward that text inline so gh
+  // never re-reads a caller path (or an exhausted stdin) whose bytes could differ.
   if (body !== undefined) {
-    if (options.bodyFile !== undefined && options.bodyFile !== "-") {
-      args.push("--body-file", options.bodyFile);
-    } else {
-      args.push("--body", body);
-    }
+    args.push("--body", body);
     edited.push("body");
   }
   for (const u of options.addAssignees) {
@@ -368,25 +379,13 @@ export async function editPr(
   // resolvable issue (issue-less), and --allow-cross-issue all pass. Resolving
   // the body here also consumes `--body-file -` (stdin) once; it is forwarded
   // inline so the grill check and buildEditArgs never re-read the exhausted fd 0.
+  let guardBody;
   if (options.body !== undefined || options.bodyFile !== undefined) {
-    const guardBody = await resolveBody(options);
+    guardBody = await resolveBody(options);
     const baseline = typeof currentBody === "string" ? currentBody : (await readPrContext())?.body;
-    if (typeof baseline !== "string") {
-      throw new Error(
-        `ADR-TRIPWIRE-STANDING-WAIVER: cannot read the current body of PR #${options.pr} (gh pr view failed), so its \`adr-tripwire:allow\` lines cannot be compared — refusing on ambiguity (fail closed).`,
-      );
-    }
-    // ADR 0293: the spike marker guard applies to every body write, the waiver writer included.
-    if (hasSpikePrMarker(baseline) && !hasSpikePrMarker(guardBody)) throw new Error(`refusing to remove the spike no-merge marker from PR #${options.pr} or move it off the last non-empty body line.`);
-    if (!hasSpikePrMarker(baseline) && hasSpikePrMarker(guardBody)) throw new Error(`refusing to add the spike no-merge marker to PR #${options.pr}: only spike PR creation binds it.`);
-    if (!waiverWriter) {
-      const waiverRefusal = waiverLineChangeRefusal({ currentBody: baseline, nextBody: guardBody, action: "write" });
-      if (waiverRefusal) throw new Error(waiverRefusal);
-      const unticked = untickedRows(baseline, guardBody);
-      if (unticked.length > 0 && !options.allowUntick) {
-        throw new Error(`CHECKLIST-SCOPE-ONE-MODEL: refusing to untick or remove ${unticked.length} checked row(s) on PR #${options.pr} (unticked, deleted, reworded, or moved into or out of its AC/DoD scope): ${unticked.map((l) => JSON.stringify(l)).join("; ")}. Edit from the current body, or pass --allow-untick for a deliberate change.`);
-      }
-    }
+    // ADR 0293: the spike marker guard applies to every PR body write, the waiver writer included.
+    assertSpikeMarkerUnchanged({ baseline, body: guardBody, subject: `PR #${options.pr}` });
+    assertBodyWriteAllowed({ baseline, body: guardBody, subject: `PR #${options.pr}`, viewCommand: "gh pr view", waiverWriter, allowUntick: options.allowUntick });
     if (!options.allowCrossIssue && detectClosingKeyword(guardBody)) {
       const ctx = await readPrContext();
       if (ctx === null) {
@@ -401,36 +400,19 @@ export async function editPr(
       });
       if (refusal) throw new Error(refusal);
     }
-    // Forward the checked text inline for every source so gh never re-reads a
-    // caller path whose bytes could differ from the ones the guard read.
-    if (options.bodyFile !== undefined) {
-      options.body = guardBody;
-      options.bodyFile = undefined;
-    }
-  }
-  // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS (#1628): behind the --enforce-grill opt-in,
-  // refuse to write a body that embeds grill transcript/synthesis/Q&A headings
-  // (the raw Q&A and synthesis belong in an ephemeral tmp artifact, not the
-  // durable PR body). Judgment-bound grill clauses stay agent-level.
-  if (options.enforceGrill && (options.body !== undefined || options.bodyFile !== undefined)) {
-    const body = await resolveBody(options);
-    const heading = detectGrillEmbedHeading(body);
+    // GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: behind the --enforce-grill opt-in,
+    // refuse to write a body that embeds grill transcript/synthesis/Q&A headings
+    // (the raw Q&A and synthesis belong in an ephemeral tmp artifact, not the
+    // durable PR body). Judgment-bound grill clauses stay agent-level.
+    const heading = options.enforceGrill ? detectGrillEmbedHeading(guardBody) : null;
     if (heading !== null) {
       throw new Error(
         `GRILL-SUBLOOP-NO-EMBED-SYNTHESIS: PR body embeds grill material under heading \`## ${heading}\`; ` +
         `the raw grill transcript/synthesis/Q&A must stay in an ephemeral tmp artifact, not the durable PR body.`,
       );
     }
-    // Stdin (`--body-file -`) was already consumed by resolveBody above to run
-    // the grill check; forward the resolved text inline so buildEditArgs reuses
-    // it instead of re-reading the exhausted fd 0 (which would yield "" and
-    // throw). A real file path re-reads idempotently, so only stdin is rewritten.
-    if (options.bodyFile === "-") {
-      options.body = body;
-      options.bodyFile = undefined;
-    }
   }
-  const { args, edited } = await buildEditArgs(options);
+  const { args, edited } = buildEditArgs(options, guardBody);
   const result = await run(ghCommand, args, env);
   if (result.code !== 0) {
     const detail = result.stderr.trim() || `exit code ${result.code}`;
@@ -461,7 +443,7 @@ export async function runCli(
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

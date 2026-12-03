@@ -9,8 +9,8 @@ import { readFileSync, readdirSync } from "node:fs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../scripts/loop/_repo-root-resolver.mjs";
 import { pullReceiptPath } from "../scripts/github/_work-order-protocol.mjs";
 import { SUBCOMMAND_ROUTES } from "../cli/index.mjs";
-import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
-import { captureStderr, withTempDir } from "./_helpers.mjs";
+import { ARTIFACT_STALE_PENDING_REMEDY, ARTIFACT_STALE_REMEDY, ARTIFACT_TIMEOUT_REMEDY, DEAD_UNIT_REMEDY, main, parseWaitArgs, waitForUnits } from "../scripts/loop/wait-for-gate-units.mjs";
+import { withTempDir } from "./_helpers.mjs";
 import { claimRunnerOwnership } from "../scripts/loop/_pr-runner-coordination.mjs";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
 
@@ -71,11 +71,10 @@ test("invalid input is rejected", async () => {
   assert.throws(() => parseWaitArgs(["--tmp-root", "t"]), /exactly one/);
   assert.throws(() => parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "571"]), /--timeout must be at most 570/);
   assert.throws(() => parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout=-1"]), /--timeout must be/);
-  assert.throws(() => parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "1", "--timeout-ms", "1000"]), /mutually exclusive/);
   assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "0"]).timeoutMs, 0);
   assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "0.1"]).timeoutMs, 100);
   assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "30"]).timeoutMs, 30000);
-  assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout-ms", "570000"]).timeoutMs, 570000);
+  assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout", "570"]).timeoutMs, 570000);
   assert.equal(parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t"]).timeoutMs, 540000);
   await withDir(async (root) => {
     const { planPath } = await seedPlan(root, [["g1", ["a"]]]);
@@ -86,7 +85,7 @@ test("invalid input is rejected", async () => {
     const cli = spawnSync(process.execPath, [SCRIPT, "--emit-plan", bad, "--tmp-root", path.join(root, "tmp")], { encoding: "utf8" });
     assert.equal(cli.status, 1);
     assert.equal(JSON.parse(cli.stdout).ok, false);
-    const badJq = spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout-ms", "1", "--jq", ".bad["], { encoding: "utf8" });
+    const badJq = spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout", "0.001", "--jq", ".bad["], { encoding: "utf8" });
     assert.equal(badJq.status, 1);
     const noExecution = await seedPlan(root, [["g2", ["b"]]]);
     const broken = JSON.parse(await readFile(noExecution.planPath, "utf8"));
@@ -101,7 +100,7 @@ test("CLI exit codes: timeout 2, round_retired 3", async () => {
     assert.equal(spawnSync("git", ["init", "-q", root]).status, 0);
     const { planPath } = await seedPlan(root, [["g", ["a"]]]);
     await setMtime(planPath, 100);
-    const cli = () => spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout-ms", "1"], { encoding: "utf8" });
+    const cli = () => spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout", "0.001"], { encoding: "utf8" });
     const timeout = cli();
     assert.equal(timeout.status, 2);
     assert.equal(JSON.parse(timeout.stdout).outcome, "timeout");
@@ -169,6 +168,7 @@ test("a unit completing mid-wait gives all_done", async () => {
     const result = await run(root, planPath, { now: clock.now, delay });
     assert.equal(result.outcome, "all_done");
     assert.equal(result.elapsedMs, 4000);
+    assert.equal(result.remedy, undefined);
     const early = await run(root, planPath, { timeoutMs: 1 });
     assert.equal(early.outcome, "all_done");
   });
@@ -182,6 +182,10 @@ test("timeout reports the pending unit with a sentinel as running", async () => 
     assert.equal(result.outcome, "timeout");
     assert.equal(result.elapsedMs, 5000);
     assert.equal(result.missing[0].state, "running");
+    assert.equal(result.remedy, DEAD_UNIT_REMEDY);
+    assert.match(result.remedy, /re-dispatch/);
+    assert.match(result.remedy, /--retry-crashed/);
+    assert.match(result.remedy, /only when no other missing unit is still running/);
   });
 });
 
@@ -193,7 +197,9 @@ test("round_retired: removed plan and a newer retirement record for the gate", a
     await writeJson(record, { gate: "draft_gate", retiredAt: new Date(200000).toISOString() });
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
     await writeJson(record, { gate: GATE, retiredAt: new Date(200000).toISOString() });
-    assert.equal((await run(root, planPath)).outcome, "round_retired");
+    const retiredResult = await run(root, planPath);
+    assert.equal(retiredResult.outcome, "round_retired");
+    assert.equal(retiredResult.remedy, undefined);
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
     const beforeRetired = await snapshot(root);
     assert.equal((await run(root, planPath, { timeoutMs: 1 })).outcome, "timeout");
@@ -295,7 +301,7 @@ test("--fields prints the tab-separated scalar fields instead of JSON", async ()
   await withDir(async (root) => {
     assert.equal(spawnSync("git", ["init", "-q", root]).status, 0);
     const { planPath } = await seedPlan(root, [["g", ["a"]]]);
-    const cli = spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout-ms", "1", "--fields", "outcome,unitCount"], { encoding: "utf8" });
+    const cli = spawnSync(process.execPath, [SCRIPT, "--emit-plan", planPath, "--tmp-root", path.join(root, "tmp"), "--timeout", "0.001", "--fields", "outcome,unitCount"], { encoding: "utf8" });
     assert.equal(cli.stdout.trim(), "timeout\t1");
   });
 });
@@ -364,7 +370,7 @@ test("a --timeout above the cap is capped, returns pending (exit 2) and the re-i
     assert.equal(clock.now(), 170000);
     assert.equal(first.code, 2);
     assert.equal(first.result.outcome, "pending");
-    assert.equal(first.result.remedy, undefined);
+    assert.equal(first.result.remedy, DEAD_UNIT_REMEDY);
     assert.equal(first.result.reissue, `dev-loops-run --repo-root ${resolveRepoRoot(process.cwd())} scripts/loop/wait-for-gate-units.mjs --emit-plan ${planPath} --tmp-root ${path.join(root, "tmp")} --timeout 330`);
     // Resume: the re-issued args carry the remaining budget; it is capped again, then the last call times out for real.
     const second = await runMain(first.result.reissue.split(" ").slice(4), real);
@@ -408,11 +414,6 @@ test("a capped --artifact wait on a stale artifact carries ARTIFACT_STALE_PENDIN
   assert.equal(fresh.result.remedy, undefined);
 });
 
-test("wait-for-gate-units warns on stderr for deprecated --timeout-ms", () => {
-  const err = captureStderr(() => parseWaitArgs(["--emit-plan", "a", "--tmp-root", "t", "--timeout-ms", "1500"]));
-  assert.match(err, /--timeout-ms is deprecated; use --timeout 1.5/);
-});
-
 // COORDINATOR-SINGLE-CHILD-JOIN: --artifact joins one child by its hand-back file.
 // The dispatch reference (--after): a file written before dispatch, here dated to the epoch's first second.
 const referenceFile = async (root) => { const file = path.join(root, "dispatch.ref"); await writeFile(file, ""); await setMtime(file, 1); return file; };
@@ -446,9 +447,9 @@ test("--artifact requires an absolute --after with exit 1 and a remedy", () => {
   assert.throws(() => parseWaitArgs(["--after", "/a.ref", "--emit-plan", "p", "--tmp-root", "t"]), /--after applies only to --artifact; drop --after, or pass --artifact <absolute hand-back path>/);
 });
 
-test("the artifact timeout remedy is split by hand-back type and a stale artifact gets its own branch", async () => {
+test("the artifact timeout remedy names the full-phase fixer fallback and a stale artifact gets its own branch", async () => {
   const result = await waitForUnits({ artifact: "/nonexistent/x.json", after: process.execPath, timeoutMs: 0, ...fakeClock() });
-  assert.match(result.remedy, /Delta reviewer and commit_only fixer: re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes.*units_stalled.*Full-phase fixer: after one timeout, end your turn once.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*--timeout 0.*published report.*do not repeat the wait/);
+  assert.match(result.remedy, /^Full-phase fixer: after one timeout, end your turn once.*COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK.*--timeout 0.*published report.*do not repeat the wait/);
   assert.doesNotMatch(result.remedy.split("Full-phase fixer:")[1], /re-run the same command/i, "the full-phase branch carries no re-run instruction");
   await withDir(async (root) => {
     const file = path.join(root, "report.json");
@@ -459,16 +460,15 @@ test("the artifact timeout remedy is split by hand-back type and a stale artifac
     await setMtime(file, 1000);
     const stale = await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() });
     assert.equal(stale.stale, true);
-    assert.match(stale.remedy, /predates --after.*Fixer:.*current emission.*re-emit.*new joinRef.*Delta reviewer: use a fresh --result path.*input\.patchPath as --after/);
-    assert.match(stale.remedy, /Otherwise re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout outcomes.*units_stalled.*Full-phase fixer: follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK/);
+    assert.match(stale.remedy, /predates --after.*Fixer:.*current emission.*re-emit.*new joinRef.*follow COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK/);
   });
 });
 
 test("--after equal to --artifact, a directory, or a missing path is refused", async () => {
-  assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/a.json"]), /--after must differ from --artifact.*emitted fixer plan.*input\.patchPath/);
+  assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/a.json"]), /--after must differ from --artifact.*emitted fixer plan/);
   assert.throws(() => parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/../x/a.json"]), /--after must differ from --artifact/);
   await withDir(async (root) => {
-    await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: root, timeoutMs: 0, ...fakeClock() }), /--after .* is not a regular file.*emitted fixer plan.*input\.patchPath/);
+    await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: root, timeoutMs: 0, ...fakeClock() }), /--after .* is not a regular file.*emitted fixer plan/);
     await assert.rejects(waitForUnits({ artifact: path.join(root, "a.json"), after: path.join(root, "missing.ref"), timeoutMs: 0, ...fakeClock() }), /--after .* does not exist/);
   });
   assert.equal(parseWaitArgs(["--artifact", "/x/a.json", "--after", "/x/plan.json"]).after, "/x/plan.json");
@@ -501,14 +501,14 @@ test("--artifact: a JSON write with the terminal field gives all_done at once; a
     const wait = (timeoutMs = 0) => waitForUnits({ artifact: file, after, timeoutMs, ...fakeClock() });
     const absent = await wait();
     assert.equal(absent.outcome, "timeout");
-    assert.match(absent.remedy, /commit_only fixer: re-run the original command with its original --timeout, never the last reissue; after three consecutive timeout.*units_stalled/);
+    assert.match(absent.remedy, /^Full-phase fixer: after one timeout/);
     await writeFile(file, "");
     assert.equal((await wait()).outcome, "timeout", "an empty file is pending");
     await writeFile(file, "{not json");
     assert.equal((await wait()).outcome, "timeout", "a non-JSON file is pending");
     await writeFile(file, JSON.stringify({ candidateHead: HEAD }));
     assert.equal((await wait()).outcome, "timeout", "an interim parseable write without the terminal field is pending");
-    await writeFile(file, JSON.stringify({ candidateHead: HEAD, outcome: "locally_clear" }));
+    await writeFile(file, JSON.stringify({ candidateHead: HEAD, outcome: "complete" }));
     assert.equal((await wait()).outcome, "all_done", "a final write with the terminal field satisfies the join");
   });
 });

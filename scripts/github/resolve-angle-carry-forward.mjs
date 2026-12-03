@@ -24,23 +24,23 @@
  * post-convergence head bump is a pure doc/prose bump, so it need not force a
  * fresh blocking Copilot round.
  */
-import { mkdir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import { mkdir, rm, stat, writeFile } from "node:fs/promises";
 import { readSealed } from "./_gate-artifact-seal.mjs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { isDevLoopConfigSourcePath } from "@dev-loops/core/analysis/diff-analyzer";
 import { validateBaseMergeCarryEvidence } from "@dev-loops/core/loop/base-merge-verdict-carry";
-import { loadDevLoopConfigStrict, resolveBaseBranch, resolveClassifyRules, resolveGateAngleContract } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveBaseBranch, resolveClassifyRules, resolveFanoutGroups, resolveGateAngleContract } from "@dev-loops/core/config";
 import {
   angleReviewSurface,
   RENAME_ONLY_ANGLES,
   resolveAngleCarryForward,
   resolveConvergenceCarryForward,
 } from "@dev-loops/core/loop/gate-carry-forward";
-import { baseAngleName } from "@dev-loops/core/loop/gate-fanin";
+import { baseAngleName, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
-import { parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
 export { runGitCommand } from "../lib/git-delta.mjs";
@@ -48,14 +48,20 @@ import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { computeBaseMergeCarry } from "./classify-base-merge-carry.mjs";
 import { readSpecAuthorityIdentity, stampOptionalSpecAuthority } from "../lib/spec-authority-stamp.mjs";
-import { normalizeGate as normalizeGateShared, normalizeHeadSha as normalizeHeadShaShared } from "./_gate-names.mjs";
+import { normalizeGate, normalizeHeadSha } from "./_gate-names.mjs";
 import { assertTmpRootOutsideLinkedWorktree, resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { COPILOT_BODY_ANGLE } from "./_copilot-body-disposition.mjs";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
+import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { isQuarantinedHead, latestQuarantineMs, logWrittenMs } from "./_gate-quarantine-cutoff.mjs";
 import {
+  assertWorktreeAtHead,
   buildCarryForwardPlanPath,
+  captureDiffFromBase,
   mapGateToConfigKey,
+  readFullLabel,
+  readSizeOutcome,
+  resolveHeadAngles,
 } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -73,8 +79,12 @@ Required:
                                  prefix refuses "not found"
   --head-sha <sha>              Current head SHA (head B); must be the CWD worktree HEAD
 Optional:
-  --rerun-angle <angle>         Repeatable. Force the named angle (an angle in the prior log) into
-                                 mustRerun with reason operator_rerun; an unknown angle is refused.
+  --rerun-angle <angle>         Repeatable. Force the named angle (a perAngle row or an orphan finding
+                                 angle in the prior log) into mustRerun with reason operator_rerun; an unknown angle is refused.
+                                 A carried angle whose base unit has a re-run member re-runs with reason
+                                 base_unit_rerun. The resolver reads the live gate:full label through gh
+                                 (30 s bound; a gh failure or timeout fails closed to labelled; a TypeError,
+                                 ReferenceError or RangeError exits 1).
   --tmp-root <path>             Root tmp directory. Omitted, the prior findings-log ledger is read
                                  from the MAIN worktree's tmp/ (the stable per-repo ledger location)
                                  while the carry-forward plan stays worktree-local; an explicit path pins both.
@@ -90,9 +100,6 @@ ${JQ_OUTPUT_USAGE}
 function parseError(message) {
   return Object.assign(new Error(message), { usage: USAGE });
 }
-
-const normalizeGate = normalizeGateShared;
-const normalizeHeadSha = normalizeHeadShaShared;
 
 export function parseResolveAngleCarryForwardCliArgs(argv) {
   const { tokens } = parseArgs({
@@ -218,15 +225,24 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
  *   ran, so an EMPTY delta carries every eligible angle (integrate-only base-move)
  *   instead of failing closed. Threaded to {@link resolveAngleCarryForward}.
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [input.rules] — repository `classify` rules from resolveClassifyRules
+ * @param {string[]} [input.freshAngles] — the angles this head resolves (the context builder's resolution: live gate:full label, size budget, base diff); one with no prior row is a re-run member of its base unit
+ * @param {string[][]} [input.baseUnits] — the base units over the set the writer will see (the head-resolved and always-re-run angles plus the prior angles that carry; the writer's `resolveFanoutGroups` derivation, see {@link planOverWriterUnits}); a carried angle whose unit has a re-run member re-runs with reason `base_unit_rerun`
  * @returns {{ prevHead: string, carried: Array<{angle: string, carriedFromHead: string, reviewer?: string, dispatchId?: string, model?: string, prevVerdict: "clean"|"findings_present", findings: Array<object>, reason: string}>, mustRerun: Array<{angle: string, reason: string}> }}
  */
-export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [] }) {
+export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [] }) {
   if (!log || typeof log !== "object") {
     throw new Error("prior gate findings-log not found or unreadable — cannot carry forward (fail-closed)");
   }
   // Refusal precedence (GATE-EXEC-RERUN-ANGLE): an unknown --rerun-angle name is refused before the
   // eligibility refusal below, so no fallback plan is written for a typo.
-  const knownAngles = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle.map((a) => a?.angle) : [];
+  const perAngleRows = Array.isArray(log.provenance?.perAngle) ? log.provenance.perAngle.map((a) => a?.angle) : [];
+  const rowBases = new Set(perAngleRows.filter((a) => typeof a === "string").map((a) => baseAngleName(a).toLowerCase()));
+  // Only a real orphan (no perAngle row by base name, not the copilot-body skip) is a known rerun angle.
+  // A finding whose angle has no perAngle row cannot be proved clean, so that angle re-runs (never carried).
+  const orphanAngles = new Set((Array.isArray(log.findings) ? log.findings : [])
+    .map((f) => (typeof f?.angle === "string" ? f.angle.trim() : ""))
+    .filter((a) => a.length > 0 && !rowBases.has(baseAngleName(a).toLowerCase()) && a !== COPILOT_BODY_ANGLE));
+  const knownAngles = [...perAngleRows, ...orphanAngles];
   const unknownRerun = rerunAngles.filter((a) => !knownAngles.includes(a));
   if (unknownRerun.length > 0) {
     throw Object.assign(new Error(`--rerun-angle names no angle in the prior findings-log: ${unknownRerun.join(", ")}`), { code: "unknown_rerun_angle" });
@@ -297,12 +313,13 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // carrying it forward (below) is how the problem stays visible instead of
   // silently vanishing because a later delta left its surface untouched.
   //
-  // Attribution: `log.findings` must be an array, and every finding must match
-  // a KNOWN prevAngles entry via {@link baseAngleName} (a `<angle>-delta-at-...`
+  // Attribution: `log.findings` must be an array, and each finding is matched
+  // to a prevAngles entry via {@link baseAngleName} (a `<angle>-delta-at-...`
   // re-review entry counts toward its base angle, per gate-fanin's own coverage
-  // check) case-insensitively. An unattributable finding means no angle is
-  // provably clean, so it refuses the whole plan (the one exception is the synthetic
-  // `copilot-body` finding, skipped before attribution when no perAngle row carries that name).
+  // check) case-insensitively. A finding whose angle matches no row is an orphan:
+  // that angle re-runs and never carries. Only an angle-less finding refuses the
+  // whole plan (the synthetic `copilot-body` finding is skipped before attribution
+  // when no perAngle row carries that name).
   if (log.findings !== undefined && !Array.isArray(log.findings)) {
     throw new Error("prior gate findings-log's findings field is not an array — cannot verify which angles are clean (fail-closed)");
   }
@@ -333,12 +350,10 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     if (rawAngle.length === 0) {
       throw new Error("prior gate findings-log has a finding with no angle — cannot attribute it to a carried angle (fail-closed)");
     }
-    // The synthetic Copilot body finding has no perAngle row by design; every other unattributable angle still fails closed.
+    // The synthetic Copilot body finding has no perAngle row by design; an unmatched angle is an orphan (orphanAngles above).
     if (rawAngle === COPILOT_BODY_ANGLE && !prevAnglesByLowerBase.has(COPILOT_BODY_ANGLE)) continue;
     const matches = prevAnglesByLowerBase.get(baseAngleName(rawAngle).toLowerCase());
-    if (!matches || matches.length === 0) {
-      throw new Error(`prior gate findings-log has a finding for angle ${JSON.stringify(rawAngle)}, which matches no provenance.perAngle entry — cannot prove that angle is clean (fail-closed)`);
-    }
+    if (!matches || matches.length === 0) continue;
     if (matches.length > 1) {
       for (const angle of matches) ambiguousAngles.add(angle);
       continue;
@@ -348,16 +363,24 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     priorFindingsByAngle.get(angle).push(finding);
   }
 
+  const orphanRerun = [...orphanAngles].map((angle) => ({
+    angle,
+    reason: rerunAngles.includes(angle) ? "operator_rerun" : "angle returned a finding at the prior head but has no provenance.perAngle entry, so it cannot be proved clean and re-runs (fail-closed)",
+  }));
+
   if (incrementalFiles.some(isDevLoopConfigSourcePath)) {
     return {
       prevHead: headSha,
       carried: [],
-      mustRerun: prevAngles.map((angle) => ({ angle, reason: rerunAngles.includes(angle) ? "operator_rerun" : "incremental delta changed a dev-loop config source; every angle must re-run" })),
+      mustRerun: [
+        ...prevAngles.map((angle) => ({ angle, reason: rerunAngles.includes(angle) ? "operator_rerun" : "incremental delta changed a dev-loop config source; every angle must re-run" })),
+        ...orphanRerun,
+      ],
     };
   }
 
   const carried = [];
-  const mustRerun = [];
+  const mustRerun = [...orphanRerun];
   const AMBIGUOUS_FINDING_REASON = "angle returned a finding at the prior head that matches more than one provenance.perAngle entry — attribution is ambiguous, so it never carries forward regardless of the delta (fail-closed)";
   for (const angle of prevAngles) {
     if (rerunAngles.includes(angle)) {
@@ -385,27 +408,39 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
       mustRerun.push({ angle, reason: decision.reason });
     }
   }
-  return { prevHead: headSha, carried, mustRerun };
+  // A base unit carries whole or not at all: the findings-log writer re-derives units from fresh plus carried angles,
+  // and a dispatch unit that splits a base unit is refused. Units are disjoint, so one pass is enough.
+  // An always-re-run or resolved angle with no prior row is fresh at this head, so it is a re-run member of its unit too.
+  const priorBases = new Set(prevAngles.map(baseAngleName));
+  const rerunBases = new Set([...mustRerun.map((m) => baseAngleName(m.angle)), ...[...alwaysRerun, ...freshAngles].map(baseAngleName).filter((a) => !priorBases.has(a))]);
+  const wholeCarried = [];
+  for (const entry of carried) {
+    const unit = baseUnits.find((u) => u.includes(baseAngleName(entry.angle)));
+    if (unit && unit.some((a) => rerunBases.has(a))) mustRerun.push({ angle: entry.angle, reason: "base_unit_rerun" });
+    else wholeCarried.push(entry);
+  }
+  return { prevHead: headSha, carried: wholeCarried, mustRerun };
 }
 
-async function assertWorktreeAtHeadAsync(headSha, { repoRoot, runGit = runGitCommand }) {
-  const declared = String(headSha).trim().toLowerCase();
-  if (!/^[0-9a-f]{7,64}$/.test(declared)) {
-    throw new Error(`assertWorktreeAtHead: headSha ${JSON.stringify(headSha)} is not a 7-64 character hex SHA — refusing to prefix-match against the worktree HEAD (an empty/short value would false-accept).`);
+/**
+ * Plan the carry over the base units the findings-log writer will derive. The writer sees the angles this head resolves plus the carried ones,
+ * and positional auto-chunking depends on that set, so a prior angle that neither re-runs at this head nor carries must not shape the units.
+ * Shrink the unit angle set to the fixed (re-run or resolved) angles plus the carried ones until it stops changing; an angle never re-enters, so this ends.
+ * An angle that falls out of the set has no unit to carry in: it re-runs with `base_unit_rerun`.
+ * `buildPlan(baseUnits)` is {@link buildCarryForwardPlan} bound to this head's inputs; `deriveUnits(angles)` is the writer's `resolveFanoutGroups` derivation.
+ */
+export function planOverWriterUnits({ priorAngles, fixedAngles, deriveUnits, buildPlan }) {
+  let unitAngles = [...new Set([...priorAngles, ...fixedAngles])];
+  let plan;
+  for (;;) {
+    plan = buildPlan(deriveUnits(unitAngles));
+    const next = [...new Set([...fixedAngles, ...plan.carried.map((c) => baseAngleName(c.angle)).filter((a) => unitAngles.includes(a))])];
+    if (next.length === unitAngles.length) break;
+    unitAngles = next;
   }
-  let result;
-  try {
-    result = await runGit(["rev-parse", "HEAD"], { repoRoot });
-  } catch (error) {
-    throw new Error(`--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${error?.message ?? error}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`);
-  }
-  if (result.code !== 0) {
-    throw new Error(`--base was given but the current working directory (${repoRoot}) is not inside a git worktree (git rev-parse HEAD failed: ${result.stderr.trim() || `exit ${result.code}`}). cd into the PR's worktree — the one checked out at --head-sha ${headSha} — before building its gate context.`);
-  }
-  const actualHead = result.stdout.trim().toLowerCase();
-  if (!actualHead.startsWith(declared)) {
-    throw new Error(`worktree HEAD ${actualHead} does not match --head-sha ${declared}: the current working directory is the WRONG worktree for this PR, so \`git diff <base>...HEAD\` would resolve the WRONG diff. cd into the worktree checked out at ${declared} and re-run.`);
-  }
+  const outside = plan.carried.filter((c) => !unitAngles.includes(baseAngleName(c.angle)));
+  if (outside.length === 0) return plan;
+  return { ...plan, carried: plan.carried.filter((c) => !outside.includes(c)), mustRerun: [...plan.mustRerun, ...outside.map((c) => ({ angle: c.angle, reason: "base_unit_rerun" }))] };
 }
 
 /**
@@ -429,7 +464,8 @@ async function persistCarryForwardPlan(planBody, { repoRoot, repo, pr, gate, hea
 }
 
 // The base-merge classifier (computeBaseMergeCarry) always runs git through the pinned runner and ignores the injected runGit.
-export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runGitCommand } = {}) {
+// `run` is the gh runner of the gate:full label read and `evaluateSize` the size-budget read; tests stub both so no CLI test spawns gh.
+export async function main(argv = process.argv.slice(2), { repoRoot = process.cwd(), runGit = runGitCommand, run = runChild, evaluateSize = evaluatePrSizeBudget } = {}) {
   let options;
   try {
     options = parseResolveAngleCarryForwardCliArgs(argv);
@@ -518,7 +554,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // plan is LABELED with --head-sha. A worktree checked out at a different
     // head would compute every decision against the wrong head; abort before
     // capturing the delta so no mislabeled plan is emitted.
-    await assertWorktreeAtHeadAsync(options.headSha, { repoRoot, runGit });
+    assertWorktreeAtHead(options.headSha, { repoRoot });
     // MAIN-RELATIVE incremental delta: files changed since the prior reviewed
     // head (prev-head..HEAD) MINUS files already on the PR's base branch at HEAD.
     // A base-move re-gate that only integrates already-merged base commits then
@@ -543,7 +579,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
     // buildCarryForwardPlan tags ONLY the genuine eligibility refusal (an
     // ineligible prior verdict) with `carryForwardRefusal`; a log INTEGRITY
     // failure (corrupt/truncated/inconsistent ledger — missing provenance,
-    // malformed headSha, unattributable finding, findings_present with no
+    // malformed headSha, angle-less finding, findings_present with no
     // findings, duplicate angle) throws UNTAGGED and is treated like an
     // operational failure below: no marker, emitter refuses. So the catch never
     // blanket-tags — it trusts the tag the pure seam set.
@@ -560,9 +596,27 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       const ownEdited = new Set(own.stdout.split("\0").filter(Boolean));
       resolutionScopePaths = baseMerge.resolutionPaths.filter((p) => !ownEdited.has(p));
     }
-    const rawPlan = buildCarryForwardPlan({
-      log, changedFiles: partial ? baseMerge.rerunPaths : changedFiles, incrementalFiles, alwaysRerun,
-      deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles,
+    const catalogKey = resolveGateAngleCatalogKey(options.gate);
+    // The writer derives units over the angles it sees: the ones this head resolves (dispatched or carried) plus the carried ones.
+    // Head angles resolve only when `reduced` (the base ref resolves and gives a reduced delta); otherwise no head angle is resolved, a prior angle that the plain prevHead..head delta does not touch still carries, an empty unreduced delta carries nothing, and the units cover the always-re-run and carried prior angles, with the writer's split refusal as the backstop.
+    // The resolution takes the context builder's inputs, so a head resolved with --angles or --full-label can differ (the contract names that limit).
+    // It also resolves from the configured base ref and the full diff, while the builder uses the PR base after its freshness fetch and, in a closure round, the PR-own delta; auto-chunk boundaries can then differ. Recover with --rerun-angle for each carried angle of the split base unit.
+    const pool = resolveGateAngleContract(config, catalogKey).pool ?? [];
+    let resolvedAngles = [];
+    if (reduced) {
+      const { fullLabel } = await readFullLabel({ repo: options.repo, pr: options.pr }, { run });
+      resolvedAngles = (await resolveHeadAngles(config, options.gate, {
+        diff: captureDiffFromBase(mainRef, { repoRoot }), fullLabel, sizeOutcome: await readSizeOutcome({ base: mainRef, repoRoot }, { evaluateSize }), checkFloors: true, seamInput: options,
+      }, repoRoot)).recommendedAngles ?? [];
+    }
+    const fixedAngles = [...alwaysRerun, ...resolvedAngles].map(baseAngleName);
+    const deriveUnits = (angles) => resolveFanoutGroups(config, catalogKey, orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+    const rawPlan = planOverWriterUnits({
+      priorAngles: ledgerAngleNames(log.provenance?.perAngle, pool), fixedAngles, deriveUnits,
+      buildPlan: (baseUnits) => buildCarryForwardPlan({
+        log, changedFiles: partial ? baseMerge.rerunPaths : changedFiles, incrementalFiles, alwaysRerun,
+        deltaComplete: partial || reduced, rules, rerunAngles: options.rerunAngles, baseUnits, freshAngles: resolvedAngles,
+      }),
     });
     // AC1 (ADR 0061): optional --spec-authority stamps the pinned revision
     // identity onto the plan via the ONE shared helper. Pure no-op when absent.
@@ -597,7 +651,7 @@ export async function main(argv = process.argv.slice(2), { repoRoot = process.cw
       repoRoot, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot,
     });
     // Report the written absolute path so the coordinator passes it to --carry-forward-plan-file instead of rebuilding it by convention.
-    process.exitCode = emitResult({ ...result, carryForwardPlanPath }, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult({ ...result, carryForwardPlanPath }, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     // FAIL-CLOSED full-fallback: record a marker ONLY for a genuine carry-forward

@@ -12,7 +12,16 @@ import {
   buildSizeBudgetField,
   isCleanDraftVerdict,
 } from "../src/loop/pr-gate-coordination.mjs";
+import { renderCliText } from "../src/loop/cli-command.mjs";
 import { DISPOSITION, interpretLoopState, STATE } from "../src/loop/copilot-loop-state.mjs";
+import { REGISTERED_ARTIFACT_PATHS, VIEWER_SOURCE_PATHS } from "../src/loop/ui-e2e-scoping.mjs";
+
+// The UI-scoping registry is a frozen module constant (no repo file is read), and
+// the evaluator takes no registry parameter, so the tests take their artifact
+// paths from the exported registry instead of hard-coding a real deck name.
+const REGISTERED_DECK = REGISTERED_ARTIFACT_PATHS.find((p) => p.startsWith("docs/presentations/") && p.endsWith(".html"));
+assert.ok(REGISTERED_DECK, "the registry must list a docs/presentations deck");
+assert.ok(VIEWER_SOURCE_PATHS[0], "the registry must list a viewer source path");
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return {
@@ -105,7 +114,7 @@ test("#2381: a clean draft_gate marker with a dangling unresolvedGateThreadCount
     ciStatus: "success",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-    // One dangling gate-authored thread (e.g. an answered, judge-rejected
+    // One dangling gate-authored thread (e.g. a judge-rejected
     // question close-gate-findings has not yet reject-closed) — the same
     // state detect-checkpoint-evidence.mjs's own unresolved-thread report
     // would refuse ready-for-review on.
@@ -209,21 +218,6 @@ test("#2381: a malformed unresolvedGateThreadCount (NaN, float, string) fails cl
   }
 });
 
-test("#2381: an absent unresolvedGateThreadCount input preserves the marker-only definition (backward compatible)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 10,
-    currentHeadSha: "abc123456789",
-    prDraft: true,
-    lifecycleState: STATE.PR_DRAFT,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
-  assert.equal(result.draftGate.currentHeadClean, true);
-});
-
 test("#2381: unresolvedGateThreadCount never affects preApprovalGate.currentHeadClean (draftGate-only guard)", () => {
   const result = evaluatePrGateCoordination({
     pr: 10,
@@ -323,7 +317,7 @@ test("draft PR rejects pre_approval_gate entry — must pass draft gate before p
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
   assert.match(
     result.reason,
-    /`draft_gate` is now the legal gate boundary before `gh pr ready`/i,
+    /`draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>\/cli\/index\.mjs pr ready-for-review`/i,
   );
   // Mark-ready is also forbidden (no current-head clean draft gate evidence yet).
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
@@ -1103,6 +1097,7 @@ test("round_cap_clean_fallback with clean pre_approval but no draft_gate evidenc
   });
 
   assert.equal(result.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
+  assert.equal(result.loopDisposition, DISPOSITION.ACTION_REQUIRED);
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
   assert.equal(result.draftGate.cleanEvidenceExists, false);
   assert.equal(result.draftGateAlreadySatisfied, false);
@@ -1534,132 +1529,6 @@ test("current-head clean pre-approval evidence advances to final approval bounda
   assert.deepEqual(result.conflictFiles, []);
 });
 
-// ---------------------------------------------------------------------------
-// Retrospective is advisory (issue #1077, Reading B)
-//
-// The retrospective NEVER blocks merge or any lifecycle transition. The merge
-// gate no longer reads behavioralReview / rawCallViolations / internalToolingOnly;
-// those findings travel in the handoff envelope's `retrospectiveFindings` field
-// (see handoff-envelope.test.mjs) and an advisory PR comment, not as a gate.
-// These tests prove a green PR reaches FINAL_APPROVAL_READY regardless of what
-// the retrospective checkpoint records — including non-empty rawCallViolations.
-// ---------------------------------------------------------------------------
-
-function advisoryRetroInputs(retrospectiveCheckpoint) {
-  return {
-    pr: 1077,
-    currentHeadSha: "fedcba987654",
-    prDraft: false,
-    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
-    loopDisposition: DISPOSITION.CLEAN_CONVERGED,
-    sameHeadCleanConverged: true,
-    ciStatus: "success",
-    // The (now-removed) retro config keys and retrospectiveCheckpoint input are
-    // ignored by evaluatePrGateCoordination — pass a checkpoint to prove it has
-    // no blocking effect.
-    retrospectiveCheckpoint,
-    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
-  };
-}
-
-function greenRetroBase(overrides = {}) {
-  return {
-    state: "complete",
-    gateQuality: "All gates clean.",
-    mergeRecommendation: "Proceed with merge.",
-    behavioralReview: {
-      mergeApproved: true,
-      followedWorkingAgreement: true,
-      gateQualityAcceptable: true,
-      notes: "All gates clean.",
-      drifts: [],
-      internalToolingOnly: true,
-      rawCallViolations: [],
-      ...overrides,
-    },
-  };
-}
-
-function assertAdvisory(result, label) {
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, `${label}: gateBoundary`);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL, `${label}: nextAction`);
-  assert.notEqual(result.lifecycleState, "retrospective_gate_pending", `${label}: must not produce retrospective_gate_pending`);
-  assert.notEqual(result.loopDisposition, DISPOSITION.BLOCKED, `${label}: must not be BLOCKED`);
-}
-
-test("retrospective: a missing checkpoint never blocks final approval (#1077)", () => {
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(null));
-  assertAdvisory(result, "missing checkpoint");
-});
-
-test("retrospective: non-empty rawCallViolations never blocks merge or any transition (#1077)", () => {
-  const result = evaluatePrGateCoordination(
-    advisoryRetroInputs(
-      greenRetroBase({
-        internalToolingOnly: false,
-        rawCallViolations: [
-          "gh: gh api repos/x/y/pulls/1/comments",
-          "python3: python3 -c 'json.load(...)'",
-        ],
-      }),
-    ),
-  );
-  assertAdvisory(result, "non-empty rawCallViolations");
-  // No lifecycle action is forbidden by the raw-call record: the merge-ready
-  // transition (await final human approval) remains allowed.
-});
-
-test("retrospective: missing internalToolingOnly / behavioralReview fields never block (#1077)", () => {
-  const oldCheckpoint = greenRetroBase();
-  delete oldCheckpoint.behavioralReview.internalToolingOnly;
-  delete oldCheckpoint.behavioralReview.rawCallViolations;
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(oldCheckpoint));
-  assertAdvisory(result, "old checkpoint without internal-tooling fields");
-});
-
-test("retrospective: missing gateQualityAcceptable / mergeApproved never blocks (#1077)", () => {
-  const incomplete = {
-    state: "complete",
-    mergeRecommendation: "Proceed.",
-    behavioralReview: {
-      mergeApproved: false,
-      followedWorkingAgreement: true,
-      notes: "Missing gateQualityAcceptable.",
-      drifts: ["No unexpected findings."],
-    },
-  };
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(incomplete));
-  assertAdvisory(result, "incomplete behavioralReview");
-});
-
-test("retrospective: a clean, merge-approved checkpoint reaches final approval (#1077)", () => {
-  const result = evaluatePrGateCoordination(advisoryRetroInputs(greenRetroBase()));
-  assertAdvisory(result, "clean checkpoint");
-});
-
-test("retrospective: a pending (state=required) checkpoint never blocks (#1077)", () => {
-  const result = evaluatePrGateCoordination(
-    advisoryRetroInputs({ state: "required", triggeredAt: "2026-07-02T00:00:00.000Z" }),
-  );
-  assertAdvisory(result, "pending checkpoint");
-});
-
-test("retrospective: the removed config keys are ignored — no retrospective_gate_pending under any input (#1077)", () => {
-  // Even if a caller passes the (now-removed) requireRetrospectiveGate /
-  // requireRetrospectiveInternalTooling flags, the gate is gone and never blocks.
-  const result = evaluatePrGateCoordination({
-    ...advisoryRetroInputs(
-      greenRetroBase({ internalToolingOnly: false, rawCallViolations: ["gh: gh api"] }),
-    ),
-    requireRetrospectiveGate: true,
-    requireRetrospectiveInternalTooling: true,
-  });
-  assertAdvisory(result, "removed config keys present");
-});
-
 test("non-draft PR with clean draft_gate on a different head still allows post-draft flow (one-time boundary)", () => {
   const result = evaluatePrGateCoordination({
     pr: 266,
@@ -1844,6 +1713,7 @@ test("MERGEABLE does not block the normal post-draft flow (#980)", () => {
   });
 
   assert.notEqual(result.gateBoundary, PR_CHECKPOINT.CONFLICT_RESOLUTION);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW);
 });
 
 test("local git conflict files trigger the conflict-resolution boundary even without DIRTY mergeStateStatus", () => {
@@ -1888,6 +1758,7 @@ test("internal-only PR with explicit reviewMode skips to pre-approval gate after
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1911,6 +1782,7 @@ test("internal-only PR with both gates clean goes straight to final approval", (
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1953,6 +1825,7 @@ test("maxCopilotRounds: 0 disables Copilot — ready PR skips to pre-approval ga
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -1973,6 +1846,7 @@ test("maxCopilotRounds: 0 with both gates clean goes straight to final approval 
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -2035,25 +1909,6 @@ test("internal-only PR without clean draft gate reconciles the draft gate instea
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
 });
 
-test("internal-only PR reaches final approval even with a missing retrospective checkpoint (#1077)", () => {
-  const result = evaluatePrGateCoordination({
-    pr: 298,
-    currentHeadSha: "abc123456789",
-    prDraft: false,
-    lifecycleState: STATE.PR_READY_NO_FEEDBACK,
-    loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    reviewMode: "internal_only",
-    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-    preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
-    preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
-  });
-
-  assert.equal(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
-  assert.notEqual(result.lifecycleState, "retrospective_gate_pending");
-});
-
 
 test("PR_READY_NO_FEEDBACK internal_only blocks on CI failure", () => {
   const result = evaluatePrGateCoordination({
@@ -2073,6 +1928,7 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on CI failure", () => {
   assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /failing CI/i);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW));
 });
 
 test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
@@ -2095,30 +1951,15 @@ test("PR_READY_NO_FEEDBACK internal_only blocks on crediblyGreen CI", () => {
   assert.match(result.reason, /unconfirmed/i);
 });
 
-test("internal-only PR reaches final approval regardless of retrospective checkpoint contents (#1077)", () => {
+test("internal-only PR with clean current-head draft and pre-approval gates reaches final approval", () => {
   const result = evaluatePrGateCoordination({
     pr: 298,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
-    // The retrospective checkpoint is no longer read by the merge gate; pass a
-    // violation-laden checkpoint to prove it never blocks (advisory, #1077).
-    retrospectiveCheckpoint: {
-      state: "complete",
-      behavioralReview: {
-        mergeApproved: false,
-        followedWorkingAgreement: false,
-        gateQualityAcceptable: false,
-        notes: "All gates clean.",
-        drifts: ["No unexpected findings."],
-        internalToolingOnly: false,
-        rawCallViolations: ["gh: gh api repos/x/y"],
-      },
-      gateQuality: "All gates clean.",
-      mergeRecommendation: "Proceed with merge.",
-    },
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
     preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
@@ -3038,7 +2879,7 @@ test("draft PR blocked reason names the missing matrix arm for a #1877 AC+DoD li
       status: "missing",
       linkedIssue: 902,
       specSource: "linked_issue",
-      source: "issue-body-ac",
+      source: "issue-body-matrix",
       reason: "Issue body carries the Acceptance criteria and Definition of done checklists but no explicit Non-goals section; the tracker-backed refinement contract requires the full AC/DoD/Non-goals matrix (#1877, rule ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR).",
       finding: "missing_explicit_non_goals",
     },
@@ -3068,7 +2909,7 @@ test("draft PR is not blocked when refinement artifact is present (#532)", () =>
     refinementArtifact: {
       status: "present",
       linkedIssue: 532,
-      source: "issue-body-ac",
+      source: "issue-body-matrix",
       acItems: ["First AC", "Second AC"],
       reason: "Found 2 Acceptance criteria checklist item(s) in the issue body.",
     },
@@ -3395,16 +3236,6 @@ test("guard returns false for round-cap clean fallback (exhausted rounds + clean
   }), false);
 });
 
-test("guard returns true for exhausted rounds without clean converged (round cap not clean)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 5,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
 test("guard returns true when maxCopilotRounds is null (no round cap configured)", () => {
   assert.equal(shouldGuardCopilotReviewRequest({
     copilotReviewRequestStatus: "none",
@@ -3427,26 +3258,6 @@ test("guard returns false when Copilot was ever formally requested (durable sign
   }), false);
 });
 
-test("guard returns true when Copilot was never formally requested and status is none", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    copilotReviewEverFormallyRequested: false,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
-
-test("guard uses default false for copilotReviewEverFormallyRequested (backward compat)", () => {
-  assert.equal(shouldGuardCopilotReviewRequest({
-    copilotReviewRequestStatus: "none",
-    copilotReviewRoundCount: 1,
-    maxCopilotRounds: 5,
-    sameHeadCleanConverged: false,
-    gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
-  }), true);
-});
 test("guard returns false when review request status is unavailable", () => {
   assert.equal(shouldGuardCopilotReviewRequest({
     copilotReviewRequestStatus: "unavailable",
@@ -3464,6 +3275,7 @@ test("WIP title blocks an otherwise final-approval-ready PR (title_marker_blocke
   const result = evaluatePrGateCoordination({
     pr: 842,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -3491,6 +3303,7 @@ test("clean title still reaches final_approval_ready (title-marker control)", ()
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
+    ciStatus: "success",
     prTitle: "Add user authentication flow",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -3510,6 +3323,7 @@ test("title marker blocks final approval (independent of the removed retrospecti
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
     reviewMode: "internal_only",
+    ciStatus: "success",
     prTitle: "DO NOT MERGE: pending infra",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
@@ -3683,17 +3497,16 @@ test("UI e2e: rendered-artifact change with passing coverage + designer evidence
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewEvidence: [
-      { artifact: "docs/presentations/introducing-dev-loops.html", outcome: "ui_review_satisfied" },
+      { artifact: REGISTERED_DECK, outcome: "ui_review_satisfied" },
     ],
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
   });
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RECORD_DESIGNER_REVIEW);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
   assert(!result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
 });
 
@@ -3709,10 +3522,11 @@ test("UI e2e: non-UI change is not subject to the precondition", () => {
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
   });
-  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_UI_E2E_SUITE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
 });
 
 test("UI e2e fail-closed: unregistered rendered artifact blocks the gate", () => {
+  assert.ok(!REGISTERED_ARTIFACT_PATHS.includes("docs/articles/brand-new-page.html"), "fixture path must stay unregistered");
   const result = evaluatePrGateCoordination({
     pr: 11,
     currentHeadSha: "abc123456789",
@@ -3737,7 +3551,7 @@ test("UI e2e fail-closed: registered artifact without passing coverage blocks", 
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["scripts/loop/inspect-run-viewer.mjs"],
+    changedFiles: [VIEWER_SOURCE_PATHS[0]],
     uiE2ePassed: false,
     mergeable: "MERGEABLE",
   });
@@ -3754,7 +3568,7 @@ test("designer review: rendered-artifact change w/ e2e passing but NO recorded e
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     mergeable: "MERGEABLE",
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
@@ -3773,10 +3587,10 @@ test("designer review: recorded evidence present but unsatisfied outcome blocks"
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewEvidence: [
-      { artifact: "docs/presentations/introducing-dev-loops.html", outcome: "continue_ui_fix_loop" },
+      { artifact: REGISTERED_DECK, outcome: "continue_ui_fix_loop" },
     ],
     mergeable: "MERGEABLE",
   });
@@ -3791,7 +3605,7 @@ test("designer review: light/spike relaxed-gate carve-out exempts the requiremen
     prDraft: true,
     lifecycleState: STATE.PR_DRAFT,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
-    changedFiles: ["docs/presentations/introducing-dev-loops.html"],
+    changedFiles: [REGISTERED_DECK],
     uiE2ePassed: true,
     designerReviewExempt: true,
     ciStatus: "success",
@@ -4109,10 +3923,9 @@ test("round_cap_reached with clean current-head pre_approval but no draft_gate e
   assert.match(result.reason, /no gate exemptions, #579/i);
 });
 
-// Same shape with a blocking title marker: DRAFT_GATE_NEEDED is NOT in
-// TITLE_MARKER_GUARDED_BOUNDARIES, so the outer post-pass cannot re-block this
-// sub-path — the grant block's inline check (mirroring ROUND_CAP_CLEAN_FALLBACK)
-// must. Fails without it: the WIP head routes to reconcile_draft_gate.
+// Same shape with a blocking title marker: the grant returns final_approval_ready,
+// and the title post-pass blocks that result before the draft-gate evidence guard
+// runs. Fails without it: the WIP head routes to reconcile_draft_gate.
 test("round_cap_reached grant shape with a WIP title blocks on the title marker, not reconcile_draft_gate (#842, #1472)", () => {
   const result = evaluatePrGateCoordination({
     pr: 1460,
@@ -4723,6 +4536,7 @@ test("title-marker block carries an agentRemedy that edits the title without the
     repo: "o/r",
     pr: 842,
     currentHeadSha: "abc123456789",
+    ciStatus: "success",
     prDraft: false,
     lifecycleState: STATE.PR_READY_NO_FEEDBACK,
     loopDisposition: DISPOSITION.ACTION_REQUIRED,
@@ -4736,7 +4550,7 @@ test("title-marker block carries an agentRemedy that edits the title without the
   assert.equal(result.lifecycleState, "title_marker_blocked");
   assert.equal(
     result.agentRemedy.command,
-    "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 842 --title 'add authentication flow'",
+    "node <dev-loops-package-root>/cli/index.mjs pr edit --repo o/r --pr 842 --title 'add authentication flow'",
   );
   assert.equal(result.blockedOn, undefined);
 });
@@ -4771,6 +4585,8 @@ test("failing-CI block names the CI-fix route (issue 3414)", () => {
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.equal(result.blockedOn, undefined);
   assert.match(result.agentRemedy.command, /wait-pr-checks\.mjs --repo o\/r --pr 266 --timeout 0/);
+  assert.match(renderCliText(result.agentRemedy.command, { env: { CLAUDECODE: "1" } }), /^dev-loops-run --repo-root <checkout> scripts\/github\/wait-pr-checks\.mjs /);
+  assert.match(renderCliText(result.agentRemedy.command, { env: {} }), /^node <dev-loops-package-root>\/scripts\/github\/wait-pr-checks\.mjs /);
 });
 
 test("draft round-cap refusal without a failure condition names the operator (ADR 0255)", () => {
@@ -4788,51 +4604,25 @@ test("draft round-cap refusal without a failure condition names the operator (AD
   assert.equal(result.agentRemedy, undefined);
 });
 
-test("draft round-cap refusal for a chain-extendable condition carries the extend-cap-round-chain agentRemedy (ADR 0254)", () => {
-  const base = { pr: 9, repo: "o/r", currentHeadSha: "abc123456789", prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftRoundRefused: true };
-  for (const condition of ["no_clearing_record", "items_do_not_cover", "chain_does_not_reach_head"]) {
-    const result = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: condition });
-    assert.equal(result.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9", condition);
-    assert.match(result.reason, /delta_covered/, condition);
-  }
-  for (const condition of ["baseline_orphaned", "cap_round_unresolved"]) {
-    const result = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: condition });
-    assert.deepEqual({ remedy: result.agentRemedy, on: result.blockedOn }, { remedy: undefined, on: BLOCKED_ON.OPERATOR_DECISION }, condition);
-  }
-  assert.equal(evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "unsealed_record" }).agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
-  // Without a plain repo slug the extendable condition names the operator instead of an unrunnable command.
-  assert.equal(evaluatePrGateCoordination({ ...base, repo: undefined, draftCapRoundFailure: "no_clearing_record" }).blockedOn, BLOCKED_ON.OPERATOR_DECISION);
-});
-
 test("3105 AC15: a posted findings_present draft_gate verdict with an open act list and no blocker routes to the fixer", () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
   const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
-  const fixer = `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase commit_only --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
+  const fixer = `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo o/r --pr 9 --head-sha ${head} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>`;
   // PR 3221 (round 2, 5 act items) and PR 3239 (cap round, no high, no fixer pass); the PR 3234 stale-base shape is the detector case.
-  for (const shape of [{ draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } }, { draftRoundRefused: true, draftCapRoundFailure: "no_clearing_record", draftOpenActList: { headSha: head, openActCount: 2, blockers: [] } }]) {
-    const result = evaluatePrGateCoordination({ ...base, ...shape });
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
-    assert.equal(result.agentRemedy.command, fixer);
-    assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
-  }
-  const capped = { ...base, draftRoundRefused: true, draftCapRoundFailure: "no_clearing_record" };
-  const high = evaluatePrGateCoordination({ ...capped, draftOpenActList: { headSha: head, openActCount: 1, blockers: [{ kind: "round_cap_reached", reason: "new_act", item: "[high] x (new_act)" }] } });
-  assert.deepEqual({ next: high.nextAction, on: high.blockedOn, remedy: high.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
-  assert.match(high.reason, /\[high\] x/);
-  const moved = evaluatePrGateCoordination({ ...capped, draftOpenActList: { headSha: "cd".repeat(20), openActCount: 2, blockers: [] } });
-  assert.equal(moved.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
+  // A round up to the cap (PR 3221) routes to the fixer; a round past the scoped final round never does (GATE-EXEC-CAP-BRAKES, ADR 0324).
+  const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
+  assert.equal(result.agentRemedy.command, fixer);
+  assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
   const open = { headSha: head, openActCount: 2, blockers: [] };
-  // AC15 replaces only the no_clearing_record refusal: every other cap-round failure keeps its routing.
-  for (const failure of ["unsealed_record", "items_do_not_cover", "cap_round_unresolved", "baseline_orphaned", "chain_does_not_reach_head"]) {
-    const input = { ...capped, draftCapRoundFailure: failure };
-    const kept = evaluatePrGateCoordination({ ...input, draftOpenActList: open });
-    assert.deepEqual({ next: kept.nextAction, remedy: kept.agentRemedy, reason: kept.reason }, (({ nextAction, agentRemedy, reason }) => ({ next: nextAction, remedy: agentRemedy, reason }))(evaluatePrGateCoordination(input)), failure);
-    assert.equal(kept.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, failure);
-  }
-  // An unknown (null) cap-round failure at the cap fails closed: the act list never replaces the refusal.
-  const unknown = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftCapRoundFailure: null, draftOpenActList: open });
-  assert.equal(unknown.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unknown.reason);
+  const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
+  assert.deepEqual({ next: refused.nextAction, on: refused.blockedOn, remedy: refused.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
+  assert.match(refused.reason, /operator focus item whose decision names the open act items by fingerprint, passed as --operator-focus-file <path> on loop gate-coordination/);
+  const held = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open, draftSetHeld: true });
+  assert.deepEqual({ next: held.nextAction, on: held.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
+  assert.match(held.reason, /already had its one re-open, so a focus file does not clear it/);
+  assert.doesNotMatch(held.reason, /operator clears it/);
   // A blocked verdict is no findings_present verdict, so the act list never changes its routing.
   const blockedVerdict = { ...verdict, verdict: "blocked" };
   const blockedInput = { ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict };
@@ -4841,19 +4631,34 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, blocked.reason);
 });
 
+test("an act-list fix pass pushed in the full phase routes the pushed head to the next gate round from an input that carries no delta-record field", () => {
+  const reviewed = "ab".repeat(20);
+  const pushed = "cd".repeat(20);
+  const verdict = { visible: true, headSha: reviewed, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
+  const atReviewedHead = evaluatePrGateCoordination({ ...base, currentHeadSha: reviewed, draftOpenActList: { headSha: reviewed, openActCount: 2, blockers: [] } });
+  assert.equal(atReviewedHead.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, atReviewedHead.reason);
+  assert.match(atReviewedHead.agentRemedy.command, /--phase full /);
+  // The fixer pushed a new head: no verdict stands at it, so the next step is the gate round. The evaluator is pure, so the input itself must carry no delta-record field.
+  const pushedInput = { ...base, currentHeadSha: pushed };
+  assert.deepEqual(Object.keys(pushedInput).filter((key) => /delta/i.test(key)), []);
+  const atPushedHead = evaluatePrGateCoordination(pushedInput);
+  assert.equal(atPushedHead.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, atPushedHead.reason);
+});
+
 test("3309: a cap-round body-only act list routes to the converged post, never the fixer; a clean converged verdict ends the block", async () => {
   const head = "ab".repeat(20);
   const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
-  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict, draftRoundRefused: true, draftCapRoundFailure: "no_clearing_record" };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 2, blockers: [], bodyOnly: true } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
-  assert.match(result.agentRemedy.command, /^dev-loops-run scripts\/github\/upsert-checkpoint-verdict\.mjs --repo o\/r --pr 9 .*--converged-json/);
-  assert.equal(result.agentRemedy.command, `dev-loops-run scripts/github/upsert-checkpoint-verdict.mjs --repo o/r --pr 9 --gate draft_gate --verdict clean --head-sha ${head} --findings-ledger <cap-round ledger> --findings-summary <text> --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json <path to a file holding { fixerCommit, actList, bodyOnly: true }>`);
+  assert.match(result.agentRemedy.command, /^node <dev-loops-package-root>\/cli\/index\.mjs gate upsert-verdict --repo o\/r --pr 9 .*--converged-json/);
+  assert.equal(result.agentRemedy.command, `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo o/r --pr 9 --gate draft_gate --verdict clean --head-sha ${head} --findings-ledger '<draft_gate ledger of the act list round>' --findings-summary '<text>' --next-action "mark ready for review" --execution-mode fanout_fanin --converged-json '<path to a file holding { fixerCommit, actList, bodyOnly: true }>'`);
   // The filled command parses: every flag the CLI requires on draft_gate is present and --converged-json takes a path.
   const { parseUpsertCheckpointVerdictCliArgs } = await import("../../../scripts/github/upsert-checkpoint-verdict.mjs");
   const parsed = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "9", "--gate", "draft_gate", "--verdict", "clean", "--head-sha", head, "--findings-ledger", "ledger.json", "--findings-summary", "converged", "--next-action", "mark ready for review", "--execution-mode", "fanout_fanin", "--converged-json", "converged.json"]);
   assert.equal(parsed.convergedJson, "converged.json");
-  // A BEHIND draft PR at the cap merges the base first: the body-only post refuses a stale base.
+  // A BEHIND draft PR at the cap merges the base first: the GitHub mergeStateStatus BEHIND route requires it.
   const behind = evaluatePrGateCoordination({ ...base, mergeStateStatus: "BEHIND", mergeable: "MERGEABLE", draftOpenActList: { headSha: head, openActCount: 2, blockers: [], bodyOnly: true } });
   assert.equal(behind.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS, behind.reason);
   // At the base-merge head the carried list (the cap head A) names the post with --head-sha A and fixerCommit A.
@@ -4880,9 +4685,52 @@ test("3309: a cap-round body-only act list routes to the converged post, never t
   assert.equal(blocked.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   // The posted converged verdict is clean evidence at the head: the refusal no longer applies and the result is not address_review_feedback.
   const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
-  const done = evaluatePrGateCoordination({ ...base, draftRoundRefused: false, draftCapRoundFailure: null, draftGate: { ...clean, cleanEvidenceExists: true, currentHeadClean: true }, draftGateMarker: clean, draftOpenActList: null });
+  const done = evaluatePrGateCoordination({ ...base, draftRoundRefused: false, draftGate: { ...clean, cleanEvidenceExists: true, currentHeadClean: true }, draftGateMarker: clean, draftOpenActList: null });
   assert.notEqual(done.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, done.reason);
   assert.notEqual(done.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, done.reason);
+});
+
+// GATE-EXEC-SOFT-CAP: a blocker (a high without a judgeFix at the cap round) that is no PR-body item keeps report_blocked, whether or not the round is refused.
+test("a draft cap-round act list with a non-body-only blocker routes to report_blocked with the blocker in the reason", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict, draftRoundRefused: false };
+  const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 1, blockers: [{ kind: "round_cap_reached", item: "[high] x" }] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, result.reason);
+  assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  assert.match(result.reason, /names a human decision \(GATE-EXEC-SOFT-CAP\): \[high\] x\./);
+  assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+});
+
+// AC7: a failed growth read with a forecast stops the lane; an operator decision (operatorCleared) clears it, a missing forecast never stops it.
+test("a failed growth read with a forecast routes report_blocked until an operator decision clears it", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const capBrakes = { gate: "draft_gate", round: 1, cap: 3, actCounts: [1], items: ["fp [medium] x"], forecastWloc: 120, growthReadError: "git fetch failed" };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 1, blockers: [] } };
+  const stopped = evaluatePrGateCoordination({ ...base, capBrakes });
+  assert.equal(stopped.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, stopped.reason);
+  assert.equal(stopped.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  assert.match(stopped.reason, /growth_unread: .*\(git fetch failed\).*rerun.*--operator-focus-file/);
+  assert.equal(evaluatePrGateCoordination({ ...base, capBrakes: { ...capBrakes, operatorCleared: true } }).nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+  // A failed forecast read carries no forecastWloc and stops the same way, naming the read error.
+  const unreadForecast = evaluatePrGateCoordination({ ...base, capBrakes: { ...capBrakes, forecastWloc: null, growthReadError: "the body of linked issue #9 could not be fetched" } });
+  assert.equal(unreadForecast.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, unreadForecast.reason);
+  assert.match(unreadForecast.reason, /growth_unread: the growth limit could not be read \(the body of linked issue #9 could not be fetched\)/);
+});
+
+// Issue 3691: a decided round past the cap followed by merges only carries its act list to the merged head; the poster wrote `blocked` at the round head, which the operator clear accepts.
+test("3691: a carried operator-cleared act list with a blocked marker at the round head routes the fixer with the focus file, and only then", () => {
+  const head = "ab".repeat(20), merged = "cd".repeat(20);
+  const marker = (verdict) => ({ visible: true, headSha: head, verdict, contractComplete: true });
+  const capBrakes = { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 3, 3], items: ["fp [medium] x"], operatorCleared: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: merged, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", mergeStateStatus: "CLEAN", mergeable: "MERGEABLE", draftGate: marker("blocked"), draftGateMarker: marker("blocked"), capBrakes };
+  const list = { headSha: head, carriedToHead: merged, openActCount: 3, blockers: [], operatorCleared: true };
+  const routed = evaluatePrGateCoordination({ ...base, draftOpenActList: list });
+  assert.equal(routed.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, routed.reason);
+  assert.match(routed.agentRemedy.command, /emit-fixer-work-order\.mjs .*--operator-focus-file/);
+  const uncleared = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...list, operatorCleared: undefined } });
+  assert.notEqual(uncleared.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
 });
 
 test("3105 AC15: an eligible open act list wins over a BEHIND-only refresh, and a real conflict still resolves first", () => {
@@ -4900,36 +4748,19 @@ test("3105 AC15: an eligible open act list wins over a BEHIND-only refresh, and 
   assert.equal(noList.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_MERGE_CONFLICTS, noList.reason);
 });
 
-// Issue 3139: one next step on a ready PR without clean draft_gate evidence.
-test("a ready PR without clean draft evidence names reconcile_draft_gate alone when no cap round failed, and the cap-round exit alone when one did", () => {
-  const base = { pr: 9, repo: "o/r", currentHeadSha: "abc123456789", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", sameHeadCleanConverged: true, draftGate: { visible: false } };
-  for (const draftCapRoundFailure of [undefined, null]) {
-    const result = evaluatePrGateCoordination({ ...base, draftCapRoundFailure });
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
-    assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE]);
-    assert.deepEqual({ on: result.blockedOn, remedy: result.agentRemedy, failure: result.capRoundFailure }, { on: undefined, remedy: undefined, failure: undefined });
-  }
-  const command = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "no_clearing_record" });
-  assert.equal(command.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.deepEqual(command.allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-  assert.ok(command.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE));
-  assert.equal(command.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
-  assert.equal(command.blockedOn, undefined);
-  const operator = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "baseline_orphaned" });
-  assert.deepEqual({ next: operator.nextAction, on: operator.blockedOn, remedy: operator.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined });
-});
-
-test("a ready PR with clean pre_approval evidence but no clean draft evidence takes the cap-round failure handling (issue 3139)", () => {
+test("a ready PR with clean pre_approval evidence but no clean draft evidence reconciles the draft gate", () => {
   const base = { pr: 9, repo: "o/r", currentHeadSha: "abc123456789", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.CLEAN_CONVERGED, ciStatus: "success", sameHeadCleanConverged: true, draftGate: { visible: false }, preApprovalGate: gate({ visible: true, headSha: "abc123456789", verdict: "clean", currentHeadClean: true }) };
   const none = evaluatePrGateCoordination(base);
   assert.equal(none.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
   assert.equal(none.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
-  const failed = evaluatePrGateCoordination({ ...base, draftCapRoundFailure: "no_clearing_record" });
-  assert.equal(failed.gateBoundary, PR_CHECKPOINT.DRAFT_GATE_NEEDED);
-  assert.equal(failed.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(failed.capRoundFailure, "no_clearing_record");
-  assert.equal(failed.agentRemedy.command, "dev-loops gate extend-cap-round-chain --repo o/r --pr 9");
-  assert.ok(failed.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE));
+});
+
+test("a ready PR without clean draft evidence routes to the draft gate and never to pre_approval_gate", () => {
+  const result = evaluatePrGateCoordination({ pr: 9, repo: "o/r", currentHeadSha: "abc123456789", prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.CLEAN_CONVERGED, ciStatus: "success", sameHeadCleanConverged: true, draftGate: { visible: false } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RECONCILE_DRAFT_GATE);
+  assert.equal(result.draftGateAlreadySatisfied, false);
+  assert.deepEqual({ on: result.blockedOn, remedy: result.agentRemedy }, { on: undefined, remedy: undefined });
+  assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
 });
 
 test("unconfirmed-CI block carries the exact wait-pr-checks agentRemedy", () => {
@@ -4948,7 +4779,7 @@ test("unconfirmed-CI block carries the exact wait-pr-checks agentRemedy", () => 
     preApprovalGateMarker: gate({ visible: false }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.equal(result.agentRemedy.command, "dev-loops-run scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
+  assert.equal(result.agentRemedy.command, "node <dev-loops-package-root>/scripts/github/wait-pr-checks.mjs --repo o/r --pr 266 --timeout 600");
 });
 
 test("a draft PR with a missing refinement artifact is blocked on the operator decision (#3105)", () => {
@@ -5034,6 +4865,7 @@ const unavailableInput = {
 test("copilot_unavailable with unresolved threads does not open pre_approval_gate", () => {
   const result = evaluatePrGateCoordination({ ...unavailableInput, unresolvedThreadCount: 2 });
   assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
 });
 
 test("copilot_unavailable CI reasons name the unavailability, not the round cap", () => {
@@ -5061,10 +4893,11 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
     const result = evaluatePrGateCoordination({ ...unavailableInput, ...overrides });
     assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), label);
     assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, label);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW, label);
   }
 });
 
-test("#3373: the reply_resolve_review_threads reason names the close-gate-findings rerun for a judge-act pr_body thread, on the clean-marker and cap-round-fixed branches", () => {
+test("#3373: the reply_resolve_review_threads reason names the close-gate-findings rerun for a judge-act pr_body thread, on the clean-marker branch", () => {
   const base = {
     pr: 10,
     currentHeadSha: "abc123456789",
@@ -5079,17 +4912,27 @@ test("#3373: the reply_resolve_review_threads reason names the close-gate-findin
     draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
     draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
   });
-  const capFixed = evaluatePrGateCoordination({
-    ...base,
-    draftCapRoundFixed: true,
-    draftGate: gate({ visible: true, headSha: "def5678", verdict: "findings_present" }),
-  });
-  for (const result of [cleanMarker, capFixed]) {
+  for (const result of [cleanMarker]) {
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
     assert.match(result.reason, /judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit/);
     assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun/);
   }
-  assert.match(capFixed.reason, /cap round's fixer pass landed/);
+});
+
+// ADR 0324 (AC3): a draft PR goes ready only on clean current-head draft_gate evidence; a findings cap round with a landed fix is never a ready route.
+test("a draft PR whose cap round has findings and a landed fix routes to the scoped round, never to ready (ADR 0324)", () => {
+  const result = evaluatePrGateCoordination({
+    pr: 10,
+    currentHeadSha: "abc123456789",
+    prDraft: true,
+    lifecycleState: STATE.PR_DRAFT,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    ciStatus: "success",
+    unresolvedGateThreadCount: 0,
+    draftGate: gate({ visible: true, headSha: "def5678", verdict: "findings_present" }),
+  });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE, result.reason);
+  assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
 });
 
 // Issue 3414 ac:1: a draft round fans out only on settled green current-head CI.
@@ -5114,7 +4957,7 @@ for (const [ciStatus, nextAction] of [["pending", PR_CHECKPOINT_ACTION.WAIT_FOR_
       // The recovery names the CI-fix route, not only the read-only wait command (RECOVERY-COMMAND-REQUIRED).
       assert.match(result.recovery, /^route fix_ci_failure: /);
       assert.ok(result.recovery.includes(result.agentRemedy.command));
-      assert.match(result.recovery, /dev-loops-run scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
+      assert.match(result.recovery, /node <dev-loops-package-root>\/scripts\/loop\/emit-fixer-work-order\.mjs --repo owner\/repo --pr 3414 --head-sha abc123456789 --phase full --harness <claude\|pi\|codex> --ci-file <that file>/);
       assert.ok(result.agentRemedy.summary.includes("--repo owner/repo --pr 3414 --head-sha abc123456789"));
       assert.match(result.agentRemedy.summary, /--gate <the round's gate>/);
       assert.doesNotMatch(result.agentRemedy.summary, /--gate draft_gate/);
@@ -5135,4 +4978,262 @@ test("draft PR with red CI and no repo names the operator and no recovery (issue
   });
   assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
   assert.equal(result.recovery, undefined);
+});
+
+// GATE-EXEC-CAP-BRAKES: a cap brake stop is a report_blocked with blockedOn operator_decision, the numbers and the named items.
+test("cap brakes: a round past the pre_approval_gate scoped final round stops with round_cap_reached and the named items, while the scoped round itself runs", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict };
+  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: ["[medium] guard is missing (new_act)"] } });
+  assert.deepEqual({ next: stop.nextAction, on: stop.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
+  assert.match(stop.reason, /round_cap_reached.*round 4 is past the round cap of 2/);
+  assert.match(stop.reason, /\[medium\] guard is missing/);
+  // The scoped final round itself (round cap+1) is not stopped by the cap.
+  const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 3, cap: 2, items: [] } });
+  assert.doesNotMatch(scoped.reason, /round_cap_reached/);
+  assert.equal(scoped.nextAction, "run_pre_approval_gate", scoped.reason);
+});
+
+// Issue 3604: a posted round whose open act items are all PR-body items, with the PR body edited since, returns the gate round on a draft and a ready PR, below and past the cap.
+test("body-only retirement (issue 3604): the gate round runs on a ready PR and on a draft PR past the cap, while a draft PR below the cap keeps the converged post", () => {
+  const head = "ab".repeat(20);
+  const posted = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const draft = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: posted, draftGateMarker: posted, draftOpenActList: { headSha: head, openActCount: 1, blockers: [], bodyOnly: true } };
+  const ready = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: posted, preApprovalGateMarker: posted };
+  assert.equal(evaluatePrGateCoordination({ ...draft }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  for (const [cap, round] of [[4, 2], [2, 4]]) {
+    const draftResult = evaluatePrGateCoordination({ ...draft, bodyOnlyRetire: true, draftRoundRefused: round > cap, capBrakes: { gate: "draft_gate", round, cap, items: [] } });
+    // Below the cap the ADR 0332 body-only converged post stays the route; only a cap-refused draft round reruns.
+    assert.equal(draftResult.nextAction, round > cap ? PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE : PR_CHECKPOINT_ACTION.REPORT_BLOCKED, draftResult.reason);
+    const readyResult = evaluatePrGateCoordination({ ...ready, bodyOnlyRetire: true, capBrakes: { gate: "pre_approval_gate", round, cap, items: [] } });
+    assert.equal(readyResult.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE, readyResult.reason);
+  }
+});
+
+// Issue 3464 AC2, AC5, AC7: the draft cap and the growth brake, both gates, through the one policy.
+test("cap brakes: a draft_gate round past the scoped final round stops with round_cap_reached, while the scoped round itself runs (cap 2)", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 1, blockers: [] } };
+  const items = ["[medium] guard is missing (new_act)"];
+  const stop = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 4, cap: 2, actCounts: [3, 2, 1], items } });
+  assert.deepEqual({ next: stop.nextAction, on: stop.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
+  assert.match(stop.reason, /round_cap_reached.*round 4 is past the round cap of 2.*draft_gate/);
+  const scoped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 2], items } });
+  assert.doesNotMatch(scoped.reason, /round_cap_reached/);
+  assert.equal(scoped.nextAction, "address_review_feedback", scoped.reason);
+  // DoD row 2: a clean scoped final round is the draft exit.
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const cleanScoped = evaluatePrGateCoordination({ ...base, draftGate: clean, draftGateMarker: clean, draftOpenActList: undefined, capBrakes: { gate: "draft_gate", round: 3, cap: 2, actCounts: [3, 0], items: [] } });
+  assert.equal(cleanScoped.nextAction, "mark_ready_for_review", cleanScoped.reason);
+});
+
+test("cap brakes: growth stops both gates above twice the forecast, with both numbers; at the threshold and with the largest of several forecasts it runs; a cleared stop recurs (AC5, AC7)", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const shapes = {
+    draft_gate: { prDraft: true, lifecycleState: STATE.PR_DRAFT, draftGate: verdict, draftGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 1, blockers: [] } },
+    pre_approval_gate: { prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict },
+  };
+  for (const [gate, shape] of Object.entries(shapes)) {
+    const base = { pr: 9, repo: "o/r", currentHeadSha: head, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", ...shape };
+    const brakes = (wholeLogicLoc, forecastWloc) => ({ gate, round: 1, cap: 2, actCounts: [1], items: ["[medium] guard is missing (new_act)"], wholeLogicLoc, forecastWloc });
+    const above = evaluatePrGateCoordination({ ...base, capBrakes: brakes(761, 380) });
+    assert.deepEqual({ next: above.nextAction, on: above.blockedOn, remedy: above.agentRemedy }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION, remedy: undefined }, gate);
+    assert.match(above.reason, /growth_past_forecast.*wholeLogicLoc 761 is above 2 times the forecast wloc 380/, gate);
+    assert.match(above.reason, /operator focus item whose decision names the act items by fingerprint/, gate);
+    // A clear at head A does not carry to the next judged head, which stops again while it stays above twice the forecast (AC7).
+    assert.doesNotMatch(evaluatePrGateCoordination({ ...base, capBrakes: { ...brakes(761, 380), operatorCleared: true } }).reason, /growth_past_forecast/, `${gate} cleared at head A`);
+    const next = evaluatePrGateCoordination({ ...base, capBrakes: brakes(900, 380) });
+    assert.equal(next.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, gate);
+    assert.match(next.reason, /growth_past_forecast/, `${gate} next judged head`);
+    assert.doesNotMatch(evaluatePrGateCoordination({ ...base, capBrakes: brakes(760, 380) }).reason, /growth_past_forecast/, `${gate} at the threshold`);
+    // The largest of several forecast lines is the forecast the caller passes (forecastWlocs, max), so 761 is below twice 400.
+    assert.doesNotMatch(evaluatePrGateCoordination({ ...base, capBrakes: brakes(761, Math.max(120, 400, 380)) }).reason, /growth_past_forecast/, `${gate} several forecasts`);
+    assert.doesNotMatch(evaluatePrGateCoordination({ ...base, capBrakes: brakes(5000, null) }).reason, /growth_past_forecast/, `${gate} no forecast never stops`);
+  }
+});
+
+// Issue 3589: an operator decision on every act item clears a cap brake stop where it is reported.
+test("cap brakes: operatorCleared routes past each operator stop; without it the stop names the items and --operator-focus-file", () => {
+  const head = "ab".repeat(20);
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const verdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict };
+  // Body-only act items (pr_body remedies) sit next to a code item, as the dod:0 fixture names them.
+  const items = ["abcdef0123456789 [medium] body wording (new_act)", "0123456789abcdef [low] PR description validation evidence (pr_body)"];
+  const cases = {
+    growth_past_forecast: { gate: "pre_approval_gate", round: 3, cap: 2, wholeLogicLoc: 810, forecastWloc: 380, items },
+    round_cap_reached: { gate: "pre_approval_gate", round: 4, cap: 2, items },
+  };
+  for (const [reason, brakes] of Object.entries(cases)) {
+    const stopped = evaluatePrGateCoordination({ ...base, capBrakes: brakes });
+    assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION }, reason);
+    assert.match(stopped.reason, new RegExp(reason));
+    for (const item of items) assert.ok(stopped.reason.includes(item), reason);
+    assert.match(stopped.reason, /--operator-focus-file <path> on loop gate-coordination/, reason);
+    const cleared = evaluatePrGateCoordination({ ...base, capBrakes: { ...brakes, operatorCleared: true } });
+    assert.equal(cleared.nextAction, evaluatePrGateCoordination(base).nextAction, `${reason}: a cleared stop routes as if no brake applied`);
+    assert.notEqual(cleared.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, `${reason}: ${cleared.reason}`);
+  }
+});
+
+// Issue 3597 (GATE-EXEC-NO-DEAD-END): a set that already had its one re-open names the operator-only step, never the focus file.
+test("cap brakes: notClearable keeps the Items list and says a focus file does not clear the set", () => {
+  const head = "ab".repeat(20);
+  const clean = { visible: true, headSha: head, verdict: "clean", contractComplete: true };
+  const verdict = { visible: true, headSha: head, verdict: "blocked", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftGate: clean, draftGateMarker: clean, preApprovalGate: verdict, preApprovalGateMarker: verdict };
+  const item = "abcdef0123456789 [medium] repeated set";
+  const stopped = evaluatePrGateCoordination({ ...base, capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: [item], notClearable: true } });
+  assert.deepEqual({ next: stopped.nextAction, on: stopped.blockedOn }, { next: PR_CHECKPOINT_ACTION.REPORT_BLOCKED, on: BLOCKED_ON.OPERATOR_DECISION });
+  assert.ok(stopped.reason.includes(item));
+  assert.match(stopped.reason, /already had its one re-open, so a focus file does not clear it and the decision stays with the operator/);
+  assert.doesNotMatch(stopped.reason, /Clear it with --operator-focus-file/);
+  assert.doesNotMatch(stopped.reason, /clears it with an operator focus item/);
+});
+
+// A fix pass moved the head past a gate round whose judge-act threads are all that is open: the round itself is next, not the fixer.
+const staleRoundInput = (extra = {}) => ({
+  pr: 266,
+  currentHeadSha: "abc123456789",
+  prDraft: false,
+  lifecycleState: STATE.UNRESOLVED_FEEDBACK_PRESENT,
+  loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
+  draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+  draftGateMarker: gate({ visible: false }),
+  preApprovalGate: gate({ visible: false }),
+  preApprovalGateMarker: gate({ visible: false }),
+  copilotReviewOnCurrentHead: true,
+  ...extra,
+});
+
+test("ready PR whose only open threads are judge-act threads from an older ancestor head runs the pre_approval_gate", () => {
+  const result = evaluatePrGateCoordination(staleRoundInput({ staleGateRoundThreadsOnly: true }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert(result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK));
+});
+
+test("3651: a ready PR whose every open pre_approval_gate act item is declined names the clean-verdict poster; open threads or no list do not", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: false, lifecycleState: STATE.READY_TO_REREQUEST_REVIEW, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: { visible: true, headSha: head, verdict: "clean", contractComplete: true }, preApprovalGate: verdict, preApprovalGateMarker: verdict, draftOpenActList: { headSha: head, openActCount: 0, deferredAll: true, blockers: [] } };
+  const declined = evaluatePrGateCoordination(base);
+  assert.equal(declined.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, declined.reason);
+  assert.match(declined.agentRemedy.command, /gate upsert-verdict .*--gate pre_approval_gate --verdict clean /);
+  assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
+  assert.notEqual(evaluatePrGateCoordination({ ...base, unresolvedUndeferredGateThreadCount: 1 }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.notEqual(evaluatePrGateCoordination({ ...base, draftOpenActList: null }).nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+});
+
+test("3652: a draft PR whose every open act item is deferred names the clean-verdict poster; a clean marker offers mark_ready; open items still route the fixer", () => {
+  const head = "ab".repeat(20);
+  const verdict = { visible: true, headSha: head, verdict: "findings_present", contractComplete: true };
+  const base = { pr: 9, repo: "o/r", currentHeadSha: head, prDraft: true, lifecycleState: STATE.PR_DRAFT, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", draftGate: verdict, draftGateMarker: verdict };
+  const deferredList = { headSha: head, openActCount: 0, deferredAll: true, operatorClosed: true, blockers: [] };
+  // 3651: a list the coordinator declined needs no operator focus file.
+  const declined = evaluatePrGateCoordination({ ...base, draftOpenActList: { ...deferredList, operatorClosed: undefined } });
+  assert.match(declined.agentRemedy.command, /gate upsert-verdict .*--verdict clean /);
+  assert.doesNotMatch(declined.agentRemedy.command, /--operator-focus-file/);
+  const deferred = evaluatePrGateCoordination({ ...base, draftOpenActList: deferredList });
+  assert.equal(deferred.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, deferred.reason);
+  assert(!deferred.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+  assert(deferred.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
+  assert.match(deferred.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
+  // The deferred item's own open gate thread (count 1, none left once it is excluded) still names the post.
+  const ownThread = evaluatePrGateCoordination({ ...base, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0, draftOpenActList: deferredList });
+  assert.equal(ownThread.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, ownThread.reason);
+  assert.match(ownThread.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
+  // A gate thread of a non-deferred finding withholds the post.
+  const otherThread = evaluatePrGateCoordination({ ...base, unresolvedGateThreadCount: 2, unresolvedUndeferredGateThreadCount: 1, draftOpenActList: deferredList });
+  assert(!otherThread.agentRemedy?.command?.includes("--operator-focus-file"), otherThread.reason);
+  assert.notEqual(otherThread.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+  // An unreadable thread count (-1) withholds the post.
+  const unreadable = evaluatePrGateCoordination({ ...base, unresolvedGateThreadCount: -1, unresolvedUndeferredGateThreadCount: -1, draftOpenActList: deferredList });
+  assert(!unreadable.agentRemedy?.command?.includes("--operator-focus-file"), unreadable.reason);
+  // The scoped-round post writes a blocked verdict, which names the post too.
+  const blockedVerdict = { ...verdict, verdict: "blocked" };
+  const blocked = evaluatePrGateCoordination({ ...base, draftGate: blockedVerdict, draftGateMarker: blockedVerdict, draftOpenActList: deferredList });
+  assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, blocked.reason);
+  assert.match(blocked.agentRemedy.command, /gate upsert-verdict .*--verdict clean .*--operator-focus-file/);
+  const cleanVerdict = { ...verdict, verdict: "clean" };
+  const clean = evaluatePrGateCoordination({ ...base, draftGate: cleanVerdict, draftGateMarker: cleanVerdict, draftOpenActList: deferredList });
+  assert.equal(clean.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, clean.reason);
+  // Second AC1 hop: the clean post resolved the deferred item's gate thread, so the next run counts 0 and flips the PR ready.
+  const afterPost = evaluatePrGateCoordination({ ...base, draftGate: cleanVerdict, draftGateMarker: cleanVerdict, unresolvedGateThreadCount: 0, unresolvedUndeferredGateThreadCount: 0, draftOpenActList: deferredList });
+  assert.equal(afterPost.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, afterPost.reason);
+  // Until that thread is resolved, the open gate thread withholds the flip.
+  const threadOpen = evaluatePrGateCoordination({ ...base, draftGate: cleanVerdict, draftGateMarker: cleanVerdict, unresolvedGateThreadCount: 1, unresolvedUndeferredGateThreadCount: 0, draftOpenActList: deferredList });
+  assert.notEqual(threadOpen.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW, threadOpen.reason);
+  const open = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 1, blockers: [] } });
+  assert.equal(open.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, open.reason);
+});
+
+test("ready PR with a Copilot, human or same-head thread among the open threads still routes to the fixer", () => {
+  const result = evaluatePrGateCoordination(staleRoundInput({ staleGateRoundThreadsOnly: false }));
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
+test("issue 3473: the re-request window result carries the refinement artifact", () => {
+  const refinementArtifact = { status: "present", linkedIssue: 3473 };
+  const result = evaluatePrGateCoordination({
+    pr: 266,
+    currentHeadSha: "fedcba987654",
+    prDraft: false,
+    lifecycleState: STATE.READY_TO_REREQUEST_REVIEW,
+    sameHeadCleanConverged: true,
+    ciStatus: "success",
+    refinementArtifact,
+    draftGate: gate({ visible: true, headSha: "fedcba9", verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha: "fedcba9", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: false }),
+  });
+  assert.equal(result.gateBoundary, PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW);
+  assert.deepEqual(result.refinementArtifact, refinementArtifact);
+});
+
+test("issue 3473: an incomplete-matrix reason without a linked issue number never reads #null", () => {
+  const result = evaluatePrGateCoordination({
+    pr: 902,
+    currentHeadSha: "abc1234567",
+    prDraft: true,
+    lifecycleState: STATE.PR_DRAFT,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    draftGate: gate({ visible: false }),
+    draftGateMarker: gate({ visible: false }),
+    refinementArtifact: {
+      status: "missing",
+      linkedIssue: null,
+      specSource: "linked_issue",
+      finding: "missing_explicit_non_goals",
+    },
+  });
+  assert.equal(result.gateBoundary, PR_CHECKPOINT.BLOCKED);
+  assert.match(result.reason, /incomplete refinement matrix/);
+  assert.doesNotMatch(result.reason, /#null/);
+});
+
+test("issue 3473: internal_only waits for pending or missing required CI before final approval", () => {
+  for (const ciStatus of ["pending", "none"]) {
+    const result = evaluatePrGateCoordination({
+      pr: 298,
+      currentHeadSha: "abc123456789",
+      prDraft: false,
+      lifecycleState: STATE.PR_READY_NO_FEEDBACK,
+      reviewMode: "internal_only",
+      ciStatus,
+      draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+      draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+      preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+      preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+    });
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI, ciStatus);
+    assert.notEqual(result.gateBoundary, PR_CHECKPOINT.FINAL_APPROVAL_READY, ciStatus);
+    assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW), ciStatus);
+  }
 });

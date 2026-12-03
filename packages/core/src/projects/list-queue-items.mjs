@@ -1,11 +1,12 @@
 import { runChild as _runChild } from "../cli/primitives.mjs";
-import { resolveProjectSelector, findProject } from "./resolve-project.mjs";
-import { resolveOwner } from "../github/gh.mjs";
-import { validateProjectsRepo, discoverProjects, listProjectFields, paginateNodes, extractStatus } from "./projects-access.mjs";
-
-// ── Validation ───────────────────────────────────────────────────────────
-
-const validateRepo = validateProjectsRepo;
+import { resolveProjectSelector } from "./resolve-project.mjs";
+import {
+  validateProjectsRepo,
+  paginateNodes,
+  extractStatus,
+  resolveBoardProject,
+  resolveStatusColumn,
+} from "./projects-access.mjs";
 
 // ── GraphQL fragments ────────────────────────────────────────────────────
 
@@ -27,8 +28,8 @@ const GET_PROJECT_ITEMS = [
   "          }",
   "          content {",
   "            __typename",
-  "            ... on Issue { number title url id }",
-  "            ... on PullRequest { number title url id }",
+  "            ... on Issue { number title url id state }",
+  "            ... on PullRequest { number title url id state }",
   "          }",
   "        }",
   "      }",
@@ -36,11 +37,6 @@ const GET_PROJECT_ITEMS = [
   "  }",
   "}"
 ].join("\n");
-
-// ── Paginated project + field listing (shared via projects-access) ────────
-
-const listAllProjects = discoverProjects;
-const listAllFields = listProjectFields;
 
 // ── Paginated item listing ───────────────────────────────────────────────
 
@@ -55,19 +51,11 @@ function listAllItems(projectId, env, runChild) {
   });
 }
 
-// ── Exit code classification ────────────────────────────────────────────
-
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT" || err.code === "INVALID_ARGS") return 1;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "FIELD_NOT_FOUND" || err.code === "COLUMN_NOT_FOUND") return 3;
-  return 2;
-}
-
 // ── Main logic ──────────────────────────────────────────────────────────
 
 async function main(args, { env = process.env, runChild } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
 
@@ -92,42 +80,9 @@ async function main(args, { env = process.env, runChild } = {}) {
     );
   }
 
-  // 1. Resolve owner (user or org).
-  // URI refs encode owner+kind directly; skip the API round-trip for owner resolution.
-  const projectOwner = selector.projectRef?.kind === "uri" ? selector.projectRef.owner : owner;
-  const ownerKind = selector.projectRef?.kind === "uri"
-    ? selector.projectRef.ownerKind
-    : (await resolveOwner(owner, env, child)).kind;
-
-  // 2. Resolve project
-  const projects = await listAllProjects(projectOwner, ownerKind, env, child);
-  const project = findProject(projects, selector, projectOwner);
-
-  // 3. Resolve Status field and target column
-  const fieldNodes = await listAllFields(project.id, env, child);
-  const statusField = fieldNodes.find((f) => f.name === "Status" && f.options);
-  if (!statusField) {
-    throw Object.assign(
-      new Error(`Status field not found in project "${project.title}" (number ${project.number})`),
-      { code: "FIELD_NOT_FOUND" },
-    );
-  }
-
-  let targetOption = null;
-  if (args.column) {
-    targetOption = statusField.options.find(
-      (o) => o.name === args.column,
-    );
-    if (!targetOption) {
-      const available = statusField.options.map((o) => o.name).join(", ");
-      throw Object.assign(
-        new Error(
-          `Column "${args.column}" not found in Status field. Available: ${available}`,
-        ),
-        { code: "COLUMN_NOT_FOUND" },
-      );
-    }
-  }
+  // 1. Resolve the project, its Status field and the optional target column
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
+  const { statusField } = await resolveStatusColumn({ project, column: args.column || null, env, runChild: child });
 
   // 4. List and filter items (ordered by position ascending, GraphQL default)
   const rawItems = await listAllItems(project.id, env, child);
@@ -149,6 +104,7 @@ async function main(args, { env = process.env, runChild } = {}) {
       issueNumber: isPr ? null : content.number,
       prNumber: isPr ? content.number : null,
       title: content.title ?? null,
+      contentState: content.state ?? null,
       url: content.url ?? null,
       itemId: item.id,
       contentId: content.id ?? null,
@@ -193,4 +149,4 @@ async function main(args, { env = process.env, runChild } = {}) {
   };
 }
 
-export { main, classifyExitCode };
+export { main };

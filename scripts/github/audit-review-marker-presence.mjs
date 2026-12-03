@@ -29,7 +29,8 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { fetchPrHeadRefOid, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { listPrReviews, readGateFindingsLedger } from "./_gate-finding-surface.mjs";
-import { flattenPaginatedSlurp, runGhJson } from "./post-gate-findings.mjs";
+import { flattenPaginatedSlurp } from "./post-gate-findings.mjs";
+import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { hasLocatableShape } from "@dev-loops/core/loop/gate-fanin";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
@@ -113,6 +114,7 @@ export function parseAuditReviewMarkerPresenceCliArgs(argv) {
   }
   if (values.jq) out.jq = values.jq;
   if (values.silent) out.silent = true;
+  if (values.fields) out.fields = values.fields;
   return out;
 }
 
@@ -230,7 +232,7 @@ async function main() {
     // whole-object run exits 0). --silent/--jq still follow the standard base-CLI
     // predicate exit-code contract (BASE-JQ-OUTPUT-GUARANTEE): a --silent run with
     // a falsy --jq predicate maps to exit 1 as a query result, NOT a gate failure.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout: process.stdout, stderr: process.stderr, ok: true });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: process.stdout, stderr: process.stderr, ok: true });
   } catch (err) {
     console.error(formatCliError(err));
     process.exit(1);

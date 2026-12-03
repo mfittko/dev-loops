@@ -20,7 +20,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, parsePositiveInteger, runChild } from "../_cli-primitives.mjs";
+import { booleanFlagValue, requireTokenValue, parsePositiveInteger, runChild } from "../_cli-primitives.mjs";
+import { loadLoopInfo, readResultJson } from "./ui-review-diagnose.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
 import {
   buildArtifactHtml,
@@ -32,10 +33,7 @@ import {
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-export const LOOP_INFO_SCRIPT = path.join(HERE, "info.mjs");
 export const STAGE_REVIEWER_DRAFT_SCRIPT = path.join(HERE, "..", "github", "stage-reviewer-draft.mjs");
-
-const MAX_DIAGNOSE_RESULT_BYTES = 16 * 1024 * 1024;
 
 const MIME_BY_EXT = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
@@ -53,6 +51,7 @@ Optional:
   --submit-authorized   Record the severity->event decision as authorized (never auto-submits).
   --hosted-url <url>    A real hosted artifact URL to link in the review body (when known).
   --dry-run             Build + write the artifact and emit the directive, but do NOT post.
+  --out <p>             Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
   -h, --help            Show this help.
 Output (stdout, JSON):
   { ok, pr, htmlPath, reviewFile, hosting:{hosting,publishable,...}, policy:{event,blocking,severity},
@@ -79,6 +78,7 @@ export function parseUiReviewReportCliArgs(argv) {
       "submit-authorized": { type: "boolean" },
       "hosted-url": { type: "string" },
       "dry-run": { type: "boolean" },
+      out: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -94,13 +94,13 @@ export function parseUiReviewReportCliArgs(argv) {
     if (token.name === "html-output") { options.htmlOutput = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
     if (token.name === "repo") { options.repo = requireTokenValue(token, parseError); continue; }
     if (token.name === "review-file") { options.reviewFile = requireTokenValue(token, parseError, { flagPattern: /^-/u }); continue; }
-    if (token.name === "submit-authorized") { options.submitAuthorized = true; continue; }
+    if (token.name === "submit-authorized") { options.submitAuthorized = booleanFlagValue(token.value); continue; }
     if (token.name === "hosted-url") { options.hostedUrl = requireTokenValue(token, parseError); continue; }
-    if (token.name === "dry-run") { options.dryRun = true; continue; }
+    if (token.name === "dry-run") { options.dryRun = booleanFlagValue(token.value); continue; }
+    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (options.pr === undefined) throw parseError("Missing required --pr");
   if (!options.diagnoseResult) throw parseError("Missing required --diagnose-result");
   if (!options.htmlOutput) throw parseError("Missing required --html-output");
@@ -110,11 +110,7 @@ export function parseUiReviewReportCliArgs(argv) {
 /** Reuse the live head SHA from `loop info --pr` (never an ad-hoc re-fetch), so
  * the report can detect the head advancing since diagnose and fail closed. */
 function loadLiveHeadSha(pr, repo, cwd) {
-  const raw = execFileSync(process.execPath, [LOOP_INFO_SCRIPT, "--pr", String(pr), "--repo", repo, "--json"], {
-    cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
-  });
-  const info = JSON.parse(raw);
-  const sha = info?.pr?.headRefOid;
+  const sha = loadLoopInfo(pr, repo, cwd)?.pr?.headRefOid;
   return typeof sha === "string" && sha.trim().length > 0 ? sha.trim() : null;
 }
 
@@ -216,11 +212,7 @@ export async function runCli(
   if (!rawRepo) throw parseError("Repo auto-detection failed. Set origin remote or use --repo.");
   const repo = normalizeRepoSlug(rawRepo, { errorMessage: "--repo must match <owner/name>" });
 
-  const diagSize = statSync(options.diagnoseResult).size;
-  if (diagSize > MAX_DIAGNOSE_RESULT_BYTES) {
-    throw parseError(`--diagnose-result is too large (${diagSize} bytes > ${MAX_DIAGNOSE_RESULT_BYTES} cap)`);
-  }
-  const diagnose = JSON.parse(readFileSync(options.diagnoseResult, "utf8"));
+  const diagnose = readResultJson(options.diagnoseResult, parseError);
   const findings = Array.isArray(diagnose.findings) ? diagnose.findings : [];
   const counts = diagnose.counts ?? { total: findings.length, anchorable: 0, nonAnchorable: 0 };
   const diagnosedHeadSha = diagnose?.pr?.headSha ?? null;
@@ -231,7 +223,10 @@ export async function runCli(
   if (!diagnosedHeadSha) {
     throw parseError("Stage-3 diagnose output has no pr.headSha; cannot head-pin the review. Failing closed.");
   }
-  if (liveHeadSha && liveHeadSha !== diagnosedHeadSha) {
+  if (!liveHeadSha) {
+    throw parseError(`Live PR head is unknown; cannot confirm the diagnosed head (${diagnosedHeadSha}). Failing closed. Re-run the report once \`loop info --pr ${options.pr}\` returns the head.`);
+  }
+  if (liveHeadSha !== diagnosedHeadSha) {
     throw parseError(`Live PR head (${liveHeadSha}) advanced past the diagnosed head (${diagnosedHeadSha}); re-run diagnose. Failing closed.`);
   }
 
@@ -296,7 +291,7 @@ export async function runCli(
     review,
     caps,
   };
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: result.ok });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 
 if (isDirectCliRun(import.meta.url)) {

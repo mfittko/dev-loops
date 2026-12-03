@@ -59,17 +59,12 @@ test("GATE-EXEC-HARNESS-JOIN in-flight report names each joinRef and states a fo
   const content = await readRepo(GATE);
   const start = content.indexOf("<!-- rule: GATE-EXEC-HARNESS-JOIN -->");
   const text = content.slice(start, content.indexOf("**Re-run rule:**", start));
-  assert.match(text, /report sent while a child is in flight.*carries its `joinRef`: for a fixer or delta reviewer the hand-back path that `COORDINATOR-SINGLE-CHILD-JOIN` names, for a gate coordinator child its agent id and the round-result hand-back it returns through the completion notification, for a gate review unit or judge child the `--emit-plan` or `--judge-plan` path that its `wait-for-units` join reads, for a developer child, which writes no artifact, its worktree path and branch\./s);
+  assert.match(text, /report sent while a child is in flight.*carries its `joinRef`: for a fixer the hand-back path that `COORDINATOR-SINGLE-CHILD-JOIN` names, for a gate coordinator child its agent id and the round-result hand-back it returns through the completion notification, for a gate review unit or judge child the `--emit-plan` or `--judge-plan` path that its `wait-for-units` join reads, for a developer child, which writes no artifact, its worktree path and branch\./s);
   const own = text.slice(0, text.indexOf("- Claude Code: before dispatch"));
   assert.ok(!/emitter prints|<outputRef>\.report|input\.patchPath/.test(own),"the join rule owns its own phrases");
   assert.match(text, /never hands back an interim completion while a dispatched unit is pending, except a hand-back the harness forces, which states that it is interim/);
   assert.match(text, /hand-back the harness forces while a child runs carries the same list and states that it is interim/);
   assert.match(text, /hand-back the harness forces is a hand-back the harness ends the actor's run with while a child runs\. The Claude Code "report has not been delivered" prompt is not a forced hand-back and stays a plain-text pause under `COORDINATOR-HANDBACK-ONE-REPORT`/);
-});
-
-test("the Claude mirror carries the three harness-neutral bullets", async () => {
-  const mirror = await readRepo(".claude/skills/docs/main-agent-contract.md");
-  assert.equal(mirror.split("\n").filter((l) => l.startsWith("- Every harness:")).length, 3);
 });
 
 test("MAIN-AGENT-COORDINATOR-REPORT-READ has three harness-neutral bullets", async () => {

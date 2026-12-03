@@ -10,9 +10,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterAll, describe, test } from "bun:test";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
-import { startDeltaSequence } from "@dev-loops/core/loop/pre-push-delta-review";
-import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildGateContextPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath, repoSlugFor } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { addLocalOrigin, runGitFixture, runIdFreeEnv } from "../_helpers.mjs";
 
@@ -161,11 +159,14 @@ test("the shared retirement helper step refuses a round whose reviewer may still
   assert.deepEqual(await snapshot(root), before);
 });
 
-// A round that already recorded its verdict (fan-in ledger) is never retired by the retirement helper: it refuses.
+// A round that already recorded its verdict (findings log) is never retired by the retirement helper: it refuses.
 test("the retirement step over a round with a posted verdict refuses and keeps the round", async () => {
   const root = await makeRoot();
   const done = runChild("round", root);
   assert.equal(done.status, 0, done.stderr);
+  const log = buildLogPath({ ...GATE_KEY, headSha: runGitFixture(root, ["rev-parse", "HEAD"]).trim(), tmpRoot: path.join(root, "tmp") });
+  await mkdir(path.dirname(log), { recursive: true });
+  await writeFile(log, "{}");
   const before = await snapshot(root);
   const redo = runChild("round", root, { INTERRUPT_AFTER: "context", PREFIX_HASH: "b".repeat(64) });
   assert.equal(redo.status, 5, redo.stdout + redo.stderr);
@@ -186,7 +187,7 @@ test("fan-in refuses an unreadable carry-forward plan file", async () => {
 
 // A fix pass whose CI turns red after the push is interrupted at the verifier step: the CI-fix emission that follows
 // must keep the thread reply and resolve obligations of the unfinished thread-route plan. The fixture is the
-// smallest real emitter run: a commit_only thread plan, then a ci-failure emission at the same head.
+// smallest real emitter run: a full-phase thread plan, then a ci-failure emission at the same head.
 async function emitOverUnfinishedPlan() {
   const root = await makeRoot();
   const wt = path.join(root, "tmp", "worktrees", "wt");
@@ -195,28 +196,20 @@ async function emitOverUnfinishedPlan() {
   const head = runGitFixture(wt, ["rev-parse", "HEAD"]).trim();
   const src = path.join(root, "tmp", "src");
   await mkdir(src, { recursive: true });
-  const act = { severity: "high", angle: "correctness", summary: "null deref", file: "src/a.mjs", line: 3, judgeDisposition: "act", siteQuery: "git grep -n deref -- src" };
-  act.fingerprint = fingerprintFinding(act);
   const threads = path.join(src, "threads.json");
-  await writeFile(threads, JSON.stringify({ ok: true, repo: "o/r", pr: 7, threads: [{ trusted: true, threadId: "T1", commentId: 1, body: "fix", isResolved: false, isOutdated: false, path: "src/a.mjs", line: 3 }] }));
-  await mkdir(path.join(root, "tmp", "gate-delta"), { recursive: true });
-  await writeFile(path.join(root, "tmp", "gate-delta", `${head}.json`), JSON.stringify({
-    reviewBaselineHead: head, candidateHead: head, actSetId: startDeltaSequence({ reviewBaselineHead: head, actList: [act] }).actSetId, invocation: 1,
-    outcome: "locally_clear", nextStep: "push", items: [{ ref: "T1", status: "resolved" }],
-  }));
+  await writeFile(threads, JSON.stringify({ ok: true, source: { type: "github", repo: "o/r", pr: 7 }, threads: [{ threadId: "T1", path: "src/a.mjs", line: 3, isOutdated: false, bodies: ["fix"] }] }));
   const reviews = ["draft_gate", "pre_approval_gate"].map((gate, id) => ({ id: id + 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
     body: [`Gate review: ${gate}`, `Reviewed head SHA: ${head}`, "Verdict: clean", "Findings summary: no issues found", "Next action: mark ready for review"].join("\n") }));
   const common = { repo: "o/r", pr: 7, headSha: head, cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchVerdictMarkers: async ({ headSha }) => summarizeGateReviewCommentMarkers(reviews, { headSha }) };
-  await emitFixerWorkOrder({ ...common, phase: "commit_only", threadsFile: threads, executionIdentity: "f1790000000000-0000abcd" });
+  await emitFixerWorkOrder({ ...common, phase: "full", threadsFile: threads, executionIdentity: "f1790000000000-0000abcd" });
   const ci = path.join(src, "ci.json");
   await writeFile(ci, JSON.stringify({ ok: true, status: "failure", ciStatus: "failure", settled: true, headSha: head, failedChecks: [{ name: "build (24)", conclusion: "failure" }] }));
   return () => emitFixerWorkOrder({ ...common, phase: "full", ciFile: ci, executionIdentity: "f1790000000001-0000abcd" });
 }
 
-test("known failure (issue 3419): a CI-fix emission over an unfinished thread plan keeps its thread obligations", async () => {
-  // Today the emitter refuses while the plan is unfinished; the fix either carries the thread read or completes the plan.
+test("issue 3419: a CI-fix emission over an unfinished thread plan succeeds, because the full phase holds no sequence marker", async () => {
   const ciEmission = await emitOverUnfinishedPlan(); // the first (thread) emission must succeed; its failure fails the test
-  const outcome = await ciEmission().then((unit) => ({ unit }), (error) => ({ error }));
-  assert.ok(outcome.error, "recovery now works (the emission succeeded): remove the 3419 known failure so the suite turns strict");
-  assert.match(String(outcome.error.message), /sequence is active/, `the refusal changed; re-check issue 3419: ${outcome.error.message}`);
+  const unit = await ciEmission();
+  assert.equal(unit.workOrder.phase, "full");
+  assert.equal(unit.workOrder.source, "ci-failure");
 });

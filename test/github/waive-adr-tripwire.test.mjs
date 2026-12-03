@@ -57,7 +57,6 @@ function harness(over = {}) {
     evaluateAdrTripwire: blockUntilWaived,
     fetchDraftGateEvidence: async () => ({ currentHeadClean: true }),
     readRecordedSpecDigest: async () => DIGEST,
-    resolveCapRoundFixed: async () => null,
     editPr: async (opts, rt) => { edits.push({ opts, rt }); return { ok: true }; },
     ...over,
   };
@@ -251,6 +250,15 @@ test("refuses a cross-repo closing reference", async () => {
   await assertRefusal({ fetchPr: async () => ({ body: PR_BODY, headRefOid: HEAD, baseRefName: "main", closingIssuesReferences: { nodes: [{ number: 7, repository: { name: "repo", owner: { login: "other" } } }] } }) }, "not_exactly_one_tracker_issue");
 });
 
+test("a cross-repo closing keyword inside a fence or code span is no cross-repo closing reference", async () => {
+  const body = `${PR_BODY}\n\`\`\`\nCloses other/repo#9\n\`\`\`\n\nAlso \`Fixes other/repo#10\` as an example.\n`;
+  const { run } = harness({
+    fetchPr: async () => ({ body, headRefOid: HEAD, baseRefName: "main", closingIssuesReferences: { nodes: [{ number: 7 }] } }),
+  });
+  const result = await run();
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
 test("refuses when the tripwire does not block", async () => {
   await assertRefusal({ evaluateAdrTripwire: async () => ({ outcome: "pass", satisfiedBy: "adr", triggers: [] }) }, "tripwire_not_blocking");
 });
@@ -402,55 +410,11 @@ test("post-ready path: a mismatched pre_approval_gate digest refuses, and neithe
 });
 
 const NO_VERDICT = { fetchDraftGateEvidence: async () => ({ currentHeadClean: false, preApprovalCurrentHeadClean: false }) };
-const capProof = (specDigest = DIGEST) => async () => ({ log: { specAuthority: { specDigest } }, residue: [] });
 
-test("cap-round-fixed proof with no verdict writes the line (GATE-EXEC-ROUND-CAP-WAIVER-PROOF)", async () => {
-  const calls = [];
-  const { edits, run } = harness({ ...NO_VERDICT, resolveCapRoundFixed: async (o, rt) => { calls.push({ o, rt }); return capProof()(); } });
-  assert.equal((await run()).action, "waiver_written");
-  assert.equal(edits.length, 1);
-  assert.deepEqual(calls[0].o, { repo: "o/n", pr: 9, headSha: HEAD, baseRefName: "main" });
-});
-
-test("a clean cap-round proof with no posted cap-round draft_gate review refuses clean_cap_verdict_unposted and posts no waiver", async () => {
-  const clean = async () => ({ round: 4, log: { verdict: "clean", findings: [], headSha: HEAD, specAuthority: { specDigest: DIGEST } }, residue: [] });
-  const result = await assertRefusal({ ...NO_VERDICT, resolveCapRoundFixed: clean }, "clean_cap_verdict_unposted");
-  assert.match(result.detail, /--post-sealed-cap-round/);
-  const posted = harness({ fetchDraftGateEvidence: async () => ({ currentHeadClean: false, preApprovalCurrentHeadClean: false, draftGatePostedHeads: [{ head: HEAD.slice(0, 7), round: 4 }] }), resolveCapRoundFixed: clean });
-  assert.equal((await posted.run()).action, "waiver_written");
-});
-
-test("cap-round-fixed proof with a stale ledger digest refuses spec_digest_mismatch", async () => {
-  await assertRefusal({ ...NO_VERDICT, resolveCapRoundFixed: capProof("sha256:stale") }, "spec_digest_mismatch");
-  await assertRefusal({ ...NO_VERDICT, resolveCapRoundFixed: async () => ({ log: {} }) }, "spec_digest_unrecorded");
-});
-
-test("a clean verdict with a stale digest never falls through to the cap-round proof", async () => {
-  let proofCalls = 0;
-  await assertRefusal({ readRecordedSpecDigest: async () => "sha256:stale", resolveCapRoundFixed: async () => { proofCalls++; return capProof()(); } }, "spec_digest_mismatch");
-  assert.equal(proofCalls, 0);
-});
-
-test("no verdict and no proof refuses naming the runnable chain-extension remedy", async () => {
-  const result = await assertRefusal({ ...NO_VERDICT, resolveCapRoundFixed: async () => null }, "no_clean_draft_gate");
-  assert.match(result.detail, /node <dev-loops-package-root>\/cli\/index\.mjs gate extend-cap-round-chain --repo o\/n --pr 9/);
-  assert.match(result.detail, /node <dev-loops-package-root>\/cli\/index\.mjs loop gate-coordination --repo o\/n --pr 9/);
-});
-
-test("a thrown cap-round-fixed predicate refuses cap_round_unresolved with its remedy and leaves the body unchanged", async () => {
-  const { edits, run } = harness({ ...NO_VERDICT, resolveCapRoundFixed: async () => { throw new Error("boom"); } });
-  const result = await run();
-  assert.equal(result.reason, "cap_round_unresolved");
-  assert.match(result.detail, /boom.*Condition cap_round_unresolved.*Remedy: repair or quarantine/);
-  assert.equal(edits.length, 0);
-});
-
-test("the waiver and ready-for-review.mjs share one cap-round-fixed predicate", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const imp = /import \{ resolveCapRoundFixed as realResolveCapRoundFixed \} from "\.\/write-gate-context\.mjs";/;
-  for (const file of ["waive-adr-tripwire.mjs", "ready-for-review.mjs"]) {
-    assert.match(await readFile(new URL(`../../scripts/github/${file}`, import.meta.url), "utf8"), imp, file);
-  }
+test("no clean verdict refuses no_clean_draft_gate and names gate-coordination, never a cap-round proof (ADR 0324)", async () => {
+  const result = await assertRefusal(NO_VERDICT, "no_clean_draft_gate");
+  assert.match(result.detail, /loop gate-coordination --repo o\/n --pr 9/);
+  assert.doesNotMatch(result.detail, /cap-round/);
 });
 
 test("parse and CLI: --repo and --pr are required; a refusal exits 1 with a typed stderr reason", async () => {
@@ -466,6 +430,19 @@ test("parse and CLI: --repo and --pr are required; a refusal exits 1 with a type
   });
   assert.equal(code, 1);
   assert.equal(JSON.parse(stderr.get()).reason, "no_standing_authorization");
+  assert.equal(stdout.get(), "");
+});
+
+test("CLI: a malformed --fields spec exits 2 before any write path runs", async () => {
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--pr", "9", "--fields", "a.b"], {
+    stdout,
+    stderr,
+    detectOriginSlug: () => { throw new Error("must not run"); },
+  });
+  assert.equal(code, 2);
+  assert.match(stderr.get(), /BASE-JQ-OUTPUT-GUARANTEE/);
   assert.equal(stdout.get(), "");
 });
 
@@ -620,3 +597,4 @@ test("keeps the spike marker as the last non-empty body line when writing the wa
   assert.equal(edits[0].opts.body, `Summary.\n\nCloses #7\n\n${result.line}\n\n${marker}\n`);
   assert.equal(hasSpikePrMarker(edits[0].opts.body), true);
 });
+

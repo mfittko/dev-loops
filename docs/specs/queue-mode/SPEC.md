@@ -6,29 +6,28 @@
 
 ## 1. Overview
 
-Add `dev-loop queue` as a first-class subcommand that drives multiple issues/PRs end-to-end in order. The queue processes items sequentially by default, supports explicit opt-in parallelism, persists durable state, self-heals on failures, and files discovered workflow bugs as new queue entries.
+Add `dev-loop queue` as a first-class subcommand that drives multiple issues/PRs end-to-end in order. The queue processes items sequentially by default, supports explicit opt-in parallelism, persists durable state, and self-heals on failures.
 
 ## 2. Scope
 
 ### In scope
 
-1. **`dev-loop queue <issue-or-PR:number>...`** — CLI subcommand accepting ordered issue/PR numbers
+1. `dev-loops queue run` is a CLI subcommand that runs the entries of `.pi/dev-loop-queue.json` in order
 2. **Sequential execution** — one item at a time through full lifecycle (refine → implement → gates → merge)
 3. **Autonomous merge** — when pre-authorized by operator, merge on all-gates-pass without re-prompting
 4. **Per-merge retrospectives** — write retrospective checkpoint after each merge
-5. **Bug detection + queue injection** — auto-file workflow issues discovered during gate review, push to end of queue
-6. **Durable queue state** — `.pi/dev-loop-queue.json` tracks entries, status, PR links, run IDs
-7. **Dependency ordering** — `--after <issue>` for chained dependencies; queue respects topological order
-8. **`--parallel` flag** — opt-in parallel execution with adaptive file-overlap detection
-9. **Queue self-healing** — re-dispatch on acceptance-report parse failures; continue to pre-approval on round-cap hits; pause blocked entries but continue remaining
-10. **Re-routing** — queue re-dispatches on timeout/blocker; no unattended subagents
+5. Durable queue state: `.pi/dev-loop-queue.json` tracks entries, status, PR links, run IDs
+6. Dependency ordering: `dependsOn` in the queue file for chained dependencies; the queue respects topological order
+7. The `--parallel` flag opts in to parallel execution with adaptive file-overlap detection
+8. Queue self-healing: re-dispatch on acceptance-report parse failures; continue to pre-approval on round-cap hits; pause blocked entries but continue remaining
+9. Re-routing: the queue re-dispatches on timeout/blocker; no unattended subagents
 
 ### Out of scope
 
 - Queue UI (CLI only)
-- Automatic dependency detection (operator specifies `--after`)
+- Automatic dependency detection (operator specifies `dependsOn` in the queue file)
 - Replacing single-issue `dev-loop` workflow
-- Queue persistence across machine restarts (Git-tracked `.pi/dev-loop-queue.json` is sufficient)
+- Queue persistence across machine restarts (the local, untracked `.pi/dev-loop-queue.json` is sufficient)
 - Parallel fan-out beyond the `--parallel` flag (no adaptive workload distribution)
 
 ## 3. Architecture
@@ -36,12 +35,14 @@ Add `dev-loop queue` as a first-class subcommand that drives multiple issues/PRs
 ### 3.1 CLI surface
 
 ```
-dev-loop queue <number...> [--parallel] [--after <issue>...]
+dev-loops queue run --repo <owner/name> [--merge-authorized] [--parallel] [--redispatch-max-retries <n>]
 ```
 
-- Positional args: ordered issue/PR numbers
+- `--repo`: the repository whose queue entries run
+- `--merge-authorized`: allow the queue to merge
 - `--parallel`: enable parallel execution (opt-in)
-- `--after <issue>`: declare dependency (repeatable); queue respects topological order
+- `--redispatch-max-retries`: cap on re-dispatches per entry
+- Entries and their `dependsOn` order come from `.pi/dev-loop-queue.json`
 
 ### 3.2 Queue state schema (`.pi/dev-loop-queue.json`)
 
@@ -73,9 +74,8 @@ for each entry in order:
   3. Route to correct strategy (issue_intake, copilot_pr_followup, etc.)
   4. Execute through gates: draft_gate → pre_approval_gate → merge
   5. Write retrospective checkpoint after merge
-  6. If bug/workflow issue discovered during gates → auto-file issue → append to queue
-  7. On failure: classify (recoverable → re-dispatch; blocked → pause entry, continue queue)
-  8. Update .pi/dev-loop-queue.json after each state transition
+  6. On failure: classify (recoverable → re-dispatch; blocked → pause entry, continue queue)
+  7. Update .pi/dev-loop-queue.json after each state transition
 ```
 
 ### 3.4 Parallel execution (`--parallel`)
@@ -84,7 +84,7 @@ When `--parallel` is set:
 1. Compute file-touch overlap matrix for all queued items (uses `git diff --stat` projections or issue body file hints)
 2. Items with no overlap → dispatch in parallel (up to a configurable concurrency cap)
 3. Items with overlapping files → serialize within overlap groups
-4. Dependency chains (`--after`) → always serialize within chain
+4. Dependency chains (`dependsOn`) → always serialize within chain
 5. Queue state tracks parallel run IDs
 
 ### 3.5 Self-healing rules
@@ -96,14 +96,6 @@ When `--parallel` is set:
 | PR blocked by human comment | Pause entry, continue remaining entries |
 | CI failure (non-fixable) | Pause entry, continue remaining entries |
 | Timeout (review wait expired) | Re-dispatch entry once; pause on second timeout |
-
-### 3.6 Bug detection + injection
-
-During any gate review (draft_gate, pre_approval_gate):
-- Detect workflow bugs, contract violations, or tool failures
-- Auto-file issue via `gh issue create --repo mfittko/dev-loops --assignee @me`
-- Append new issue to end of queue
-- Update `.pi/dev-loop-queue.json`
 
 ## 4. Implementation phases
 
@@ -130,11 +122,10 @@ During any gate review (draft_gate, pre_approval_gate):
 - [ ] Merge gate evidence check (`detect-checkpoint-evidence.mjs`) before each merge
 - [ ] Tests: merge flow, retrospective write
 
-### Phase 4: Self-healing + bug injection
+### Phase 4: Self-healing
 
 - [ ] Failure classification: acceptance-report parse failure, round cap, blocked, CI failure, timeout
 - [ ] Re-dispatch logic for recoverable failures
-- [ ] Bug detection hook during gate reviews → `gh issue create` + queue append
 - [ ] Pause-entry logic for blocked entries (continue remaining)
 - [ ] Tests: each failure mode, injection
 
@@ -155,13 +146,12 @@ During any gate review (draft_gate, pre_approval_gate):
 
 ## 5. Acceptance criteria (refined)
 
-- [ ] `dev-loop queue <number...>` subcommand exists, accepts issue and PR numbers
+- [ ] `dev-loops queue run` subcommand exists and runs the entries of the queue file, issues and PRs
 - [ ] Queue processes items sequentially in declared order
 - [ ] Queue merges autonomously when operator pre-authorized merge and all gates pass
 - [ ] Queue writes retrospective checkpoint after every merge
-- [ ] Workflow bugs discovered during gate review are auto-filed as issues and appended to queue end
 - [ ] `--parallel` flag enables opt-in parallel execution with file-overlap detection
-- [ ] `--after <issue>` enforces dependency ordering
+- [ ] `dependsOn` in the queue file enforces dependency ordering
 - [ ] Queue state persists to `.pi/dev-loop-queue.json` and is updated after every state transition
 - [ ] Queue self-heals: re-dispatches on parse failures, continues on round-cap, pauses on human blocks
 - [ ] `npm run verify` green
@@ -174,7 +164,7 @@ During any gate review (draft_gate, pre_approval_gate):
 | Unit tests | Queue state CRUD, CLI arg parsing, failure classification, overlap detection |
 | Integration tests | Sequential driver with mocked issue/PR lifecycle, dependency resolution |
 | Contract tests | Queue state schema compliance, retrospective checkpoint contract |
-| Smoke test | `dev-loop queue <real-issue-numbers>` with merge authorization |
+| Smoke test | `dev-loops queue run` over a queue file of real issues with merge authorization |
 
 ## 7. Risks
 
@@ -184,7 +174,6 @@ During any gate review (draft_gate, pre_approval_gate):
 | Parallel dispatch conflicts | File-overlap detection + serialization groups |
 | Unattended subagents after timeout | Queue re-dispatch on each cycle; run ID tracking |
 | Merge without proper gate evidence | Mechanical `detect-checkpoint-evidence.mjs` before every merge |
-| Queue grows unbounded from bug injection | Cap auto-filed issues per queue run (configurable) |
 
 ## 8. Config
 
@@ -192,7 +181,6 @@ During any gate review (draft_gate, pre_approval_gate):
 # .devloops additions
 queue:
   maxParallel: 3           # concurrency cap for --parallel
-  maxAutoFiledIssues: 10   # cap on bug-injected issues per queue run
   reDispatchMaxRetries: 1  # max re-dispatches for recoverable failures
 ```
 

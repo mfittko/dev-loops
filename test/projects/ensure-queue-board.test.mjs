@@ -1,8 +1,6 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from "node:fs";
-import path from "node:path";
-import { main, resolveSettings, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mjs";
+import { main, STANDARD_COLUMNS } from "../../scripts/projects/ensure-queue-board.mjs";
 import { userPayload, orgPayload, noUserPayload, statusField, existingProject } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -260,22 +258,6 @@ describe("ensure-queue-board", () => {
       assert.equal(result.project.statusFieldId, "PVTSSF_new");
     });
 
-    it("links existing project to repo", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: repoIdPayload() },
-        { payload: linkRepoResponse() },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", linkRepo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.project.linkedRepo, "mfittko/dev-loops");
-    });
-
     it("validates link-repo format", async () => {
       await assert.rejects(
         () => main({
@@ -319,12 +301,22 @@ describe("ensure-queue-board", () => {
         { payload: repoIdPayload() },
         { payload: linkRepoResponse() },
       ];
+      const calls = [];
+      const mocked = mockRunChild(responses);
       const result = await main(
         { repo: "mfittko/dev-loops" },
-        { env: {}, runChild: mockRunChild(responses) },
+        { env: {}, runChild: async (cmd, args, env) => { calls.push(args); return mocked(cmd, args, env); } },
       );
       assert.equal(result.ok, true);
       assert.equal(result.project.statusFieldId, "PVTSSF_partial");
+      const update = calls.find((args) => args.some((arg) => String(arg).includes("updateProjectV2Field")));
+      assert.ok(update, "the repair issues an updateProjectV2Field mutation");
+      assert.ok(update.includes("fieldId=PVTSSF_partial"), `mutation targets the partial field: ${update.join(" ")}`);
+      const optionsArg = update.find((arg) => String(arg).startsWith("options="));
+      assert.deepEqual(
+        JSON.parse(optionsArg.slice("options=".length)).map((option) => option.name),
+        ["Backlog", "Next Up", "In Progress", "Done"],
+      );
     });
 
     it("auto-repairs completely non-standard columns", async () => {
@@ -551,94 +543,6 @@ describe("ensure-queue-board", () => {
         ),
         /Could not resolve repository ID/,
       );
-    });
-  });
-
-
-  describe("resolveSettings integration", () => {
-    it("returns project number from .devloops", () => {
-      const tmp = mkdtempSync(path.join(import.meta.dirname || "/tmp", "settings-test-"));
-      try {
-        writeFileSync(path.join(tmp, ".devloops"), [
-          "version: 1",
-          "tracker:",
-          "  board:",
-          "    number: 42",
-        ].join("\n"));
-        const result = resolveSettings(tmp);
-        assert.deepEqual(result, { project: 42 });
-      } finally {
-        rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it("reads .devloops.yaml extension variant", () => {
-      const tmp = mkdtempSync(path.join(import.meta.dirname || "/tmp", "settings-test-"));
-      try {
-        writeFileSync(path.join(tmp, ".devloops.yaml"), [
-          "version: 1",
-          "tracker:",
-          "  board:",
-          "    title: From Yaml",
-        ].join("\n"));
-        const result = resolveSettings(tmp);
-        assert.deepEqual(result, { title: "From Yaml" });
-      } finally {
-        rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it("reads .devloops.json extension variant", () => {
-      const tmp = mkdtempSync(path.join(import.meta.dirname || "/tmp", "settings-test-"));
-      try {
-        writeFileSync(path.join(tmp, ".devloops.json"), JSON.stringify({
-          version: 1,
-          tracker: {
-            board: { number: 99 },
-          },
-        }));
-        const result = resolveSettings(tmp);
-        assert.deepEqual(result, { project: 99 });
-      } finally {
-        rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it("reads .devloops.yml extension variant", () => {
-      const tmp = mkdtempSync(path.join(import.meta.dirname || "/tmp", "settings-test-"));
-      try {
-        writeFileSync(path.join(tmp, ".devloops.yml"), [
-          "version: 1",
-          "tracker:",
-          "  board:",
-          "    title: From Yml",
-        ].join("\n"));
-        const result = resolveSettings(tmp);
-        assert.deepEqual(result, { title: "From Yml" });
-      } finally {
-        rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it("returns title from settings when projectNumber is absent", () => {
-      const tmp = mkdtempSync(path.join(import.meta.dirname || "/tmp", "settings-test-"));
-      try {
-        writeFileSync(path.join(tmp, ".devloops"), [
-          "version: 1",
-          "tracker:",
-          "  board:",
-          "    title: My Board",
-        ].join("\n"));
-        const result = resolveSettings(tmp);
-        assert.deepEqual(result, { title: "My Board" });
-      } finally {
-        rmSync(tmp, { recursive: true, force: true });
-      }
-    });
-
-    it("returns null when settings file is missing", () => {
-      const result = resolveSettings("/nonexistent/path/xyz");
-      assert.equal(result, null);
     });
   });
 

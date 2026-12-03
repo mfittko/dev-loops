@@ -56,8 +56,7 @@ Use this taxonomy consistently across docs, discovery surfaces, and tests:
 | Internal routed strategy modules | `issue-intake`, `copilot-pr-followup`, `local-implementation`, `final-approval` | keep internal-only behind `dev-loop`; do not expose as executable peer workflow entrypoints |
 | Reusable role agents | `developer`, `docs`, `review`, `fixer`, `quality`, `refiner` | keep role-agent use framed as reusable building blocks; the `review` role agent is distinct from the sanctioned read-only review entrypoint above |
 
-<!-- rule: FACADE-COPILOT-INTERNAL-ONLY -->
-`FACADE-COPILOT-INTERNAL-ONLY`: Any remaining specialized Copilot behavior stays internal-only behind `dev-loop`.
+Any remaining specialized Copilot behavior stays internal-only behind `dev-loop`.
 
 <!-- rule: FACADE-TAXONOMY-DRIFT-TEST -->
 `FACADE-TAXONOMY-DRIFT-TEST`: Regression tests MUST fail if this taxonomy drifts in wording or surfaced entrypoint assets.
@@ -74,7 +73,7 @@ The public router consumes one canonical current state with these top-level dime
 | `status` | `active` \| `waiting` \| `blocked` \| `approval_ready` \| `merge_ready` \| `done` |
 | `authorization` | `authorized` \| `needs_confirmation` \| `not_authorized` |
 
-The authoritative first-slice evaluator, status-report helper (`resolveAuthoritativeDevLoopStatus()`), and startup/resume bundle helper (`resolveAuthoritativeStartupResumeBundle()`) all live in `packages/core/src/loop/public-dev-loop-routing.mjs`. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
+The authoritative first-slice evaluator and startup/resume bundle helper (`resolveAuthoritativeStartupResumeBundle()`) all live in `packages/core/src/loop/public-dev-loop-routing.mjs`. Tests: `packages/core/test/public-dev-loop-routing-*.test.mjs`.
 
 ## Authoritative-state-first status reporting contract
 
@@ -128,7 +127,7 @@ Required authoritative inputs:
 - refreshed `linked_pr_ready_for_followup` for an issue target with a resolved linked PR: promote stale bootstrap waiting to the linked PR follow-up path, or fail closed if the linked-PR facts are incomplete/contradictory, instead of preserving the old bootstrap wait route
 - refreshed `prior_linked_pr_closed_unmerged` for a Copilot-owned issue target with `issueLinkageResolution=resolved_no_open_pr`: fail closed to reconcile instead of treating the issue as a healthy bootstrap wait or fresh issue-intake path
 
-A spec-change stop of `loop startup` emits top-level `issueReadiness` (`needs_clarification`) and `issueReadinessReason` (`spec_changed_since_grill` or `spec_change_read_failed`) beside a `needs_reconcile` bundle; the bundle itself carries neither `issueReadinessReason` nor a changed `issueReadiness`.
+A grill stop of `loop startup` (no clean grill, or a failed spec-change read) emits top-level `issueReadiness` (`needs_clarification`) and `issueReadinessReason` (`provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `await_answers`, `spec_changed_since_grill` or `spec_change_read_failed`) beside a `needs_reconcile` bundle; the bundle itself carries neither `issueReadinessReason` nor a changed `issueReadiness`.
 
 Resolved bundle output shape:
 
@@ -190,7 +189,7 @@ Resolved bundle output shape:
       "reason": "..."
     },
     "stateRefresh": {
-      "boundaryKind": "post_watch_or_probe | startup_resume_refresh | authoritative_status_refresh",
+      "boundaryKind": "post_watch_or_probe | startup_resume_refresh",
       "refreshRequired": true,
       "refreshReason": "..."
     }
@@ -209,7 +208,8 @@ Fail-closed semantics:
   - `bundleKind = needs_reconcile`
   - `routeKind = needs_reconcile`
   - `selectedStrategy = null` in the canonical bundle (`none` is permitted only as the startup wrapper's display key)
-  - `loopState = unknown`
+  - `loopState` = the passed resolved `loopState`, or `unknown` when none was resolved
+  - `executionMode` = the requested mode
   - `nextAction` must instruct reconciliation before routing/status answers
 - `loop build-envelope` MUST accept that intentional null strategy and emit an actionable terminal reconciliation envelope; it MUST NOT coerce the result into a routed strategy
   - exception: a `config_load_failed` startup (`bundle.configError` present) stops at its `nextAction`, and `loop build-envelope` refuses it with `config_load_failed` (`CONFIG-LOAD-FAIL-CLOSED` in [Artifact authority contract](artifact-authority-contract.md))
@@ -269,7 +269,7 @@ Do not create, read, or update `docs/phases/phase-<n>.md` for the same tracker-b
 
 For Copilot-first issue flows (`currentState.target.kind=issue`, `ownership=copilot`, and no linked PR), orchestration must resolve this seam from authoritative issue facts before follow-up routing:
 
-1. `issueReadiness=needs_clarification` → ask clarification questions and stop before assignment (`issueAssignmentSeam=needs_refinement`); when `issueReadinessReason` is set, follow the startup `nextAction` instead: `spec_changed_since_grill` routes to a re-grill and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
+1. `issueReadiness=needs_clarification` → ask clarification questions and stop before assignment (`issueAssignmentSeam=needs_refinement`); when `issueReadinessReason` is set, follow the startup `nextAction` instead: `provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `await_answers` and `spec_changed_since_grill` route to a grill (`GRILL-SUBLOOP-SIMPLICITY-REVIEW`) and `spec_change_read_failed` routes to a startup retry (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`)
 2. `issueReadiness=ready` + `issueAssignmentState=unassigned` + `authorization=needs_confirmation` → ask for explicit assignment confirmation (`issueAssignmentSeam=ready_needs_assignment_confirmation`)
 3. `issueReadiness=ready` + `issueAssignmentState=unassigned` + `authorization=authorized` → assign `copilot-swe-agent` now before PR/bootstrap/watch follow-up (`issueAssignmentSeam=ready_assign_now`)
 4. `issueReadiness=ready` + `issueAssignmentState=assigned_to_copilot` → assignment seam satisfied; proceed to follow-up (`issueAssignmentSeam=assigned_to_copilot`)
@@ -283,7 +283,7 @@ This script-layer gate is a distinct seam from the Copilot-first assignment seam
 The `review` route stays read-only: no assignee claim, no branch push, no fix commit, no board move, and no lifecycle gate evidence. It never satisfies `draft_gate` or `pre_approval_gate`. Every write-capable route stays gated.
 
 - assigned to another human, or co-assigned to the viewer AND another human (contested, not sole): foreign-ownership error naming the OTHER assignee(s), never the viewer; no readiness bundle
-- unassigned: not-claimed error naming the `--claim` re-run and the claim command (`dev-loops-run scripts/github/edit-issue.mjs`/`edit-pr.mjs --add-assignee @me`); no readiness bundle. With `--claim` (valid only with `--issue`/`--pr`; rejected with `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike`), startup runs that one assignee write (open targets only, and only after a successful read that showed no assignee; on the PR path an unreadable linked issue refuses the claim) and continues. A started `--claim` also writes or reuses `<worktree>/.pi/dev-loop-run-context.json`; outside a linked worktree with no resolvable run id it returns `needs_reconcile` with the `loop ensure-worktree` command. `--claim` is a no-op when the viewer or Copilot already owns the target, never changes a foreign assignee, and is never implied
+- unassigned: not-claimed error naming the `--claim` re-run and the claim command (`dev-loops-run scripts/github/edit-issue.mjs`/`edit-pr.mjs --add-assignee @me`); no readiness bundle. `--claim` (valid only with `--issue`/`--pr`; rejected with `--review`, `--ui-review`, `--input`, `--plan-file`, `--spike`) makes startup run that one assignee write (open targets only, and only after a successful read that showed no assignee; on the PR path an unreadable linked issue refuses the claim) and continue. A started `--claim` also writes or reuses `<worktree>/.pi/dev-loop-run-context.json`; outside a linked worktree with no resolvable run id it returns `needs_reconcile` with the `loop ensure-worktree` command. `--claim` is a no-op when the viewer or Copilot already owns the target, never changes a foreign assignee, and is never implied
 - assigned to the viewer alone: proceed
 - assigned to `copilot-swe-agent`: unaffected; the Copilot-first seam above still governs; the viewer login is never resolved for this case
 - the PR path also fails closed when the PR's linked issue is assigned to another human; the issue owner owns the whole loop
@@ -292,7 +292,7 @@ The `review` route stays read-only: no assignee claim, no branch push, no fix co
 Claiming is NOT compare-and-swap: `gh issue/pr edit --add-assignee @me` can land two racing contributors as co-assignees. Three layers keep ownership safe:
 
 1. `resolve-active-board-item.mjs` (Next Up pickup) claims an unassigned candidate, then immediately RE-READS its assignees. Sole: proceed. A re-read that shows another human is a GENUINE contest only when the viewer's own claim is verified present in that same re-read (case-insensitive membership check). When the re-read shows only another human and the viewer's `@me` is not yet visible, the pickup best-effort self-unclaims and skips without touching the other assignee (`claim_not_visible_post_read`). A genuine contest resolves through a deterministic tiebreak: the case-insensitive lexicographically-smallest login wins. The **loser** self-unassigns (`--remove-assignee @me`) and skips to the next candidate. The **winner** removes the OTHER contender's login (`--remove-assignee <their login>`) before proceeding, so a loser that raced past its own re-read fails closed as foreign on its next ownership read.
-2. The issue-intake procedure claims a directly-targeted issue before invoking startup, or via `loop startup --claim` (open targets only), with the same claim semantics. A `--claim` run does not re-read assignees after the write, so two concurrent `--claim` runs share the existing non-atomic claim window (accepted residual; claim race handling is unchanged).
+2. The issue-intake procedure claims a directly-targeted issue before invoking startup, or via `loop startup --claim` (open targets only), with the same claim semantics. A `--claim` run does not re-read assignees after the write, so two concurrent `--claim` runs share the existing non-atomic claim window (accepted residual).
 3. Every contributor's own `resolve-dev-loop-startup.mjs` invocation re-derives sole ownership from scratch and fails closed on any contested (non-sole) state. This is the backstop when a pickup-side re-read, tiebreak or removal is interrupted; those failure paths also best-effort self-unassign so an aborted pick does not strand a phantom claim.
 
 Every ownership read that observes contention (contested or foreign) fails closed. Two residual windows remain and are accepted:
@@ -329,8 +329,8 @@ For issue targets, authoritative issue↔PR linkage resolution remains part of s
 
 - when canonical issue state includes `linkedPr`, route selection first uses that linked PR as the authoritative routable artifact
 - when canonical issue state does **not** include `linkedPr`, status/reporting consumers must still require explicit authoritative linkage resolution before asserting there is no open linked PR
-- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled
-  Issue and PR startup reuse the same PR route and derive ownership from its author. For coordinator startup and emission, a single GitHub `closingIssuesReferences` issue populates the existing target issue field; several closing issues refuse with the candidate list. Zero keeps the existing issue-less authority (a promoted plan file or the validated lightweight PR-body spec) and binds no target issue. `--issue` startup refuses when the linked PR's single closing issue is not the requested issue, including when the PR closes no issue. Authorized human linked drafts carry the same draft-gate continuation through either entrypoint. Lifecycle umbrella refinement keeps its existing multi-issue resolver. See ADR 0264 (`docs/decisions/0264-single-closing-issue-coordinator-startup.md`).
+- <!-- rule: FACADE-LINKED-PR-SINGLE-ARTIFACT --> `FACADE-LINKED-PR-SINGLE-ARTIFACT`: when authoritative linkage resolves an already-open linked PR, that PR is the only canonical active artifact for the issue during follow-up; startup/status/follow-up MUST reuse it and MUST fail closed against opening another PR until the prior state is explicitly reconciled; a body whose single `Closes #<n> [slice: <id>]` line names the issue skips the sibling check, and `pr create` still fails closed without that line
+  Issue and PR startup reuse the same PR route and derive ownership from its author. For coordinator startup, a single GitHub `closingIssuesReferences` issue populates the existing target issue field; several closing issues refuse with the candidate list unless `--issue <n>` names one of them, which startup then binds, and the refusal's `recovery` names `loop startup --issue <lowest candidate>`. Emission reads no `--issue`: it accepts the startup-recorded issue while that issue is still one of the live closing issues, and a secondary closing issue linked after startup is ownership-checked at the next startup. Zero keeps the existing issue-less authority (a promoted plan file or the validated lightweight PR-body spec) and binds no target issue. `--issue` startup refuses when the linked PR's single closing issue is not the requested issue, including when the PR closes no issue. Authorized human linked drafts carry the same draft-gate continuation through either entrypoint. Lifecycle umbrella refinement keeps its existing multi-issue resolver. See ADR 0264 (`docs/decisions/0264-single-closing-issue-coordinator-startup.md`).
 
 ## Deterministic routing order
 
@@ -444,7 +444,10 @@ Any conflict that would materially change artifact identity, ownership truth, or
 
 The bounded allow-list is exported from `packages/core/src/loop/public-dev-loop-routing.mjs` as `DEV_LOOP_VARIATION_PARAMETER_CONTRACT`.
 
-`issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution. `issueReadinessReason` additionally stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`).
+`issueReadiness` and `issueAssignmentState` are **not** part of that bounded variation-parameter allow-list. They are authoritative issue-state facts used for the Copilot-first unassigned-issue seam during startup/status/routing resolution. `issueReadinessReason` additionally stops `loop startup` on every target preference (`GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL`, `GRILL-SUBLOOP-SIMPLICITY-REVIEW`).
+
+<!-- rule: GRILL-SUBLOOP-SIMPLICITY-REVIEW -->
+`GRILL-SUBLOOP-SIMPLICITY-REVIEW`: an issue pickup in `loop startup` MUST fail closed before any claim write, on every target preference and with `--issue <n> --lightweight`, unless the grill detector (`scripts/loop/detect-refinement-grill-state.mjs`) returns `grill_clean` for the issue. `grill_clean` needs recorded provenance, a `## Simplest design` section in the body and a `simplicity-review: <n> findings, <n> corrected, <n> rejected` line in the latest results comment (the latest by `createdAt`, with findings equal to corrected plus rejected). The `## Simplest design` section counts outside code fences. Startup and the grill detector read these facts and the open-gap check through one reader (`buildGrillFactsSnapshot`), so both see the same comments (with `--repo` and `--number` the detector takes the fetched comments over `--comments-file`) and return the same state. The two simplicity facts apply to an issue only. The stop reports `issueReadinessReason` (`provenance_missing`, `simplest_design_missing`, `simplicity_review_missing`, `await_answers` or `spec_changed_since_grill`) and prints the grill command. A failed read stops with the `loop startup --issue <n>` retry command, which repeats the caller's `--claim` and `--lightweight`. A grill stop keeps the foreign-owner refusal and skips the claim write and the unassigned refusal. Four routes keep their behavior: resuming an issue or PR with an open PR, `--lightweight` without an issue, `prefer_local` with the `phase-docs` input source, and local plan files. The grill gives its spec to one fresh `review` agent that did not write it, with the prompts of `refinement.roles` (shipped default `kiss` and `yagni`), corrects or rejects each finding with cited evidence, and records the `simplicity-review:` line only in the results comment of a `grill-clean` verdict. Nothing writes a waiver line. Who wrote a results comment stays outside the check (ADR 0084, amended by ADR 0154).
 
 ### Explicit non-parameters for this slice
 

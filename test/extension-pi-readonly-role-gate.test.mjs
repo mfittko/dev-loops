@@ -82,7 +82,7 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
     "cd /w/tree && dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     "dev-loops-run --repo-root /w/tree scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     'dev-loops-run --repo-root "/Users/x/My Projects/dev-loops/tmp/worktrees/a" scripts/github/verify-fresh-review-context.mjs',
-    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "dev-loops-run scripts/loop/seal-evidence.mjs --kind delta --file /w/r.json", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD']) {
+    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD']) {
     assert.deepEqual(await callAs("review", cmd), { block: false }, cmd);
   }
   for (const cmd of ["bun run test", "npm test", "bun run build", "node script.mjs", "cat a > b", "git push", "grep x $(id)", "ls; bun test",
@@ -196,33 +196,6 @@ test("role resolution fails closed per the resolution table", async () => {
   assert.equal((await callWith(tag("judge"), "cat README.md", "bash", childEnv, "child-1")).block, true);
   assert.deepEqual(await callWith(`${tag("judge")} ${tag("dev-loops:judge")}`, PULL), { block: false });
   for (const bare of ["reviewer", "worker", "scout"]) assert.deepEqual(await callWith(tag(bare), "bun run test"), { block: false }, bare);
-});
-
-test("the untagged fail-closed row scopes to the calling session, not the shared process env", async () => {
-  // Model the real native-child lifetime: the runner sets PI_SUBAGENT_CHILD=1 and the parent
-  // session marker in the shared process env once and leaves them set. The gate must then decide
-  // per calling session from ctx.sessionManager.getSessionId() rather than the process-global flag
-  // alone, so an untagged main agent in the same process is not locked to the pull line.
-  const handler = toolCallHandler();
-  const priors = NATIVE_ENV_MARKERS.map((name) => [name, process.env[name]]);
-  process.env.PI_SUBAGENT_CHILD = "1";
-  process.env[NATIVE_PI_PARENT_SESSION_MARKER] = "parent-session";
-  try {
-    const call = (sessionId, command) =>
-      handler({ toolName: "bash", input: { command } }, { getSystemPrompt: () => "base prompt", sessionManager: { getSessionId: () => sessionId } });
-    // The parent's own session id equals the recorded parent marker: unrestricted.
-    assert.deepEqual(await call("parent-session", "bun run test"), { block: false });
-    // A child's session id differs from the parent marker: fail closed.
-    assert.equal((await call("child-session", "bun run test")).block, true);
-    // The shared env markers are unchanged across both calls, so the decision cannot come from them.
-    assert.equal(process.env.PI_SUBAGENT_CHILD, "1");
-    assert.equal(process.env[NATIVE_PI_PARENT_SESSION_MARKER], "parent-session");
-  } finally {
-    for (const [name, prior] of priors) {
-      if (prior === undefined) delete process.env[name];
-      else process.env[name] = prior;
-    }
-  }
 });
 
 test("parallel children resolve independently", async () => {

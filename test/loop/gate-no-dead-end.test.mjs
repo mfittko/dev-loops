@@ -5,15 +5,12 @@ import { test } from "bun:test";
 
 import {
   BLOCKED_ON,
-  CAP_ROUND_REFUSAL,
   evaluatePrGateCoordination,
   PR_CHECKPOINT_ACTION,
 } from "../../packages/core/src/loop/pr-gate-coordination.mjs";
 import { hasRunnableCommand, isTyped, isTypedOrKnownGap, KNOWN_GAPS } from "../../packages/core/src/loop/gate-no-dead-end.mjs";
 import { DISPOSITION, STATE } from "../../packages/core/src/loop/copilot-loop-state.mjs";
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { parseExtendCapRoundChainCliArgs } from "../../scripts/loop/extend-cap-round-chain.mjs";
-import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // Issue 3105 slice 1: no-dead-end invariant. Every report_blocked result names who decides
 // (`blockedOn`) or the command an agent can run (`agentRemedy.command`), unless it is a listed
@@ -25,7 +22,7 @@ const HEAD = "abc123456789";
 const CLEAN = gate("abc1234", "clean");
 
 function* walk() {
-  const draftCapFacts = [{}, { draftRoundRefused: true }, { draftCapRoundFixed: true }, { draftRoundRefused: true, draftCapRoundFixed: true }];
+  const draftCapFacts = [{}, { draftRoundRefused: true }, { capBrakes: { gate: "pre_approval_gate", round: 4, cap: 2, items: ["fp [medium] x"] } }];
   for (const lifecycleState of Object.values(STATE)) {
     for (const prDraft of [true, false]) {
       for (const ciStatus of ["success", "failure", "pending", "none", "crediblyGreen"]) {
@@ -83,6 +80,42 @@ test("every report_blocked result is typed or a listed known gap", () => {
   for (const [id, count] of hits) assert.ok(count > 0, `stale known-gap entry: ${id}`);
 });
 
+// ADR 0271 / ADR 0332: the body-only draft_gate act list. A full 40-hex head binds the list, so the body-only report_blocked branch is walked.
+test("every body-only act list block is typed, with and without a blocker", () => {
+  const FULL = "a".repeat(40);
+  const findings = gate(FULL, "findings_present");
+  let removedRemedy = 0;
+  for (const [blockers, extra] of [[[], {}], [[{ item: "pick a design" }], {}]]) {
+    const input = {
+      pr: 7, repo: "o/r", currentHeadSha: FULL, prDraft: true, lifecycleState: STATE.PR_DRAFT_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED,
+      ciStatus: "success", maxCopilotRounds: 2, draftGate: findings, draftGateMarker: findings,
+      draftOpenActList: { headSha: FULL, openActCount: 2, blockers, bodyOnly: true }, ...extra,
+    };
+    const result = evaluatePrGateCoordination(input);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, JSON.stringify({ blockers, extra }));
+    assert.ok(isTypedOrKnownGap(input, result), JSON.stringify({ blockers, extra }));
+    if (blockers.length === 0) {
+      assert.match(result.agentRemedy.command, /cli\/index\.mjs gate upsert-verdict /);
+      const { agentRemedy: _drop, ...stripped } = result;
+      assert.equal(isTypedOrKnownGap(input, stripped), false);
+      removedRemedy += 1;
+    } else assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  }
+  assert.equal(removedRemedy, 1);
+});
+
+test("a blocked draft verdict routes the fixer only when the act list is operator-cleared", () => {
+  const FULL = "a".repeat(40);
+  const blocked = gate(FULL, "blocked");
+  const route = (operatorCleared) => evaluatePrGateCoordination({
+    pr: 7, repo: "o/r", currentHeadSha: FULL, prDraft: true, lifecycleState: STATE.PR_DRAFT_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    ciStatus: "success", maxCopilotRounds: 2, draftGate: blocked, draftGateMarker: blocked,
+    draftOpenActList: { headSha: FULL, openActCount: 1, blockers: [], ...(operatorCleared ? { operatorCleared: true } : {}) },
+  });
+  assert.equal(route(true).nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+  assert.notEqual(route(false).nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
 test("the predicate flags a typed result with its remedy stripped", () => {
   const input = { pr: 7, repo: "o/r", currentHeadSha: HEAD, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, prTitle: "WIP: x", draftGate: CLEAN, draftGateMarker: CLEAN, ciStatus: "success", maxCopilotRounds: 0 };
   const typed = evaluatePrGateCoordination(input);
@@ -111,7 +144,7 @@ test("early-surface stops are typed across sizeBudget and adrTripwire", () => {
         stuckSeen += 1;
         assert.ok(isTypedOrKnownGap(input, result), JSON.stringify({ sizeBudget, adrTripwire, ids }));
         if (sizeBudget?.waivable === false) assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
-        else if (ids.pr) assert.match(result.agentRemedy.command, /^git fetch origin && dev-loops loop startup --pr 7$/);
+        else if (ids.pr) assert.match(result.agentRemedy.command, /^git fetch origin && node <dev-loops-package-root>\/cli\/index\.mjs loop startup --pr 7$/);
       }
     }
   }
@@ -150,6 +183,7 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
     "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 7 --title 'map a -> b'",
     "dev-loops-run scripts/github/edit-pr.mjs --repo o/r --pr 7 --title 'support Map<K, V>'",
     "dev-loops loop startup --pr 7",
+    "node <dev-loops-package-root>/cli/index.mjs loop startup --pr 7",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 7",
     "git fetch origin && dev-loops loop startup --pr 7",
     "dev-loops-run scripts/github/edit-pr.mjs --repo mfittko/dev-loops --pr 7 --title 'feat: <x> title'",
@@ -158,8 +192,9 @@ test("hasRunnableCommand accepts quoted angle brackets and rejects unfilled plac
   const bad = [
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <repo> --pr <n> --timeout 600",
     "dev-loops loop startup --pr <n>",
+    "node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --head-sha <sha>",
     "dev-loops-run scripts/github/wait-pr-checks.mjs --repo <owner/name> --pr 7",
-    "dev-loops gate extend-cap-round-chain --head <40-hex>",
+    "dev-loops gate resolve-validation --head <40-hex>",
     "",
     "   ",
   ];
@@ -183,30 +218,19 @@ test("a repo that is not a plain slug or a non-positive pr names the operator", 
 // and every remedy text the cap-round tools print names a command in the CLI registry.
 const COMMAND_PATTERN = /(?:dev-loops|cli\/index\.mjs|\$\{CLI\}) (gate|loop|pr) ([a-z][a-z-]*)/g;
 
-test("every cap-round block is typed: a command that parses on the extension route, or the operator", () => {
-  const failures = [undefined, ...Object.keys(CAP_ROUND_REFUSAL)];
-  let commands = 0;
-  for (const draftCapRoundFailure of failures) {
-    const result = evaluatePrGateCoordination({ pr: 7, repo: "o/r", currentHeadSha: HEAD, prDraft: true, lifecycleState: STATE.PR_DRAFT_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftRoundRefused: true, draftCapRoundFixed: false, draftCapRoundFailure });
-    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED, String(draftCapRoundFailure));
-    assert.ok(isTyped(result), `${draftCapRoundFailure} is untyped`);
-    if (!result.agentRemedy) { assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION, String(draftCapRoundFailure)); continue; }
-    commands += 1;
-    const command = result.agentRemedy.command;
-    assert.ok(hasRunnableCommand(command), command);
-    const [, group, sub, ...args] = command.split(" ");
-    assert.ok(SUBCOMMAND_ROUTES[group]?.[sub], `${command} is not a CLI command`);
-    assert.doesNotThrow(() => (sub === "upsert-verdict" ? parseUpsertCheckpointVerdictCliArgs : parseExtendCapRoundChainCliArgs)(args), command);
-  }
-  assert.ok(commands >= 4);
+test("a refused draft cap round is typed: the operator decision, never a command (ADR 0324)", () => {
+  const result = evaluatePrGateCoordination({ pr: 7, repo: "o/r", currentHeadSha: HEAD, prDraft: true, lifecycleState: STATE.PR_DRAFT_NO_FEEDBACK, loopDisposition: DISPOSITION.ACTION_REQUIRED, ciStatus: "success", maxCopilotRounds: 0, draftRoundRefused: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.ok(isTyped(result), "the refusal is untyped");
+  assert.equal(result.agentRemedy, undefined);
+  assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
 });
 
 test("the remedy texts of the cap-round tools name only CLI commands that exist", () => {
-  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs", "scripts/loop/extend-cap-round-chain.mjs", "scripts/loop/check-pre-push-delta.mjs"]) {
+  for (const file of ["packages/core/src/loop/pr-gate-coordination.mjs"]) {
     const source = readFileSync(path.join(import.meta.dir, "..", "..", file), "utf8");
     const seen = [...source.matchAll(COMMAND_PATTERN)].map((m) => `${m[1]} ${m[2]}`);
     assert.ok(seen.length > 0, file);
     for (const command of seen) { const [group, sub] = command.split(" "); assert.ok(SUBCOMMAND_ROUTES[group]?.[sub], `${file} names the missing command "${command}"`); }
-    if (!file.endsWith("check-pre-push-delta.mjs")) assert.doesNotMatch(source, /check-pre-push-delta\.mjs --result`|run check-pre-push-delta\.mjs --result/, `${file} names a script instead of a command`);
   }
 });

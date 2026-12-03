@@ -15,6 +15,7 @@ only headline changes back to any `.md` that exists.
 | dev-loops: A Deep Dive | [`dev-loops-deep-dive.html`](dev-loops-deep-dive.html) | Explicit handoffs on a state graph (Part 1) and measuring the waiting between actions (Part 2). |
 | The State Graph Is the Surface | [`state-graph-surface.html`](state-graph-surface.html) | How authoritative state, bounded loops, evidence, and human authority compose into one control surface. |
 | Finding the flow | [`finding-the-flow.html`](finding-the-flow.html) | A company-wide talk about enforced workflows, recovery, and reliable AI agents, using dev-loops as a case study. |
+| How dev-loops Decided Itself Into Shape | [`how-dev-loops-decided-itself.html`](how-dev-loops-decided-itself.html) | The history narrated through the decision log. The Pages build does not publish this deck. |
 
 Finding the flow is a 43-slide presentation for a 60-minute session
 (50 minutes including an exercise, plus 10 minutes for questions), with [speaker notes](finding-the-flow-speaker-notes.md)
@@ -67,10 +68,3 @@ only the script and workflow are committed.
 
 Pages is enabled (repo **Settings → Pages → Source: GitHub Actions**), so no
 manual step is needed — merging to `main` deploys. The audience is public.
-
-### Private-repo caveat
-
-This repo is private. A **public** Pages site from a private repo requires a
-plan that permits it (GitHub Pro/Team/Enterprise). Pages is currently enabled;
-if it is ever disabled, the deploy job will fail until it is re-enabled (the
-build job, which makes no Pages API call, still succeeds).

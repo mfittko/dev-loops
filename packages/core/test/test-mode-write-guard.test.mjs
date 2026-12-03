@@ -144,11 +144,9 @@ test("AC2 commentIssue with an injected run stub runs normally", async () => {
   assert.equal(result.ok, true);
 });
 
-// Guard fires before the run seam even for a non-happy stub sentinel: proves the
-// throw is at the guard, not deep in the write.
-test("AC3 the run seam is never invoked when the guard fails closed", async () => {
-  // Default (live) run + test mode → guard throws; the failIfCalled sentinel is
-  // NOT the injected seam here, so we assert the default path throws first.
+// The unstubbed call throws the guard error itself, and an injected stub passes the guard.
+test("AC3 an unstubbed createIssue throws the guard error, and an injected run stub passes the guard", async () => {
+  // Default (live) run + test mode → the guard throws.
   await assert.rejects(
     () => createIssue({ repo: "owner/repo", title: "t", body: "b" }),
     (err) => err.code === "GH_WRITE_UNSTUBBED_IN_TEST" && err.message.includes("live GitHub write path"),

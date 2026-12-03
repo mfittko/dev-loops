@@ -8,9 +8,7 @@ import { fileURLToPath } from "node:url";
 
 import { collectGeneratedAssets, checkAssets, writeAssets } from "../../scripts/claude/generate-claude-assets.mjs";
 import { rewriteCliInvocation, stripPiOnlyBlocks, transformSkill } from "../../packages/core/src/claude/asset-generation.mjs";
-import { validateJudgeVerdict } from "../../packages/core/src/loop/gate-fanin.mjs";
 import { decideBashGate } from "../../packages/core/src/claude/hook-decisions.mjs";
-import { computeContentDigest, computeSpecDigest, specCriterionIds, validateSpecAuthorityVerdict } from "../../packages/core/src/loop/spec-authority.mjs";
 
 // #772: the committed .claude tree must be byte-reproducible from the canonical sources.
 // If a source agent/skill changes, the generator must be re-run and the result committed.
@@ -70,9 +68,8 @@ test("shared docs + dev-loop templates are bundled so generated skill links reso
   assert.ok(followup, "copilot-pr-followup skill must be generated");
   const source = "skills/copilot-pr-followup/SKILL.md";
   const raw = fs.readFileSync(path.join(repoRoot, source), "utf8");
-  const { version } = JSON.parse(fs.readFileSync(path.join(repoRoot, "package.json"), "utf8"));
   assertPiOnlyProjection(raw, followup.content);
-  assert.equal(followup.content, transformSkill({ source, raw, version }));
+  assert.equal(followup.content, transformSkill({ source, raw }));
 });
 
 test("Pi-runtime-only prose is stripped from generated assets but retained in source (#817)", () => {
@@ -93,7 +90,9 @@ test("the generated dev-loop agent carries the fixer dispatchPayload sentence of
   assert.equal(generated.includes("worker or fixer dispatch names the linked issue"), false);
 });
 
-test("judge fixture writes both valid verdicts with read, search, write and a pull-only shell", () => {
+// The verdict shapes are covered by packages/core/test/gate-fanin.test.mjs (validateJudgeVerdict) and
+// packages/core/test/spec-authority.test.mjs (validateSpecAuthorityVerdict); this test pins the judge projection.
+test("judge agent projection names both verdict files and keeps the pull-only Bash denial wording", () => {
   const source = fs.readFileSync(path.join(repoRoot, "agents/judge.agent.md"), "utf8");
   const generated = collectGeneratedAssets({ repoRoot }).find((a) => a.target === ".claude/agents/judge.md")?.content;
   assert.match(source, /^tools: read, search, bash, write$/m);
@@ -110,46 +109,8 @@ test("judge fixture writes both valid verdicts with read, search, write and a pu
   assert.equal(decideBashGate({ command: "shasum -a 256 x", agentType: "judge" }).decision, "deny");
   assert.match(generated, /^tools: .*\bGrep\b.*\bGlob\b/m);
   assert.doesNotMatch(generated, /sha256 differs/);
-  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "judge-tool-fixture-"));
-  try {
-    const headSha = "a".repeat(40);
-    const spec = { acceptanceCriteria: ["Fix the finding"], definitionOfDone: ["Both verdicts are valid"], nonGoals: ["No process execution"] };
-    const findings = [{ summary: "The finding needs a fix" }];
-    fs.writeFileSync(path.join(dir, "spec.json"), JSON.stringify(spec));
-    fs.writeFileSync(path.join(dir, "findings.json"), JSON.stringify(findings));
-    const paths = ["judge-verdict.json", "spec-authority-verdict.json"];
-    const tools = {
-      read: (name) => JSON.parse(fs.readFileSync(path.join(dir, name), "utf8")),
-      search: (term) => source.includes(term) && generated.includes(term),
-      write: (name, value) => {
-        assert.ok(paths.includes(name), "judge writes only its two verdict artifacts");
-        fs.writeFileSync(path.join(dir, name), JSON.stringify(value));
-      },
-    };
-    assert.ok(paths.every((name) => tools.search(name)), "both verdict paths are in both judge prompts");
-    const checkedSpec = tools.read("spec.json");
-    const checkedFindings = tools.read("findings.json");
-    const specDigest = computeSpecDigest(checkedSpec);
-    const contentDigest = computeContentDigest("reviewed content");
-    tools.write(paths[0], {
-      headSha,
-      scopeDrift: { verdict: "within_scope", rationale: "The finding matches the acceptance criterion", driftedAreas: [] },
-      dispositions: checkedFindings.map((_, index) => ({ index, disposition: "act", rationale: "Fix the finding", title: "t", detail: "d", fix: "f", criterion: "ac:0" })),
-    });
-    tools.write(paths[1], {
-      specDigest, headSha, contentDigest,
-      decisions: checkedFindings.map((_, index) => ({
-        index, specDigest, headSha, contentDigest,
-        outcome: "valid_compliant", checkedCriteria: specCriterionIds(checkedSpec),
-        rationale: "The fix satisfies the complete fixture spec", authorizedRemediation: "Fix the finding", defectClass: "c", siteQuery: "q",
-      })),
-    });
-    assert.equal(validateJudgeVerdict(tools.read(paths[0])).dispositions[0].disposition, "act");
-    assert.equal(validateSpecAuthorityVerdict(tools.read(paths[1]), {
-      findingsCount: checkedFindings.length, criterionIds: specCriterionIds(checkedSpec),
-    }).decisions[0].outcome, "valid_compliant");
-  } finally {
-    fs.rmSync(dir, { recursive: true, force: true });
+  for (const name of ["judge-verdict.json", "spec-authority-verdict.json"]) {
+    assert.ok(source.includes(name) && generated.includes(name), `${name} is in both judge prompts`);
   }
 });
 
@@ -257,7 +218,8 @@ test("direct slash commands are generated and map to the public dev-loop entrypo
   // Guard every canonical strategy id, in both underscore (strategy id) and hyphenated
   // (skill-dir) form, so an accidental `copilot-pr-followup` reference also fails.
   const internalStrategy = /copilot[_-]pr[_-]followup|issue[_-]intake|local[_-]implementation|reviewer[_-]fixer|final[_-]approval/;
-  for (const name of ["start", "auto", "continue", "start-spike", "info"]) {
+  for (const name of ["loop-start", "loop-auto", "loop-continue", "loop-start-spike", "loop-info"]) {
+    assert.ok(byTarget.has(`.claude/commands/${name}.md`), `expected generated command ${name}.md`);
     assert.equal(
       internalStrategy.test(byTarget.get(`.claude/commands/${name}.md`)),
       false,

@@ -6,12 +6,11 @@ import path from "node:path";
 import { parse as parseYaml } from "yaml";
 import { fileURLToPath } from "node:url";
 import { z } from "zod";
-import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath } from "../analysis/diff-analyzer.mjs";
+import { classifyFile, compileClassifyRules, isDevLoopConfigSourcePath, matchesGlob } from "../analysis/diff-analyzer.mjs";
 import { ChangeCategory, resolveDynamicAngles } from "../analysis/change-classifier.mjs";
 import { isClaudeHarness } from "../loop/run-context.mjs";
 import { REVIEWER_UNIT_COMBINED_ANGLES_LIMIT, REVIEWER_UNIT_MAX_ANGLES } from "../loop/reviewer-unit-bound.mjs";
 import { trimmedOrNull } from "../loop/normalize.mjs";
-import { matchesDiffExcludeGlob } from "../loop/review-dispatch-plan.mjs";
 
 // ============================================================================
 // Sub-schemas
@@ -30,7 +29,7 @@ const InputSourceConfig = z.enum(["tracker", "phase-docs"]).describe("Where loca
 // per-harness model id; `null` means "inherit" (no model override, a genuine
 // no-op on that harness). Pi ships null on every built-in tier, so zero-config
 // resolution is a no-op on Pi until an operator sets concrete Pi ids.
-export const BUILTIN_TIER_ALIASES = Object.freeze(["low", "high"]);
+const BUILTIN_TIER_ALIASES = Object.freeze(["low", "high"]);
 
 // Both Claude tiers resolve to opus: Opus 5.5 is currently the most
 // cost-efficient Claude model per task (fewer turns than sonnet on fixer runs).
@@ -51,8 +50,7 @@ const BUILTIN_ROLE_TIERS = Object.freeze({
   refiner: "high",
   review: "high",
   // The pre-push reviewer (skills/docs/pre-pr-review-contract.md) runs one
-  // fresh-context general-purpose reviewer before the first push (full mode)
-  // and before a gate act-list fix push (delta mode). Default tier
+  // fresh-context general-purpose reviewer before the first push. Default tier
   // is high (strongest): with zero config that resolves to opus on Claude and
   // null (inherit) on Pi. Operators opt into a concrete strong model per
   // harness via models.tiers/roleTiers.
@@ -190,7 +188,7 @@ const RefinementConfig = z.strictObject({
   maxCopilotRounds: z.number().int().nonnegative().default(5).describe("Automated Copilot review rounds before converging; 0 disables Copilot review."),
   requireCopilotConvergenceAtLatestHead: z.boolean().default(false).describe("Require a converged Copilot review at the latest head. False (default): one converged Copilot review stands for later heads, which pre_approval_gate covers. True: a significant change after convergence opens a new Copilot cycle."),
   lowSignal: LowSignalConfig.optional().describe("Early-stop policy for low-signal Copilot rounds."),
-  roles: z.array(z.string().trim().min(1)).describe("Review lenses the refinement fan-out dispatches.").optional(),
+  roles: z.array(z.string().trim().min(1)).describe("Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review).").optional(),
 });
 
 // Per-angle surface scope: how much of the gate-context bundle an angle needs
@@ -287,7 +285,7 @@ const ValidationCommand = z.string().trim().min(1).max(500)
   .regex(/^[^\p{Cc}]+$/u, "command must be one line with no control characters");
 
 const ChangelogConfig = z.strictObject({
-  required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation, in pre-push-delta results and in `test:docs`. Default `false`: the rule is skipped.").optional(),
+  required: z.boolean().describe("`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped.").optional(),
 }).describe("Changelog completeness opt-in. Only `required: true` enables the check; file presence never does. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*` or the extension defaults.");
 
 export const ValidationConfig = z
@@ -332,8 +330,7 @@ const GateTier = z.strictObject({
 
 const GateDynamicConfig = z.strictObject({
   // Diff-driven dynamic angle PRUNING, ON by default. mandatory:true angles
-  // stay a hard always-run floor. fallbackToAll is retained in resolver output
-  // for compatibility but is always false; uncertainty never widens the set.
+  // stay a hard always-run floor. Uncertainty never widens the set.
   subtractive: z.boolean().default(true).describe("Enable diff-driven dynamic angle PRUNING for this gate (ON by default; set false to restore the full static angle pool). Was gates.<gate>.dynamicAngles."),
   // Additive counterpart to the subtractive path: when true, the
   // context-builder may also ADD catalog angles (from resolveAnglePool) that
@@ -376,7 +373,7 @@ function formatConfigValue(value) {
 // The three GatesConfig keys whose value is a GateConfig (carries its own
 // blockCleanOnFindingSeverities); a fourth would need both this and the gates
 // object below updated.
-const GATE_KEYS_WITH_BLOCKING_SEVERITIES = /** @type {const} */ (["draft", "preApproval", "spike"]);
+const GATE_KEYS = Object.freeze(/** @type {const} */ (["draft", "preApproval", "spike"]));
 
 const GateConfig = z.strictObject({
   angles: z.array(GateAngleEntry).optional().describe("Review lenses this gate fans out to. A bare string is sugar for { name }; an object may set mandatory/enabled/persona/prompt/model/tier/scope/categories/kinds/developer-checklist."),
@@ -409,10 +406,10 @@ const GateConfig = z.strictObject({
   tiers: z.array(GateTier).min(1).describe("Ordered, first-match-wins diff-class angle tiers for this gate. When the first-matching tier's angle set is inside the gate's angle pool, it replaces dynamic angle reduction for that diff class.").optional(),
 });
 
-// Only the draft gate reads maxReviewRounds, so only gates.draft accepts it.
-// No schema-level `.default()` (same layer-shadowing hazard); resolveGateConfig applies 4.
+// Only the draft and preApproval gates read maxReviewRounds, so only they accept it.
+// No schema-level `.default()` (same layer-shadowing hazard); resolveGateConfig applies 2 on both.
 const DraftGateConfig = GateConfig.extend({
-  maxReviewRounds: z.number().int().nonnegative().optional().describe("Round cap for the draft gate: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and a round after the cap round is refused. 0 disables the cap. Default 4."),
+  maxReviewRounds: z.number().int().nonnegative().optional().describe("Round cap for the draft and pre-approval gates: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and on both gates the round after the cap round runs as the scoped final round within gates.capFixMaxLines (GATE-EXEC-CAP-BRAKES). 0 disables the cap. Default 2."),
 });
 
 // One named group of angles dispatched together onto a single reviewer under
@@ -562,7 +559,8 @@ const SizePlanningBandConfig = z.strictObject({
 });
 
 const SizeConfig = z.strictObject({
-  testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = code + testDiscount * test."),
+  testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
+  deletionDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
   absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; blocks with no waiver possible above this, for any tier."),
   tiers: SizeTiersConfig.default({}).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
   planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc up to tiers.default.softLoc."),
@@ -575,7 +573,7 @@ const GatesConfig = z.strictObject({
   size: SizeConfig.optional(),
   // requireCi mirrors the draft gate: false ignores the CI verdict entirely at
   // this boundary, including a real failure (not merely "green optional").
-  preApproval: GateConfig.optional(),
+  preApproval: DraftGateConfig.optional(),
   // Relaxed spike gate profile: a findings-doc deliverable, resolved
   // through the same layering/resolveGateConfig path as draft/preApproval.
   spike: GateConfig.optional(),
@@ -611,6 +609,7 @@ const GatesConfig = z.strictObject({
   fanout: FanoutConfig.superRefine(rejectInvalidFanoutGroupNames).superRefine(rejectInvalidFanoutSizeTiers).optional(),
   reviewDiff: ReviewDiffConfig.optional(),
   contextExpansion: ContextExpansionConfig.optional(),
+  capFixMaxLines: z.number().int().nonnegative().optional(),
 });
 
 const AutonomyConfig = z.strictObject({
@@ -660,6 +659,7 @@ const WorkflowConfig = z.strictObject({
     .strictObject({
       enabled: z.boolean().default(true).describe("Enable agent-level stall -> auto-fresh-dispatch."),
       thresholdMinutes: z.number().int().min(1).default(5).describe("No-turn-progress window in minutes before a child is treated as stalled."),
+      laneThresholdMinutes: z.number().int().min(1).default(120).describe("No-activity window in minutes before `loop info` reports a lane stale (report only)."),
     })
     .optional(),
   // No default here and absent from BUILT_IN_DEFAULTS — unset means "keep
@@ -719,7 +719,6 @@ const QueueLogicalColumn = z.enum(["next_up", "in_progress", "ready_for_review",
 /** Queue mode config */
 const QueueConfig = z.strictObject({
   maxParallel: z.number().int().min(1).max(10).default(3).describe("Maximum queue items worked in parallel."),
-  maxAutoFiledIssues: z.number().int().min(0).max(100).default(10).describe("Cap on auto-filed issues per run."),
   reDispatchMaxRetries: z.number().int().min(0).max(10).default(1).describe("Retries when re-dispatching a failed queue item."),
   ghMinIntervalMs: z.number().int().min(0).max(10000).default(500).describe("Minimum milliseconds between gh calls across the local dev-loops processes that share one main checkout (separate clones do not share pacing; a process outside a git checkout fails closed with GH_THROTTLE_UNAVAILABLE); 0 disables."),
   archiveOlderThanDays: z.number().int().positive().describe("Archive done board items older than this many days.").optional(),
@@ -772,6 +771,35 @@ const WorktreeConfig = z.strictObject({
   commitMsgGuard: WorktreeCommitMsgGuardConfig.optional().describe("Commit-msg guard policy."),
 });
 
+// Validate under the exact flags the runtime compile uses at the
+// destructive-migration safety boundary (inspectMigrations), so a pattern valid
+// bare but invalid under `u` is rejected at load time.
+const iuRegex = (label) => z
+  .string()
+  .trim()
+  .min(1)
+  .refine((p) => {
+    try {
+      new RegExp(p, "iu");
+      return true;
+    } catch {
+      return false;
+    }
+  }, `${label} must be a valid regex`);
+
+const httpUrl = (label) => z
+  .string()
+  .trim()
+  .url()
+  .refine((u) => {
+    try {
+      const p = new URL(u).protocol;
+      return p === "http:" || p === "https:";
+    } catch {
+      return false;
+    }
+  }, `${label} must be an http(s) URL`);
+
 /**
  * Dev-DB migration sub-recipe for the ui-review run recipe. `statusCommand`
  * lists pending migrations; `applyCommand` applies them.
@@ -786,22 +814,7 @@ const WorktreeConfig = z.strictObject({
 const UiReviewMigrateConfig = z.strictObject({
   statusCommand: z.string().trim().min(1),
   applyCommand: z.string().trim().min(1),
-  destructivePattern: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((p) => {
-      try {
-        // Validate under the exact flags the runtime compile uses at the
-        // destructive-migration safety boundary (inspectMigrations), so a
-        // pattern valid bare but invalid under `u` is rejected at load time.
-        new RegExp(p, "iu");
-        return true;
-      } catch {
-        return false;
-      }
-    }, "destructivePattern must be a valid regex")
-    .optional(),
+  destructivePattern: iuRegex("destructivePattern").optional(),
 });
 
 /**
@@ -823,18 +836,7 @@ const UiReviewRowTeardownConfig = z.strictObject({
  */
 const UiReviewRunConfig = z.strictObject({
   command: z.string().trim().min(1),
-  readyUrl: z
-    .string()
-    .trim()
-    .url()
-    .refine((u) => {
-      try {
-        const p = new URL(u).protocol;
-        return p === "http:" || p === "https:";
-      } catch {
-        return false;
-      }
-    }, "readyUrl must be an http(s) URL"),
+  readyUrl: httpUrl("readyUrl"),
   readyTimeoutMs: z.number().int().min(1).max(600000).default(60000),
   readyIntervalMs: z.number().int().min(1).max(60000).default(1000),
   cwd: z.string().trim().min(1).optional(),
@@ -851,18 +853,7 @@ const UiReviewRunConfig = z.strictObject({
  * without it the drive stage cannot confirm auth and fails closed.
  */
 const UiReviewLoginConfig = z.strictObject({
-  loginUrl: z
-    .string()
-    .trim()
-    .url()
-    .refine((u) => {
-      try {
-        const p = new URL(u).protocol;
-        return p === "http:" || p === "https:";
-      } catch {
-        return false;
-      }
-    }, "loginUrl must be an http(s) URL"),
+  loginUrl: httpUrl("loginUrl"),
   usernameSelector: z.string().trim().min(1).optional(),
   usernameValue: z.string().min(1).optional(),
   passwordSelector: z.string().trim().min(1).optional(),
@@ -942,19 +933,7 @@ const UiReviewConfig = z.strictObject({
   // Filesystem path (worktree-relative or absolute) to the project's server log.
   // The drive stage tails it so a swallowed 500 the UI hid is still recorded.
   serverLogPath: z.string().trim().min(1).optional(),
-  serverLogExceptionPattern: z
-    .string()
-    .trim()
-    .min(1)
-    .refine((p) => {
-      try {
-        new RegExp(p, "iu");
-        return true;
-      } catch {
-        return false;
-      }
-    }, "serverLogExceptionPattern must be a valid regex")
-    .optional(),
+  serverLogExceptionPattern: iuRegex("serverLogExceptionPattern").optional(),
 });
 
 // Default/ceiling bounds for a post-merge action's run/verify timing.
@@ -962,12 +941,12 @@ const UiReviewConfig = z.strictObject({
 // forever when the author leaves timeoutMs unset; the ceiling caps how far a
 // config CAN push it — a config can only tighten these, never loosen past the
 // ceiling.
-export const POST_MERGE_ACTION_DEFAULT_TIMEOUT_MS = 120000;
-export const POST_MERGE_ACTION_TIMEOUT_CEILING_MS = 600000;
-export const POST_MERGE_VERIFY_DEFAULT_TIMEOUT_MS = 60000;
-export const POST_MERGE_VERIFY_TIMEOUT_CEILING_MS = 600000;
-export const POST_MERGE_VERIFY_DEFAULT_INTERVAL_MS = 2000;
-export const POST_MERGE_VERIFY_INTERVAL_CEILING_MS = 60000;
+const POST_MERGE_ACTION_DEFAULT_TIMEOUT_MS = 120000;
+const POST_MERGE_ACTION_TIMEOUT_CEILING_MS = 600000;
+const POST_MERGE_VERIFY_DEFAULT_TIMEOUT_MS = 60000;
+const POST_MERGE_VERIFY_TIMEOUT_CEILING_MS = 600000;
+const POST_MERGE_VERIFY_DEFAULT_INTERVAL_MS = 2000;
+const POST_MERGE_VERIFY_INTERVAL_CEILING_MS = 60000;
 
 /**
  * One post-merge action (Stage: local consumer hook). `run` and `verify` are
@@ -1030,9 +1009,9 @@ const FileGatesConfig = z.strictObject({
   // .describe() clones of one shared partial, so no underlying def is shared
   // and per-gate metadata renders unambiguously.
   draft: DraftGateConfig.partial().describe("Draft gate config (runs before a PR leaves draft).").optional(),
-  preApproval: GateConfig.partial().describe("Pre-approval gate config (final re-review before the merge handoff).").optional(),
+  preApproval: DraftGateConfig.partial().describe("Pre-approval gate config (final re-review before the merge handoff).").optional(),
   spike: GateConfig.partial().describe("Relaxed spike gate profile; applies only to spike-mode work.").optional(),
-  size: SizeConfig.partial().describe("Fail-closed PR size/tier budget: testDiscount, absoluteHardLoc, and per-tier soft/waiver/slice thresholds + patterns.").optional(),
+  size: SizeConfig.partial().describe("Fail-closed PR size/tier budget: testDiscount, deletionDiscount, absoluteHardLoc, and per-tier soft/waiver/slice thresholds + patterns.").optional(),
   requireFanoutEvidence: z.boolean().describe("Require fan-out/fan-in review evidence on gate verdicts; inline single-agent verdicts are rejected except under the strict light-mode exception (under-threshold scope, no gate:full label, recorded inline reason).").optional(),
   requireFanoutProvenance: z.boolean().describe("Additionally require recorded, internally-consistent fan-out provenance (distinct reviewer count + per-angle dispatch).").optional(),
   maxFanoutReviewers: z.number().int().min(1).max(64).describe("SUPERSEDED by gates.fanout.maxConcurrent (#1601, ADR 0048): no longer governs fan-out dispatch — the conductor dispatches wave-by-wave at most gates.fanout.maxConcurrent (M) dispatch units per wave via scheduleFanoutWaves (the wave plan emitted by write-gate-context.mjs). Kept for back-compat; setting it has no dispatch effect.").optional(),
@@ -1042,6 +1021,7 @@ const FileGatesConfig = z.strictObject({
   fanout: FanoutConfig.partial().superRefine(rejectInvalidFanoutGroupNames).superRefine(rejectInvalidFanoutSizeTiers).describe("Grouped vs per-angle fan-out dispatch policy + static grouping table (global, not per-gate).").optional(),
   reviewDiff: ReviewDiffConfig.partial().describe("Reviewer-diff shaping (global, applies on every gate): excludeGlobs drops matching file blocks from the required filtered diff read.").optional(),
   contextExpansion: ContextExpansionConfig.partial().describe("Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round.").optional(),
+  capFixMaxLines: z.number().int().nonnegative().describe("Fix budget past the round cap, read by pre_approval_gate in this slice (draft_gate follows in issue 3464): the most logic LOC the PR-own diff since the cap-round head may add before the fix goes to the operator (GATE-EXEC-CAP-BRAKES). Default 60.").optional(),
 });
 
 // ============================================================================
@@ -1100,7 +1080,7 @@ export const BUILT_IN_DEFAULTS = Object.freeze({
     requireRetrospective: false,
     requireDraftFirst: false,
     devModeDefault: false,
-    stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5 }),
+    stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 }),
   }),
   localImplementation: Object.freeze({
     lightMode: Object.freeze({ enabled: false, maxFiles: 3, maxLines: 200, maxCopilotRounds: 1 }),
@@ -1108,7 +1088,6 @@ export const BUILT_IN_DEFAULTS = Object.freeze({
   }),
   queue: Object.freeze({
     maxParallel: 3,
-    maxAutoFiledIssues: 10,
     reDispatchMaxRetries: 1,
     ghMinIntervalMs: 500,
   }),
@@ -1147,7 +1126,7 @@ export const FileConfigSchema = z.strictObject({
   approval: ApprovalConfig.partial().describe("Approval / merge-handoff behavior (human-handoff offer).").optional(),
   workflow: WorkflowConfig.partial().describe("Workflow posture: draft-first, retrospectives, dev mode, async start.").optional(),
   localImplementation: LocalImplementationConfig.partial().describe("Local implementation dispatch (light mode for small scoped changes).").optional(),
-  queue: QueueConfig.partial().describe("Queue mode: parallelism, auto-filing caps, and Projects board opt-in.").optional(),
+  queue: QueueConfig.partial().describe("Queue mode: parallelism, status columns, and Projects board opt-in.").optional(),
   tracker: TrackerConfig.partial().describe("Tracker seam config: provider (default \"github\") and board. The github provider's logical-column->Status mapping is the existing queue.statusColumns; a future external provider defines its own.").optional(),
   internalPathPatterns: InternalPatternsConfig.describe("Regex whitelist for internal-only PR detection.").optional(),
   worktree: WorktreeConfig.partial().describe("Worktree provisioning: gitignored files/dirs copied or symlinked into fresh worktrees.").optional(),
@@ -1168,32 +1147,11 @@ export const FileConfigSchema = z.strictObject({
 // resolveReviewerRole).
 // ============================================================================
 
-const BUILTIN_PERSONAS = Object.freeze({
-  scope:       { persona: "review", defaultModel: null },
-  coverage:    { persona: "review", defaultModel: null },
-  correctness: { persona: "review", defaultModel: null },
-  docs:        { persona: "docs", defaultModel: null },
-  deep:        { persona: "review", defaultModel: null },
-  dry:         { persona: "review", defaultModel: null },
-  kiss:        { persona: "review", defaultModel: null },
-  srp:         { persona: "review", defaultModel: null },
-  ocp:         { persona: "review", defaultModel: null },
-  lsp:         { persona: "review", defaultModel: null },
-  isp:         { persona: "review", defaultModel: null },
-  dip:         { persona: "review", defaultModel: null },
-  soc:         { persona: "review", defaultModel: null },
-  yagni:       { persona: "review", defaultModel: null },
-  "contract-surface":  { persona: "review", defaultModel: null },
-  "input-validation":  { persona: "review", defaultModel: null },
-  "threat-model":      { persona: "review", defaultModel: null },
-  "packaging-runtime": { persona: "review", defaultModel: null },
-  "state-concurrency": { persona: "review", defaultModel: null },
-  "renderer-security": { persona: "review", defaultModel: null },
-  determinism:          { persona: "review", defaultModel: null },
-  "acceptance-criteria": { persona: "review", defaultModel: null },
-  "ac-dod":              { persona: "review", defaultModel: null },
-  deslop:                { persona: "review", defaultModel: null },
-});
+const BUILTIN_PERSONAS = Object.freeze(new Set([
+  "scope", "coverage", "correctness", "docs", "deep", "dry", "kiss", "srp", "ocp", "lsp", "isp", "dip", "soc", "yagni",
+  "contract-surface", "input-validation", "threat-model", "packaging-runtime", "state-concurrency", "renderer-security",
+  "determinism", "acceptance-criteria", "deslop",
+]));
 
 const DEFAULT_REVIEWER_PERSONA = "default-reviewer";
 
@@ -1286,8 +1244,7 @@ function normalizeAngleEntries(raw) {
  */
 export function findAngleEntry(config, name, preferGate) {
   let disabled = null;
-  const order = ["draft", "preApproval", "spike"];
-  for (const gate of preferGate ? [preferGate, ...order.filter((g) => g !== preferGate)] : order) {
+  for (const gate of preferGate ? [preferGate, ...GATE_KEYS.filter((g) => g !== preferGate)] : GATE_KEYS) {
     const entries = normalizeAngleEntries(config?.gates?.[gate]?.angles);
     for (const e of entries) {
       if (e.name !== name) continue;
@@ -1362,14 +1319,14 @@ export function resolveReviewerRole(config, angle) {
   }
 
   const entry = findAngleEntry(config, angle);
-  const builtinPersona = BUILTIN_PERSONAS[angle] ?? null;
-  const personaName = entry?.persona ?? builtinPersona?.persona ?? null;
+  const builtinPersona = BUILTIN_PERSONAS.has(angle) ? (angle === "docs" ? "docs" : "review") : null;
+  const personaName = entry?.persona ?? builtinPersona;
   const modelOverride = entry?.model ?? null;
 
   if (personaName) {
     return {
       persona: personaName,
-      model: modelOverride || builtinPersona?.defaultModel || null,
+      model: modelOverride || null,
       prompt: withChecklist(entry?.prompt ?? null, entry?.["developer-checklist"]),
       fallback: false,
     };
@@ -1470,7 +1427,7 @@ function readPackageVersion(url) {
 }
 
 /** Version of the running dev-loops (this package ships in lockstep with it). */
-export const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
+const RUNNING_VERSION = readPackageVersion(OWN_PACKAGE_JSON);
 
 /** Version of the dev-loops source checkout at `repoRoot`, or null when it is not one. */
 function readCheckoutVersion(repoRoot) {
@@ -1619,15 +1576,13 @@ function mergeConfigLayers(target, source) {
   return result;
 }
 
-const MERGE_BY_NAME_GATE_KEYS = Object.freeze(["draft", "preApproval", "spike"]);
-
 /** Merge the `gates` family: draft/preApproval/spike get the gate-object merge
  * ({@link mergeGateObject}, angle-array-by-name aware); every other `gates.*`
  * key (`anglePool`, `requireFanoutEvidence`, ...) merges shallowly as before. */
 function mergeGatesFamily(target, source) {
   const result = { ...(target || {}) };
   for (const key of Object.keys(source || {})) {
-    if (MERGE_BY_NAME_GATE_KEYS.includes(key) && isPlainObject(source[key]) && isPlainObject(result[key])) {
+    if (GATE_KEYS.includes(key) && isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = mergeGateObject(result[key], source[key]);
     } else if (isPlainObject(source[key]) && isPlainObject(result[key])) {
       result[key] = { ...(result[key] || {}), ...(source[key] || {}) };
@@ -1901,6 +1856,16 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     data = { ...data, gates: gatesRest };
   }
 
+  // queue.maxAutoFiledIssues is no longer a config key: strip a stale value with a warning.
+  if (data?.queue && Object.prototype.hasOwnProperty.call(data.queue, "maxAutoFiledIssues")) {
+    warnings.push(
+      `queue.maxAutoFiledIssues is removed (#3479): the queue no longer auto-files issues. ` +
+      `Remove it from ${path.basename(filePath)}; the key is ignored.`
+    );
+    const { maxAutoFiledIssues: _removedCap, ...queueRest } = data.queue;
+    data = { ...data, queue: queueRest };
+  }
+
   // `changelog` is read only from the `.devloops` family layer (a HEAD-pinned
   // input under requireHeadInputs); a defaults-layer value is ignored.
   if (layer !== "devloops" && data?.changelog !== undefined) {
@@ -1919,31 +1884,27 @@ function applyParsedLayer(merged, filePath, data, layer, warnings, errors, repoR
     // Surface a visible WARNING (not just the structured error) so the
     // whole-layer drop is never silent: many consumers never read
     // `errors`, so a schema-rejected layer would vanish without a trace.
+    const unrecognizedPaths = (i) => (i.code === "unrecognized_keys" && Array.isArray(i.keys)
+      ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
+      : []);
+    const unknownKeys = validation.error.issues.flatMap(unrecognizedPaths);
     const offendingKeys = validation.error.issues
       .flatMap((i) => {
-        if (i.code === "unrecognized_keys" && Array.isArray(i.keys) && i.keys.length) {
-          const prefix = i.path.length ? `${i.path.join(".")}.` : "";
-          return i.keys.map((k) => `${prefix}${k}`);
-        }
+        const unrecognized = unrecognizedPaths(i);
+        if (unrecognized.length) return unrecognized;
         return i.path.length ? [i.path.join(".")] : [];
       });
     // Only append the raw-key migration hint when the offending keys actually
     // include the raw mandatoryAngles/excludeAngles names, so an unrelated
     // failure does not get misleading guidance.
-    const hasRawGateKey = offendingKeys.some((k) => /mandatoryAngles|excludeAngles/.test(k));
-    const migrationHint = hasRawGateKey
-      ? ` Migrate raw gates.<gate>.mandatoryAngles/excludeAngles to the canonical angle-entry shape ` +
-        `(gates.<gate>.angles with { name, mandatory: true } / { name, enabled: false }).`
+    const migrationHint = unknownKeys.some((k) => RAW_ANGLE_KEY.test(k))
+      ? ` ${RAW_ANGLE_HINT}`
       : ` Fix or remove the offending key(s) to restore this config layer.`;
     warnings.push(
       `${path.basename(filePath)}: config layer rejected by schema — the whole layer was dropped, so this layer's overrides are not applied (previously merged layers remain in effect). ` +
       `Offending key(s): ${offendingKeys.length ? offendingKeys.join(", ") : "(unknown)"}.` +
       migrationHint
     );
-    const unknownKeys = validation.error.issues.flatMap((i) =>
-      i.code === "unrecognized_keys" && Array.isArray(i.keys)
-        ? i.keys.map((k) => (i.path.length ? `${i.path.join(".")}.${k}` : k))
-        : []);
     const guidance = unknownKeys.length ? ` ${unknownKeyGuidance(unknownKeys, repoRoot)}` : "";
     errors.push({
       path: filePath,
@@ -2012,10 +1973,7 @@ export async function loadDevLoopConfig(options = {}) {
   merged = await applyLayer(merged, resolveExtensionDefaultsPath(options), "extensionDefaults", warnings, errors, { warnOnMissing: true, repoRoot });
 
 
-  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, {
-    warnOnMissing: true,
-    repoRoot,
-  });
+  merged = await applyLayer(merged, defaultsPath, "defaults", warnings, errors, { repoRoot });
 
   // `devloopsOverride` sources the devloops (primary override) layer's
   // content directly instead of reading this checkout's disk file — used to
@@ -2039,30 +1997,11 @@ export async function loadDevLoopConfig(options = {}) {
       }
     }
     // raw == null: no .devloops present at the overridden source — leave
-    // `merged` at extensionDefaults+defaults, mirroring primaryExists: false
-    // below.
+    // `merged` at extensionDefaults+defaults.
   } else {
-    // .devloops (primary override) existence: only ENOENT means genuinely absent.
-    // Any other error (EACCES/EISDIR) means it exists but is unreadable, so
-    // select the .devloops path and let applyLayer record the structured error.
-    let primaryExists = false;
-    for (const ext of ["", ".yaml", ".yml", ".json"]) {
-      try {
-        await readFile(devloopsPath + ext, "utf8");
-        primaryExists = true;
-        break;
-      } catch (err) {
-        if (err?.code !== "ENOENT") {
-          primaryExists = true;
-          break;
-        }
-        // ENOENT — genuinely absent, try next extension
-      }
-    }
-
-    if (primaryExists) {
-      merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
-    }
+    // A missing .devloops leaves `merged` unchanged; an unreadable one is
+    // recorded as a structured error by applyLayer.
+    merged = await applyLayer(merged, devloopsPath, "devloops", warnings, errors, { repoRoot });
   }
 
   // Validate final merged config
@@ -2353,11 +2292,11 @@ export function resolveGateConfig(config, gate) {
   // Eagerly validate every gate's blockCleanOnFindingSeverities (not just the
   // requested one) so an invalid list on ANY gate refuses up front. See @throws.
   let blockCleanOnFindingSeverities = ["high"];
-  for (const g of GATE_KEYS_WITH_BLOCKING_SEVERITIES) {
+  for (const g of GATE_KEYS) {
     const resolved = resolveBlockingSeverities(config, g);
     if (g === gate) blockCleanOnFindingSeverities = resolved;
   }
-  const maxReviewRounds = gateConfig?.maxReviewRounds ?? 4;
+  const maxReviewRounds = gateConfig?.maxReviewRounds ?? 2;
   if (!Number.isInteger(maxReviewRounds) || maxReviewRounds < 0) {
     throw new Error(`gates.${gate}.maxReviewRounds must be a non-negative integer (0 disables the cap); got ${JSON.stringify(gateConfig.maxReviewRounds)}`);
   }
@@ -2405,6 +2344,11 @@ export function resolveGateConfig(config, gate) {
  */
 export function resolveRequireFanoutEvidence(config) {
   return config?.gates?.requireFanoutEvidence !== false;
+}
+
+/** The post-cap fix budget in logic LOC (`gates.capFixMaxLines`, default 60). */
+export function resolveCapFixMaxLines(config) {
+  return config?.gates?.capFixMaxLines ?? 60;
 }
 
 /**
@@ -2553,7 +2497,7 @@ export const GATE_REDUCED_LABEL = "gate:reduced";
  *  - hook: repo/CI hook wiring that runs on every commit or tool call.
  *  - release: publish/tag machinery, release CI workflows, and package
  *    publication metadata.
- * Glob subset (see {@link matchesDiffExcludeGlob}): `**\/` matches
+ * Glob subset (see {@link matchesGlob}): `**\/` matches
  * zero-or-more whole path segments, a lone `**` matches any suffix, a single
  * `*` matches within one path segment only.
  */
@@ -2618,9 +2562,10 @@ export const SCOPE_COUNT_EXCLUDE_GLOBS = Object.freeze([
 ]);
 
 export function isScopeCountExcluded(path) {
-  // No backslash rewrite: git emits "/" separators, so a literal backslash is a
-  // filename character and must not widen the exclusion (fail closed).
-  return SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesDiffExcludeGlob(String(path), pattern));
+  // matchesGlob rewrites backslashes, but git emits "/" separators, so a literal
+  // backslash is a filename character and must not widen the exclusion (fail closed).
+  const p = String(path);
+  return !p.includes("\\") && SCOPE_COUNT_EXCLUDE_GLOBS.some((pattern) => matchesGlob(p, pattern));
 }
 
 /**
@@ -2638,7 +2583,7 @@ export function touchesRiskPath(changedFiles, extraDenylist = []) {
   const denylist = [...RISK_PATH_DENYLIST_DEFAULT, ...(Array.isArray(extraDenylist) ? extraDenylist : [])];
   return changedFiles.some((f) => {
     const posix = String(f).replace(/\\/g, "/");
-    return denylist.some((pattern) => matchesDiffExcludeGlob(posix, pattern));
+    return denylist.some((pattern) => matchesGlob(posix, pattern));
   });
 }
 
@@ -2818,7 +2763,6 @@ export const DEFAULT_MAX_ANGLES_PER_GROUP = 5;
  * `scheduleFanoutWaves` (@dev-loops/core/loop/gate-fanin).
  */
 export const DEFAULT_FANOUT_MAX_CONCURRENT = 5;
-export const DEFAULT_FANOUT_SEQUENTIAL = false;
 
 /**
  * Resolve `gates.fanout.sequential` (default false). Serial one-at-a-time
@@ -3063,11 +3007,11 @@ export function resolveAnglePool(config) {
   if (Array.isArray(explicit) && explicit.length > 0) {
     return [...new Set(explicit.map(a => (typeof a === "string" ? a.trim() : "")).filter(a => a.length > 0))];
   }
-  const configured = ["draft", "preApproval", "spike"].flatMap((gate) => {
+  const configured = GATE_KEYS.flatMap((gate) => {
     const gateConfig = resolveGateConfig(config, gate);
     return [...(gateConfig.angles ?? []), ...gateConfig.mandatoryAngles];
   });
-  return [...new Set([...Object.keys(BUILTIN_PERSONAS), ...configured])];
+  return [...new Set([...BUILTIN_PERSONAS, ...configured])];
 }
 
 /**
@@ -3375,7 +3319,7 @@ export function resolveReviewProportionality(config, gate, {
  * @param {{ outcome?: "pass"|"escalate"|"block", wholeLogicLoc?: number, tierLogicLoc?: { t1?: number } }|null} [options.sizeOutcome] — only consulted when `checkFloors` is true
  * @param {boolean} [options.seamFirstRound] — true in a draft_gate round, or in a pre_approval_gate round at a head where no draft_gate round ran threat-model (caller-derived; defaults to true only for `draft`); only then does a SECURITY_SENSITIVE_SEAM diff force threat-model past `enabled: false`, so a pre_approval_gate round after a draft round at the same head does not re-run it
  * @param {string[]} [options.explicitAngles] — caller-supplied verbatim override (e.g. CLI `--angles`); wins over tier/dynamic resolution but NEVER over a fired floor above (a fired floor refuses the override and continues to tier/dynamic best-effort selection); a SECURITY_SENSITIVE_SEAM diff still adds threat-model to the explicit set (when seamFirstRound)
- * @returns {{ recommendedAngles: string[] | null, skippedAngles: string[], reasons: Record<string,string>, fallbackToAll: boolean, dynamicAnglesActive: boolean, addedAngles: string[], addedReasons: Record<string,string> }}
+ * @returns {{ recommendedAngles: string[] | null, skippedAngles: string[], reasons: Record<string,string>, dynamicAnglesActive: boolean, addedAngles: string[], addedReasons: Record<string,string> }}
  */
 export async function resolveGateAnglesDynamic(config, gate, options = {}) {
   const result = await selectGateAnglesDynamic(config, gate, options);
@@ -3464,7 +3408,6 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
       recommendedAngles: [],
       skippedAngles: [],
       reasons: {},
-      fallbackToAll: false,
       dynamicAnglesActive: false,
       addedAngles: [],
       addedReasons: {},
@@ -3475,7 +3418,6 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
       recommendedAngles: [...explicitAngles],
       skippedAngles: [],
       reasons: {},
-      fallbackToAll: false,
       dynamicAnglesActive: false,
       addedAngles: [],
       addedReasons: {},
@@ -3497,7 +3439,6 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
       recommendedAngles,
       skippedAngles,
       reasons,
-      fallbackToAll: false,
       dynamicAnglesActive: true,
       addedAngles: [],
       addedReasons: {},
@@ -3507,7 +3448,7 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
   const gateConfig = resolveGateConfig(config, gate);
   const staticAngles = resolveGateAngles(config, gate);
   if (staticAngles === null) {
-    return { recommendedAngles: null, skippedAngles: [], reasons: {}, fallbackToAll: false, dynamicAnglesActive: false, addedAngles: [], addedReasons: {} };
+    return { recommendedAngles: null, skippedAngles: [], reasons: {}, dynamicAnglesActive: false, addedAngles: [], addedReasons: {} };
   }
 
   if (!gateConfig.dynamicAngles || !diff) {
@@ -3527,7 +3468,6 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
       reasons: Object.fromEntries(
         skippedAngles.map((a) => [a, "Skipped: no diff is available to select on; the mandatory floor plus justified lenses were selected instead"]),
       ),
-      fallbackToAll: false,
       dynamicAnglesActive: bestEffortWithoutDiff,
       addedAngles: [],
       addedReasons: {},
@@ -3615,7 +3555,6 @@ async function selectGateAnglesDynamic(config, gate, { diff, hasFullLabel = fals
     recommendedAngles,
     skippedAngles,
     reasons,
-    fallbackToAll: dynamicResult.fallbackToAll,
     dynamicAnglesActive: true,
     addedAngles,
     addedReasons,
@@ -3651,6 +3590,7 @@ export function resolveWorkflowConfig(config, key) {
     return {
       enabled: configured?.enabled ?? def.enabled,
       thresholdMinutes: configured?.thresholdMinutes ?? def.thresholdMinutes,
+      laneThresholdMinutes: configured?.laneThresholdMinutes ?? def.laneThresholdMinutes,
     };
   }
 

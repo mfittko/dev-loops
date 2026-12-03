@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
+import { realpathSync } from "node:fs";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,11 +12,13 @@ import {
   parseNonNegativeInteger,
   parsePositiveInteger,
   parsePrNumber,
-  requireOptionValue,
   requireTokenValue,
   resolveBodyOrFile,
   runChild,
-  runCommand,
+  assertGhSuccess,
+  booleanFlagValue,
+  assertPlausibleRef,
+  shellQuote,
 } from "../../scripts/_cli-primitives.mjs";
 
 test("buildParseError attaches usage to returned errors", () => {
@@ -59,18 +62,6 @@ test("formatCliError stringifies a non-Error thrown value without a hint", () =>
   const payload = JSON.parse(formatCliError("plain string error"));
 
   assert.deepEqual(payload, { ok: false, error: "plain string error" });
-});
-
-test("requireOptionValue returns next value", () => {
-  const args = ["abc"];
-  assert.equal(requireOptionValue(args, "--repo"), "abc");
-});
-
-test("requireOptionValue uses provided parseError", () => {
-  assert.throws(
-    () => requireOptionValue([], "--repo", (message) => Object.assign(new Error(message), { usage: "usage" })),
-    (error) => error.message === "Missing value for --repo" && error.usage === "usage",
-  );
 });
 
 // ── requireTokenValue / parseCliTokens (node:util.parseArgs adapters, #808) ──
@@ -138,14 +129,6 @@ test("parseCliTokens keeps positionals when allowed and rejects flag-like option
   );
 });
 
-test("requireOptionValue can reject short flag-like values when configured", () => {
-  const parseError = buildParseError("usage");
-  assert.throws(
-    () => requireOptionValue(["-h"], "--branch", parseError, { flagPattern: /^-/u }),
-    (error) => error.message === "Missing value for --branch" && error.usage === "usage",
-  );
-});
-
 test("parsePositiveInteger validates positive integers with custom error", () => {
   assert.throws(
     () => parsePositiveInteger("0", "--limit", (message) => Object.assign(new Error(message), { usage: "usage" })),
@@ -189,25 +172,52 @@ test("runChild captures stdout and stderr", async () => {
   assert.equal(result.stderr, "warn");
 });
 
-test("runCommand resolves stdout/stderr with cwd and env", async () => {
-  const result = await runCommand(
-    (Bun.which("node") ?? "node"),
-    [
-      "-e",
-      "process.stdout.write(process.cwd()); process.stderr.write(process.env.TEST_TOKEN);",
-    ],
-    { cwd: process.cwd(), env: { ...process.env, TEST_TOKEN: "seen" } },
-  );
-
-  assert.equal(result.stdout, process.cwd());
-  assert.equal(result.stderr, "seen");
+test("runChild runs the child in the cwd option", async () => {
+  const dir = await mkdtemp(join(tmpdir(), "primitives-cwd-"));
+  try {
+    const result = await runChild(
+      (Bun.which("node") ?? "node"),
+      ["-e", "process.stdout.write(process.cwd()); process.stderr.write(process.env.TEST_TOKEN);"],
+      { ...process.env, TEST_TOKEN: "seen" },
+      undefined,
+      { cwd: dir },
+    );
+    assert.equal(result.code, 0);
+    assert.equal(realpathSync(result.stdout), realpathSync(dir));
+    assert.equal(result.stderr, "seen");
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
-test("runCommand rejects with stderr detail on non-zero exit", async () => {
-  await assert.rejects(
-    () => runCommand((Bun.which("node") ?? "node"), ["-e", "process.stderr.write('boom'); process.exit(4);"]),
-    /boom/,
-  );
+test("runChild returns the exit code and stderr on a non-zero exit", async () => {
+  const result = await runChild((Bun.which("node") ?? "node"), ["-e", "process.stderr.write('boom'); process.exit(4);"]);
+  assert.equal(result.code, 4);
+  assert.equal(result.stderr, "boom");
+});
+
+test("shellQuote keeps a safe value bare, single-quotes an unsafe one and escapes an apostrophe", () => {
+  assert.equal(shellQuote("/a/b-c.d"), "/a/b-c.d");
+  assert.equal(shellQuote("a b"), "'a b'");
+  assert.equal(shellQuote("it's"), "'it'\\''s'");
+});
+
+test("assertPlausibleRef rejects a non-string, empty, dashed or dotted ref and takes an error factory", () => {
+  for (const bad of [undefined, "", "-x", "a..b"]) assert.throws(() => assertPlausibleRef(bad, "--base"), /--base must be a plausible git ref/);
+  assert.doesNotThrow(() => assertPlausibleRef("origin/main", "--base"));
+  assert.throws(() => assertPlausibleRef("-x", "--base", (message) => new TypeError(message)), TypeError);
+});
+
+test("assertGhSuccess throws the stderr, or the exit code when stderr is empty", () => {
+  assert.doesNotThrow(() => assertGhSuccess({ code: 0, stdout: "", stderr: "" }));
+  assert.throws(() => assertGhSuccess({ code: 1, stdout: "", stderr: "bad\n" }), /gh command failed: bad$/);
+  assert.throws(() => assertGhSuccess({ code: 7, stdout: "", stderr: "" }), /exit code 7/);
+  assert.throws(() => assertGhSuccess({ code: 1, stdout: "", stderr: "bad" }, "gh issue view"), /^Error: gh issue view failed: bad$/);
+});
+
+test("booleanFlagValue: absent, bare, true and 1 enable; false and 0 disable", () => {
+  for (const v of [undefined, true, "true", "TRUE", "1"]) assert.equal(booleanFlagValue(v), true);
+  for (const v of ["false", "0", "", false]) assert.equal(booleanFlagValue(v), false);
 });
 
 test("resolveBodyOrFile refuses null and empty bodies unless allowEmptyBody", async () => {

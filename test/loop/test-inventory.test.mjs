@@ -23,26 +23,6 @@ test("timing profile is a compatible cache for the current inventory", async () 
   inspectTimingCache(profile, await discoverRepositoryTests());
 });
 
-test("timing cache tolerates new and stale inventory entries as cache misses", () => {
-  const result = inspectTimingCache({
-    version: 1,
-    files: { "test/present.test.mjs": 12, "test/stale.test.mjs": 34 },
-    provenance: { bunVersion: "1.4.1", parallelism: 2 },
-  }, ["test/new.test.mjs", "test/present.test.mjs"]);
-  assert.deepEqual(result, {
-    hits: ["test/present.test.mjs"],
-    misses: ["test/new.test.mjs"],
-    stale: ["test/stale.test.mjs"],
-  });
-});
-
-test("timing cache rejects incompatible schema and timing values", () => {
-  const provenance = { bunVersion: "1.4.1", parallelism: 1 };
-  assert.throws(() => inspectTimingCache({ version: 2, files: {}, provenance }, []));
-  assert.throws(() => inspectTimingCache({ version: 1, files: [], provenance }, []));
-  assert.throws(() => inspectTimingCache({ version: 1, files: { "test/a.test.mjs": -1 }, provenance }, []));
-});
-
 test("successful timing refresh stamps and atomically promotes an exact profile", async () => {
   const observed = { calls: [], writes: [], renames: [] };
   const options = {

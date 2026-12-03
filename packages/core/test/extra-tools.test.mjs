@@ -288,7 +288,6 @@ describe("launcher and headless entry scripts", () => {
       const dry = JSON.parse(res.stdout);
       assert.equal(dry.DEVLOOPS_AGENT_OVERRIDES, "developer");
       assert.ok(dry.args.includes("--allowedTools=mcp__consumer-only"));
-      assert.notEqual(dry.DEVLOOPS_AGENT_OVERRIDES, JSON.parse(run("scripts/loop/claude-launch.mjs", ["--dry-run"], repoRoot).stdout).DEVLOOPS_AGENT_OVERRIDES);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

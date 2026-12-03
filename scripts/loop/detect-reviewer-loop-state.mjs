@@ -4,7 +4,9 @@ import { parseArgs } from "node:util";
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { SUBMITTED_REVIEW_STATES } from "@dev-loops/core/github/copilot-helpers";
+import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { flattenPaginatedSlurp } from "../github/post-gate-findings.mjs";
 import { ghJson as runGhJson } from "@dev-loops/core/github/gh";
 import {
   interpretReviewerLoopState,
@@ -164,8 +166,7 @@ async function fetchReviewRequested({ repo, pr, reviewerLogin, reviewRequestedOv
   return users.length > 0;
 }
 async function fetchReviewState({ repo, pr, reviewerLogin }, deps) {
-  const payload = await runGhJson(["api", `repos/${repo}/pulls/${pr}/reviews`], deps);
-  const reviews = Array.isArray(payload) ? payload : [];
+  const reviews = flattenPaginatedSlurp(await runGhJson(["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/reviews`], deps));
   const scoped = reviews.filter((review) => isReviewInScope(review, reviewerLogin));
   const pendingReview = pickLatestById(
     scoped.filter((review) => String(review?.state || "").toUpperCase() === "PENDING"),
@@ -204,7 +205,7 @@ export async function autoDetectReviewerSnapshot(
       const users = Array.isArray(reviewersPayload?.users) ? reviewersPayload.users : [];
       const humanReviewers = users.filter((user) => {
         const login = typeof user?.login === "string" ? user.login : "";
-        return login.length > 0 && login !== "copilot-pull-request-reviewer";
+        return login.length > 0 && !isSanctionedCopilotReviewerLogin(login);
       });
       if (humanReviewers.length === 1) {
         effectiveReviewerLogin = humanReviewers[0].login;
@@ -239,7 +240,7 @@ export async function runCli(
   const interpretation = interpretReviewerLoopState(snapshot);
   process.exitCode = emitResult(
     { ok: true, snapshot, state: interpretation.state, allowedTransitions: interpretation.allowedTransitions, nextAction: interpretation.nextAction },
-    { jq: options.jq, silent: options.silent, stdout, stderr },
+    { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },
   );
 }
 if (isDirectCliRun(import.meta.url)) {

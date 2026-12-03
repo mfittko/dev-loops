@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 import { parseArgs } from "node:util";
 import { exec, execFile, execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { defaultComputePatchId } from "./_patch-id.mjs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,7 +14,7 @@ import { loadDevLoopConfig, resolveClassifyRules, resolveEffectiveCopilotRoundCa
 import { countUnresolvedHumanChangesRequested } from "@dev-loops/core/loop/size-budget-merge-gate";
 import { resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { cleanupWorktree } from "../loop/cleanup-worktree.mjs";
-import { canonicalize } from "../loop/_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { syncMainCheckout, MAIN_CHECKOUT_FF_MERGE_TIMEOUT_MS, POST_MERGE_ACTIONS_TIMEOUT_MS } from "@dev-loops/core/loop/main-checkout-ff";
 import {
   evaluateMergePreconditions,
@@ -26,6 +27,7 @@ import {
   toReviewFact,
   projectSubmittedReviewFacts,
 } from "@dev-loops/core/loop/merge-approval";
+import { filterAskApprovalComments } from "@dev-loops/core/github/ask-merge-approval";
 import { summarizeCopilotReviews, resolveDraftGateRoundResetMs } from "@dev-loops/core/github/copilot-helpers";
 import { isCopilotReviewObservableViaGraphql } from "./request-copilot-review.mjs";
 import { getLastCopilotReview, getLastCopilotReviewHeadSha, fetchDeltaChangedFiles, resolveCarriedConvergence } from "../loop/_copilot-convergence-carry.mjs";
@@ -41,7 +43,6 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 import { evaluateAdrTripwire as defaultEvaluateAdrTripwire } from "../loop/check-adr-tripwire.mjs";
 import { defaultFetchOrigin } from "../loop/standing-authorization.mjs";
 import { waiveAdrTripwire as defaultWaiveAdrTripwire } from "./waive-adr-tripwire.mjs";
-import { findAdrNumberCollisions } from "../docs/validate-decision-records.mjs";
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -84,14 +85,17 @@ Optional:
                                "approve merge <headSha>" line for comment_marker,
                                with " patch-id <id>" appended when the head
                                contains origin/<base>), approvalMatch (head |
-                               patch_id | null), sizeClass, and EVERY failing precondition. Exit 0
+                               patch_id | null), sizeClass, and EVERY failing precondition
+                               (an active run, a failed newest non-cancelled run, a read
+                               timeout and, after a failed-run read, a head change are gate_evidence_run entries;
+                               --check reads the runs once and never waits). Exit 0
                                whenever the preconditions could be evaluated
                                (ok:false carries the failures; under
                                autonomy.humanMergeOnly it carries a
                                human_merge_only failure). A config load error
                                still refuses with a nonzero exit and the stderr
                                refusal JSON. --human-approved-by
-                               is optional with --check. Any actor may run it.
+                               is optional with --check. Only the orchestrator runs it.
                                Without --human-approved-by the approval path assumes
                                no approval exists (approverAssumed: true).
   --method <m>                 Merge method: squash (default) | merge | rebase
@@ -111,15 +115,22 @@ Optional:
                                maxCopilotRounds), as the loop does.
 
 Preconditions (each refuses with a machine-readable reason naming the failing one):
+  gate_evidence_run (waits up to 540 s for a queued or in-progress Gate
+  evidence run of the head, one gh run list per 15 s; the caller's tool timeout
+  must cover the wait; refuses with one recovery, the same text in the reason
+  and in the recovery field, when the newest non-cancelled run failed and the
+  gate-evidence status is not success, the wait or a run read timed out, or the
+  head changed during a wait or after a failed-run read; --check reports these (the head change only after a failed-run read) and an
+  active run as failures instead; the reason names the run id when one is known, and a head
+  change names the old and the new head; after an optional wait line, the
+  refusal JSON is the last stderr line),
   human_approver, mergeable, ci_green, title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
   secret_scan, spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
   retrospective_checkpoint (only when workflow.requireRetrospective is true),
   base_not_integrated (one base + PR-head fetch with an explicit refspec runs at
   the top; after the ADR step, origin/<base> must be an ancestor of the PR head,
-  checked once with no refetch; a fetch or git failure refuses),
-  adr_number_collision (a PR-added docs/decisions
-  record shares its number with the base branch tip).
+  checked once with no refetch; a fetch or git failure refuses).
   adr_tripwire reuses that fetch and evaluates the ADR tripwire at
   origin/<base>...<head> against the current PR body, on every merge class. It
   refuses when the tripwire blocks or cannot be evaluated. When the only cause
@@ -150,7 +161,7 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   (the loop's carried convergence holds across a docs-only or integrate-only
   delta, and no Copilot review is outstanding on the current head), or
   copilot_unavailable (the loop's request_not_observable record for the current
-  head: Copilot accepted review requests that never became observable, and no
+  head, or carried to it across a base-only merge: Copilot accepted review requests that never became observable, and no
   Copilot review is outstanding on the current head). gate_evidence reuses
   detect-checkpoint-evidence (draft_gate + current-head pre_approval_gate with
   fan-out provenance, zero unresolved threads, a non-stale/non-foreign runner lock).
@@ -168,7 +179,10 @@ Merge classes:
              approveMergeLine of merge-pr --check (the only supported source:
              git diff -U3 --binary --no-renames origin/<base>...<head> with pinned
              options, piped to git patch-id --verbatim; a base-only head change
-             keeps it valid).
+             keeps it valid). On a machine that holds the hook key, the comment
+             counts only with its harness record (MERGE-ASK-APPROVAL): answer the
+             approval question under Claude Code, or use an APPROVED review on the
+             current head.
 
 Output (stdout, JSON): { ok, merged, mergeCommit, approvedBy, mergeClass, approvalVia, approvalMatch, approveMergeLine, method, repo, pr, headSha, copilotConvergenceState, copilotDisposition, copilotCarriedConvergence, copilotBodyDisposition, postMerge }
   copilotConvergenceState: current_head_clean | current_head_findings | no_current_head_review,
@@ -319,7 +333,7 @@ function defaultDetectEvidence({ repo, pr, env, cwd, baseRefName, readOnly, patc
 // head, plus `carriedConvergence` (the source review and its commit) for
 // converged_once and docs_only_suppression, or null (copilot_convergence then
 // refuses).
-async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha, rawReviews, config, draftGate, lightweight }, runtime) {
+async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha, rawReviews, config, draftGate, lightweight, baseRefName, repoRoot }, runtime) {
   const pinned = (kind) => ({ kind, headSha: currentHeadSha });
   const cap = resolveEffectiveCopilotRoundCap(config ?? { version: 1 }, { lightweight });
   if (cap === 0) return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED);
@@ -362,48 +376,15 @@ async function resolveCopilotAbsentReviewDisposition({ repo, pr, currentHeadSha,
     const docsOnly = await carriedDisposition(COPILOT_ABSENT_REVIEW_DISPOSITION.DOCS_ONLY_SUPPRESSION);
     if (docsOnly) return docsOnly;
   }
-  // Copilot accepted review requests on this head that never became observable
-  // (the loop's copilot_unavailable); no review can ever land on it. A request
+  // Copilot accepted review requests on this head, or on an earlier head carried
+  // to it across a base-only merge, that never became observable (the loop's
+  // copilot_unavailable); no review can ever land on it. A request
   // that became observable later is a normal round, so an outstanding review refuses.
-  if (await readRequestNotObservable({ repo, pr, headSha: currentHeadSha }, { checkpointDir: runtime.checkpointDir })
+  if (await readRequestNotObservable({ repo, pr, headSha: currentHeadSha, baseRef: baseRefName ? `origin/${baseRefName}` : null, repoRoot }, { checkpointDir: runtime.checkpointDir })
     && !(await isCopilotReviewOutstanding({ repo, pr, currentHeadSha, rawReviews }, runtime))) {
     return pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_UNAVAILABLE);
   }
   return (await isInternalOnlyPr({ repo, pr, patterns: config?.internalPathPatterns }, runtime)) ? pinned(COPILOT_ABSENT_REVIEW_DISPOSITION.COPILOT_GATE_DISABLED) : null;
-}
-
-// Returns an adr_number_collision refusal reason when the PR adds a decision
-// record whose number the base branch tip already holds; null otherwise. Reads
-// the tip at merge time, so a record merged after the PR branched still counts.
-async function resolveAdrNumberCollisionRefusal({ repo, pr, baseRefName }, { env, ghCommand, runChild, ghJson }) {
-  const files = flattenPaginatedSlurp(await ghJson(
-    ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/files?per_page=100`],
-    { env, ghCommand, runChild },
-  ));
-  const isRecord = (n) => typeof n === "string" && /^docs\/decisions\/[^/]+\.md$/.test(n);
-  const base = (n) => n.slice("docs/decisions/".length);
-  const addedNames = files.filter((f) => ["added", "copied", "renamed"].includes(f?.status) && isRecord(f.filename)).map((f) => base(f.filename));
-  if (addedNames.length === 0) return null;
-  if (!baseRefName) return "could not check ADR numbers: the PR base branch name is unknown";
-  const removedNames = files
-    .flatMap((f) => (f?.status === "removed" ? [f.filename] : f?.status === "renamed" ? [f.previous_filename] : []))
-    .filter(isRecord).map(base);
-  let tipNames;
-  try {
-    // ponytail: API ceilings, 1000 directory entries and 3000 PR files; page or use git trees if a repo outgrows them
-    const listing = await ghJson(["api", `repos/${repo}/contents/docs/decisions?ref=${encodeURIComponent(baseRefName)}`], { env, ghCommand, runChild });
-    tipNames = (Array.isArray(listing) ? listing : []).map((e) => e?.name).filter((n) => typeof n === "string");
-  } catch (error) {
-    const detail = error instanceof Error ? error.message : String(error);
-    // Only the contents API's "Not Found (HTTP 404)" for a missing directory is an empty tip; a missing base ref ("No commit found for the ref") and every other error refuse.
-    if (!/Not Found \(HTTP 404\)/.test(detail) || /No commit found for the ref/i.test(detail)) return `could not read docs/decisions on ${baseRefName} to check ADR numbers: ${detail}`;
-    tipNames = [];
-  }
-  const collisions = findAdrNumberCollisions({ tipNames, addedNames, removedNames });
-  if (collisions.length === 0) return null;
-  return collisions
-    .map((c) => `PR adds docs/decisions/${c.file} but ${baseRefName} already holds docs/decisions/${c.holder} (ADR-PATH-NUMBERING); rebase onto ${baseRefName} and renumber the record to ${c.nextFree}`)
-    .join("; ");
 }
 
 // Returns a copilot_convergence refusal reason when a current-head Copilot
@@ -661,8 +642,8 @@ function originMismatchReason({ mainCheckout, repo, env }) {
 // In test mode the default steps only touch a main checkout under the OS tmp dir.
 function testModeSkipReason(mainCheckout) {
   if (process.env.NODE_ENV !== "test") return null;
-  const tmp = canonicalize(tmpdir());
-  if (canonicalize(mainCheckout).startsWith(tmp + path.sep)) return null;
+  const tmp = realpathNearestExisting(tmpdir());
+  if (realpathNearestExisting(mainCheckout).startsWith(tmp + path.sep)) return null;
   return `skipped: test mode and the main checkout ${mainCheckout} is outside ${tmp}`;
 }
 
@@ -718,7 +699,91 @@ const POST_MERGE_COMMENT_TIMEOUT_MS = 60_000;
 export async function defaultPostMergeComment({ repo, pr, body, env, ghCommand, runChild, timeoutMs = POST_MERGE_COMMENT_TIMEOUT_MS }) {
   // runChild kills the gh child at the bound, so a hung request cannot keep the CLI alive.
   const result = await runChild(ghCommand, ["pr", "comment", String(pr), "--repo", repo, "--body", body], env, undefined, { timeoutMs });
-  if (!result || result.code !== 0) throw new Error(String(result?.stderr ?? "").trim() || (result?.code === null ? "gh pr comment timed out" : "gh pr comment returned no result"));
+  if (!result || result.code !== 0) throw new Error(String(result?.stderr ?? "").trim() || (result?.timedOut ? "gh pr comment timed out" : "gh pr comment returned no result"));
+}
+
+const GATE_EVIDENCE_WORKFLOW = "gate-evidence.yml";
+const GATE_EVIDENCE_POLL_MS = 15_000;
+// 540 s: the caller's tool timeout (the Bash tool allows 600 s at most) must cover the wait plus the rest of the merge.
+const GATE_EVIDENCE_TIMEOUT_MS = 540_000;
+const GATE_EVIDENCE_MIN_READ_MS = 5_000;
+const GATE_EVIDENCE_OK_CONCLUSIONS = new Set(["success", "neutral", "skipped"]);
+
+// Reads the Gate evidence runs of the head with one `gh run list` per poll and waits (wall-clock deadline) while any run is
+// queued or in progress. A cancelled run never decides: cancellation order follows concurrency-group join order and
+// createdAt ties at one second, so only the newest (highest id) NON-cancelled completed run can refuse. When every run is
+// cancelled or none exists there is no refusal. A refusal of kind `failed` is one the caller drops when the
+// head's `gate-evidence` commit status is `success` (reconcile reports already-success; a failed detector job or a
+// cancelled newer run can sit next to a success status). A run that concluded success can still have posted a failure
+// status: branch protection blocks it at `gh pr merge`.
+// shortcut: issue_comment-triggered runs carry the default-branch SHA, so `--commit <head>` never lists them and they are
+// not waited on; upgrade by listing without --commit only if that read stays one call per poll.
+// `check` reads once and never sleeps. Each `gh run list` child is killed at the remaining deadline, so a hung read ends in a
+// timeout refusal. Returns { refusal: { kind: "failed"|"active", runId?, conclusion?, detail }|null, waited: boolean }.
+async function resolveGateEvidenceRunRefusal({ repo, pr, headSha, check }, { env, ghCommand, runChild, ghJson, sleep, now, intervalMs, timeoutMs, stderr }) {
+  const deadline = now() + timeoutMs;
+  const readRuns = async () => {
+    let runs;
+    try {
+      runs = await ghJson(
+        ["run", "list", "--repo", repo, "--workflow", GATE_EVIDENCE_WORKFLOW, "--commit", headSha, "--limit", "100", "--json", "databaseId,status,conclusion"],
+        // The last poll starts at the deadline, so it keeps a usable bound (never longer than the whole wait).
+        { env, ghCommand, runChild, label: "gh run list", timeoutMs: Math.max(deadline - now(), Math.min(GATE_EVIDENCE_MIN_READ_MS, timeoutMs)) },
+      );
+    } catch (error) {
+      // A repo without the workflow has no Gate evidence run to wait for; every other error stays fail-closed.
+      if (/HTTP 404: workflow .* not found on the default branch/.test(String(error?.message ?? ""))) return null;
+      if (error?.code === "GH_TIMEOUT") return GATE_EVIDENCE_READ_TIMED_OUT;
+      throw error;
+    }
+    if (!Array.isArray(runs)) throw new Error("gh run list returned a non-array payload");
+    return runs;
+  };
+  const newestFirst = (a, b) => Number(b?.databaseId) - Number(a?.databaseId);
+  let waited = false;
+  let lastActiveId = null;
+  for (;;) {
+    const runs = await readRuns();
+    if (runs === null) return { refusal: null, waited };
+    if (runs === GATE_EVIDENCE_READ_TIMED_OUT) {
+      return { refusal: { kind: "active", runId: lastActiveId ?? undefined, detail: `the Gate evidence run read for head ${headSha} timed out after ${Math.round(timeoutMs / 1000)}s${lastActiveId === null ? "" : ` (last active run ${lastActiveId})`}` }, waited };
+    }
+    // A missing status counts as active-unknown: it waits until the deadline, then refuses with that status named.
+    const active = runs.filter((r) => r?.status !== "completed").sort(newestFirst)[0];
+    if (active === undefined) {
+      const decided = runs.filter((r) => r?.conclusion !== "cancelled").sort(newestFirst)[0];
+      if (decided === undefined || GATE_EVIDENCE_OK_CONCLUSIONS.has(decided.conclusion)) return { refusal: null, waited };
+      return { refusal: { kind: "failed", runId: decided.databaseId, conclusion: decided.conclusion ?? "unknown", detail: `the newest non-cancelled Gate evidence run ${decided.databaseId} for head ${headSha} completed as ${decided.conclusion ?? "unknown"}` }, waited };
+    }
+    lastActiveId = active.databaseId;
+    const status = typeof active.status === "string" && active.status.length > 0 ? active.status : "an unknown status";
+    // Refuse when the next poll would start after the deadline, so a read with latency never runs past the wait.
+    if (check || now() + intervalMs > deadline) {
+      return { refusal: { kind: "active", runId: active.databaseId, detail: `Gate evidence run ${active.databaseId} for head ${headSha} is still ${status}${check ? " (--check does not wait)" : ` after ${Math.round(timeoutMs / 1000)}s`}` }, waited };
+    }
+    if (!waited) stderr?.write?.(`merge-pr: waiting for Gate evidence run ${active.databaseId} (up to ${Math.round(timeoutMs / 1000)}s)\n`);
+    waited = true;
+    await sleep(intervalMs);
+  }
+}
+
+const GATE_EVIDENCE_READ_TIMED_OUT = Symbol("gate-evidence-read-timed-out");
+
+// The one next action of a gate_evidence_run refusal; the refusal reason and the `recovery` field carry this same text.
+// `statusState` is the head's `gate-evidence` commit status: reconcile takes the run id only from that status, so with none
+// it has no run to re-fire and the refusal names the failed run itself.
+function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
+  if (refusal.kind === "head_changed") return "call merge-pr again to re-gate the new head";
+  if (refusal.kind === "active") return refusal.runId === undefined ? "call merge-pr again" : "wait for it to complete, then call merge-pr again";
+  if (statusState === "none") {
+    // GitHub rejects a rerun of a startup_failure run, and the approve endpoint covers public-fork runs only.
+    const newRun = "start a new run with a gate-verdict event for the head (the lost-run recovery in skills/docs/merge-preconditions.md)";
+    let act = `rerun it with \`gh run rerun ${refusal.runId} --repo ${repo}\``;
+    if (refusal.conclusion === "startup_failure") act = `the run cannot be rerun, so ${newRun}`;
+    else if (refusal.conclusion === "action_required") act = `approve a public-fork run with \`gh api -X POST repos/${repo}/actions/runs/${refusal.runId}/approve\`, or otherwise ${newRun}`;
+    return `${act}, then call merge-pr again (the head has no gate-evidence status, so reconcile has no run to re-fire)`;
+  }
+  return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
 }
 
 export async function mergePr(options, runtime = {}) {
@@ -743,17 +808,28 @@ export async function mergePr(options, runtime = {}) {
     computePatchId = defaultComputePatchId,
     postMergeComment = defaultPostMergeComment,
     checkpointDir = undefined,
+    sleep = delay,
+    now = Date.now,
+    gateEvidenceWait = {},
   } = runtime;
 
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
-  const prView = await ghJson(
+  const readPrView = () => ghJson(
     ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup"],
     { env, ghCommand, runChild },
   );
-  const currentHeadSha = typeof prView?.headRefOid === "string" && prView.headRefOid.trim().length > 0 ? prView.headRefOid.trim() : null;
-  if (!currentHeadSha) throw new Error("Invalid gh pr view payload: missing headRefOid");
-  if (hasSpikePrMarker(prView?.body)) {
+  const headOf = (view) => {
+    const sha = typeof view?.headRefOid === "string" && view.headRefOid.trim().length > 0 ? view.headRefOid.trim() : null;
+    if (!sha) throw new Error("Invalid gh pr view payload: missing headRefOid");
+    return sha;
+  };
+  let prView = await readPrView();
+  let currentHeadSha = headOf(prView);
+
+  // A spike PR refuses first and alone (merge-preconditions.md item 15), so it runs before the config checks and again after a wait (the body can change during a wait).
+  const spikeResult = () => {
+    if (!hasSpikePrMarker(prView?.body)) return null;
     const reason = spikePrRefusal(options.pr);
     const failure = {
       ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
@@ -763,6 +839,73 @@ export async function mergePr(options, runtime = {}) {
     if (options.check) return { ...failure, check: true };
     const error = new Error(`Merge preconditions not satisfied: spike_pr (${reason})`);
     error.mergePrFailure = failure;
+    throw error;
+  };
+  const spikeFirst = spikeResult();
+  if (spikeFirst !== null) return spikeFirst;
+
+  // The local config checks need no GitHub read, so they run before the wait and again once after the run-list resolution ends (the policy can change during a read or a wait).
+  let configLoad;
+  let humanMergeOnly;
+  const loadAndCheckConfig = async () => {
+    configLoad = await loadConfig({ repoRoot: resolveRepoRoot(cwd) });
+
+    // Fail closed on a config load/validation error: an unreadable `.devloops` is
+    // the very file that would declare humanMergeOnly and drive fan-out-evidence
+    // enforcement, so a fresh approval must not be able to merge past a config we
+    // could not verify.
+    if (Array.isArray(configLoad?.errors) && configLoad.errors.length > 0) {
+      const error = new Error(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)) — cannot verify humanMergeOnly or standing authorization`);
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
+      throw error;
+    }
+
+    // Under autonomy.humanMergeOnly, merge is a fixed human-only action: the agent
+    // must hand off and NOT run even this wrapper (merge-preconditions.md, the
+    // humanMergeOnly section). Fail closed before any precondition/merge work.
+    // --check is read-only, so it reports this as a failure instead of refusing.
+    humanMergeOnly = resolveHumanMergeOnly(configLoad?.config);
+    if (humanMergeOnly && !options.check) {
+      const error = new Error("merge refused: autonomy.humanMergeOnly is set — merge is a human-only action and the agent must hand off, not run the merge wrapper");
+      error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, humanMergeOnly: true };
+      throw error;
+    }
+  };
+  await loadAndCheckConfig();
+
+  // The wait comes right after the first head read and the local checks, so every GitHub read below is taken after it (a wait can last minutes).
+  // --check records the run state as a failure instead of refusing; a real run refuses before any other read.
+  const gateRun = await resolveGateEvidenceRunRefusal(
+    { repo: options.repo, pr: options.pr, headSha: currentHeadSha, check: options.check === true },
+    { env, ghCommand, runChild, ghJson, sleep, now, stderr, intervalMs: gateEvidenceWait.intervalMs ?? GATE_EVIDENCE_POLL_MS, timeoutMs: gateEvidenceWait.timeoutMs ?? GATE_EVIDENCE_TIMEOUT_MS },
+  );
+  let gateRefusal = gateRun.refusal;
+  // The facts read before the run list are stale after a wait, and a failed run is judged against a `gate-evidence` status read after the list.
+  if (gateRun.waited || gateRefusal?.kind === "failed") {
+    const readHeadSha = currentHeadSha;
+    prView = await readPrView();
+    currentHeadSha = headOf(prView);
+    if (currentHeadSha !== readHeadSha) {
+      gateRefusal = { kind: "head_changed", detail: `the head changed from ${readHeadSha} to ${currentHeadSha} while ${gateRun.waited ? "waiting for" : "reading"} the Gate evidence run` };
+    }
+    // The body can change while the run list or the wait lasts.
+    const spikeAfterRead = spikeResult();
+    if (spikeAfterRead !== null) return spikeAfterRead;
+  }
+  // The first run read can last minutes without a wait, so the policy reloads once after the run-list resolution ends.
+  await loadAndCheckConfig();
+  const gateEvidenceStatus = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
+  // A failed run does not refuse while the head's `gate-evidence` commit status is `success` (reconcile reports already-success).
+  if (gateRefusal?.kind === "failed" && gateEvidenceStatus === "success") gateRefusal = null;
+  const gateRunRecovery = gateRefusal === null ? null : gateEvidenceRunRecovery(gateRefusal, { repo: options.repo, pr: options.pr, statusState: gateEvidenceStatus });
+  const gateRunReason = gateRefusal === null ? null : `${gateRefusal.detail}; ${gateRunRecovery}`;
+  if (gateRunReason !== null && !options.check) {
+    const error = new Error(`Merge preconditions not satisfied: gate_evidence_run (${gateRunReason})`);
+    error.mergePrFailure = {
+      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
+      failures: [{ precondition: "gate_evidence_run", reason: gateRunReason }],
+      recovery: gateRunRecovery,
+    };
     throw error;
   }
 
@@ -787,29 +930,6 @@ export async function mergePr(options, runtime = {}) {
     ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${options.pr}/comments?per_page=100`],
     { env, ghCommand, runChild },
   )).map((c) => ({ login: c?.user?.login ?? null, body: c?.body ?? "", type: c?.user?.type ?? null }));
-
-  const configLoad = await loadConfig({ repoRoot: resolveRepoRoot(cwd) });
-
-  // Fail closed on a config load/validation error: an unreadable `.devloops` is
-  // the very file that would declare humanMergeOnly and drive fan-out-evidence
-  // enforcement, so a fresh approval must not be able to merge past a config we
-  // could not verify.
-  if (Array.isArray(configLoad?.errors) && configLoad.errors.length > 0) {
-    const error = new Error(`merge refused: dev-loop config could not be loaded/validated (${configLoad.errors.length} error(s)) — cannot verify humanMergeOnly or standing authorization`);
-    error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, configError: true };
-    throw error;
-  }
-
-  // Under autonomy.humanMergeOnly, merge is a fixed human-only action: the agent
-  // must hand off and NOT run even this wrapper (merge-preconditions.md, the
-  // humanMergeOnly section). Fail closed before any precondition/merge work.
-  // --check is read-only, so it reports this as a failure instead of refusing.
-  const humanMergeOnly = resolveHumanMergeOnly(configLoad?.config);
-  if (humanMergeOnly && !options.check) {
-    const error = new Error("merge refused: autonomy.humanMergeOnly is set — merge is a human-only action and the agent must hand off, not run the merge wrapper");
-    error.mergePrFailure = { ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy, humanMergeOnly: true };
-    throw error;
-  }
 
   // The only base + PR-head fetch of the merge; the ADR tripwire, the secret scan and the ancestry check reuse it.
   const fetchReason = resolveBaseFetchRefusal({ options, baseRefName, headSha: currentHeadSha, repoRoot, fetchPrHead, detectOriginSlug });
@@ -845,7 +965,7 @@ export async function mergePr(options, runtime = {}) {
   const rawConvergenceState = evaluateCopilotConvergence({ currentHeadSha, reviews: rawReviews }).state;
   const copilotAbsentReviewDisposition = rawConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     ? await resolveCopilotAbsentReviewDisposition(
-      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight: options.lightweight === true },
+      { repo: options.repo, pr: options.pr, currentHeadSha, rawReviews, config: configLoad?.config, draftGate: evidence.draftGate, lightweight: options.lightweight === true, baseRefName, repoRoot },
       { env, ghCommand, runChild, ghJson, detectInternalOnlyPr, checkpointDir },
     )
     : null;
@@ -871,11 +991,8 @@ export async function mergePr(options, runtime = {}) {
     { env, ghCommand, runChild, ghJson },
   );
 
-  const adrNumberCollisionRefusal = await resolveAdrNumberCollisionRefusal(
-    { repo: options.repo, pr: options.pr, baseRefName: typeof prView?.baseRefName === "string" ? prView.baseRefName.trim() : "" },
-    { env, ghCommand, runChild, ghJson },
-  ).catch((error) => `could not check ADR numbers: ${error instanceof Error ? error.message : String(error)}`);
-
+  // A hook-marked approval comment counts only with a matching harness record (MERGE-ASK-APPROVAL, ADR 0315). An unmarked operator line passes through only when this machine holds no hook key (Pi path); once the key exists every approve-merge line needs its record (H1).
+  const askApproval = filterAskApprovalComments({ comments, repo: options.repo, pr: Number(options.pr), currentHeadSha, currentPatchId, env });
   const approverAssumed = options.check === true && options.humanApprovedBy === undefined;
   const verdict = evaluateMergePreconditions({
     // --check without an approver passes a sentinel isValidGithubLogin rejects, so no account can match it and the report names the approval still needed.
@@ -896,13 +1013,12 @@ export async function mergePr(options, runtime = {}) {
     currentHeadSha,
     currentPatchId,
     reviews: submittedReviews,
-    comments,
+    comments: askApproval.comments,
     standingAuthorized,
     stableRelease: options.stableRelease === true,
     copilotAbsentReviewDisposition,
     copilotBodyDisposition,
     copilotLaterReviewRefusal,
-    adrNumberCollisionRefusal,
     // Null when workflow.requireRetrospective is unset/false: nothing is read then.
     retrospective: resolveWorkflowConfig(configLoad?.config, "requireRetrospective") === true
       ? resolvePendingRetrospectives({ config: configLoad.config, cwd, env })
@@ -917,11 +1033,14 @@ export async function mergePr(options, runtime = {}) {
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
-  const failures = lightweightRemedy
+  const failures = (lightweightRemedy
     ? verdict.failures.map((f) => (f.precondition === "copilot_convergence"
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
       : f))
-    : verdict.failures;
+    : verdict.failures
+  ).map((f) => (askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+    ? { ...f, reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
+    : f));
   // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
   const approval = {
     ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
@@ -940,6 +1059,7 @@ export async function mergePr(options, runtime = {}) {
     // and every failure is collected instead of stopping at the first.
     // The sentinel approver is not a failure: the report names the approval path instead.
     const checkFailures = failures.filter((f) => !(f.precondition === "human_approver" && approverAssumed));
+    if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
     // GitHub blocks the merge (required check or ruleset) even when the CI projection is green; --check cannot know which rule, so it must not report ok.
     if (prView?.mergeStateStatus === "BLOCKED") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
     if (humanMergeOnly) checkFailures.push({ precondition: "human_merge_only", reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" });
@@ -1032,7 +1152,7 @@ export async function mergePr(options, runtime = {}) {
     let refreshedPatchId = null;
     try { refreshedPatchId = computePatchId({ base: `origin/${baseRefName}`, head: currentHeadSha, repoRoot }); } catch { /* fail closed below */ }
     if (refreshedPatchId !== currentPatchId) {
-      refuseBaseNotIntegrated(`the patch-id of origin/${baseRefName}...${currentHeadSha} changed after the approval was matched (the base moved); post a new approve merge line from merge-pr --check and re-run`, { mergeClass: verdict.mergeClass });
+      refuseBaseNotIntegrated(`the patch-id of origin/${baseRefName}...${currentHeadSha} changed after the approval was matched (the base moved); MERGE-ASK-APPROVAL recovery: ask the approval question again with the new head and patch-id that merge-pr --check prints, then re-run (a typed approve merge line works only on a machine without the hook key)`, { mergeClass: verdict.mergeClass });
     }
   }
 
@@ -1075,7 +1195,7 @@ export async function mergePr(options, runtime = {}) {
     const looksLikeBranchPolicyBlock = /base branch policy|protected branch|required status check/i.test(rawStderr);
     const gateEvidenceState = resolveNamedContextState(prView?.statusCheckRollup, LOOP_DERIVED_CI_CHECK_NAME);
     const gateEvidenceNote = looksLikeBranchPolicyBlock && gateEvidenceState !== "success"
-      ? ` The required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${gateEvidenceState} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run. Recovery: complete/re-run the latest Gate-evidence Actions run to success, or edit the current-head gate-verdict comment to re-fire it (see ADR 0043 / the reporter split in ADR 0076).`
+      ? ` The required \`${LOOP_DERIVED_CI_CHECK_NAME}\` context is ${gateEvidenceState} at head ${currentHeadSha}; this required check needs a COMPLETED Gate-evidence run. Recovery: run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${options.repo} --pr ${options.pr}\` (it re-runs the Gate-evidence run when the evidence is satisfied; when it reports no-run-to-refire, start a new run with a gate-verdict event for the head, the lost-run recovery in skills/docs/merge-preconditions.md; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again (see ADR 0043 / the reporter split in ADR 0076).`
       : "";
     throw new Error(`gh pr merge did not succeed (code ${mergeRun?.code ?? "null"}): ${rawStderr}${gateEvidenceNote}`);
   }
@@ -1148,7 +1268,7 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
   try {
     const result = await mergePr(options, runtime);
     // --check exits 0 whenever the preconditions could be evaluated; ok:false in the JSON carries the failures.
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: options.check ? true : result.ok !== false });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: options.check ? true : result.ok !== false });
   } catch (error) {
     if (error && typeof error === "object" && error.mergePrFailure) {
       stderr.write(`${JSON.stringify({ ...error.mergePrFailure, error: error.message })}\n`);

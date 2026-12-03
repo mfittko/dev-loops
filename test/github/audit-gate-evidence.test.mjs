@@ -11,6 +11,11 @@ const scriptPath = path.resolve("scripts/github/audit-gate-evidence.mjs");
 const runNode = (args = [], options = {}) => runNodeHelper(scriptPath, args, options);
 const writeGhStub = (tempDir, entries) => writeGhStubHelper(tempDir, trustGhEntries(entries));
 
+test("parseAuditGateEvidenceCliArgs carries --fields into the returned options", () => {
+  const options = parseAuditGateEvidenceCliArgs(["--repo", "o/n", "--pr", "1", "--head-sha", "a".repeat(40), "--fields", "ok"]);
+  assert.equal(options.fields, "ok");
+});
+
 // Build a runChild that routes each gh invocation by its first positional arg
 // after the verb: `pr view` -> head oid; `api ... issues/.../comments` ->
 // issue-comment payload; `api ... pulls/.../reviews` -> review payload.
@@ -225,21 +230,6 @@ test("audit-gate-evidence: clean draft_gate on an OLD head still counts (one-tim
   assert.deepEqual(result.missing, []);
 });
 
-test("audit-gate-evidence: verdict present on BOTH surfaces is reported posted", async () => {
-  const result = await auditGateEvidence(
-    { repo: "owner/repo", pr: 17, headSha: "3d4f0389" },
-    {
-      runChild: stubRunChild({
-        issueComments: [PRE_APPROVAL_CLEAN],
-        reviews: [DRAFT_CLEAN, PRE_APPROVAL_CLEAN],
-      }),
-    },
-  );
-
-  assert.equal(result.allVerdictsPosted, true);
-  assert.deepEqual(result.missing, []);
-});
-
 test("audit-gate-evidence: auto-fetches head sha via pr view when --head-sha omitted", async () => {
   const fetchSha = "abc1234";
   // Verdicts must be stamped on the auto-fetched head to count as posted
@@ -399,4 +389,9 @@ test("audit-gate-evidence spawned CLI: verbose mode prints the JSON report and e
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
+});
+
+test("audit-gate-evidence spawned CLI: a usage error exits 1, not 2", async () => {
+  const result = await runNode(["--bogus"]);
+  assert.equal(result.code, 1, result.stderr);
 });

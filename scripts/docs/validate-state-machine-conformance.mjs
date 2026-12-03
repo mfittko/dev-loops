@@ -324,18 +324,7 @@ const PR_LIFECYCLE_DOC_TRANSITIONS = parseRequiredTransitions(
 );
 
 // Bind the parsed doc table 1:1 to the exported constant (order-insensitive).
-{
-  const docSet = new Set(PR_LIFECYCLE_DOC_TRANSITIONS.map(([a, b]) => `${a}->${b}`));
-  const codeSet = new Set(realEdges(PR_LIFECYCLE_TRANSITIONS).map(([a, b]) => `${a}->${b}`));
-  const onlyDoc = [...docSet].filter((k) => !codeSet.has(k));
-  const onlyCode = [...codeSet].filter((k) => !docSet.has(k));
-  if (onlyDoc.length > 0 || onlyCode.length > 0) {
-    throw new Error(
-      "pr-lifecycle-contract.md Required transitions and @dev-loops/core/loop/pr-lifecycle's PR_LIFECYCLE_TRANSITIONS have drifted apart. "
-      + `Only in doc: [${onlyDoc.join(", ")}]. Only in code: [${onlyCode.join(", ")}].`,
-    );
-  }
-}
+bindDocToCodeTable("pr-lifecycle", PR_LIFECYCLE_DOC_TRANSITIONS, realEdges(PR_LIFECYCLE_TRANSITIONS));
 
 function gate({ visible = false, headSha = null, verdict = null, contractComplete = false } = {}) {
   return { visible, headSha, verdict, contractComplete };
@@ -1022,7 +1011,7 @@ const REFINEMENT_GRILL_TO_FIXTURE = new Map([
   [GRILL_STATE.AWAIT_ANSWERS, () => ({ loaded: true, detectRan: true, openGapCount: 2 })],
   [GRILL_STATE.SYNTHESIZE, () => ({ loaded: true, detectRan: true, answersReady: true })],
   [GRILL_STATE.RE_GRILL, () => ({ loaded: true, synthesized: true, reGrillRan: false })],
-  [GRILL_STATE.GRILL_CLEAN, () => ({ loaded: true, detectRan: true, openGapCount: 0, provenanceRecorded: true })],
+  [GRILL_STATE.GRILL_CLEAN, () => ({ loaded: true, detectRan: true, openGapCount: 0, provenanceRecorded: true, simplestDesign: true, simplicityReview: true })],
   [GRILL_STATE.NEEDS_HUMAN_HANDOFF, () => ({ loaded: true, detectRan: true, unresolvedGapCount: 1 })],
   [GRILL_STATE.BLOCKED_NEEDS_USER_DECISION, () => ({ loadFailed: true })],
 ]);
@@ -1077,11 +1066,8 @@ bindDocToCodeTable("fix-loop-state", FIX_LOOP_DOC_TRANSITIONS, tableEdges(FIX_LO
 
 const FIX_LOOP_TO_FIXTURE = new Map([
   [FIX_LOOP_STATE.ACT_PENDING, () => ({ actPending: true })],
-  [FIX_LOOP_STATE.COMMIT_ONLY_EMITTED, () => ({ markerWritten: true })],
-  [FIX_LOOP_STATE.NO_COMMIT, () => ({ markerWritten: true, noCommit: true })],
-  [FIX_LOOP_STATE.CANDIDATE_COMMITTED, () => ({ candidateCommitted: true })],
-  [FIX_LOOP_STATE.DELTA_REVIEW, () => ({ candidateCommitted: true, deltaReviewStarted: true, deltaVerdict: "clear" })],
-  [FIX_LOOP_STATE.FULL_EMITTED, () => ({ pushGranted: true })],
+  [FIX_LOOP_STATE.FULL_EMITTED, () => ({ fullEmitted: true })],
+  [FIX_LOOP_STATE.NO_COMMIT, () => ({ noCommit: true })],
   [FIX_LOOP_STATE.PUSHED, () => ({ pushed: true })],
   [FIX_LOOP_STATE.CI_RED, () => ({ pushed: true, ciStatus: "red" })],
   [FIX_LOOP_STATE.CI_GREEN, () => ({ pushed: true, ciStatus: "green" })],
@@ -1092,8 +1078,8 @@ const FIX_LOOP_TO_FIXTURE = new Map([
 ]);
 
 export const FIX_LOOP_KNOWN_GAPS = new Map([
-  ["head_moved->full_gate_round", "slice 3 (C19): unresolved gate-thread recovery admission deferred until PR #2990 merges"],
-  ["no_commit->full_gate_round", "slice 3 (C19): unresolved gate-thread recovery admission deferred until PR #2990 merges"],
+  ["head_moved->full_gate_round", "C19: unresolved gate-thread recovery admission has no replay proof"],
+  ["no_commit->full_gate_round", "C19: unresolved gate-thread recovery admission has no replay proof"],
 ]);
 
 {
@@ -1122,9 +1108,7 @@ for (const [from, to] of realEdges(FIX_LOOP_DOC_TRANSITIONS)) {
   FIX_LOOP_TRANSITION_CHECKS.set(key, {
     status: "verified",
     verify: () => {
-      const closesSequence = to === FIX_LOOP_STATE.FULL_GATE_ROUND && [FIX_LOOP_STATE.HEAD_MOVED, FIX_LOOP_STATE.NO_COMMIT].includes(from);
-      const fixture = closesSequence ? { ...buildFromFixture(), sequenceClosed: true }
-        : to === FIX_LOOP_STATE.HEAD_MOVED ? { ...buildFromFixture(), headMoved: true } : buildFixture();
+      const fixture = to === FIX_LOOP_STATE.HEAD_MOVED ? { ...buildFromFixture(), headMoved: true } : buildFixture();
       const i = interpretFixLoopState(fixture);
       return {
         ok: i.state === to

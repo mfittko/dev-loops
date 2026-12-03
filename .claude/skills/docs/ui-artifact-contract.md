@@ -41,7 +41,10 @@ These five artifacts ground the four review lenses: `a11y` (`axe.json`), `layout
 
 These artifacts use the smoke-validation shape. They belong to a registered rendered artifact (deck, article or viewer) whose suite is **auto-scoped into CI** whenever a PR touches its source. See [UI e2e scoping step](./ui-e2e-scoping-step.md).
 
-If a required suite's expected artifacts are missing or malformed, validation fails closed.
+When a registered artifact's suite is required, each of these is a validation failure, and the PR fails closed instead of downgrading to screenshot-only review:
+- missing or malformed `state.json`, `snapshot.json`, `axe.json` or `console.json`
+- missing `screenshot.png`
+- mismatched state naming or path conventions
 
 ## Deterministic path contract
 
@@ -118,35 +121,6 @@ Computable accessibility facts (color contrast, missing accessible names or role
 The drive fills `console.json` by slicing its single walk-level listener buffer into the state that was active when each event fired. The slice does **not** clear the buffer. The same classified events still reach the drive's walk-level failure gate. A captured console or network error is therefore a **mechanical, mode-independent fail-closed signal**: it flips the drive's `ok` to false and keeps its source-line anchoring. A captured console or network error is never silently dropped.
 
 `console.json` and the walk-level failure set are two views of the same events. The `ui-review-report` stage posts only the diagnosed findings from the walk-level failure set and does not read `console.json`, so the report posts each error once. No stage deduplicates `console.json` entries against those findings. The [vision review template](../dev-loop/templates/ui-vision-review.md) tells the reviewer to read `console.json` as evidence and not to re-file its errors.
-
-## When screenshot alone is acceptable
-
-Screenshot alone is acceptable only when the artifact is:
-- a manual review artifact
-- a one-off discussion aid
-- not being presented as deterministic smoke-validation evidence
-- not a registered rendered artifact whose suite is auto-scoped into CI (see [CI enforcement is auto-scoped, not promoted](#ci-enforcement-is-auto-scoped-not-promoted))
-
-## When the state artifact bundle is required
-
-The `screenshot.png` + `state.json` + `snapshot.json` + `axe.json` + `console.json` bundle is required when:
-- the artifact is part of the reusable deterministic smoke harness
-- the slice is handing named UI states to a later reviewer loop
-- the artifact needs to map back to a deterministic local run without guesswork
-- the artifact belongs to a registered rendered artifact whose suite is auto-scoped into CI
-
-## CI enforcement is auto-scoped, not promoted
-
-CI enforcement is not a per-slice promotion decision. A registered rendered artifact (deck, article, or the viewer) must carry passing UI e2e coverage whenever a PR touches its source. The trigger is the changed-file set matched against explicit globs, and the gate fails closed otherwise. [UI e2e scoping step](./ui-e2e-scoping-step.md) owns the criterion, the registries and the satisfiable CI jobs (`deck-smoke`, `article-smoke`, `viewer-smoke`, matching `UI_E2E_CHECK_NAMES`). These three path- and diff-conditioned jobs live in `.github/workflows/ci.yml`.
-
-## Failure policy for required suites
-
-When a registered artifact's suite is required, each of these is a validation failure:
-- missing or malformed `state.json`, `snapshot.json`, `axe.json` or `console.json`
-- missing `screenshot.png`
-- mismatched state naming or path conventions
-
-The PR should fail closed rather than silently downgrade to screenshot-only review.
 
 ## Relationship to the local harness and later reviewer loop
 

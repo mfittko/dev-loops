@@ -7,7 +7,6 @@ import { test } from "bun:test";
 import {
   createGitClient,
   detectIndexErrors,
-  findAdrNumberCollisions,
   firstMeaningfulLine,
   isAcceptedOrSuperseded,
   run,
@@ -156,6 +155,25 @@ test("a duplicate four-digit prefix fails, naming ADR-PATH-NUMBERING", async () 
   }
 });
 
+test("a record without a Status or a Context section fails, naming ADR-TEMPLATE-SECTIONS and the recovery", async () => {
+  const { root, git } = await fixture({
+    "docs/decisions/0047-something.md": ACCEPTED_4047,
+    "docs/decisions/0048-no-status.md": "# 0048. X\n\n## Context\n\nText.\n",
+    "docs/decisions/0049-no-context.md": "# 0049. Y\n\n## Status\n\nProposed\n",
+  }, makeGit());
+  try {
+    const result = await validateDecisionRecords({ root, git });
+    assert.equal(result.ok, false);
+    const errors = result.errors.filter((e) => e.kind === "adr_missing_section");
+    assert.deepEqual(errors.map((e) => e.file), ["docs/decisions/0048-no-status.md", "docs/decisions/0049-no-context.md"]);
+    assert.ok(errors.every((e) => e.rule === "ADR-TEMPLATE-SECTIONS"));
+    assert.match(errors[0].message, /recovery: add a '## Status' heading/);
+    assert.match(errors[1].message, /recovery: add a '## Context' heading/);
+  } finally {
+    await rm(root, { recursive: true, force: true });
+  }
+});
+
 test("0000-template.md is exempt from numbering checks", () => {
   const errors = detectIndexErrors(["0000-template.md"]);
   assert.deepEqual(errors, []);
@@ -192,7 +210,7 @@ test("a sanctioned Status flip (Accepted to Superseded) passes", async () => {
 
 test("a new record added at the next free number passes", async () => {
   const { root, git } = await fixture({
-    "docs/decisions/0048-new-record.md": "# 0048. New\n",
+    "docs/decisions/0048-new-record.md": "# 0048. New\n\n## Status\n\nProposed\n\n## Context\n\nText.\n",
   }, makeGit());
   try {
     const result = await validateDecisionRecords({ root, git });
@@ -232,22 +250,6 @@ test("deleting an accepted record fails, naming ADR-SUPERSEDE-NOT-REWRITE", asyn
   }
 });
 
-test("renaming one record of a merged number collision to a free number passes", async () => {
-  const { root, git } = await fixture({
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0049-something.md": ACCEPTED_4047.replace("# 0047.", "# 0049."),
-  }, makeGit({
-    "docs/decisions/0047-something.md": ACCEPTED_4047,
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-  }));
-  try {
-    const result = await validateDecisionRecords({ root, git });
-    assert.deepEqual(result.errors, []);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
 test("renumbering a sole-holder record while a new record takes its number fails as a deletion", async () => {
   const { root, git } = await fixture({
     "docs/decisions/0047-other.md": "# 0047. Other\n",
@@ -259,73 +261,6 @@ test("renumbering a sole-holder record while a new record takes its number fails
     assert.ok(error);
     assert.equal(error.rule, "ADR-SUPERSEDE-NOT-REWRITE");
     assert.match(error.message, /was deleted/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a collision-repair rename with an ambiguous slug match fails as a deletion", async () => {
-  const { root, git } = await fixture({
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0049-something.md": ACCEPTED_4047.replace("# 0047.", "# 0049."),
-    "docs/decisions/0050-something.md": ACCEPTED_4047.replace("# 0047.", "# 0050."),
-  }, makeGit({
-    "docs/decisions/0047-something.md": ACCEPTED_4047,
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-  }));
-  try {
-    const result = await validateDecisionRecords({ root, git });
-    assert.match(result.errors.map((e) => e.message).join("\n"), /was deleted/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a collision-repair rename that edits the body still fails as a deletion", async () => {
-  const { root, git } = await fixture({
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0049-something.md": ACCEPTED_4047_EDITED.replace("# 0047.", "# 0049."),
-  }, makeGit({
-    "docs/decisions/0047-something.md": ACCEPTED_4047,
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-  }));
-  try {
-    const result = await validateDecisionRecords({ root, git });
-    assert.match(result.errors.map((e) => e.message).join("\n"), /was deleted/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a collision-repair rename onto a path that already existed at the base fails as a deletion", async () => {
-  const renumbered = ACCEPTED_4047.replace("# 0047.", "# 0049.");
-  const { root, git } = await fixture({
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0049-something.md": renumbered,
-  }, makeGit({
-    "docs/decisions/0047-something.md": ACCEPTED_4047,
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0049-something.md": renumbered,
-  }));
-  try {
-    const result = await validateDecisionRecords({ root, git });
-    assert.match(result.errors.map((e) => e.message).join("\n"), /was deleted/);
-  } finally {
-    await rm(root, { recursive: true, force: true });
-  }
-});
-
-test("a collision-repair rename onto the reserved 0000 prefix fails as a deletion", async () => {
-  const { root, git } = await fixture({
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-    "docs/decisions/0000-something.md": ACCEPTED_4047.replace("# 0047.", "# 0000."),
-  }, makeGit({
-    "docs/decisions/0047-something.md": ACCEPTED_4047,
-    "docs/decisions/0047-other.md": "# 0047. Other\n",
-  }));
-  try {
-    const result = await validateDecisionRecords({ root, git });
-    assert.match(result.errors.map((e) => e.message).join("\n"), /was deleted/);
   } finally {
     await rm(root, { recursive: true, force: true });
   }
@@ -521,31 +456,3 @@ test("run(): a clean non-degraded result exits 0 even in CI", async () => {
   }
 });
 
-test("findAdrNumberCollisions: reports an added name sharing a tip number", () => {
-  assert.deepEqual(
-    findAdrNumberCollisions({ tipNames: ["0000-template.md", "0095-a.md"], addedNames: ["0095-b.md"] }),
-    [{ file: "0095-b.md", prefix: "0095", holder: "0095-a.md", nextFree: "0096" }],
-  );
-});
-
-test("findAdrNumberCollisions: gives each collision its own next free number", () => {
-  assert.deepEqual(
-    findAdrNumberCollisions({ tipNames: ["0095-a.md", "0096-a.md"], addedNames: ["0095-b.md", "0096-b.md"] }).map((c) => c.nextFree),
-    ["0097", "0098"],
-  );
-});
-
-test("findAdrNumberCollisions: no collision on a free number, an already-tipped name, or a repair rename", () => {
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0095-a.md"], addedNames: ["0096-b.md"] }), []);
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0095-a.md"], addedNames: ["0095-a.md"] }), []);
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0095-a.md", "0095-b.md"], addedNames: ["0105-b.md"], removedNames: ["0095-b.md"] }), []);
-});
-
-test("findAdrNumberCollisions: skips two added records sharing a number the tip lacks", () => {
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0095-a.md"], addedNames: ["0096-b.md", "0096-c.md"] }), []);
-});
-
-test("findAdrNumberCollisions: ignores the template and malformed names, and collisions on unadded names", () => {
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0000-template.md"], addedNames: ["0000-template.md", "Bad_Name.md"] }), []);
-  assert.deepEqual(findAdrNumberCollisions({ tipNames: ["0095-a.md", "0095-b.md"], addedNames: ["0096-c.md"] }), []);
-});

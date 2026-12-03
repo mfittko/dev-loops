@@ -22,7 +22,6 @@ import {
   nextReadyEntry,
   allDone,
   pendingEntries,
-  appendBugIssue,
   queueFilePath,
   reconcileEntriesFromBoard,
 } from "../src/loop/queue-state.mjs";
@@ -310,6 +309,24 @@ test("nextReadyEntry skips when max retries exceeded", () => {
   assert.equal(nextReadyEntry(queue, 1), null);
 });
 
+test("nextReadyEntry puts orderHint targets first", () => {
+  const queue = { version: 1, entries: [createEntry(1, "issue"), createEntry(2, "issue"), createEntry(3, "issue")] };
+  assert.equal(nextReadyEntry(queue, 1, [3, 2]).target, 3);
+});
+
+test("nextReadyEntry only considers allowedTargets", () => {
+  const queue = { version: 1, entries: [createEntry(1, "issue"), createEntry(2, "issue")] };
+  assert.equal(nextReadyEntry(queue, 1, [], new Set([2])).target, 2);
+  assert.equal(nextReadyEntry(queue, 1, [], new Set([9])), null);
+});
+
+test("nextReadyEntry skips an entry whose dependency is unfinished", () => {
+  const queue = { version: 1, entries: [createEntry(1, "issue", [2]), createEntry(2, "issue")] };
+  assert.equal(nextReadyEntry(queue).target, 2);
+  queue.entries[1].status = "running";
+  assert.equal(nextReadyEntry(queue), null);
+});
+
 // ── allDone / pendingEntries ────────────────────────────────────────
 
 test("allDone true when all done or blocked", () => {
@@ -334,22 +351,6 @@ test("pendingEntries returns non-done, non-blocked entries", () => {
   const pending = pendingEntries(queue);
   assert.equal(pending.length, 2);
   assert.deepEqual(pending.map((e) => e.target), [2, 3]);
-});
-
-// ── appendBugIssue ──────────────────────────────────────────────────
-
-test("appendBugIssue adds entry to end of queue", () => {
-  const queue = { version: 1, entries: [createEntry(1, "issue")] };
-  const entry = appendBugIssue(queue, 999);
-  assert.equal(queue.entries.length, 2);
-  assert.equal(queue.entries[1].target, 999);
-  assert.equal(entry.status, "queued");
-});
-
-test("appendBugIssue with dependency", () => {
-  const queue = { version: 1, entries: [createEntry(1, "issue")] };
-  appendBugIssue(queue, 999, 1);
-  assert.deepEqual(queue.entries[1].dependsOn, [1]);
 });
 
 // ── reconcileEntriesFromBoard ───────────────────────────────────────

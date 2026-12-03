@@ -1,7 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 
-import { resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mjs";
+import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../../scripts/loop/_copilot-review-request-status.mjs";
 import { summarizeCopilotReviews } from "../../packages/core/src/github/copilot-helpers.mjs";
 
 // Build a fake runChild that serves canned { code, stdout, stderr } based on
@@ -36,16 +36,6 @@ function reviewers(login) {
 function timelineEvent(login, createdAt) {
   return JSON.stringify({ login, created_at: createdAt });
 }
-
-test("override passthrough returns override verbatim", async () => {
-  for (const override of ["already-requested", "unavailable", "failed", "none", "requested"]) {
-    const status = await resolveCopilotReviewRequestStatus(
-      { ...CTX, reviewSummary: {}, reviewRequestStatusOverride: override },
-      { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN) }) },
-    );
-    assert.equal(status, override);
-  }
-});
 
 test("pending current-head review is genuinely outstanding -> requested", async () => {
   const status = await resolveCopilotReviewRequestStatus(
@@ -170,6 +160,15 @@ test("a newer copilot-x timeline request does not make a lingering Copilot reque
     { runChild: makeRunChild({ requestedReviewersPayload: reviewers(COPILOT_LOGIN), timelineLines: [timelineEvent(COPILOT_LOGIN, OLDER_REQ_TS), timelineEvent("copilot-x", NEWER_REQ_TS)] }) },
   );
   assert.equal(status, "none");
+});
+
+test("fetchCopilotRequested throws with a recovery when the users field is not an array", async () => {
+  for (const requestedReviewersPayload of [{}, { users: null }]) {
+    await assert.rejects(
+      fetchCopilotRequested(CTX, { runChild: makeRunChild({ requestedReviewersPayload }) }),
+      (error) => /no users array/.test(error.message) && /^re-run this command after `gh api repos\/owner\/name\/pulls\/42\/requested_reviewers` returns a `users` array/.test(error.recovery),
+    );
+  }
 });
 
 test("a copilot-x requested reviewer is not the Copilot reviewer -> none", async () => {

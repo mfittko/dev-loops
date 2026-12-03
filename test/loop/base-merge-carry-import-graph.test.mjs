@@ -31,21 +31,22 @@ const ALLOWLIST = [
     "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/_coordinator-handback.mjs", "scripts/loop/_operator-focus.mjs", "scripts/loop/_pr-runner-coordination.mjs",
     "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/_slice-linkage.mjs", "scripts/loop/_stale-runner-detection.mjs",
     "scripts/loop/standing-authorization.mjs", "scripts/loop/pre-write-remote-freshness-guard.mjs", "scripts/github/_work-order-protocol.mjs",
-    "scripts/github/_draft-transition.mjs", "scripts/github/_fixer-act-thread-bindings.mjs", "scripts/github/_legacy-fixer-revalidation.mjs",
+    "scripts/github/_draft-transition.mjs", "scripts/github/_fixer-act-thread-bindings.mjs",
     "scripts/github/observe-head-ci.mjs", "scripts/github/_commit-containment.mjs", "scripts/github/_patch-id.mjs",
     "scripts/github/head-declared-keys-schema.mjs", "scripts/github/verify-briefing-prefixes.mjs", "scripts/github/_stale-round-retirement.mjs",
     "packages/core/src/loop/cli-command.mjs", "packages/core/src/loop/copilot-ci-status.mjs", "packages/core/src/loop/copilot-loop-state.mjs",
-    "packages/core/src/loop/fix-push-authority.mjs", "packages/core/src/loop/merge-approval.mjs", "packages/core/src/loop/queue-parallel.mjs",
+    "packages/core/src/loop/merge-approval.mjs", "packages/core/src/loop/queue-parallel.mjs",
     "packages/core/src/loop/run-context.mjs", "packages/core/src/loop/work-order-digest.mjs", "packages/core/src/loop/worktree-guard.mjs",
   ]],
   ["scope, size and early-surface detection that feeds the pre-push checks, not the reviewer verdict", [
     "scripts/loop/check-size-budget.mjs", "scripts/loop/detect-change-scope.mjs", "scripts/loop/detect-internal-only-pr.mjs",
     "scripts/loop/early-surface-checks.mjs", "packages/core/src/loop/stale-surface-hits.mjs", "packages/core/src/loop/ui-e2e-scoping.mjs",
   ]],
+  ["round-cause report: records why a gate round ran, not a verdict input", ["scripts/github/_round-cause.mjs"]],
   ["issue, spec and PR-title parsing and plan intake: input data for the reviewer, not a rule", [
     "scripts/loop/detect-issue-refinement-artifact.mjs", "packages/core/src/loop/issue-refinement-artifact.mjs",
     "packages/core/src/loop/plan-file-promote-contract.mjs", "packages/core/src/loop/pr-title-markers.mjs",
-    "packages/core/src/loop/normalize.mjs",
+    "packages/core/src/loop/normalize.mjs", "scripts/loop/spec-lint.mjs",
   ]],
 ];
 const allowlisted = (f) => ALLOWLIST.some(([, paths]) => paths.some((k) => f === k || (k.endsWith("/") && f.startsWith(k))));

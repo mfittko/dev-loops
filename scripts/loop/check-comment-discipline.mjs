@@ -28,8 +28,10 @@ import { execFileSync } from "node:child_process";
 import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 
 // Calibration knob (ponytail: default; raise if long invariant docs trip it).
 export const DEFAULT_MAX_ADDED_COMMENT_BLOCK_LINES = 40;
@@ -148,12 +150,6 @@ export function computeCommentDiscipline({
   return { ok: false, outcome: "block", findings, reasons };
 }
 
-function assertPlausibleRef(ref, label) {
-  if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
-    throw new Error(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
-}
-
 /**
  * Evaluate comment discipline against a locally-resolvable base...head diff.
  * Never runs `git fetch`; three-dot diff scopes to what this branch added.
@@ -167,26 +163,11 @@ export async function evaluateCommentDiscipline({
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
-  // Pin the diff body/prefixes/algorithm and disable external diff drivers so
-  // the analyzed bytes are environment-independent (the repo's established
-  // isolation set, mirroring check-size-budget.mjs / write-gate-context.mjs).
-  const isolation = [
-    "-c", "color.ui=false",
-    "-c", "color.diff=false",
-    "-c", "core.pager=cat",
-    "-c", "diff.noprefix=false",
-    "-c", "diff.mnemonicPrefix=false",
-    // diff.renames=true keeps a renamed+edited file an R pair (only its edited
-    // lines are `+`); with renames off it shows as D+A and the whole re-added
-    // file reads as added, which would flag its pre-existing comments.
-    "-c", "diff.renames=true",
-    "-c", "diff.algorithm=myers",
-    "-c", "core.autocrlf=false",
-  ];
+  const gitEnv = gitEnvNoDirOverrides(env);
+  // The shared isolation set pins the diff prefixes, algorithm and renames (a renamed+edited file stays an R pair), so the analyzed bytes are environment-independent.
   const diffOutput = execFileSync(
     "git",
-    [...isolation, "diff", "--no-ext-diff", "--unified=0", "--no-color", `${base}...${head}`],
+    [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--unified=0", "--no-color", `${base}...${head}`],
     { cwd: repoRoot, env: gitEnv, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] },
   ).toString();
   return computeCommentDiscipline({ diffOutput, maxAddedCommentBlockLines });
@@ -247,7 +228,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const result = await evaluateCommentDiscipline({ base: options.base, head: options.head, repoRoot, env });
   const payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "comment_discipline_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 

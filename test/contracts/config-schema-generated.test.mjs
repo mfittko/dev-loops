@@ -5,6 +5,7 @@
 // mirror the zod schema's shape exactly, and the config layers shipped in this
 // repo must actually parse under the validator the schema was extracted from.
 import assert from "node:assert/strict";
+import { spawnSync } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 import { parse as parseYaml } from "yaml";
@@ -146,4 +147,12 @@ test("shipped config layers parse under the validator the schema is extracted fr
         .join("; ")}`
     );
   }
+});
+
+test("a mistyped flag exits 1 before the generator writes the schema", () => {
+  const script = new URL("../../scripts/generate-config-schema.mjs", import.meta.url).pathname;
+  const res = spawnSync(process.execPath, [script, "--chek"], { encoding: "utf8" });
+  assert.equal(res.status, 1, res.stderr);
+  assert.doesNotMatch(res.stdout, /wrote/);
+  assert.match(res.stderr, /Unknown argument: --chek/);
 });

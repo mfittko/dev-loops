@@ -14,7 +14,6 @@ import { evaluateSpikeIntakeState } from "@dev-loops/core/loop/spike-intake-cont
 import {
   evaluateSpikeExit,
   buildGraduatedPlanBody,
-  SPIKE_EXIT_ACTION,
   SPIKE_EXIT_DISPOSITION,
 } from "@dev-loops/core/loop/spike-exit-contract";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -116,7 +115,7 @@ export function parseExitSpikeCliArgs(argv) {
 // contract's exit code (0/1/2) when --json + --jq/--silent are in play.
 function emit(stdout, options, summary, humanLines) {
   if (options.json) {
-    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, stdout });
+    process.exitCode = emitResult(summary, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
   } else {
     stdout.write(`${humanLines.join("\n")}\n`);
     process.exitCode = summary.ok ? 0 : 1;
@@ -152,8 +151,8 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
 
   // DISCARD: zero artifacts. The findings doc on disk is the whole record.
-  if (decision.action === SPIKE_EXIT_ACTION.DISCARD) {
-    const summary = { ok: true, action: SPIKE_EXIT_ACTION.DISCARD, spikeFile: spikePath };
+  if (decision.action === SPIKE_EXIT_DISPOSITION.DISCARD) {
+    const summary = { ok: true, action: SPIKE_EXIT_DISPOSITION.DISCARD, spikeFile: spikePath };
     emit(stdout, options, summary, [
       "exit-spike: PASS (discard)",
       `  spike: ${spikePath}`,
@@ -176,7 +175,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 
   const summary = {
     ok: true,
-    action: SPIKE_EXIT_ACTION.GRADUATE,
+    action: SPIKE_EXIT_DISPOSITION.GRADUATE,
     spikeFile: spikePath,
     planFile: planPath,
   };

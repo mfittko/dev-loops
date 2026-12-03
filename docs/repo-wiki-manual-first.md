@@ -78,9 +78,7 @@ bun run repo-wiki:bootstrap
 That bounded sequence covers the full deterministic local path (scan + plan + compile).
 The lint step is intentionally **not** wired into the bootstrap script: `bun run repo-wiki:lint`
 flags a pre-existing `OPENAI_API_KEY` mention in `README.md` as secret-like content, and that
-issue is outside this slice. Run lint separately if you want to inspect wiki page health.
-Lint remains available as an explicit opt-in step via `bun run repo-wiki:lint`.
-Lint of ingested markdown docs is also available separately via `node scripts/repo-wiki.mjs lint-docs --repo .`.
+issue is outside this slice. Run lint separately (`bun run repo-wiki:lint`, and `lint-docs` for the ingested markdown docs) to inspect wiki page health.
 
 ```bash
 node scripts/repo-wiki.mjs scan --repo .
@@ -98,12 +96,6 @@ node scripts/repo-wiki.mjs --source local plan --repo .
 node scripts/repo-wiki.mjs --source local lint-docs --repo .
 node scripts/repo-wiki.mjs --source local compile --repo .
 node scripts/repo-wiki.mjs --source local lint --repo .
-```
-
-Inspect the documentation lint output separately:
-
-```bash
-node scripts/repo-wiki.mjs lint-docs --repo .
 ```
 
 Search the generated local wiki output:

@@ -1,7 +1,6 @@
 /**
  * reviewer-unit-bound.mjs — dev-loop execution-cap bounded scoped-reviewer
- * dispatch unit. Mirrors
- * ./child-launch-bound.mjs's style: a bounded, deterministic primitive that
+ * dispatch unit. A bounded, deterministic primitive that
  * caps a reviewer unit at a small assigned-angle set, denies every operation
  * outside a narrow allow-list by default, and always produces a durable
  * blocker record — never a silent pass — when the unit runs over budget or
@@ -11,11 +10,11 @@
  * network, no state held across calls.
  */
 
+import { deepFreeze, isNonEmptyString } from "./normalize.mjs";
+
 /**
- * Dev-loop harnesses this bound recognizes. Re-declared locally (not
- * imported from child-launch-bound.mjs) so this primitive stays free of any
- * cross-module coupling; it does not branch on harness, it only carries the
- * label through caller-supplied gateContext.
+ * Dev-loop harnesses this bound recognizes. It does not branch on harness,
+ * it only carries the label through caller-supplied gateContext.
  */
 export const HARNESS_VALUES = Object.freeze(["pi", "claude", "codex"]);
 
@@ -136,35 +135,6 @@ export const PROHIBITED_REVIEWER_OPERATIONS = Object.freeze([
 /** Private O(1)-membership mirror of PROHIBITED_REVIEWER_OPERATIONS. */
 const PROHIBITED_REVIEWER_OPERATIONS_SET = new Set(PROHIBITED_REVIEWER_OPERATIONS);
 
-/** @param {unknown} value @returns {boolean} */
-function isNonEmptyString(value) {
-  return typeof value === "string" && value.trim().length > 0;
-}
-
-/**
- * Recursively freeze a plain object/array value's own nested plain
- * objects/arrays. A shallow Object.freeze leaves nested values mutable;
- * the gate context must be genuinely immutable, not just its top level.
- *
- * Recurses into children even when the current container is already frozen
- * (an already-frozen container can still hold mutable grandchildren — an
- * early return on Object.isFrozen would skip them). A WeakSet cycle guard
- * prevents infinite recursion on a cyclic object graph.
- * @param {unknown} value
- * @param {WeakSet<object>} [seen]
- * @returns {unknown} the same value, deep-frozen.
- */
-function deepFreeze(value, seen = new WeakSet()) {
-  if (value === null || typeof value !== "object" || seen.has(value)) {
-    return value;
-  }
-  seen.add(value);
-  for (const key of Object.keys(value)) {
-    deepFreeze(value[key], seen);
-  }
-  return Object.freeze(value);
-}
-
 /**
  * Validate + normalize a reviewer unit at the trust boundary. Fails closed
  * (TypeError naming the violation) on any malformed field.
@@ -186,8 +156,8 @@ export function validateReviewerUnit(unit) {
     throw new TypeError("unit.gateContext.headSha must be a non-empty string");
   }
   // harness is optional (absent is allowed), but when present it must be a
-  // recognized dev-loop harness — mirrors child-launch-bound.mjs's own
-  // harness enforcement instead of silently carrying an unrecognized label.
+  // recognized dev-loop harness, instead of silently carrying an
+  // unrecognized label.
   if (gateContext.harness != null && !HARNESS_VALUES.includes(gateContext.harness)) {
     throw new TypeError(`unit.gateContext.harness must be one of ${HARNESS_VALUES.join(", ")}, got ${JSON.stringify(gateContext.harness)}`);
   }

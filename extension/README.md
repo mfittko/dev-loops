@@ -13,48 +13,36 @@ Installing the package with `pi install git:github.com/mfittko/dev-loops` expose
 
 ## Command surface
 
-- `/dev-loops`
-  - defaults to help output for the available subcommands
-- `/dev-loops status`
+Each subcommand runs as `/dev-loops <subcommand>` in Pi. The subcommands `status`, `doctor`, `gates` and `inspect` also run as `dev-loops <subcommand>` in the shell. Run `dev-loops help` for the shared help output. The bare command prints that help.
+
+- `/dev-loops start <issue>`
+  - start the dev-loop entrypoint for one issue; Pi-only, the shell CLI does not accept `start`
+- `/dev-loops auto <issue>`
+  - start the dev-loop entrypoint for one issue in auto mode; Pi-only
+- `/dev-loops continue [issue|pr]`
+  - continue the dev-loop on the given issue or PR; Pi-only
+- `/dev-loops start-spike <question>`
+  - start a spike that answers one question; Pi-only
+- `/dev-loops info <issue|pr>`
+  - show the loop state for one issue or PR; Pi-only (the shell form is `dev-loops loop info`)
+- `/dev-loops status` or `dev-loops status`
   - concise readiness summary plus lightweight next steps
-- `/dev-loops doctor`
+- `/dev-loops doctor` or `dev-loops doctor`
   - full diagnostic report with explicit pass/fail detail
+- `/dev-loops gates` or `dev-loops gates`
+  - active review angles with their prompts from config
 - `/dev-loops hide`
-  - removes the readiness widget cleanly
-- `/dev-loops inspect open [--repo <owner/name>]`
+  - removes the readiness widget cleanly; `dev-loops hide` is unsupported and exits non-zero with a stderr message because `hide` is session-local Pi UI behavior
+- `/dev-loops inspect open [--repo <owner/name>]` or `dev-loops inspect open [--repo <owner/name>]`
   - start or reuse the managed local inspect-run viewer and best-effort open it in the browser
-- `/dev-loops inspect resume [--repo <owner/name>]`
+- `/dev-loops inspect resume [--repo <owner/name>]` or `dev-loops inspect resume [--repo <owner/name>]`
   - reattach only to a confirmed live managed inspect-run viewer; fails closed when nothing live is managed
-- `/dev-loops inspect status [--repo <owner/name>]`
+- `/dev-loops inspect status [--repo <owner/name>]` or `dev-loops inspect status [--repo <owner/name>]`
   - report one bounded local lifecycle state plus the current URL when known
-- `/dev-loops inspect stop [--repo <owner/name>]`
+- `/dev-loops inspect stop [--repo <owner/name>]` or `dev-loops inspect stop [--repo <owner/name>]`
   - stop only the recorded managed inspect-run viewer process
-- `/dev-loops inspect restart [--repo <owner/name>]`
+- `/dev-loops inspect restart [--repo <owner/name>]` or `dev-loops inspect restart [--repo <owner/name>]`
   - explicitly restart the recorded managed inspect-run viewer; never kill an unknown listener
-- `dev-loops`
-  - defaults to help output for the available subcommands
-- `dev-loops help`
-  - prints shell help for the shared command family
-- `dev-loops status`
-  - prints the concise readiness summary in shell-friendly output
-- `dev-loops doctor`
-  - prints the full diagnostic report in shell-friendly output
-- `dev-loops gates`
-  - prints active review angles with their prompts from config
-- `/dev-loops gates`
-  - same as above, but inside the Pi extension
-- `dev-loops inspect open [--repo <owner/name>]`
-  - same as the slash form: start or reuse the managed viewer and best-effort open it in the browser
-- `dev-loops inspect resume [--repo <owner/name>]`
-  - same as the slash form: reattach only to a confirmed live managed viewer
-- `dev-loops inspect status [--repo <owner/name>]`
-  - same as the slash form: report one bounded local lifecycle state plus the current URL when known
-- `dev-loops inspect stop [--repo <owner/name>]`
-  - same as the slash form: stop only the recorded managed viewer process
-- `dev-loops inspect restart [--repo <owner/name>]`
-  - same as the slash form: explicitly restart the recorded managed viewer; never kill an unknown listener
-- `dev-loops hide`
-  - is intentionally unsupported and exits non-zero with a shell-friendly stderr message because `hide` is session-local Pi UI behavior
 
 ## Inspect local UI lifecycle ownership
 
@@ -106,42 +94,35 @@ The messaging distinguishes between local loop readiness and remote GitHub/Copil
 - `pi update git:github.com/mfittko/dev-loops` refreshes an installed package
 - source-tree canonical contract docs live under `skills/docs/`; installer/package output must ship this shared docs bundle with the installed skills subtree: [Public Dev Loop Contract](../skills/docs/public-dev-loop-contract.md) and [Retrospective Checkpoint Contract](../skills/docs/retrospective-checkpoint-contract.md)
 - installed skill/runtime guidance must read those bundled shared docs (from installed `skills/<skill>/`, resolve via `../docs/`) instead of assuming a source checkout is present; a missing bundled contract doc is a packaging/installer bug
-- packaged agents are refreshed into `~/.agents/` on each `session_start`
 - `/dev-loops install ...` and `/dev-loops update ...` are removed; use `pi install` / `pi update` directly instead
 
 ## Configuration
 
-The dev-loop workflow is driven by the shipped defaults in `packages/core/src/config/extension-defaults.yaml`, an optional repo-local `.pi/dev-loop/defaults.*` layer that merges on top of them, and an optional consumer settings file at `.devloops` at repo root (the loader also accepts `.devloops.yaml`, `.devloops.yml`, and `.devloops.json`; legacy `.pi/dev-loop/settings.*` and `.pi/dev-loop/overrides.*` load only as a fallback when no `.devloops` is present, and are ignored when `.devloops` exists — a deprecation warning still fires).
+The dev-loop workflow is driven by the shipped defaults in `packages/core/src/config/extension-defaults.yaml`, an optional repo-local `.pi/dev-loop/defaults.*` layer that merges on top of them, and an optional consumer settings file at `.devloops` at repo root (the loader also accepts `.devloops.yaml`, `.devloops.yml`, and `.devloops.json`).
 
 ### How consumers customize config
 
-Create `.devloops` at your project root. It merges on top of the shipped defaults. Accepted formats: `.devloops` (bare, YAML-format), `.devloops.yaml`, `.devloops.yml`, or `.devloops.json`. Legacy `.pi/dev-loop/settings.*` and `overrides.*` still load as fallbacks with a deprecation warning. You can override any section, including workflow policy defaults:
+Create `.devloops` at your project root. It merges on top of the shipped defaults. Accepted formats: `.devloops` (bare, YAML-format), `.devloops.yaml`, `.devloops.yml`, or `.devloops.json`. You can override any section, including workflow policy defaults:
 
 ```yaml
 # Example: add a custom review angle with a dedicated persona agent
 gates:
   preApproval:
     angles:
-      - dry
+      # Override an existing angle's prompt
+      - name: dry
+        persona: review
+        prompt: >-
+          Flag duplication. In this repo, also check for duplicated
+          contract language across docs/ and skills/.
       - kiss
       - yagni
-      - security    # your custom angle
-
-personas:
-  security:
-    persona: security-reviewer
-    prompt: >-
-      Audit for auth bypasses, secret leaks, insecure defaults,
-      unsafe command execution, and data exposure risks.
-    defaultModel: null
-
-  # Override an existing angle's prompt
-  dry:
-    persona: review
-    prompt: >-
-      Flag duplication. In this repo, also check for duplicated
-      contract language across docs/ and skills/.
-    defaultModel: null
+      # Your custom angle, with a dedicated persona agent
+      - name: security
+        persona: security-reviewer
+        prompt: >-
+          Audit for auth bypasses, secret leaks, insecure defaults,
+          unsafe command execution, and data exposure risks.
 
 # Override gate requirements
 refinement:
@@ -256,7 +237,7 @@ validation:
 
 ### Available review angles
 
-The shipped defaults activate the angles below. Every angle is listed once; `holistic` and `contradiction-lens` run in both the draft and preApproval pools. Angles you define yourself are opt-in — add them to your `gates.draft.angles` or `gates.preApproval.angles` and they use the prompts defined in the personas registry. Prompts can be overridden in consumer repos through `personas.<angle>.prompt` without depending on this repository's audit examples.
+The shipped defaults activate the angles below. Every angle is listed once; `holistic` and `contradiction-lens` run in both the draft and preApproval pools. Angles you define yourself are opt-in — add them to your `gates.draft.angles` or `gates.preApproval.angles` and they use the `persona` and `prompt` set on their angle entry. Prompts can be overridden in consumer repos through the `prompt` field of the angle entry under `gates.<gate>.angles` without depending on this repository's audit examples.
 
 | Pool | Angles |
 |---|---|
@@ -266,12 +247,13 @@ The shipped defaults activate the angles below. Every angle is listed once; `hol
 
 ### Workflow defaults
 
-The optional `workflow` family carries repo-level workflow posture without hardcoding it into prose-only guidance. Shipped defaults stay permissive:
+The optional `workflow` family carries repo-level workflow posture. The shipped values below come from [`packages/core/src/config/extension-defaults.yaml`](../packages/core/src/config/extension-defaults.yaml):
 
 ```yaml
 workflow:
+  asyncStartMode: required
   requireRetrospective: false
-  requireDraftFirst: false
+  requireDraftFirst: true
   devModeDefault: false
   # baseBranch: unset by default — the loop auto-detects the repo's default
   # branch (origin/HEAD, else main/master).
@@ -279,7 +261,8 @@ workflow:
 
 - `requireRetrospective` — when enabled by repo settings, startup routes normally and reports `pendingRetrospectives`; `merge-pr` refuses to merge until the checkpoint is discharged (ADR 0125). Retrospective findings stay advisory.
 - `requireRetrospectiveGate` — **removed (issue #1077)**. The retrospective is now advisory: it always runs and returns findings to the conductor via the envelope's `retrospectiveFindings` field and an advisory PR comment; findings are advisory; under `requireRetrospective` the only retrospective input that blocks `merge-pr` is an undischarged earlier checkpoint. There is no longer a merge-gate config key for the retrospective.
-- `requireDraftFirst` — marks draft-first PR creation as required workflow policy for repos that opt in
+- `asyncStartMode`: `required` (shipped) or `allowed`. It sets whether the async start contract is required or merely allowed
+- `requireDraftFirst`: shipped `true`. Draft-first PR creation is required workflow policy
 - `devModeDefault` — declares that local implementation should default to formal dev mode; this is config-only for now and establishes source-of-truth config plus docs for future runtime consumers
 - `baseBranch` — repo-level base/integration branch override (bare name, e.g. `main` or `spike/shakapacker-to-vite`). When set, a full dev-loop (worktree creation, PR targeting, issue-less scope measurement) operates against it instead of the auto-detected default branch — the knob a phased migration (or any work that must stack on one long-lived integration branch and never touch `main`) needs. Unset (the default) keeps auto-detecting `origin/HEAD`, else `main`/`master`. Resolved by `resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; `scripts/loop/ensure-worktree.mjs` and `scripts/github/create-pr.mjs` stay config-agnostic — the resolved base is injected as an explicit `--base` by the resolver's `nextAction` hint and the `local-implementation` SKILL's PR-create step.
 
@@ -288,12 +271,12 @@ workflow:
 1. Built-in defaults (`packages/core/src/config/config.mjs` `BUILT_IN_DEFAULTS`)
 2. Shipped defaults (`packages/core/src/config/extension-defaults.yaml`)
 3. Repo-local override layer (`.pi/dev-loop/defaults.*` — merges on top of the shipped defaults when present)
-4. Consumer settings (`.devloops` at repo root — preferred and authoritative when present; `.devloops.yaml`/`.devloops.yml`/`.devloops.json` also load; legacy `.pi/dev-loop/settings.*` and `.pi/dev-loop/overrides.*` load only as a fallback when no `.devloops` is present; when `.devloops` exists they are ignored, with a deprecation warning)
+4. Consumer settings (`.devloops` at repo root — preferred and authoritative when present; `.devloops.yaml`/`.devloops.yml`/`.devloops.json` also load)
 
 ### Adding custom review angles
 
 1. Add the angle name to `gates.draft.angles` or `gates.preApproval.angles`
-2. Add a `personas.<angle>` entry with a `persona` agent name and a `prompt` instruction
+2. Make the angle an object with a `name`, a `persona` agent name and a `prompt` instruction (`gates.<gate>.angles[]`)
 3. Create the corresponding `Agent file` (`agents/<persona>.agent.md`) if using a new persona
 4. Optionally set a per-angle model via `gates.<gate>.angles[].model` (Pi) or a per-angle tier via `gates.<gate>.angles[].tier` (Pi, and Claude per MAIN-CLAUDE-DISPATCH-MODEL and ADR 0278). Codex angles inherit and read neither
 
@@ -311,7 +294,6 @@ Current Phase 3+ contract:
 - the extension is source-loaded from `./extension/index.ts` through `package.json` `pi.extensions`
 - the package exposes `skills` through `package.json` `pi.skills` for install-based global skill loading
 - the shell CLI is exposed through `package.json` `bin.dev-loops`
-- the extension syncs packaged agent files (`agents/*.agent.md`) into `~/.agents/` on `session_start` so user-level agents are available outside this repo
 - on `session_start` the extension also registers itself as a required child extension for that session (via `pi-subagents/required-child-extensions`), so a foreground (`async: false`) child loads the same `tool_call` read-only role gate; the registration is disposed on `session_shutdown` and is a guarded optional import when pi-subagents is absent
 - package install/update happens through `pi install` / `pi update`
 - this phase does not yet claim a specific supported `gh` version; it only checks `gh` presence and authentication state

@@ -55,7 +55,6 @@ import {
   resolveFanoutEffectiveConcurrency,
   DEFAULT_MAX_ANGLES_PER_GROUP,
   DEFAULT_FANOUT_MAX_CONCURRENT,
-  DEFAULT_FANOUT_SEQUENTIAL,
   CLAUDE_MAX_EFFECTIVE_CONCURRENT,
   resolveGateAngleScope,
   resolveEffectiveCopilotRoundCap,
@@ -359,6 +358,14 @@ describe("schema validation", () => {
     );
     assert.equal(overridden.enabled, false);
     assert.equal(overridden.thresholdMinutes, 9);
+
+    // laneThresholdMinutes (#1963): default 120, int >= 1, configurable
+    assert.equal(resolved.laneThresholdMinutes, 120);
+    const lane = { version: 1, workflow: { requireRetrospective: false, requireDraftFirst: false, devModeDefault: false } };
+    const withLane = DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 30 } } });
+    assert.ok(withLane.success);
+    assert.equal(resolveWorkflowConfig(withLane.data, "stallDetection").laneThresholdMinutes, 30);
+    assert.ok(!DevLoopConfigSchema.safeParse({ ...lane, workflow: { ...lane.workflow, stallDetection: { laneThresholdMinutes: 0 } } }).success);
   });
 
   test("S11: strategy.default bad enum", () => {
@@ -936,10 +943,6 @@ describe("BUILT_IN_DEFAULTS", () => {
     assert.ok(!FileConfigSchema.safeParse({ version: 1, queue: { ghMinIntervalMs: -1 } }).success);
   });
 
-  test("queue.maxAutoFiledIssues built-in default stays 10 (#953 AC2)", () => {
-    assert.equal(BUILT_IN_DEFAULTS.queue.maxAutoFiledIssues, 10);
-  });
-
   test("gates.postFindingsComments built-in resolves false (opt-in second surface)", () => {
     // Built-in gates is empty; the consolidated findings comment duplicates the
     // round's verdict review, so it is off until a repo asks for it.
@@ -952,7 +955,7 @@ describe("BUILT_IN_DEFAULTS", () => {
       requireRetrospective: false,
       requireDraftFirst: false,
       devModeDefault: false,
-      stallDetection: { enabled: true, thresholdMinutes: 5 },
+      stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
     });
   });
 });
@@ -978,7 +981,9 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing config");
+      assert.deepEqual(result.warnings, [], "a missing .pi/dev-loop/defaults layer adds no warning");
+      const missingExtension = await loadDevLoopConfig({ repoRoot: tmpDir, extensionDefaultsBasePath: path.join(tmpDir, "no-such-extension-defaults") });
+      assert.ok(missingExtension.warnings.some((w) => w.startsWith("extensionDefaults config not found")), "a missing extension-defaults layer still warns");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -992,6 +997,7 @@ describe("loader — graceful degradation", () => {
       assert.deepEqual(result.errors, []);
       assert.deepEqual(result.config.gates.size, {
         testDiscount: 0.25,
+        deletionDiscount: 0.25,
         absoluteHardLoc: 2000,
         tiers: { default: { softLoc: 400, waiverLoc: 1500 } },
         planningBand: { minLoc: 150 },
@@ -1316,7 +1322,7 @@ describe("loader — graceful degradation", () => {
         requireRetrospective: true,
         requireDraftFirst: true,
         devModeDefault: false,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -1486,6 +1492,19 @@ describe("loader — graceful degradation", () => {
     }
   });
 
+  test("L8b: .devloops is a directory (EISDIR) names the .devloops layer and the defaults still load", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L8b-"));
+    try {
+      await mkdir(path.join(tmpDir, ".devloops"));
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.equal(result.config.version, 1);
+      assert.ok(result.errors.some((error) => JSON.stringify(error).includes(".devloops")), `errors: ${JSON.stringify(result.errors)}`);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
   test("L10: defaults.json is empty file", async () => {
     const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-L10-"));
     try {
@@ -1590,7 +1609,7 @@ describe("loader — graceful degradation", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       assert.ok(result.config);
       assert.equal(result.config.version, 1);
-      assert.ok(result.warnings.length > 0, "should warn about missing defaults");
+      assert.deepEqual(result.warnings, []);
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1712,11 +1731,11 @@ describe("loader — precedence", () => {
       await mkdir(piDir, { recursive: true });
       await writeFile(
         path.join(piDir, "defaults.json"),
-        JSON.stringify({ version: 1, strategy: "local-first" }),
+        JSON.stringify({ version: 1, strategy: "tracker-first" }),
       );
       const { loadDevLoopConfig } = await import("../src/config/config.mjs");
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
-      assert.equal(result.config.strategy, "local-first");
+      assert.equal(result.config.strategy, "tracker-first");
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -1902,7 +1921,7 @@ describe("loader — precedence", () => {
         requireRetrospective: true,
         requireDraftFirst: false,
         devModeDefault: true,
-        stallDetection: { enabled: true, thresholdMinutes: 5 },
+        stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -1980,6 +1999,21 @@ describe("tracker config (#1408)", () => {
       assert.equal("primeSharedPrefix" in result.config.gates, false, "removed key does not survive into resolved config");
       const warning = result.warnings.find((w) => /gates\.primeSharedPrefix is removed/.test(w));
       assert.match(warning ?? "", /cache priming is an optional, non-semantic execution optimization, no longer configurable via this key/);
+    } finally {
+      await rm(tmpDir, { recursive: true, force: true });
+    }
+  });
+
+  test("queue.maxAutoFiledIssues (removed #3479) is stripped with a warning, not a hard fail", async () => {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-autofiled-removed-"));
+    try {
+      await writeFile(path.join(tmpDir, ".devloops"), "version: 1\nqueue:\n  maxAutoFiledIssues: 10\n  maxParallel: 2\n");
+      const { loadDevLoopConfig } = await import("../src/config/config.mjs");
+      const result = await loadDevLoopConfig({ repoRoot: tmpDir });
+      assert.deepEqual(result.errors, [], "stale key must not drop the queue layer");
+      assert.equal(result.config.queue.maxParallel, 2);
+      assert.equal("maxAutoFiledIssues" in result.config.queue, false);
+      assert.ok(result.warnings.some((w) => /queue\.maxAutoFiledIssues is removed/.test(w)));
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
     }
@@ -2255,8 +2289,6 @@ describe("extension defaults", () => {
       const result = await loadDevLoopConfig({ repoRoot: tmpDir });
       // Local-first never auto-merges; a human always merges.
       assert.equal(result.config.autonomy.humanMergeOnly, true);
-      // PR-first means auto-filing issues is near-zero; keep the cap minimal.
-      assert.equal(result.config.queue.maxAutoFiledIssues, 1);
       // Gate findings already live on the PR as the round's verdict review, so
       // the consolidated second comment stays off.
       assert.equal(result.config.gates.postFindingsComments, false);
@@ -2336,15 +2368,6 @@ describe("extension defaults", () => {
 // ============================================================================
 
 describe("role resolution", () => {
-  /** @type {import("../src/config/config.mjs").resolveReviewerRole} */
-  let resolveReviewerRole;
-
-  test("roles module imports without error", async () => {
-    const mod = await import("../src/config/config.mjs");
-    resolveReviewerRole = mod.resolveReviewerRole;
-    assert.ok(typeof resolveReviewerRole === "function");
-  });
-
   test("R1: all angles fall back when registry is empty", () => {
     const result = resolveReviewerRole({}, "security");
     assert.equal(result.persona, "default-reviewer");
@@ -2537,7 +2560,7 @@ describe("role resolution", () => {
     assert.equal(result.fallback, false);
   });
 
-  test("R16: angle entry model wins over persona (single source now, no separate defaultModel layer)", () => {
+  test("R16: angle entry model wins over persona", () => {
     const result = resolveReviewerRole(
       { gates: { draft: { angles: [{ name: "dry", persona: "review", model: "gpt-5" }] } } },
       "dry",
@@ -2862,7 +2885,7 @@ describe("role resolution", () => {
         additiveAngles: false,
         blockCleanOnFindingSeverities: ["high"],
         mediumFixWindow: 3,
-        maxReviewRounds: 4,
+        maxReviewRounds: 2,
         inlineSeverityFloor: "medium",
         tiers: [],
         angleCategoryBindings: {},
@@ -2886,7 +2909,7 @@ describe("role resolution", () => {
         additiveAngles: false,
         blockCleanOnFindingSeverities: ["high"],
         mediumFixWindow: 3,
-        maxReviewRounds: 4,
+        maxReviewRounds: 2,
         inlineSeverityFloor: "medium",
         tiers: [],
         angleCategoryBindings: {},
@@ -3308,11 +3331,31 @@ describe("role resolution", () => {
       );
     });
 
-    test("resolveGateConfig resolves maxReviewRounds: default 4, override, 0 kill switch", () => {
-      assert.equal(resolveGateConfig({ version: 1 }, "draft").maxReviewRounds, 4);
+    test("resolveGateConfig resolves maxReviewRounds: default 2, override, 0 kill switch", () => {
+      assert.equal(resolveGateConfig({ version: 1 }, "draft").maxReviewRounds, 2);
       assert.equal(resolveGateConfig({ version: 1, gates: { draft: { maxReviewRounds: 6 } } }, "draft").maxReviewRounds, 6);
       assert.equal(resolveGateConfig({ version: 1, gates: { draft: { maxReviewRounds: 0 } } }, "draft").maxReviewRounds, 0);
-      assert.equal(resolveGateConfig({ version: 1, gates: { draft: { maxReviewRounds: 0 } } }, "preApproval").maxReviewRounds, 4);
+      assert.equal(resolveGateConfig({ version: 1, gates: { draft: { maxReviewRounds: 0 } } }, "preApproval").maxReviewRounds, 2);
+    });
+
+    test("resolveGateConfig resolves gates.preApproval.maxReviewRounds: default 2, override, 0 kill switch", () => {
+      assert.equal(resolveGateConfig({ version: 1 }, "preApproval").maxReviewRounds, 2);
+      assert.equal(resolveGateConfig({ version: 1, gates: { preApproval: { maxReviewRounds: 3 } } }, "preApproval").maxReviewRounds, 3);
+      assert.equal(resolveGateConfig({ version: 1, gates: { preApproval: { maxReviewRounds: 0 } } }, "preApproval").maxReviewRounds, 0);
+    });
+
+    test("resolveCapFixMaxLines resolves gates.capFixMaxLines: default 60, override, and the loader accepts both keys", async () => {
+      const { resolveCapFixMaxLines, loadDevLoopConfig } = await import("../src/config/config.mjs");
+      assert.equal(resolveCapFixMaxLines({ version: 1 }), 60);
+      assert.equal(resolveCapFixMaxLines({ version: 1, gates: { capFixMaxLines: 30 } }), 30);
+      const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-capfix-"));
+      try {
+        await writeFile(path.join(tmpDir, ".devloops"), "version: 1\ngates:\n  capFixMaxLines: 30\n  preApproval:\n    maxReviewRounds: 3\n");
+        const { errors } = await loadDevLoopConfig({ repoRoot: tmpDir });
+        assert.deepEqual(errors, []);
+      } finally {
+        await rm(tmpDir, { recursive: true, force: true });
+      }
     });
 
     for (const bad of [-1, 1.5, "4"]) {
@@ -3324,7 +3367,7 @@ describe("role resolution", () => {
       });
     }
 
-    for (const gate of ["preApproval", "spike"]) {
+    for (const gate of ["spike"]) {
       test(`loadDevLoopConfig rejects maxReviewRounds on gates.${gate}`, async () => {
         const tmpDir = await mkdtemp(path.join(os.tmpdir(), "devloop-config-maxrounds-nondraft-"));
         try {
@@ -3713,6 +3756,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
       "input-validation", "determinism", "no-op", "link-check",
       "packaging-runtime", "state-concurrency", "config-drift", "gate-evidence",
       "pr-description", "pr-comments", "contradiction-lens", "code-conformance",
+      "kiss", "yagni", // #3462 — DESIGN-SIMPLEST-FIRST mandatory draft angles
       "semantic-drift", "deslop", // #1442 (ADR 0041 prose half) — deliberate addition atop the pre-#1404 pinned baseline
       "holistic", // #2307 — independent, un-briefed holistic reviewer added atop the pre-#1404 pinned baseline
     ],
@@ -3725,7 +3769,7 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
     spike: ["scope", "docs"],
   };
   const PRE_1404_MANDATORY_SETS = {
-    draft: ["pr-description", "holistic"],
+    draft: ["pr-description", "holistic", "kiss", "yagni"], // #3462 — DESIGN-SIMPLEST-FIRST: kiss and yagni run from draft round 1
     preApproval: ["pr-checklist", "acceptance-criteria", "yagni", "contradiction-lens", "holistic"],
     spike: [],
   };
@@ -3756,6 +3800,19 @@ describe("shipped .devloops + extension-defaults.yaml resolve byte-identically t
       assert.deepEqual(sortedSet(gateConfig.blockCleanOnFindingSeverities), sortedSet(CURRENT_BLOCK_CLEAN[gate]), `${gate} blockCleanOnFindingSeverities`);
     });
   }
+
+  test("holistic is a member of each gate's angle pool, so provenance membership never flags it foreign", async () => {
+    const { loadDevLoopConfig, resolveGateAngleContract } = await import("../src/config/config.mjs");
+    const { checkFanoutAngleCoverage } = await import("../src/loop/gate-fanin.mjs");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot: REPO_ROOT });
+    assert.deepEqual(errors, []);
+    for (const gate of /** @type {const} */ (["draft", "preApproval"])) {
+      const { pool } = resolveGateAngleContract(config, gate);
+      assert.ok(pool.includes("holistic"), `${gate}: "holistic" must be in the resolved angle pool`);
+      const { foreignAngles } = checkFanoutAngleCoverage([{ angle: "holistic" }], { pool });
+      assert.equal(foreignAngles.includes("holistic"), false, `${gate}: holistic must not be flagged foreign`);
+    }
+  });
 
   // The moved-code guarantee check lives in the existing correctness angle;
   // the angle sets above stay unchanged (no new angle).
@@ -4154,42 +4211,6 @@ test("existing wired scripts: outer-loop uses resolveAutonomyStopAt", async () =
   assert.match(source, /resolveAutonomyStopAt\(devLoopConfig\)/);
 });
 
-test("existing wired scripts: detect-copilot-loop-state uses resolveRefinement", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/loop/detect-copilot-loop-state.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinement/);
-});
-
-test("existing wired scripts: upsert-checkpoint-verdict uses resolveRefinementConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/github/upsert-checkpoint-verdict.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinementConfig/);
-});
-
-test("existing wired scripts: detect-pr-gate-coordination-state uses resolveRefinementConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/loop/detect-pr-gate-coordination-state.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /resolveRefinementConfig/);
-});
-
-test("existing wired scripts: reconcile-draft-gate imports loadDevLoopConfig", async () => {
-  const { readFile } = await import("node:fs/promises");
-  const source = await readFile(
-    new URL("../../../scripts/github/reconcile-draft-gate.mjs", import.meta.url),
-    "utf8"
-  );
-  assert.match(source, /loadDevLoopConfig/);
-});
-
 test("resolveGateAngles filters excluded angles (unit integration)", async () => {
   // Unit-level integration: resolveGateAngles with excludeAngles
   const config = {
@@ -4240,14 +4261,9 @@ test("resolveLightMode returns threshold when enabled", () => {
 test("resolveLightMode uses built-in defaults when enabled with no overrides", () => {
   const result = resolveLightMode({
     version: 1,
-    localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 200 } },
+    localImplementation: { lightMode: { enabled: true } },
   });
   assert.deepStrictEqual(result, { maxFiles: 3, maxLines: 200, riskPaths: [] });
-});
-
-test("resolveLightMode with built-in defaults (disabled)", () => {
-  const result = resolveLightMode({ version: 1 });
-  assert.equal(result, null);
 });
 
 // ── LocalImplementation issue-less PR-first opt-in (#1349) ────────────────
@@ -4483,7 +4499,7 @@ test("every light-mode caller feeds the same inputs (AC5)", async () => {
   // resolve-gate-dispatch and write-gate-context: resolveReviewProportionality with changedFiles + sizeOutcome.
   assert.match(dispatch, /resolveReviewProportionality\(config, opts\.gate, \{[^}]*changedFiles,\s*sizeOutcome/s);
   // write-gate-context: the CLI call site passes diff, checkFloors and sizeOutcome to resolveGateAnglesDynamic.
-  assert.match(context, /await resolveGateAnglesDynamic\(config, configKey, \{\s*diff,[^}]*checkFloors: Boolean\(options\.base\),\s*sizeOutcome,/s);
+  assert.match(context, /await resolveHeadAngles\(config, options\.gate, \{\s*diff,[^}]*sizeOutcome,\s*checkFloors: Boolean\(options\.base\)/s);
   // merge gate: the same resolver with merge-base changedFiles + sizeOutcome.
   assert.match(merge, /resolveGateDispatchMode\(config, spec\.name === "draft_gate" \? "draft" : "preApproval", \{[^}]*changedFiles:[^}]*sizeOutcome/s);
 });
@@ -5260,17 +5276,6 @@ test("resolveFanoutGroups: configured groups matched first, never split by maxAn
   ]);
 });
 
-test("resolveFanoutGroups: single leftover angle keeps the pre-#1601 singleton name (collision → angle:<name>)", () => {
-  const config = fanoutConfig([{ name: "docs", angles: ["link-check"] }]);
-  // "docs" is a leftover colliding with the emitted group name "docs".
-  const result = resolveFanoutGroups(config, "draft", ["link-check", "docs"]);
-  assert.deepEqual(result, [
-    { name: "docs", angles: ["link-check"] },
-    { name: "angle:docs", angles: ["docs"] },
-  ]);
-  assert.equal(new Set(result.map((g) => g.name)).size, result.length);
-});
-
 test("resolveFanoutGroups: an angle named in two configured groups is claimed by the first (first-group-wins dedup)", () => {
   const config = fanoutConfig([
     { name: "g1", angles: ["docs", "a"] },
@@ -5396,7 +5401,6 @@ test("resolveMaxAnglesPerGroup / resolveFanoutMaxConcurrent: defaults + config o
 test("resolveFanoutSequential / resolveFanoutEffectiveConcurrency: serial bound (#1726) with a cross-harness-safe default", () => {
   // Shipped default is false → other harnesses/repos keep maxConcurrent behavior (no regression).
   assert.equal(resolveFanoutSequential({ version: 1 }), false);
-  assert.equal(DEFAULT_FANOUT_SEQUENTIAL, false);
   // Pin env to {} so these assertions stay deterministic regardless of the ambient harness
   // (resolveFanoutEffectiveConcurrency defaults env to process.env; the Claude-harness clamp is
   // exercised explicitly, with { CLAUDECODE: "1" }, in the #1971 block below).
@@ -5960,7 +5964,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.deepEqual(result.recommendedAngles, ["scope", "coverage", "docs"]);
     assert.deepEqual(result.skippedAngles, []);
     assert.equal(result.dynamicAnglesActive, false);
-    assert.equal(result.fallbackToAll, false);
   });
 
   test("returns null recommendedAngles when no angles configured", async () => {
@@ -6151,8 +6154,10 @@ describe("resolveGateAnglesDynamic", () => {
     // No mandatoryAngles config, all angles are candidates for filtering
     // docs change -> docs angle should be recommended
     assert.ok(result.recommendedAngles.includes("docs"));
-    assert.ok(result.skippedAngles.includes("scope") || result.recommendedAngles.includes("scope"));
-    assert.ok(result.skippedAngles.includes("coverage") || result.recommendedAngles.includes("coverage"));
+    // Every configured angle is a candidate: none is dropped from both lists.
+    assert.deepEqual([...result.recommendedAngles, ...result.skippedAngles].sort(), ["coverage", "docs", "scope"]);
+    // A docs-only diff prunes the non-docs candidates.
+    assert.ok(result.skippedAngles.includes("scope"));
   });
 
   test("deduplicates mandatoryAngles and candidate pool recommendations", async () => {
@@ -6437,7 +6442,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.deepEqual(result.recommendedAngles, ["pr-description", "docs", "link-check"]);
     assert.deepEqual(result.skippedAngles, ["correctness"]);
     assert.deepEqual(result.reasons, { correctness: "tier:docs-only" });
-    assert.equal(result.fallbackToAll, false);
     assert.deepEqual(result.addedAngles, []);
     assert.deepEqual(result.addedReasons, {});
   });
@@ -6449,7 +6453,6 @@ describe("resolveGateAnglesDynamic", () => {
       recommendedAngles: ["pr-description", "docs", "link-check", "correctness"],
       skippedAngles: [],
       reasons: {},
-      fallbackToAll: false,
       dynamicAnglesActive: false,
       addedAngles: [],
       addedReasons: {},
@@ -6480,7 +6483,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.ok(result.recommendedAngles.includes("docs"), "docs lens kept for a docs-only diff");
     assert.ok(result.recommendedAngles.length < 5, "pool narrowed from the full 5");
     assert.ok(result.skippedAngles.includes("coverage"), "non-docs angle pruned by default");
-    assert.equal(result.fallbackToAll, false);
   });
 
   test("#1579 mandatory angle survives dynamic pruning under the default config (no dynamic key)", async () => {
@@ -6532,7 +6534,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.equal(result.dynamicAnglesActive, false);
     assert.deepEqual(result.recommendedAngles, ["scope", "coverage", "docs", "deep", "kiss"]);
     assert.deepEqual(result.skippedAngles, []);
-    assert.equal(result.fallbackToAll, false);
   });
 
   test("#1579 gate:full label alone does NOT restore the full pool (only per-angle dispatch of the pruned set)", async () => {
@@ -6551,7 +6552,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.ok(result.recommendedAngles.includes("docs"), "docs lens kept for a docs-only diff");
     assert.ok(result.recommendedAngles.length < 5, "pool still pruned — gate:full does not restore the full pool");
     assert.ok(result.skippedAngles.length > 0, "non-docs angles still pruned under gate:full");
-    assert.equal(result.fallbackToAll, false);
   });
 
   test("#1579 default config + ambiguous diff → best-effort strict subset", async () => {
@@ -6563,7 +6563,6 @@ describe("resolveGateAnglesDynamic", () => {
       diff: { nameStatusOutput: "M\tsrc/foo.mjs\nM\tdocs/specs/bar.md" },
     });
     assert.equal(result.dynamicAnglesActive, true);
-    assert.equal(result.fallbackToAll, false);
     assert.ok(result.recommendedAngles.length < 5);
     assert.ok(result.skippedAngles.length > 0);
     for (const angle of result.skippedAngles) assert.ok(result.reasons[angle]);
@@ -6706,7 +6705,6 @@ describe("resolveGateAnglesDynamic", () => {
       assert.equal(result.dynamicAnglesActive, true, scenario.name);
       assert.ok(result.recommendedAngles.includes("pr-description"), `${scenario.name}: mandatory floor missing`);
       assert.notDeepEqual(result.recommendedAngles, ["docs"], `${scenario.name}: explicit override was not refused`);
-      assert.equal(result.fallbackToAll, false, `${scenario.name}: must never fall back to all angles`);
       assert.ok(
         result.recommendedAngles.length < staticPool.length,
         `${scenario.name}: a fired floor must not return the full untiered pool`,
@@ -6748,7 +6746,6 @@ describe("resolveGateAnglesDynamic", () => {
       sizeOutcome: { outcome: "pass", wholeLogicLoc: 1, tierLogicLoc: { t1: 0 } },
     });
     assert.equal(result.dynamicAnglesActive, true);
-    assert.equal(result.fallbackToAll, false);
     assert.ok(result.recommendedAngles.length < staticPool.length);
     for (const angle of mandatoryAngles) assert.ok(result.recommendedAngles.includes(angle));
   });
@@ -6763,7 +6760,6 @@ describe("resolveGateAnglesDynamic", () => {
     assert.ok(result.recommendedAngles.length < staticPool.length);
     assert.ok(result.recommendedAngles.includes("pr-description"));
     assert.equal(result.dynamicAnglesActive, true);
-    assert.equal(result.fallbackToAll, false);
     for (const angle of result.skippedAngles) assert.ok(result.reasons[angle]);
   });
 
@@ -6853,7 +6849,6 @@ describe("resolveGateAnglesDynamic", () => {
       }
       const result = await resolveGateAnglesDynamic(config, "draft", scenario.options);
       assert.equal(result.dynamicAnglesActive, true, scenario.name);
-      assert.equal(result.fallbackToAll, false, scenario.name);
       assert.ok(result.recommendedAngles.length < staticPool.length, scenario.name);
       for (const angle of ["pr-description", "holistic"]) {
         assert.ok(result.recommendedAngles.includes(angle), `${scenario.name}: missing ${angle}`);
@@ -6947,7 +6942,6 @@ describe("resolveGateAnglesDynamic", () => {
     const result = await resolveGateAnglesDynamic(config, "draft", {
       diff: { nameStatusOutput: "M\tsrc/main.mjs\nM\tconfig/app.yml" },
     });
-    assert.equal(result.fallbackToAll, false);
     assert.ok(!result.recommendedAngles.includes("blast-radius"));
     assert.ok(result.skippedAngles.includes("blast-radius"));
   });

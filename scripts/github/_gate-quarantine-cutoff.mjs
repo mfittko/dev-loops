@@ -6,6 +6,7 @@
  */
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
+import { repoSlugFor } from "./_gate-artifact-paths.mjs";
 
 /**
  * Latest quarantinedAt (ms) recorded for this PR+gate under the tmp root, or null.
@@ -30,7 +31,7 @@ export async function isQuarantinedHead({ repo, pr, gate, tmpRoot, prevHead }) {
 }
 
 async function readQuarantineRecords({ repo, pr, gate, tmpRoot }) {
-  const qdir = path.join(tmpRoot ?? "tmp", "quarantined-gate-findings", String(repo).replace("/", "-"), `pr-${pr}`);
+  const qdir = path.join(tmpRoot ?? "tmp", "quarantined-gate-findings", repoSlugFor(repo), `pr-${pr}`);
   let entries;
   try {
     entries = await readdir(qdir);

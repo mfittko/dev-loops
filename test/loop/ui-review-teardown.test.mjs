@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "bun:test";
@@ -116,6 +116,20 @@ test("untagged rows: confirmed drive with no manifest reports 'rows may remain (
   assert.equal(calls.drop, 0, "must not guess-drop untagged rows");
   // Not a teardown failure — the honest expected state.
   assert.equal(res.ok, true);
+});
+
+test("teardown drops the rows of driveResult.rowManifest when no explicit manifest is given", async () => {
+  const rows = [{ table: "users", id: 7 }];
+  let droppedRows = null;
+  const { seams } = makeSeams({
+    dropRows: async (a) => { droppedRows = a.rows; return { ok: true, dropped: a.rows.length, detail: "dropped" }; },
+  });
+  const res = await teardown(
+    { provisionResult: PROVISION, driveResult: { ...DRIVE_WITH_STEPS, rowManifest: rows }, confirm: true },
+    seams,
+  );
+  assert.deepEqual(droppedRows, rows);
+  assert.equal(res.ledger.rows.status, ROW_STATUS.DROPPED);
 });
 
 test("no rows created: a drive that stopped before driving reports 'none'", async () => {
@@ -662,6 +676,26 @@ test("runCli: malformed (non-string) provision worktreePath fails closed (DROP_F
   assert.equal(result.ledger.rows.status, ROW_STATUS.DROP_FAILED);
   assert.equal(result.ledger.rows.dropped, 0);
   assert.match(result.ledger.rows.detail, /malformed provision worktreePath|unverified scope/i);
+});
+
+test("parseUiReviewTeardownCliArgs: --out takes a value and rejects a missing one", () => {
+  const base = ["--repo-root", "/r", "--provision-result", "/p.json"];
+  assert.equal(parseUiReviewTeardownCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
+  assert.throws(() => parseUiReviewTeardownCliArgs([...base, "--out"]), /--out/);
+});
+
+test("runCli: --out writes the same JSON the stdout line carries", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "teardown-out-"));
+  const provisionPath = join(dir, "provision.json");
+  writeFileSync(provisionPath, JSON.stringify(PROVISION));
+  const outFile = join(dir, "nested", "teardown.json");
+  let out = "";
+  const stdout = { write: (s) => { out += s; return true; } };
+  await runCli(["--repo-root", "/r", "--provision-result", provisionPath, "--no-stop-app", "--out", outFile], { stdout, stderr: { write: () => true } });
+  process.exitCode = 0;
+
+  assert.ok(out.length > 0);
+  assert.equal(readFileSync(outFile, "utf8"), out);
 });
 
 test("parseUiReviewTeardownCliArgs: requires --repo-root and --provision-result", () => {

@@ -1,4 +1,4 @@
-import { describe, it } from "bun:test";
+import { afterEach, beforeEach, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { Writable } from "node:stream";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -54,6 +54,11 @@ function recordingSyncBoardStatus(calls) {
 // ── Tests ───────────────────────────────────────────────────────────────
 
 describe("sync-item-status", () => {
+  // runCli sets the global exit code; restore it after every test, also when an assertion throws first.
+  let savedExitCode;
+  beforeEach(() => { savedExitCode = process.exitCode; });
+  afterEach(() => { process.exitCode = savedExitCode; });
+
   describe("argument parsing", () => {
     it("requires --repo", async () => {
       await assert.rejects(

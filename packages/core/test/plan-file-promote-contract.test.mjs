@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { describe, test } from "bun:test";
 
+import { extractClosingIssueNumbers } from "../src/loop/issue-refinement-artifact.mjs";
 import {
   PLAN_FILE_PROMOTE_ACTION,
   PLAN_FILE_PR_FRONT_MATTER_KEY,
@@ -108,6 +109,17 @@ describe("plan-file-promote-contract: front-matter link", () => {
     assert.equal(readLinkedPrNumber(out), 99);
   });
 
+  test("writeLinkedPrNumber writes one fence pair into an empty front-matter block", () => {
+    const out = writeLinkedPrNumber("---\n---\n# Plan\n", 7);
+    assert.equal(out, "---\nprNumber: 7\n---\n# Plan\n");
+  });
+
+  test("writeLinkedPrNumber keeps the body when an empty front-matter block is followed by a later horizontal rule", () => {
+    const out = writeLinkedPrNumber("---\n---\n# Plan\n\nIntro\n\n---\n\nMore\n", 7);
+    assert.equal(out, "---\nprNumber: 7\n---\n# Plan\n\nIntro\n\n---\n\nMore\n");
+    assert.equal(parsePlanFrontMatter("---\nprNumber: 1\n---\n# Plan\n").frontMatter.prNumber, "1");
+  });
+
   test("writeLinkedPrNumber preserves other keys and replaces prNumber; idempotent", () => {
     const text = "---\nfoo: bar\nprNumber: 1\n---\n# Plan\n";
     const out = writeLinkedPrNumber(text, 5);
@@ -154,6 +166,17 @@ describe("plan-file-promote-contract: PR body", () => {
     assert.throws(() => buildPromotionPrBody({ ...args, planDocPath: "" }));
     assert.throws(() => buildPromotionPrBody({ ...args, acceptanceCriteria: "" }));
     assert.throws(() => buildPromotionPrBody({ ...args, definitionOfDone: "" }));
+  });
+
+  test("neutralizes cross-repo and colon closing references", () => {
+    const body = buildPromotionPrBody({
+      ...args,
+      acceptanceCriteria: "- AC one, closes owner/repo#12.",
+      definitionOfDone: "- DoD one, closes: #12.",
+    });
+    assert.deepEqual(extractClosingIssueNumbers(body), []);
+    assert.match(body, /`closes owner\/repo#12`/u);
+    assert.match(body, /`closes: #12`/u);
   });
 
   test("neutralizes issue-closing keywords smuggled into AC/DoD so no issue auto-closes", () => {

@@ -3,31 +3,40 @@ import { execFileSync } from "node:child_process";
 import { spawnRecorded } from "@dev-loops/core/github/gh-call-log";
 import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
 import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { rmSync } from "node:fs";
 import { readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
+import { resolveTargetedValidation } from "@dev-loops/core/loop/validation-classify";
+import { commandEnv, readBaseValidation } from "./resolve-validation.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
-import { defaultInstallDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
+import { DEPS_STAMP, defaultInstallDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: resolve-pr-conflicts.mjs [--base <branch>] [--repo-root <dir>] [--no-verify] [--push] [--json]
 
 Deterministic, conservative auto-resolve for a PR branch that is behind/CONFLICTING
 with its base. Merges \`origin/<base>\` into the current branch and resolves ONLY the
-safe additive case: a CHANGELOG.md conflict where both sides only ADD list/section
-entries (keep BOTH sides, in order). ANY other conflicted path — or a non-additive
-CHANGELOG edit — FAILS CLOSED, naming the conflicted paths. Never guesses.
+safe cases: a CHANGELOG.md conflict where both sides only ADD list/section
+entries (keep BOTH sides, in order), and a root lockfile conflict (package-lock.json,
+pnpm-lock.yaml, bun.lock, yarn.lock): the base lockfile is checked out and regenerated
+with one fixed install command per lockfile name; a failed regenerate aborts the merge.
+ANY other conflicted path (package.json and nested lockfiles included) — or a
+non-additive CHANGELOG edit — FAILS CLOSED, naming the conflicted paths. Never guesses.
 
-After a clean merge (or an auto-resolved additive CHANGELOG) it runs \`bun run test:docs\`
-(unless --no-verify) and, with --push, pushes the branch.
+After an auto-resolved additive CHANGELOG or root lockfile it runs the commands that the default-branch
+\`validation.paths\` in \`.devloops\` select for the resolved files (unless --no-verify)
+and, with --push, pushes the branch. The selected commands run deduplicated and sorted
+(as resolveTargetedValidation returns them), not in config order. A failed command or an unreadable base config resets
+the branch to its pre-merge head and fails closed. A clean merge runs no command.
 
 Options:
   --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
                       base, falling back to "main").
   --repo-root <dir>   Repo working tree to operate in (default: cwd).
-  --no-verify         Skip \`bun run test:docs\` after resolving.
+  --no-verify         Skip the post-resolve verification commands.
   --push              Push the resolved branch to origin after verify.
   --json              Emit machine-readable JSON on stdout.
 
@@ -36,8 +45,9 @@ Output (stdout, JSON with --json):
     "base": "main", "resolvedFiles": ["CHANGELOG.md"], "pushed": false,
     "verified": true, "deps"?: { "ok": bool, "ran": bool, "reason"?, "exitCode"?, "stampWritten"? } }
   ("clean_merge" covers an already-up-to-date branch; "resolved" is the
-   auto-resolved additive-CHANGELOG case. "verified" is true when post-resolve
-   verification ran; it is absent with --no-verify. "deps" is present only when the
+   auto-resolved additive-CHANGELOG or root-lockfile case. "verified" is true when every base
+   \`validation.paths\` command for the resolved files passed, and false when none applies
+   (a clean merge, or a resolved file with no mapped command); it is absent with --no-verify. "deps" is present only when the
    dependency install ran, that is when the fingerprint of bun.lock and the workspace
    package.json files differs from the stamp or no stamp exists.)
 Error output:
@@ -48,13 +58,28 @@ ${JQ_OUTPUT_USAGE}
 with --json; the default non-JSON success summary is unaffected.)
 
 Exit codes:
-  0  Clean merge (incl. already up to date) or auto-resolved CHANGELOG
+  0  Clean merge (incl. already up to date) or auto-resolved additive CHANGELOG / root lockfile
   1  Argument error, git failure, or UNRESOLVABLE conflict (fail closed)
   2  Invalid --jq filter`.trim();
 
 const parseError = buildParseError(USAGE);
 
 const SAFE_RESOLVABLE_PATH = "CHANGELOG.md";
+
+// The lockfile name alone decides the package manager; each command reconciles the base lockfile with the merged package.json.
+const LOCKFILE_COMMANDS = {
+  "package-lock.json": ["npm", "install", "--package-lock-only", "--ignore-scripts"],
+  "pnpm-lock.yaml": ["pnpm", "install", "--lockfile-only", "--ignore-scripts"],
+  "bun.lock": ["bun", "install", "--ignore-scripts"],
+  "yarn.lock": ["yarn", "install"],
+};
+const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
+
+const REGENERATE_TIMEOUT_MS = 300_000;
+
+async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
+  return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
+}
 
 // Fallback identity for merge/resolve commits, applied only when the effective
 // `user.email` is empty (clean CI / consumer runner). An ambient identity is
@@ -124,22 +149,27 @@ export function parseResolvePrConflictsCliArgs(argv) {
   return options;
 }
 
-function run(command, args, { cwd, env = process.env } = {}) {
+function run(command, args, { cwd, env = process.env, timeoutMs } = {}) {
   const attempt = async () => {
     if (command === "gh") await takeGhSlot({ env, cwd });
-    return spawnChild(command, args, { cwd, env });
+    return spawnChild(command, args, { cwd, env, timeoutMs });
   };
   return command === "gh" ? withSecondaryLimitBackoff(attempt) : attempt();
 }
-function spawnChild(command, args, { cwd, env }) {
+function spawnChild(command, args, { cwd, env, timeoutMs }) {
   return new Promise((resolve, reject) => {
     const child = spawnRecorded(command, args, { cwd, env, stdio: ["ignore", "pipe", "pipe"] });
     let stdout = "";
     let stderr = "";
+    let timedOut = false;
+    const timer = timeoutMs ? setTimeout(() => { timedOut = true; child.kill("SIGKILL"); }, timeoutMs) : null;
     child.stdout.on("data", (chunk) => { stdout += String(chunk); });
     child.stderr.on("data", (chunk) => { stderr += String(chunk); });
-    child.on("error", reject);
-    child.on("close", (code) => { resolve({ code, stdout, stderr }); });
+    child.on("error", (error) => { clearTimeout(timer); reject(error); });
+    child.on("close", (code) => {
+      clearTimeout(timer);
+      resolve({ code: timedOut ? null : code, stdout, stderr: timedOut ? `${stderr}timed out after ${timeoutMs}ms` : stderr });
+    });
   });
 }
 
@@ -303,8 +333,19 @@ async function abortMerge({ cwd, env }) {
   await run("git", ["merge", "--abort"], { cwd, env });
 }
 
-export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps } = {}) {
-  const cwd = options.repoRoot;
+export async function resolvePrConflicts(options, { env = process.env, runVerification = run, installDeps = defaultInstallDeps, readBase = readBaseValidation, regenerateLockfile = defaultRegenerateLockfile } = {}) {
+  // Root lockfile paths are root-relative, so every git and regenerate call runs at the toplevel.
+  let cwd = options.repoRoot;
+  try {
+    cwd = execFileSync("git", ["rev-parse", "--show-toplevel"], { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }).trim() || cwd;
+  } catch {
+    // not a git checkout: keep the given root; the HEAD check below reports it
+  }
+  const headResult = await run("git", ["rev-parse", "HEAD"], { cwd, env });
+  const preMergeHead = headResult.stdout.trim();
+  if (headResult.code !== 0 || !preMergeHead) {
+    throw new Error(`git rev-parse HEAD failed: ${headResult.stderr.trim() || `exit ${headResult.code}`}`);
+  }
 
   // Resolve base branch: explicit flag, else `gh pr view`, else "main".
   let base = options.base;
@@ -335,10 +376,16 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
 
   // diff3 conflict style so conflict hunks carry the merge BASE — the additive
   // CHANGELOG resolver needs it to tell a true insertion from a modify/delete.
+  // Tracked paths already dirty before the merge are the operator's edits: the regenerate check must never restore them.
+  const baselineDiff = await run("git", ["diff", "--name-only", "-z"], { cwd, env });
+  if (baselineDiff.code !== 0) {
+    throw new Error(`git diff --name-only failed: ${baselineDiff.stderr.trim() || `exit ${baselineDiff.code}`}; merge not started, branch unchanged.`);
+  }
+  const baselineDirty = new Set(baselineDiff.stdout.split("\0").filter(Boolean));
   const merge = await run("git", [...identity, "-c", "merge.conflictStyle=diff3", "merge", "--no-edit", `origin/${base}`], { cwd, env });
   if (merge.code === 0) {
     const result = { ok: true, action: "clean_merge", base, resolvedFiles: [], pushed: false };
-    await afterResolve(result, options, { cwd, env, runVerification, installDeps });
+    await afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead });
     return result;
   }
 
@@ -349,37 +396,99 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw new Error(`git merge origin/${base} failed without resolvable conflicts: ${merge.stderr.trim() || `exit ${merge.code}`}`);
   }
 
-  // Fail closed on ANY conflicted path other than the single safe CHANGELOG case.
-  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH);
+  // Fail closed on ANY conflicted path other than a root lockfile or CHANGELOG.md.
+  const nonSafe = conflictFiles.filter((file) => file !== SAFE_RESOLVABLE_PATH && !isLockfile(file));
   if (nonSafe.length > 0) {
     await abortMerge({ cwd, env });
     const err = new Error(
-      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} conflicts are auto-resolved. `
+      `Unresolvable merge conflict: only additive ${SAFE_RESOLVABLE_PATH} and root lockfile (${Object.keys(LOCKFILE_COMMANDS).join(", ")}) conflicts are auto-resolved. `
       + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
     );
     err.conflictFiles = conflictFiles;
     throw err;
   }
 
-  // Sole conflict is CHANGELOG.md — attempt the safe additive resolution.
-  const changelogPath = path.join(cwd, SAFE_RESOLVABLE_PATH);
-  const content = await readFile(changelogPath, "utf8");
-  const resolution = resolveAdditiveChangelog(content);
-  if (!resolution.safe) {
+  const failMerge = async (message) => {
     await abortMerge({ cwd, env });
-    const err = new Error(
-      `Unresolvable ${SAFE_RESOLVABLE_PATH} conflict (${resolution.reason}); not purely additive, so it fails closed. `
-      + `Conflicting paths: ${SAFE_RESOLVABLE_PATH}. Resolve manually.`,
-    );
-    err.conflictFiles = [SAFE_RESOLVABLE_PATH];
+    const err = new Error(message);
+    err.conflictFiles = conflictFiles;
     throw err;
+  };
+
+  // Check the additive CHANGELOG first: it is cheap, and a refusal then skips the slow regenerate.
+  const changelogPath = path.join(cwd, SAFE_RESOLVABLE_PATH);
+  let changelogContent = null;
+  if (conflictFiles.includes(SAFE_RESOLVABLE_PATH)) {
+    const resolution = resolveAdditiveChangelog(await readFile(changelogPath, "utf8"));
+    if (!resolution.safe) {
+      await abortMerge({ cwd, env });
+      const err = new Error(
+        `Unresolvable ${SAFE_RESOLVABLE_PATH} conflict (${resolution.reason}); not purely additive, so it fails closed. `
+        + `Conflicting paths: ${conflictFiles.join(", ")}. Resolve manually.`,
+      );
+      err.conflictFiles = conflictFiles;
+      throw err;
+    }
+    changelogContent = resolution.content;
   }
 
-  await writeFile(changelogPath, resolution.content, "utf8");
-  const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
-  if (add.code !== 0) {
+  // The resolver merges origin/<base> into the branch, so "theirs" is the base lockfile.
+  const lockfiles = conflictFiles.filter(isLockfile);
+  for (const file of lockfiles) {
+    // A missing stage-2 (ours) entry means the PR branch deleted the lockfile; checking out the base side would resurrect it.
+    const stages = await run("git", ["ls-files", "-u", "--", file], { cwd, env });
+    if (stages.code !== 0 || !/^\d+ \S+ 2\t/mu.test(stages.stdout)) {
+      await failMerge(`${file} was deleted on this branch and modified on the base; merge aborted, branch unchanged. Resolve ${file} manually.`);
+    }
+    const checkout = await run("git", ["checkout", "--theirs", file], { cwd, env });
+    if (checkout.code !== 0) await failMerge(`git checkout --theirs ${file} failed: ${checkout.stderr.trim() || `exit ${checkout.code}`}`);
+    const cmdText = LOCKFILE_COMMANDS[file].join(" ");
+    // A bun install changes node_modules and any later abort restores the old bun.lock, so drop the stamp
+    // before the install: only a completed install writes it again.
+    if (file === "bun.lock") {
+      try {
+        rmSync(path.join(cwd, DEPS_STAMP), { force: true });
+      } catch (error) {
+        await failMerge(`Removing the deps stamp failed: ${error?.message ?? error}; merge aborted, branch unchanged.`);
+      }
+    }
+    let regen;
+    try {
+      regen = await regenerateLockfile(file, LOCKFILE_COMMANDS[file], { cwd, env });
+    } catch (error) {
+      await failMerge(`Lockfile regeneration (${cmdText}) could not start: ${error?.message ?? error}; merge aborted, branch unchanged. Install the tool or resolve ${file} manually.`);
+    }
+    if (regen.code !== 0) {
+      await failMerge(`Lockfile regeneration (${cmdText}) failed: ${regen.stderr.trim() || regen.stdout.trim() || `exit ${regen.code}`}; merge aborted, branch unchanged. Re-run after fixing the install, or resolve ${file} manually.`);
+    }
+    const addLock = await run("git", ["add", file], { cwd, env });
+    if (addLock.code !== 0) await failMerge(`git add ${file} failed: ${addLock.stderr.trim() || `exit ${addLock.code}`}`);
+  }
+
+  if (changelogContent !== null) {
+    await writeFile(changelogPath, changelogContent, "utf8");
+    const add = await run("git", ["add", SAFE_RESOLVABLE_PATH], { cwd, env });
+    if (add.code !== 0) await failMerge(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
+  }
+  // A regenerate step (yarn install in a zero-install repo) can rewrite tracked files other than the lockfile.
+  // Committing only the lockfile would push an inconsistent merge, so refuse and restore those paths.
+  const dirty = lockfiles.length > 0 ? await run("git", ["diff", "--name-only", "-z"], { cwd, env }) : { code: 0, stdout: "", stderr: "" };
+  const dirtyPaths = dirty.stdout.split("\0").filter((p) => p && !baselineDirty.has(p));
+  if (dirty.code !== 0 || dirtyPaths.length > 0) {
     await abortMerge({ cwd, env });
-    throw new Error(`git add ${SAFE_RESOLVABLE_PATH} failed: ${add.stderr.trim() || `exit ${add.code}`}`);
+    const restore = dirtyPaths.length > 0 ? await run("git", ["checkout", "--", ...dirtyPaths], { cwd, env }) : null;
+    const restoreNote = restore && restore.code !== 0
+      ? ` Restoring ${dirtyPaths.join(", ")} failed: ${restore.stderr.trim() || `exit ${restore.code}`}; the working tree is not clean.`
+      : "";
+    const err = new Error(
+      dirty.code !== 0
+        ? `git diff failed after lockfile regeneration: ${dirty.stderr.trim() || `exit ${dirty.code}`}; merge aborted, branch unchanged.`
+        : restoreNote
+          ? `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted.${restoreNote}`
+          : `Lockfile regeneration changed other tracked files: ${dirtyPaths.join(", ")}; merge aborted, branch unchanged. Resolve the conflict manually.`,
+    );
+    err.conflictFiles = conflictFiles;
+    throw err;
   }
   const commit = await run("git", [...identity, "commit", "--no-edit"], { cwd, env });
   if (commit.code !== 0) {
@@ -387,12 +496,12 @@ export async function resolvePrConflicts(options, { env = process.env, runVerifi
     throw new Error(`git commit (merge) failed: ${commit.stderr.trim() || `exit ${commit.code}`}`);
   }
 
-  const result = { ok: true, action: "resolved", base, resolvedFiles: [SAFE_RESOLVABLE_PATH], pushed: false };
-  await afterResolve(result, options, { cwd, env, runVerification, installDeps });
+  const result = { ok: true, action: "resolved", base, resolvedFiles: conflictFiles, pushed: false };
+  await afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead });
   return result;
 }
 
-async function afterResolve(result, options, { cwd, env, runVerification, installDeps }) {
+async function afterResolve(result, options, { cwd, env, runVerification, installDeps, readBase, preMergeHead }) {
   // The merge may have pulled in a new dependency; install before verification or a later commit hook runs against stale node_modules.
   let root = cwd;
   try {
@@ -403,13 +512,40 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
   const deps = refreshDepsIfChanged(root, installDeps);
   if (deps.ran) result.deps = deps;
   if (options.verify) {
-    const verify = await runVerification("bun", ["run", "test:docs"], { cwd, env });
-    if (verify.code !== 0) {
-      const err = new Error(`Post-resolve verification (bun run test:docs) failed: ${verify.stderr.trim() || verify.stdout.trim() || `exit ${verify.code}`}`);
-      err.verifyFailed = true;
-      throw err;
+    result.verified = false;
+    // Git authored a clean merge; current-head CI stays its validation authority.
+    if (result.resolvedFiles.length > 0) {
+      const failVerify = async (message) => {
+        // Drop the unverified merge commit so a re-run repeats the merge and the verification.
+        const reset = await run("git", ["reset", "--keep", preMergeHead], { cwd, env });
+        let full = message;
+        if (reset.code !== 0) {
+          const current = (await run("git", ["rev-parse", "HEAD"], { cwd, env })).stdout.trim();
+          full = `${message}; ${reset.stderr.trim() || `git reset exit ${reset.code}`}; rollback failed; HEAD left at ${current}`;
+        }
+        const err = new Error(full);
+        err.verifyFailed = true;
+        throw err;
+      };
+      try {
+        const base = readBase(root);
+        if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);
+        // Only the base block runs; the checkout's own validation block is never read.
+        // A full-repository profile (unmapped file) runs nothing here.
+        const selected = resolveTargetedValidation(result.resolvedFiles, base.validation.paths);
+        if (selected.profile === "targeted") {
+          for (const command of selected.commands) {
+            const verify = await runVerification("sh", ["-c", command], { cwd: root, env: commandEnv(env) });
+            if (verify.code !== 0) await failVerify(`Post-resolve verification (${command}) failed: ${verify.stderr.trim() || verify.stdout.trim() || `exit ${verify.code}`}`);
+          }
+          result.verified = true;
+        }
+      } catch (error) {
+        // A thrown base read or spawn error must still drop the unverified merge commit.
+        if (error.verifyFailed) throw error;
+        await failVerify(`Post-resolve verification error: ${error.message}`);
+      }
     }
-    result.verified = true;
   }
   if (options.push) {
     const push = await run("git", ["push"], { cwd, env });
@@ -435,7 +571,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
   try {
     const result = await resolvePrConflicts(options, { env });
     if (options.json) {
-      return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+      return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
     }
     stdout.write(`${result.action} (base ${result.base}${result.resolvedFiles.length ? `, resolved ${result.resolvedFiles.join(", ")}` : ""}${result.pushed ? ", pushed" : ""})\n`);
     return 0;
@@ -444,7 +580,7 @@ export async function runCli(argv, { stdout = process.stdout, stderr = process.s
     if (Array.isArray(error?.conflictFiles)) {
       payload.conflictFiles = error.conflictFiles;
     }
-    return emitResult(payload, { jq: options.jq, silent: options.silent, stdout: stderr, stderr });
+    return emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
   }
 }
 

@@ -6,6 +6,8 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+import { gitEnvNoDirOverrides } from "../../../scripts/loop/_repo-root-resolver.mjs";
+
 import {
   COMMIT_MSG_GUARD_MARKER,
   COMMIT_MSG_WAIVER_MARKER,
@@ -20,7 +22,7 @@ import {
 // Code itself) and set explicitly per test, since the attribution-trailer
 // requirement is gated on it (issue #1869: a plain human commit is never
 // "Claude", so it must not be forced to carry a Claude co-author trailer).
-const BASE_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "gc.auto", GIT_CONFIG_VALUE_0: "0", GIT_CONFIG_KEY_1: "maintenance.auto", GIT_CONFIG_VALUE_1: "false" };
 for (const name of ["OMPCODE", "CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"]) delete BASE_GIT_ENV[name];
 
 const AGENT_TRAILERS = "\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\nClaude-Session: https://claude.ai/code/session_test\n";
@@ -35,15 +37,21 @@ function git(cwd, args, env = {}) {
 
 async function repoFixture() {
   const dir = await mkdtemp(path.join(tmpdir(), "commit-msg-guard-"));
-  git(dir, ["init", "--quiet", "--initial-branch=main"]);
-  git(dir, ["config", "user.email", "t@example.test"]);
-  git(dir, ["config", "user.name", "Guard Test"]);
-  fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
-  git(dir, ["add", "seed.txt"]);
-  // --no-verify: seed the history before the guard exists.
-  git(dir, ["commit", "--quiet", "--no-verify", "-m", "seed"]);
-  const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
-  return { dir, gitDir };
+  try {
+    git(dir, ["init", "--quiet", "--initial-branch=main"]);
+    git(dir, ["config", "user.email", "t@example.test"]);
+    git(dir, ["config", "user.name", "Guard Test"]);
+    fs.writeFileSync(path.join(dir, "seed.txt"), "seed\n");
+    git(dir, ["add", "seed.txt"]);
+    // --no-verify: seed the history before the guard exists.
+    git(dir, ["commit", "--quiet", "--no-verify", "-m", "seed"]);
+    const gitDir = git(dir, ["rev-parse", "--absolute-git-dir"]).trim();
+    return { dir, gitDir };
+  } catch (err) {
+    // No caller owns the dir yet, so a failed setup removes it here.
+    await rm(dir, { recursive: true, force: true });
+    throw err;
+  }
 }
 
 let fileCounter = 0;
@@ -173,6 +181,39 @@ test("rejects a bare non-issue #<digits> enumeration", async () => {
   }
 });
 
+test("ignores the diff text below the scissors line that git commit -v appends (issue 3471)", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const explanations = [
+      ["#", "Do not modify or remove the line above."],
+      [";", "Do not modify or remove the line above."],
+      ["//", "Do not modify or remove the line above."],
+      ["#", "Ändern oder entfernen Sie nicht die obige Zeile."],
+    ];
+    for (const [c, explanation] of explanations) {
+      const scissors = `${c} ------------------------ >8 ------------------------\n${c} ${explanation}\n${c} Everything below it will be ignored.`;
+      const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n${scissors}\n+ see #42 in the diff`;
+      const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+      assert.equal(result.blocked, false, `${c}: ${result.stderr}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("still checks text after a bare scissors line in a user-authored message", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    const message = `fix(gate): keep the diff out of the check${AGENT_TRAILERS}\n# ------------------------ >8 ------------------------\nsee #42`;
+    const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+    assert.equal(result.blocked, true);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
 test("allows a genuine Closes/Fixes/Refs #N reference", async () => {
   const { dir, gitDir } = await repoFixture();
   try {
@@ -184,6 +225,43 @@ test("allows a genuine Closes/Fixes/Refs #N reference", async () => {
     ]) {
       const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
       assert.equal(result.blocked, false, `expected ${JSON.stringify(message)} to pass: ${result.stderr}`);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("allows a comma/and-joined list of references after one Closes keyword", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    for (const message of [
+      `fix(gate): patch the thing (Closes #42, #43)${AGENT_TRAILERS}`,
+      `fix(gate): patch the thing (Refs #42 and #43)${AGENT_TRAILERS}`,
+    ]) {
+      const result = commitAttempt(dir, message, { CLAUDECODE: "1" });
+      assert.equal(result.blocked, false, `expected ${JSON.stringify(message)} to pass: ${result.stderr}`);
+    }
+    // A number outside the list stays bare.
+    const bare = commitAttempt(dir, `fix(gate): patch the thing (Closes #42) and #43${AGENT_TRAILERS}`, { CLAUDECODE: "1" });
+    assert.equal(bare.blocked, true);
+    assert.match(bare.stderr, /bare #<digits> reference found/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("merge pull request, merge tag and merge remote-tracking branch subjects are exempt from the commit checks", async () => {
+  const { dir, gitDir } = await repoFixture();
+  try {
+    installCommitMsgGuard({ gitDir });
+    for (const subject of [
+      "Merge pull request #12 from owner/feature",
+      "Merge tag 'v1.0.0'",
+      "Merge remote-tracking branch 'origin/main'",
+    ]) {
+      const result = commitAttempt(dir, subject, { CLAUDECODE: "1" });
+      assert.equal(result.blocked, false, `expected ${JSON.stringify(subject)} to pass: ${result.stderr}`);
     }
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -428,26 +506,6 @@ for (const [envName, env] of Object.entries(ENVS)) {
   }
 }
 
-for (const [label, options] of [["false", { requireClaudeSession: false }], ["true", { requireClaudeSession: true }]]) {
-  test(`the other checks do not depend on the key (${label})`, async () => {
-    await withHook(options, (dir) => {
-      assert.equal(commitAttempt(dir, "fix(gate): see #123 and more").blocked, true);
-      assert.equal(commitAttempt(dir, "do the thing").blocked, true);
-      assert.equal(commitAttempt(dir, "fixup! fix(gate): earlier").blocked, false);
-      assert.equal(commitAttempt(dir, 'Revert "fix(gate): earlier"').blocked, false);
-      assert.equal(commitAttempt(dir, `bad subject\n\n${COMMIT_MSG_WAIVER_MARKER}\n`, ENVS.agent).blocked, false);
-      git(dir, ["checkout", "--quiet", "-b", "feature"]);
-      const file = `feature-${fileCounter++}.txt`;
-      fs.writeFileSync(path.join(dir, file), "feature\n");
-      git(dir, ["add", file]);
-      git(dir, ["commit", "--quiet", "--no-verify", "-m", "fix(gate): feature work"]);
-      git(dir, ["checkout", "--quiet", "-"]);
-      // The default merge subject is not conventional and carries no trailers.
-      git(dir, ["merge", "--no-ff", "feature"], ENVS.agent);
-    });
-  });
-}
-
 test("environment variables and git config cannot change the baked value", async () => {
   const message = `${SUBJECT}${CO_AUTHOR}`;
   await withHook({ requireClaudeSession: true }, (dir) => {
@@ -455,7 +513,10 @@ test("environment variables and git config cannot change the baked value", async
     const file = `change-${fileCounter++}.txt`;
     fs.writeFileSync(path.join(dir, file), "x\n");
     git(dir, ["add", file]);
-    assert.throws(() => git(dir, ["-c", "devloops.requireClaudeSession=false", "commit", "--quiet", "-m", message], ENVS.agent));
+    assert.throws(
+      () => git(dir, ["-c", "devloops.requireClaudeSession=false", "commit", "--quiet", "-m", message], ENVS.agent),
+      { stderr: /missing required trailer: Claude-Session/ },
+    );
   });
   await withHook({ requireClaudeSession: false }, (dir) => {
     for (const value of ["1", "true"]) {

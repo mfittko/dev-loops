@@ -158,6 +158,12 @@ export function angleReviewSurface(angle, { alwaysRerun } = {}) {
   return { kind: "kinds", kinds: new Set(kinds) };
 }
 
+// The only per-angle prior verdicts eligible to carry forward — matches the
+// two verdict values gate-fanin's VALID_VERDICTS actually produces per angle
+// (packages/core/src/loop/gate-fanin.mjs). Any other value (e.g. "blocked",
+// undefined, a typo) fails closed to must-re-run.
+const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
+
 /**
  * Pure, deterministic, FAIL-CLOSED carry-forward decision for a single angle.
  *
@@ -190,15 +196,10 @@ export function angleReviewSurface(angle, { alwaysRerun } = {}) {
  *   base-move, the main-relative reduction ran). Only then does an EMPTY delta
  *   mean "nothing PR-own changed" and carry forward; without the proof an empty
  *   delta is indistinguishable from an unavailable one and still fails closed.
+ * @param {import("../analysis/diff-analyzer.mjs").ClassifyRules|null} [input.rules] — repository
+ *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
-
-// The only per-angle prior verdicts eligible to carry forward — matches the
-// two verdict values gate-fanin's VALID_VERDICTS actually produces per angle
-// (packages/core/src/loop/gate-fanin.mjs). Any other value (e.g. "blocked",
-// undefined, a typo) fails closed to must-re-run.
-const CARRY_FORWARD_ELIGIBLE_VERDICTS = new Set(["clean", "findings_present"]);
-
 export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, prevVerdict, deltaComplete = false, rules }) {
   if (!CARRY_FORWARD_ELIGIBLE_VERDICTS.has(prevVerdict)) {
     return {
@@ -244,35 +245,6 @@ export function resolveAngleCarryForward({ angle, angleSurface, changedFiles, pr
 }
 
 /**
- * Convenience: partition a set of previously-clean angles into those that may be
- * carried forward and those that must re-run, given the delta A..B. Each entry
- * carries the decision reason. Non-clean angles are not carry-forward-eligible and
- * belong in the re-run set — callers should pass only angles whose prior verdict
- * was clean, or set `prevVerdict` per angle via the single-angle function.
- *
- * @param {object} input
- * @param {string[]} input.prevAngles — angles that were clean at head A
- * @param {string[]} input.changedFiles — delta A..B
- * @param {{ alwaysRerun?: Iterable<string> }} [input.options]
- * @returns {{ carried: Array<{ angle: string, reason: string }>, mustRerun: Array<{ angle: string, reason: string }> }}
- */
-export function resolveCarryForwardAngles({ prevAngles, changedFiles, options = {}, rules }) {
-  const carried = [];
-  const mustRerun = [];
-  for (const angle of Array.isArray(prevAngles) ? prevAngles : []) {
-    const decision = resolveAngleCarryForward({
-      angle,
-      angleSurface: angleReviewSurface(angle, options),
-      changedFiles,
-      prevVerdict: "clean",
-      rules,
-    });
-    (decision.carryForward ? carried : mustRerun).push({ angle, reason: decision.reason });
-  }
-  return { carried, mustRerun };
-}
-
-/**
  * The file surface kinds the external Copilot code review actually reviews. Docs
  * and comment-only prose are NOT part of it; everything a Copilot review could
  * legitimately raise a code nit about is (code, tests, config, CI).
@@ -298,6 +270,8 @@ const COPILOT_REVIEW_SURFACE_KINDS = new Set(["code", "test", "config", "ci"]);
  * @param {string[]} input.changedFiles — delta since the converged head
  * @param {boolean} [input.deltaComplete=false] — proof the empty case is a real
  *   "nothing PR-own changed", not an unavailable delta
+ * @param {import("../analysis/diff-analyzer.mjs").ClassifyRules|null} [input.rules] — repository
+ *   classification rules passed to classifyFile for each changed file.
  * @returns {{ carryForward: boolean, reason: string }}
  */
 export function resolveConvergenceCarryForward({ changedFiles, deltaComplete = false, rules }) {

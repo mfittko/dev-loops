@@ -7,7 +7,13 @@ import { fileURLToPath } from "node:url";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { runContextEnv } from "@dev-loops/core/loop/run-context";
+import { ASYNC_CONTEXT_ENV_MARKERS, readRunContext, runContextEnv } from "@dev-loops/core/loop/run-context";
+import { detectIssueRefinementArtifact } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { detectAgentStall } from "@dev-loops/core/loop/agent-stall";
+import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
+import { loadDevLoopConfig, resolveWorkflowConfig } from "@dev-loops/core/config";
+import { loadRunnerCoordinationState } from "./_pr-runner-coordination.mjs";
+import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mjs";
 import { classifyBenignGateEvidenceUnstable, normalizeStatusCheckRollupStatus, partitionEntriesByCheckName } from "@dev-loops/core/loop/copilot-ci-status";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -96,6 +102,17 @@ export function ghJson(args, cwd, exec = ghSync) {
 
 function runNode(scriptPath, args, cwd) {
   const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  return JSON.parse(stdout);
+}
+
+// The handoff readback must stay read-only: with a run id it would claim or take over the PR runner
+// claim and refresh activeRun.updatedAt, which the lane check reads as activity. Strip the run-id
+// markers and run from the main checkout so no lane run-context file resolves one.
+function runHandoffReadback(args, cwd) {
+  const env = { ...process.env };
+  for (const marker of ASYNC_CONTEXT_ENV_MARKERS) delete env[marker];
+  const scriptPath = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
+  const stdout = execFileSync(process.execPath, [scriptPath, ...args], { cwd: resolveMainWorktreeRoot(cwd), env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   return JSON.parse(stdout);
 }
 
@@ -298,7 +315,7 @@ export function formatPrSummary(prData, handoffResult, branchRules = null) {
   return lines.join("\n");
 }
 
-function formatIssueSummary(issueData, startupBundle, linkedPrData) {
+export function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   const lines = [];
   lines.push(`Issue #${issueData.number}: ${issueData.title}`);
   lines.push(`  State: ${issueData.state}`);
@@ -319,8 +336,8 @@ function formatIssueSummary(issueData, startupBundle, linkedPrData) {
   }
   
   if (issueData.body) {
-    const hasAc = /##\s*Acceptance Criteria|##\s*AC\b|###\s*Acceptance Criteria|###\s*AC\b/i.test(issueData.body);
-    lines.push(`  Acceptance criteria: ${hasAc ? "present" : "missing"}`);
+    const artifact = detectIssueRefinementArtifact({ body: issueData.body });
+    lines.push(`  Acceptance criteria: ${artifact.acItems.length > 0 || artifact.matrix.found ? "present" : "missing"}`);
   }
   
   if (linkedPrData) {
@@ -350,8 +367,7 @@ function buildPrInfo(prNumber, repo, cwd) {
 
   let handoffResult = null;
   try {
-    const handoffScript = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
-    handoffResult = runNode(handoffScript, ["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+    handoffResult = runHandoffReadback(["--pr", String(prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
   } catch (err) {
     handoffResult = { error: err instanceof Error ? err.message : String(err) };
   }
@@ -375,7 +391,15 @@ function buildPrInfo(prNumber, repo, cwd) {
   return { prData, handoffResult, branchRules };
 }
 
-function buildIssueInfo(issueNumber, repo, cwd) {
+function detectLinkage(issueNumber, repo, cwd) {
+  try {
+    return runNode(path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mjs"), ["--repo", repo, "--issue", String(issueNumber)], cwd);
+  } catch {
+    return null; // Linked PR detection unavailable
+  }
+}
+
+function buildIssueInfo(issueNumber, repo, cwd, linkage) {
   const issueData = ghJson(["issue", "view", String(issueNumber), "--repo", repo, "--json", "number,title,body,state,labels,assignees,milestone,url"], cwd);
   
   // Run startup resolver with a synthetic neutral run id to avoid
@@ -398,15 +422,12 @@ function buildIssueInfo(issueNumber, repo, cwd) {
   
   let linkedPrInfo = null;
   try {
-    const linkageScript = path.join(REPO_ROOT, "scripts/github/detect-linked-issue-pr.mjs");
-    const linkage = runNode(linkageScript, ["--repo", repo, "--issue", String(issueNumber)], cwd);
-    if (linkage.hasOpenLinkedPr && linkage.prNumber) {
+    if (linkage?.hasOpenLinkedPr && linkage.prNumber) {
       const prData = ghJson(["pr", "view", String(linkage.prNumber), "--repo", repo, "--json", "number,title,state,isDraft,headRefName,baseRefName,author,url"], cwd);
       
       let handoffResult = null;
       try {
-        const handoffScript = path.join(REPO_ROOT, "scripts/loop/copilot-pr-handoff.mjs");
-        handoffResult = runNode(handoffScript, ["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
+        handoffResult = runHandoffReadback(["--pr", String(linkage.prNumber), "--repo", repo, "--watch-status", "idle"], cwd);
       } catch {
         handoffResult = null;
       }
@@ -427,6 +448,53 @@ function buildIssueInfo(issueNumber, repo, cwd) {
   return { issueData, startupBundle, linkedPrInfo: linkedPrInfo };
 }
 
+/**
+ * Stale-lane report (issue 1963). Read-only: it never refreshes the heartbeat or resumes a lane.
+ * Last activity is the newer of the lane worktree's run-context heartbeat (else `mintedAt`) and
+ * the PR runner claim heartbeat; `detectAgentStall` decides staleness (age equal to the
+ * threshold is fresh, no timestamp is never stale). Returns null when stall detection is disabled.
+ */
+export async function buildLaneInfo({ kind, number, repo, prNumber = null, cwd = process.cwd(), now = Date.now() }) {
+  let stall = resolveWorkflowConfig({}, "stallDetection");
+  const mainRoot = resolveMainWorktreeRoot(cwd);
+  try {
+    stall = resolveWorkflowConfig((await loadDevLoopConfig({ repoRoot: mainRoot })).config, "stallDetection");
+  } catch { /* config problems keep the defaults */ }
+  if (stall.enabled === false) return null;
+  const context = readRunContext({ root: resolveWorktreePath({ repoRoot: mainRoot, kind, number }) });
+  let claimAt = null;
+  if (prNumber !== null) {
+    const loaded = await loadRunnerCoordinationState({ repo, pr: prNumber, cwd }).catch(() => null);
+    claimAt = loaded?.state?.activeRun?.updatedAt ?? null;
+  }
+  // One parse pass: only string timestamps that parse and are not in the future count. A bad
+  // heartbeat falls back to mintedAt, so a hostile or corrupt file cannot hide a stale lane.
+  const parse = (t) => {
+    const ms = typeof t === "string" ? Date.parse(t) : NaN;
+    return Number.isFinite(ms) && ms <= now ? ms : null;
+  };
+  const fileAt = parse(context?.lastHeartbeatAt) ?? parse(context?.mintedAt);
+  const times = [fileAt, parse(claimAt)].filter((t) => t !== null);
+  const latest = times.length > 0 ? Math.max(...times) : null;
+  const thresholdMs = stall.laneThresholdMinutes * 60000;
+  const verdict = detectAgentStall({ lastActivityAt: latest, now, thresholdMs });
+  return {
+    lastActivityAt: latest === null ? null : new Date(latest).toISOString(),
+    ageMinutes: latest === null ? null : Math.ceil((now - latest) / 60000),
+    thresholdMinutes: stall.laneThresholdMinutes,
+    stale: verdict.stalled,
+    resume: `loop startup --${kind} ${number}`,
+  };
+}
+
+function formatLaneLines(lane) {
+  if (!lane) return "";
+  if (lane.lastActivityAt === null) return "\n  Last activity: unknown";
+  const lines = [`  Last activity: ${lane.lastActivityAt} (${lane.ageMinutes} min ago)`];
+  if (lane.stale) lines.push(`  Stale lane: no activity for ${lane.ageMinutes} min (threshold ${lane.thresholdMinutes} min). Resume: ${lane.resume}`);
+  return `\n${lines.join("\n")}`;
+}
+
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
   const opts = parseCliArgs(argv);
   if (opts.help) { stdout.write(`${USAGE}\n`); return; }
@@ -437,20 +505,24 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const repo = validateRepo(rawRepo);
   
   if (opts.issue !== undefined) {
-    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd);
-    
+    // The lane is read before any handoff readback: that readback can refresh the claim it reports.
+    const linkage = detectLinkage(opts.issue, repo, cwd);
+    const lane = await buildLaneInfo({ kind: "issue", number: opts.issue, repo, prNumber: linkage?.hasOpenLinkedPr ? linkage.prNumber ?? null : null, cwd });
+    const { issueData, startupBundle, linkedPrInfo } = buildIssueInfo(opts.issue, repo, cwd, linkage);
+
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo }, { jq: opts.jq, silent: opts.silent, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "issue", issue: issueData, startup: startupBundle, linkedPr: linkedPrInfo, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
-      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + "\n");
+      stdout.write(formatIssueSummary(issueData, startupBundle, linkedPrInfo) + formatLaneLines(lane) + "\n");
     }
   } else {
+    const lane = await buildLaneInfo({ kind: "pr", number: opts.pr, repo, prNumber: opts.pr, cwd });
     const { prData, handoffResult, branchRules } = buildPrInfo(opts.pr, repo, cwd);
 
     if (opts.json) {
-      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules }, { jq: opts.jq, silent: opts.silent, stdout, stderr });
+      process.exitCode = emitResult({ ok: true, kind: "pr", pr: prData, handoff: handoffResult, branchRules, lane }, { jq: opts.jq, silent: opts.silent, fields: opts.fields, stdout, stderr });
     } else {
-      stdout.write(formatPrSummary(prData, handoffResult, branchRules) + "\n");
+      stdout.write(formatPrSummary(prData, handoffResult, branchRules) + formatLaneLines(lane) + "\n");
     }
   }
 }

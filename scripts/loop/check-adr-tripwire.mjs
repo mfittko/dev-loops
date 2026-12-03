@@ -3,7 +3,7 @@
  * check-adr-tripwire
  *
  * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects the three
+ * tripwire, not an ADR-worthiness classifier: it detects the six
  * highest-signal mechanical surfaces and requires an ADR (or an explicit
  * waiver) alongside them, converting the advisory-first remainder of
  * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
@@ -60,22 +60,26 @@ import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
 import { classifyWaiverReason } from "./adr-waiver-markers.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
-touching a decision-shaped surface — skills/docs/*-contract.md, the shared
-gate config extension-defaults.yaml, a rule-modality (MUST/SHOULD/MAY)
-reversal on an existing <!-- rule: ID -->, or a changed devloops config
-source (.devloops or its .yaml/.yml/.json variant)
-GATE-EXEC-PROPORTIONALITY field (localImplementation.lightMode.maxFiles/
-maxLines/riskPaths) — must also add or update a docs/decisions/NNNN-*.md
-record, or the PR body must carry the one-line waiver marker
-'adr-tripwire:allow <reason>'. Emits pass | block.
+touching one of six decision-shaped surfaces must also add or update a
+docs/decisions/NNNN-*.md record. The surfaces are skills/docs/*-contract.md,
+the shared gate config extension-defaults.yaml, a rule-modality
+(MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
+devloops config source (.devloops or its .yaml/.yml/.json variant) whose
+GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
+maxLines/riskPaths, gates.fanout.sizeTiers), a loosened
+worktree.commitMsgGuard.requireClaudeSession (commit-msg-guard-loosening),
+and a changed standingAuthorizations block. Instead of the record, the PR body
+may carry the one-line waiver marker 'adr-tripwire:allow <reason>'
+(not for standingAuthorizations). Emits pass | block.
 
 Required:
   --base <ref>          Git ref to diff against (git diff <ref>...<head>)
@@ -141,7 +145,6 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["gates", "fanout", "sizeTiers"],
 ]);
 const COMMIT_MSG_GUARD_FIELD_PATH = Object.freeze(["worktree", "commitMsgGuard", "requireClaudeSession"]);
-export const WAIVER_MARKER = "adr-tripwire:allow";
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */
@@ -504,12 +507,6 @@ function runGit(args, { repoRoot, env }) {
   return execFileSync("git", args, { cwd: repoRoot, env, maxBuffer: 64 * 1024 * 1024, stdio: ["ignore", "pipe", "ignore"] }).toString();
 }
 
-function assertPlausibleRef(ref, label) {
-  if (typeof ref !== "string" || ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
-    throw new Error(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
-}
-
 /**
  * Evaluate the tripwire against a locally-resolvable base...head diff. Never
  * runs `git fetch` — the caller's flow is responsible for the refs being
@@ -527,10 +524,7 @@ export async function evaluateAdrTripwire({
 } = {}) {
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
-  // Inline the dir-override strip (the shared gitEnvWithoutDirOverrides
-  // helper reads process.env directly and cannot honor an injected env) so
-  // the env param here actually reaches the git subprocesses.
-  const gitEnv = { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+  const gitEnv = gitEnvNoDirOverrides(env);
   const nameStatusOutput = runGit(["diff", "--name-status", `${base}...${head}`], { repoRoot, env: gitEnv });
   const files = parseNameStatus(nameStatusOutput);
   // Read base contents at the merge base so they match the three-dot diff above.
@@ -608,7 +602,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const result = await evaluateAdrTripwire({ base: options.base, head: options.head, prBody, repoRoot, env });
   const payload = { ...result, ok: result.outcome === "pass" };
   if (result.outcome !== "pass") payload.error = "adr_tripwire_block";
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   return payload;
 }
 

@@ -12,7 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
-import { extractSection } from "@dev-loops/core/loop/markdown-sections";
+import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { pathsMissingFromMatrix } from "../github/waive-adr-tripwire.mjs";
@@ -43,7 +43,8 @@ Output (stdout, JSON):
                 "adrs":  { "status": "ran" } | { "status": "skipped", "reason" } } }
 
 Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
-size_forecast_missing, size_forecast_malformed, size_forecast_split_required (PLAN-SIZE-BAND; one
+size_forecast_missing, size_forecast_malformed, size_forecast_split_required (PLAN-SIZE-BAND, where wloc uses the
+check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; one
 "- forecast: slice=<id> wloc=<n> files=<path>,<path>" line per slice under "## Size forecast";
 a line at or above the resolved default-tier waiverLoc must be split, not disposed;
 a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
@@ -53,7 +54,8 @@ size_band_below_min_loc (wloc < minLoc; merge assessment required in the results
 "checks.sizeForecast.band" is the resolved planning band,
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
 contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
-state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row).
+state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
+merge_condition_row (a matrix row that holds "operator's size approval" or "gate evidence at the final head"; the id is the 1-based row number; move the condition to the "Merge conditions, outside the checklist:" line after the matrix).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -68,20 +70,6 @@ const STATUS_ADR_RE = /\b(\d{4,})\b/g;
 
 function isMissing(error) {
   return error?.code === "ENOENT" || error?.code === "ENOTDIR";
-}
-
-export function stripFencedCode(body) {
-  // A fence closes only on a bare run of its own character at least as long as the opener.
-  let fence = null;
-  return body.split(/\r?\n/).filter((line) => {
-    const marker = /^\s*(`{3,}|~{3,})/.exec(line)?.[1];
-    if (!fence) {
-      if (marker) fence = marker;
-      return !marker;
-    }
-    if (marker && marker[0] === fence[0] && marker.length >= fence.length && /^\s*[`~]+\s*$/.test(line)) fence = null;
-    return false;
-  }).join("\n");
 }
 
 export async function loadKnownRuleIds(repoRoot) {
@@ -144,7 +132,8 @@ function adrNumbersIn(text, records) {
 
 /**
  * Index docs/decisions/*.md by record number (four or more digits). Amendment edges come from
- * Status sections only: "M amends N" in M, or "Amended by M" in N.
+ * the Status section and an Amends sentence that opens the Context section: "M amends N" or
+ * "Amends: N" in M, or "Amended by M" in N.
  * Returns null when the directory is missing.
  */
 export async function indexDecisionRecords(decisionsDir) {
@@ -166,10 +155,12 @@ export async function indexDecisionRecords(decisionsDir) {
     } catch (error) {
       throw Object.assign(new Error(`Cannot read decision record ${file}: ${error.message}`, { cause: error }), { exitCode: 2 });
     }
-    const { status } = splitStatus(text);
+    const { status, rest } = splitStatus(text);
     const root = firstMeaningfulLine(status);
     const state = /^Proposed\b/.test(root) ? "proposed" : /^Superseded by\b/.test(root) ? "superseded" : isAcceptedOrSuperseded(status) ? "accepted" : "unknown";
-    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status });
+    // An Amends sentence may also open the Context section, so it joins the sentences the edge scan reads.
+    const contextOpener = /^Amends\b[^\n]*/.exec(extractSection(rest, "Context") ?? "")?.[0] ?? "";
+    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status, contextOpener });
   }
   const addEdge = (amender, target) => {
     if (amender === target || !records.has(amender) || !records.has(target)) return;
@@ -178,11 +169,13 @@ export async function indexDecisionRecords(decisionsDir) {
   };
   for (const record of records.values()) {
     if (record.state === "superseded") record.supersededBy = adrNumbersIn(statusSentences(record.statusLine).join(" "), records)[0] ?? null;
-    for (const sentence of statusSentences(record.status)) {
+    for (const sentence of [...statusSentences(record.status), ...statusSentences(record.contextOpener).slice(0, 1)]) {
       if (/\bamends no\b/i.test(sentence)) continue;
       const amends = /\b(?:partially\s+)?amends\b/i.exec(sentence);
       if (amends) {
-        let targets = adrNumbersIn(clauseAfter(sentence, amends.index), records);
+        // "Amends: NNNN" names its target after the colon the clause scan would otherwise stop at.
+        const colon = /^(?:partially\s+)?amends\s*:/i.exec(sentence.slice(amends.index));
+        let targets = adrNumbersIn(clauseAfter(sentence, amends.index + (colon ? colon[0].length : 0)), records);
         // "ADR N (amends its ...)" names the target before the verb.
         if (targets.length === 0 && /^amends\s+(?:its|their)\b/i.test(sentence.slice(amends.index))) targets = adrNumbersIn(sentence.slice(0, amends.index), records);
         for (const target of targets) addEdge(record.id, target);
@@ -193,6 +186,7 @@ export async function indexDecisionRecords(decisionsDir) {
       }
     }
     delete record.status;
+    delete record.contextOpener;
   }
   return records;
 }
@@ -237,6 +231,10 @@ export function lintAdrCitations(body, records) {
 const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)\s+files=(\S+)\s*$/;
 // One grammar claims a forecast attempt: a LIST ITEM (marker `-`, `*`, `+`, `N.`, `N)`) whose first token (ignoring `*`, `_`, backtick) is the word `forecast`, or that contains `wloc=` (spaces around `=` allowed). Non-list lines are never claimed. A claimed line that misses FORECAST_LINE_RE is reported, never dropped.
 const FORECAST_BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:[*_`]*forecast\b|.*wloc\s*=)/iu;
+
+/** The wloc of every forecast line under `## Size forecast`, in body order (GATE-EXEC-CAP-BRAKES growth limit). */
+export const forecastWlocs = (body) => (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/)
+  .map((line) => FORECAST_LINE_RE.exec(line)?.[2]).filter(Boolean).map(Number);
 
 /**
  * PLAN-SIZE-BAND forecast lines under `## Size forecast`: one line per slice,
@@ -321,6 +319,17 @@ export function lintStateRecoveryRows(body) {
   return missing.map((name) => ({ kind: "state_recovery_rows_missing", id: name, detail: { reason: `the matrix adds persistent state or a fail-closed refusal but no row covers: ${name} (REFINE-STATE-RECOVERY-ROWS)` } }));
 }
 
+const MERGE_CONDITION_RE = /operator['’]s size approval|gate evidence at the final head/i;
+
+/** A row only the operator's merge-time approval or the gate verdict satisfies cannot be ticked before the gate: it belongs on the prose line. */
+export function lintMergeConditionRows(body) {
+  const matrix = detectAcDodMatrix(body);
+  if (!matrix.found || !matrix.valid) return [];
+  return matrix.rows.flatMap((row) => MERGE_CONDITION_RE.test(`${row.criterion}\n${row.evidence}`)
+    ? [{ kind: "merge_condition_row", id: String(row.rowNumber), detail: { reason: `matrix row ${row.rowNumber} holds a condition only the operator's merge-time approval or the gate verdict satisfies; move it to the \`Merge conditions, outside the checklist: <conditions>.\` line after the matrix` } }]
+    : []);
+}
+
 /** A rule ID cited in a matrix row whose owner is a contract doc needs that doc named, backticked, in a matrix row. */
 export async function lintRuleOwnerDocsInMatrix(body, repoRoot) {
   const matrix = detectAcDodMatrix(body);
@@ -364,6 +373,7 @@ export async function lintSpec({ body, repoRoot }) {
   findings.push(...lintSimplestDesign(body));
   findings.push(...lintContractDocsInMatrix(body));
   findings.push(...lintStateRecoveryRows(body));
+  findings.push(...lintMergeConditionRows(body));
   const forecastDocs = new Set(findings.filter((f) => f.kind === "contract_doc_not_in_matrix").map((f) => f.id));
   findings.push(...(await lintRuleOwnerDocsInMatrix(body, repoRoot)).filter((f) => !forecastDocs.has(f.id)));
   const decisionsDir = path.join(repoRoot, "docs", "decisions");

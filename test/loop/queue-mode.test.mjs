@@ -1,29 +1,23 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-// Integration smoke tests for queue mode — mostly imports to verify
-// the modules load and export correctly without runtime side effects.
+import { computeOverlapGroups, computeParallelSchedule } from "../../packages/core/src/loop/queue-parallel.mjs";
 
-test("queue-state module loads", async () => {
-  const mod = await import("../../packages/core/src/loop/queue-state.mjs");
-  assert.equal(typeof mod.createEntry, "function");
-  assert.equal(typeof mod.transitionEntry, "function");
-  assert.equal(typeof mod.topologicalOrder, "function");
-  assert.equal(typeof mod.nextReadyEntry, "function");
-  assert.equal(typeof mod.readQueue, "function");
-  assert.equal(typeof mod.writeQueue, "function");
+test("computeOverlapGroups groups entries that share a file and keeps disjoint entries apart", () => {
+  const groups = computeOverlapGroups([
+    { target: 1, files: ["a.mjs"] },
+    { target: 2, files: ["b.mjs"] },
+    { target: 3, files: ["a.mjs", "c.mjs"] },
+  ]);
+  assert.deepEqual(groups, [[1, 3], [2]]);
 });
 
-test("queue-driver module loads", async () => {
-  const mod = await import("../../packages/core/src/loop/queue-driver.mjs");
-  assert.equal(typeof mod.runQueue, "function");
-  assert.equal(typeof mod.classifyFailure, "function");
-  assert.equal(typeof mod.isRecoverable, "function");
-});
-
-test("queue-parallel module loads", async () => {
-  const mod = await import("../../packages/core/src/loop/queue-parallel.mjs");
-  assert.equal(typeof mod.computeOverlapGroups, "function");
-  assert.equal(typeof mod.scheduleParallelWaves, "function");
-  assert.equal(typeof mod.computeParallelSchedule, "function");
+test("computeParallelSchedule serializes a dependent entry with its dependency, dependency first", () => {
+  const { groups, waves } = computeParallelSchedule([
+    { target: 20, files: ["x.mjs"], dependsOn: [10] },
+    { target: 10, files: ["y.mjs"], dependsOn: [] },
+    { target: 30, files: ["z.mjs"], dependsOn: [] },
+  ]);
+  assert.deepEqual(groups, [[10, 20], [30]]);
+  assert.deepEqual(waves, [[[10, 20], [30]]]);
 });

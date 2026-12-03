@@ -300,7 +300,7 @@
             "type": "string",
             "minLength": 1
           },
-          "description": "Review lenses the refinement fan-out dispatches."
+          "description": "Angle names whose prompts the grill gives to its one fresh review agent (the simplicity review)."
         }
       },
       "additionalProperties": false,
@@ -554,7 +554,7 @@
               "description": "Ordered, first-match-wins diff-class angle tiers for this gate. When the first-matching tier's angle set is inside the gate's angle pool, it replaces dynamic angle reduction for that diff class."
             },
             "maxReviewRounds": {
-              "description": "Round cap for the draft gate: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and a round after the cap round is refused. 0 disables the cap. Default 4.",
+              "description": "Round cap for the draft and pre-approval gates: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and on both gates the round after the cap round runs as the scoped final round within gates.capFixMaxLines (GATE-EXEC-CAP-BRAKES). 0 disables the cap. Default 2.",
               "type": "integer",
               "minimum": 0
             }
@@ -805,6 +805,11 @@
                 "additionalProperties": false
               },
               "description": "Ordered, first-match-wins diff-class angle tiers for this gate. When the first-matching tier's angle set is inside the gate's angle pool, it replaces dynamic angle reduction for that diff class."
+            },
+            "maxReviewRounds": {
+              "description": "Round cap for the draft and pre-approval gates: a round whose count of completed judged rounds reaches this number is past the cap, and at the cap round only a named human decision blocks with round_cap_reached (GATE-EXEC-SOFT-CAP); other act items go to the fixer, and on both gates the round after the cap round runs as the scoped final round within gates.capFixMaxLines (GATE-EXEC-CAP-BRAKES). 0 disables the cap. Default 2.",
+              "type": "integer",
+              "minimum": 0
             }
           },
           "additionalProperties": false,
@@ -1063,7 +1068,14 @@
           "properties": {
             "testDiscount": {
               "default": 0.25,
-              "description": "Weight applied to test LOC when computing logicLoc = code + testDiscount * test.",
+              "description": "Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test.",
+              "type": "number",
+              "minimum": 0,
+              "maximum": 1
+            },
+            "deletionDiscount": {
+              "default": 0.25,
+              "description": "Weight applied to removed code lines when computing logicLoc (added lines weigh 1).",
               "type": "number",
               "minimum": 0,
               "maximum": 1
@@ -1168,7 +1180,7 @@
             }
           },
           "additionalProperties": false,
-          "description": "Fail-closed PR size/tier budget: testDiscount, absoluteHardLoc, and per-tier soft/waiver/slice thresholds + patterns."
+          "description": "Fail-closed PR size/tier budget: testDiscount, deletionDiscount, absoluteHardLoc, and per-tier soft/waiver/slice thresholds + patterns."
         },
         "requireFanoutEvidence": {
           "type": "boolean",
@@ -1326,6 +1338,11 @@
           },
           "additionalProperties": false,
           "description": "Adaptive reviewer-context expansion caps (global, applies on every gate): maxFiles and maxBytes bound the importers and sibling functions added per round."
+        },
+        "capFixMaxLines": {
+          "type": "integer",
+          "minimum": 0,
+          "description": "Fix budget past the round cap, read by pre_approval_gate in this slice (draft_gate follows in issue 3464): the most logic LOC the PR-own diff since the cap-round head may add before the fix goes to the operator (GATE-EXEC-CAP-BRAKES). Default 60."
         }
       },
       "additionalProperties": false,
@@ -1420,6 +1437,12 @@
               "description": "No-turn-progress window in minutes before a child is treated as stalled.",
               "type": "integer",
               "minimum": 1
+            },
+            "laneThresholdMinutes": {
+              "default": 120,
+              "description": "No-activity window in minutes before `loop info` reports a lane stale (report only).",
+              "type": "integer",
+              "minimum": 1
             }
           },
           "additionalProperties": false
@@ -1493,13 +1516,6 @@
           "minimum": 1,
           "maximum": 10
         },
-        "maxAutoFiledIssues": {
-          "default": 10,
-          "description": "Cap on auto-filed issues per run.",
-          "type": "integer",
-          "minimum": 0,
-          "maximum": 100
-        },
         "reDispatchMaxRetries": {
           "default": 1,
           "description": "Retries when re-dispatching a failed queue item.",
@@ -1561,7 +1577,7 @@
         }
       },
       "additionalProperties": false,
-      "description": "Queue mode: parallelism, auto-filing caps, and Projects board opt-in."
+      "description": "Queue mode: parallelism, status columns, and Projects board opt-in."
     },
     "tracker": {
       "type": "object",
@@ -2165,7 +2181,7 @@
       "properties": {
         "required": {
           "type": "boolean",
-          "description": "`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation, in pre-push-delta results and in `test:docs`. Default `false`: the rule is skipped."
+          "description": "`true` enforces the dev-loops changelog completeness rule (a `changes/<slug>.md` fragment or a `CHANGELOG.md` `## Unreleased` item) before PR creation and in `test:docs`. Default `false`: the rule is skipped."
         }
       },
       "additionalProperties": false,

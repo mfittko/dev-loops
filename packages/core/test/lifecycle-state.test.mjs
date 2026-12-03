@@ -244,11 +244,8 @@ test("every lifecycle state has a defined next action string", () => {
   }
 });
 
-test("merge next action includes retrospective checkpoint", () => {
-  assert.ok(
-    LIFECYCLE_NEXT_ACTIONS[LIFECYCLE_STATE.MERGE].includes("merge"),
-    "merge next action should mention merge",
-  );
+test("merge next action mentions the post-merge retrospective", () => {
+  assert.match(LIFECYCLE_NEXT_ACTIONS[LIFECYCLE_STATE.MERGE], /retrospective/);
 });
 
 // ---------------------------------------------------------------------------
@@ -344,7 +341,6 @@ test("resolveLifecycleState: sizeBudgetHumanApprovalRequired fails closed — me
     mergeAuthorized: true,
     sizeBudgetHumanApprovalRequired: true,
   });
-  assert.notEqual(result.state, LIFECYCLE_STATE.MERGE);
   assert.equal(result.state, LIFECYCLE_STATE.PRE_APPROVAL_GATE);
   assert.equal(result.isTerminal, false);
 });
@@ -355,17 +351,6 @@ test("resolveLifecycleState: sizeBudgetHumanApprovalRequired defaults to false �
     hasUnresolvedThreads: false,
     preApprovalGatePassed: true,
     mergeAuthorized: true,
-  });
-  assert.equal(result.state, LIFECYCLE_STATE.MERGE);
-});
-
-test("resolveLifecycleState: sizeBudgetHumanApprovalRequired false (gate clear) still allows merge", () => {
-  const result = resolveLifecycleState({
-    hasLinkedPr: true,
-    hasUnresolvedThreads: false,
-    preApprovalGatePassed: true,
-    mergeAuthorized: true,
-    sizeBudgetHumanApprovalRequired: false,
   });
   assert.equal(result.state, LIFECYCLE_STATE.MERGE);
 });
@@ -381,7 +366,6 @@ test("resolveLifecycleState: humanMergeOnly fails closed — merge authorized bu
     mergeAuthorized: true,
     humanMergeOnly: true,
   });
-  assert.notEqual(result.state, LIFECYCLE_STATE.MERGE);
   assert.equal(result.state, LIFECYCLE_STATE.PRE_APPROVAL_GATE);
   assert.equal(result.isTerminal, false);
 });

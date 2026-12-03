@@ -1,7 +1,10 @@
 #!/usr/bin/env node
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { parseIssueNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { parseArgs } from "node:util";
 import {
@@ -24,7 +27,7 @@ Success output (stdout, JSON):
     "ok": true,
     "repo": "owner/name",
     "issue": 532,
-    "source": "issue-body-matrix" | "issue-body-ac" | "issue-body-dod" | "linked-doc" | "missing",
+    "source": "issue-body-matrix" | "linked-doc" | "missing",
     "hasACs": true | false,
     "acItems": [...],
     "dodItems": [...],
@@ -72,11 +75,7 @@ export function parseDetectIssueRefinementArtifactCliArgs(argv) {
       continue;
     }
     if (token.name === "issue") {
-      const value = requireTokenValue(token, parseError);
-      if (!/^\d+$/.test(value) || Number(value) === 0) {
-        throw parseError("--issue must be a positive integer");
-      }
-      options.issue = Number(value);
+      options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
     if (token.name === "input") {
@@ -88,9 +87,6 @@ export function parseDetectIssueRefinementArtifactCliArgs(argv) {
   }
   const hasInput = typeof options.input === "string" && options.input.length > 0;
   const hasRemote = typeof options.repo === "string" && options.repo.length > 0 && Number.isInteger(options.issue);
-  if (options.help) {
-    return options;
-  }
   if (hasInput === hasRemote) {
     throw parseError("Provide exactly one of --input <path> or --repo <owner/name> --issue <number>");
   }
@@ -123,6 +119,11 @@ async function loadInputPayload(inputPath) {
   }
   return payload;
 }
+// A linked doc counts only when it exists under the repo root (same resolver as the grill-state CLI).
+export function repoLinkedDocResolver(cwd = process.cwd()) {
+  const repoRoot = resolveRepoRoot(cwd);
+  return (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(repoRoot, p));
+}
 function toOutput(repo, issue, artifact) {
   return {
     ok: true,
@@ -145,13 +146,13 @@ export async function detectIssueRefinementArtifactFromOptions(options, { env = 
     const body = typeof payload.body === "string" ? payload.body : "";
     const issue = Number.isInteger(payload.issue) ? payload.issue : options.issue ?? null;
     const repo = typeof payload.repo === "string" ? payload.repo : options.repo ?? null;
-    const artifact = detectIssueRefinementArtifact({ body, issueNumber: issue });
+    const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver() });
     return toOutput(repo, issue, artifact);
   }
   if (typeof options.repo === "string" && options.repo.length > 0 && Number.isInteger(options.issue)) {
     parseRepoSlug(options.repo);
     const body = await fetchIssueBody({ repo: options.repo, issue: options.issue }, { env, ghCommand });
-    const artifact = detectIssueRefinementArtifact({ body, issueNumber: options.issue });
+    const artifact = detectIssueRefinementArtifact({ body, resolveLinkedDoc: repoLinkedDocResolver() });
     return toOutput(options.repo, options.issue, artifact);
   }
   throw new Error("detect-issue-refinement-artifact requires either --input <path> or --repo/--issue");
@@ -173,7 +174,7 @@ export async function runCli(
   }
   try {
     const result = await detectIssueRefinementArtifactFromOptions(options, { env, ghCommand });
-    return emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+    return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error)}\n`);
     return 1;

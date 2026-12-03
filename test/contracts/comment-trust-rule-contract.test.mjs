@@ -65,7 +65,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const readsDirect = (src) => /\b(isTrustedCommentAuthor|isTrustedGraphqlComment|isTrustedRestComment|parseReviewThreads|fetchAllReviewThreads(?:WithSkips)?|parseUnresolvedThreadBodies)\b/.test(src.replace(/^export \{[\s\S]*?\} from .*$/gm, ""));
   const isHelper = (f) => path.basename(f).startsWith("_");
   // shortcut: bindings imported from another entry module that never reach a trust read (paths, loaders, resolvers); add one here when an entry imports a pure helper, upgrade to a per-binding read analysis when the list grows.
-  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath", "keyedFixerPlanPathForRef", "locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot"]);
+  const NON_READING_ENTRY_BINDINGS = new Set(["fixerPlanPath","locateFixerUnit", "loadRefinementArtifact", "resolveLinkedIssuesFromPr", "buildGateEmitPlanPath", "assertPlanSourceHasNoThreads", "deletePrGateCoordinationSnapshot"]);
   const reads = (f, seen = new Set()) => {
     if (seen.has(f)) return false;
     seen.add(f);
@@ -84,7 +84,7 @@ test("every entry script that reads trust-filtered text loads the trust config",
   const missing = entries.filter((f) => !/\bloadCommentTrustConfig(?:OrExit)?\(/.test(sources.get(f))).map((f) => path.relative(root, f));
   assert.deepEqual(missing, []);
   // Entries that only import path, loader or resolver bindings from a reader entry make no trust read themselves.
-  const nonReaders = ["github/pull-work-order.mjs","loop/check-pre-push-delta.mjs", "loop/resolve-dev-loop-startup.mjs", "loop/build-handoff-envelope.mjs"];
+  const nonReaders = ["github/pull-work-order.mjs", "loop/resolve-dev-loop-startup.mjs", "loop/build-handoff-envelope.mjs"];
   assert.deepEqual(nonReaders.filter((rel) => /\bloadCommentTrustConfig(?:OrExit)?\(/.test(sources.get(path.join(root, rel)))), []);
 
 });

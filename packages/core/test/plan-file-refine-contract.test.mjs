@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import { describe, test } from "bun:test";
 
 import {
@@ -344,5 +345,27 @@ describe("validatePhaseSizeEstimate PLAN-SIZE-BAND bounds", () => {
 
   test("the body lists the source files", () => {
     assert.match(validatePhaseSizeEstimate({ sourceFiles: ["a.mjs", "b.mjs"], logicLoc: 10 }, 400).body, /Source files: a\.mjs, b\.mjs/u);
+  });
+});
+
+describe("local-planning worked example", () => {
+  test("the Size estimate section of the worked example is the validator's own output", () => {
+    const doc = readFileSync(new URL("../../../skills/docs/local-planning.md", import.meta.url), "utf8");
+    const example = doc.slice(doc.indexOf("### Stage 3 — Refined in place"));
+    const section = example.match(/^## Size estimate\n\n((?:- .*\n)+)/mu)?.[1].trimEnd();
+    assert.ok(section, "worked example carries a Size estimate section");
+    const field = (label) => section.match(new RegExp(`^- ${label}: (.*)$`, "mu"))?.[1];
+    const result = validatePhaseSizeEstimate(
+      {
+        logicLoc: Number(field("Estimated logic LOC")),
+        tier: field("Tier"),
+        sourceFiles: field("Source files").split(", "),
+        mergeAssessment: field("Merge candidate").split("merge assessment: ")[1],
+      },
+      400,
+      { minLoc: 150 },
+    );
+    assert.equal(result.ok, true);
+    assert.equal(result.body, section);
   });
 });

@@ -266,14 +266,6 @@ test("consolidated PR lifecycle contract freezes the family-local lifecycle boun
   assert.match(conductorRouting, /\.\/pr-lifecycle-contract\.md/i);
 });
 
-test("local-implementation skill documents the auto-scoped rendered-artifact UI e2e requirement", async () => {
-  const localImplementationSkill = await readRepo("skills/local-implementation/SKILL.md");
-
-  assert.match(localImplementationSkill, /required and auto-scoped/i);
-  assert.match(localImplementationSkill, /Playwright WebKit plus screenshot capture/i);
-  assert.match(localImplementationSkill, /ui-e2e-scoping-step\.md/i);
-});
-
 test("CI gates the Playwright WebKit smoke behind inspect-run viewer change detection and uses Node24-ready first-party actions", async () => {
   const [ciWorkflow, playwrightWebkitAction] = await Promise.all([
     readRepo(".github/workflows/ci.yml"),

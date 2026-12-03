@@ -236,20 +236,10 @@ export function summarizeHeadScopedCheckRunsSignal(payload) {
   }
 
   if (hasFailure) return { status: "failure", unsupportedCompleted: hasUnsupportedCompleted, allQueued, failureDetails };
-  if (hasPending) return { status: "pending", unsupportedCompleted: hasUnsupportedCompleted, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  if (hasUnsupportedCompleted) return { status: "none", unsupportedCompleted: true, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  if (hasSuccess) return { status: "success", unsupportedCompleted: false, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-  return { status: "none", unsupportedCompleted: false, allQueued, failureDetails: failureDetails.length > 0 ? failureDetails : undefined };
-}
-
-/**
- * Normalize the GitHub check-runs API payload for one head SHA into a stable status.
- *
- * @param {object} payload
- * @returns {"success"|"failure"|"pending"|"none"}
- */
-export function normalizeHeadScopedCheckRunsStatus(payload) {
-  return summarizeHeadScopedCheckRunsSignal(payload).status;
+  if (hasPending) return { status: "pending", unsupportedCompleted: hasUnsupportedCompleted, allQueued };
+  if (hasUnsupportedCompleted) return { status: "none", unsupportedCompleted: true, allQueued };
+  if (hasSuccess) return { status: "success", unsupportedCompleted: false, allQueued };
+  return { status: "none", unsupportedCompleted: false, allQueued };
 }
 
 /**
@@ -311,20 +301,6 @@ export function mergeHeadScopedCiStatuses(checkRunsStatus, commitStatus) {
     return "success";
   }
   return "none";
-}
-
-/**
- * Normalize the PR `statusCheckRollup` payload into the shared machine-readable contract output.
- *
- * @param {Array<object>} rollup
- * @returns {{
- *  overallStatus: "success"|"failure"|"pending"|"none",
- *  rollup: { success: boolean, pending: boolean, failure: boolean, none: boolean },
- *  semantics: { wait: boolean, blocked: boolean, timeoutDisposition: "remain_waiting"|"not_applicable" }
- * }}
- */
-export function normalizeStatusCheckRollupContract(rollup) {
-  return buildCiContract(normalizeStatusCheckRollupStatus(rollup));
 }
 
 /**

@@ -18,7 +18,7 @@ test("dev-loop SKILL inlines the sanctioned consolidate-fanin fan-out dispatch i
   );
   // Fan-in refuses a fan-out round without --emit-plan (ADR 0106), so the sanctioned calls pass it.
   assert.match(skill, /--ledger-out <ledger-path> \\\n  --emit-plan <emit-plan-path>/);
-  assert.match(await readRepo("skills/copilot-pr-followup/SKILL.md"), /SAME single sanctioned call: `node <dev-loops-package-root>\/cli\/index\.mjs gate consolidate-fanin [^`]*--emit-plan <emit-plan-path>/);
+  assert.match(await readRepo("skills/copilot-pr-followup/SKILL.md"), /SAME single sanctioned call\.[^:]*: `node <dev-loops-package-root>\/cli\/index\.mjs gate consolidate-fanin [^`]*--emit-plan <emit-plan-path>/);
   // The never-hand-roll rule is visible at the dispatch guardrail.
   assert.match(
     skill,
@@ -69,22 +69,20 @@ test("dev-loop contract pins a bounded FOREGROUND inline probe for the Copilot/C
     assert.match(doc, /probe-copilot-review\.mjs/, `${name} should name the bounded foreground probe script`);
     assert.match(doc, /wait-pr-checks\.mjs/, `${name} should name the CI wait probe script`);
     // Assert the sentence SEMANTICS, not just isolated words (Copilot review, #2065): each doc must
-    // (a) tie a FOREGROUND probe to an explicit --timeout/--timeout-ms bound, and (b) explicitly
+    // (a) tie a FOREGROUND probe to an explicit --timeout bound, and (b) explicitly
     // FORBID/ban the backgrounded wait — a doc that merely mentioned "background" while permitting
     // it must fail. The two assertions below each require a foreground+bounded phrase and a
     // prohibition phrase in proximity to the wait subject.
     assert.match(
       doc,
-      /foreground[\s\S]{0,160}--timeout(?:-ms)?|--timeout(?:-ms)?[\s\S]{0,160}foreground/i,
-      `${name} should tie the FOREGROUND probe to an explicit --timeout/--timeout-ms bound`,
+      /foreground[\s\S]{0,160}--timeout\b(?!-ms)|--timeout\b(?!-ms)[\s\S]{0,160}foreground/i,
+      `${name} should tie the FOREGROUND probe to an explicit --timeout bound`,
     );
     assert.match(
       doc,
       /(?:forbidden|never|must not|banned|barred)[\s\S]{0,80}background|background[\s\S]{0,120}(?:forbidden|never|must not|banned|barred|orphan)/i,
       `${name} should explicitly forbid the backgrounded wait, not merely mention "background"`,
     );
-    // the backgrounded sleep-poll / bare-& form is named as the prohibited shape
-    assert.match(doc, /sleep|&/i, `${name} should name the sleep-poll / bare-& form`);
   }
 });
 

@@ -21,17 +21,17 @@ import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { shellQuote } from "../_cli-primitives.mjs";
 import { parseAllWorktreePaths, parseMainWorktreePath, realpathNearestExisting, resolveContainingWorktreeRoot } from "@dev-loops/core/loop/worktree-guard";
 
-// Scrub GIT_DIR/GIT_WORK_TREE for every git call in this module: an inherited
+// Scrub GIT_DIR/GIT_WORK_TREE/GIT_COMMON_DIR for every git call in this module: an inherited
 // pointer to a DIFFERENT repo overrides `cwd` outright, so `git rev-parse` /
 // `git worktree list` would resolve that repo instead of the checkout under
 // operation — mis-anchoring the ledger for the writer AND letting the merge-time
 // reader (resolveLedgerCheckouts) enumerate the wrong repo and report missing
-// provenance. Mirrors write-gate-context.mjs's gitEnvWithoutDirOverrides.
-export function gitEnvNoDirOverrides() {
-  return { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+// provenance.
+export function gitEnvNoDirOverrides(env = process.env) {
+  return { ...env, GIT_DIR: undefined, GIT_WORK_TREE: undefined, GIT_COMMON_DIR: undefined };
 }
 
 export function resolveRepoRoot(cwd, { gitCommand = "git" } = {}) {
@@ -192,9 +192,10 @@ export function isDevLoopsCheckout(dir) {
   }
 }
 
+const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
+
 /** True when `dir` is a dev-loops source checkout whose real path differs from `toolchainRoot`'s. */
 export function isOtherDevLoopsCheckout(dir, toolchainRoot = TOOLCHAIN_ROOT) {
-  const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
   return isDevLoopsCheckout(dir) && real(dir) !== real(toolchainRoot);
 }
 
@@ -224,7 +225,6 @@ export function evaluateToolchainAuthority({ repo, pr, prState, prHeadSha, chang
   let headSha = null;
   try {
     // An installed package nested in a consumer repository resolves git to that repository: only a root that is its own git top level is a checkout.
-    const real = (p) => { try { return realpathSync(p); } catch { return path.resolve(p); } };
     if (real(git(toolchainRoot, ["rev-parse", "--show-toplevel"])) !== real(toolchainRoot)) return none;
     headSha = git(toolchainRoot, ["rev-parse", "HEAD"]);
   } catch { return none; }

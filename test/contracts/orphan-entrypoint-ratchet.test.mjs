@@ -67,10 +67,8 @@ const SKIP_DIR_NAMES = new Set(["node_modules", ".git", "vendor", "site", "tmp",
 const ORPHAN_ALLOWLIST = new Map([
   ["scripts/github/audit-gate-evidence.mjs", "standalone — post-drive gate-evidence audit step (issue #1729), agent-invoked to scan both verdict surfaces"],
   ["scripts/github/audit-review-marker-presence.mjs", "standalone — advisory review-gate marker-presence audit (issue #1899), agent/operator-invoked, never gate-wired"],
-  ["scripts/github/close-gate-findings.mjs", "standalone — gate fan-in close step, invoked by gate procedure subagents, not code/CI wired"],
-  ["scripts/github/create-label.mjs", "standalone — operator tool for one-off label creation"],
-  ["scripts/github/reconcile-gate-evidence-status.mjs", "standalone — merge-readiness gate-evidence status reconcile (issue #1935), agent-invoked after the post-drive audit to re-fire a stuck required status"],
-  ["scripts/github/reconcile-residual-evidence.mjs", "standalone — unqualified residual assessment snapshot inspect/record tool (issue #2918); accepted records (#2920) and closure (#2919) are separate dependent stages"],
+  ["scripts/github/close-gate-findings.mjs", "standalone — gate-thread disposition pass, agent-invoked at each gate round; its stale-act predicate now lives in the shared finding surface"],
+  ["scripts/github/create-label.mjs","standalone — operator tool for one-off label creation"],
   ["scripts/github/manage-sub-issues.mjs", "standalone — agent/operator sub-issue tree command (documented in scripts/README)"],
   ["scripts/github/withdraw-copilot-review-request.mjs", "standalone — Copilot review withdrawal step, agent-invoked"],
   ["scripts/loop/check-retro-tooling.mjs", "standalone — retrospective-tooling check (whole script); its analyzeTranscript export is separately ratcheted as a predicate orphan"],
@@ -79,8 +77,8 @@ const ORPHAN_ALLOWLIST = new Map([
   ["scripts/loop/match-copilot-threads-to-gate-findings.mjs", "standalone — Copilot-thread vs gate-finding matcher (issue #3396), agent/operator-invoked report tool"],
   ["scripts/loop/resolve-verdict-ledger-source.mjs", "standalone — verdict/ledger tooling source resolver (issue #1661), skill-agent-invoked to prefer worktree-source when installed CLI stale"],
   ["scripts/loop/run-refinement-audit.mjs", "standalone — refinement audit step (documented in scripts/README), agent-invoked"],
-  ["scripts/loop/spec-context.mjs", "standalone — spec/digest resolution CLI seam (ADR 0061 AC5); invoked from skills/dev-loop Phase 3.5 + gate-review-sub-loop-contract prose, which is not a code caller, so it stays orphaned by this ratchet's definition (issue 2008)"],
-  ["scripts/loop/validate-pr-body-spec.mjs", "delete or wire — CLI superseded by core validatePrBodySpec; its --expected-issue option has no caller (issue #1620 orphan)"],
+  ["scripts/loop/steer-loop.mjs", "standalone — mid-flight steering CLI (submit, status, promote), operator/agent-invoked and documented in scripts/README; it joins the sweep now that it declares its direct run through isDirectCliRun"],
+  ["scripts/loop/validate-pr-body-spec.mjs", "standalone — PR-body spec validator CLI run by skills/docs/acceptance-criteria-verification.md and skills/docs/merge-preconditions.md"],
   ["scripts/refine/refine-plan-file.mjs", "standalone — refine-flow phase-file step, agent-invoked"],
   ["scripts/refine/scaffold-spike-file.mjs", "standalone — refine-flow spike scaffold step, agent-invoked"],
   ["scripts/release/bump-version.mjs", "standalone — sanctioned five-surface version bump, the only supported bump path per skills/docs/release-runbook.md; operator/runbook-invoked, deliberately not on the consumer CLI (maintainer-only) and bump-only so it does not run in release.yml"],
@@ -107,7 +105,7 @@ const ORPHAN_ALLOWLIST = new Map([
 const PREDICATE_ORPHANS = new Map([
   [
     "scripts/loop/check-retro-tooling.mjs",
-    { export: "analyzeTranscript", disposition: "delete — transcript analyzer whose consumer was deliberately removed by ADR 0024; only a test importer remains" },
+    { export: "analyzeTranscript", disposition: "standalone — transcript analyzer called by run() in scripts/loop/check-retro-tooling.mjs" },
   ],
 ]);
 

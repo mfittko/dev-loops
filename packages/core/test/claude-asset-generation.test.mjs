@@ -23,6 +23,11 @@ test("rewriteCliInvocation renders the package-local CLI as the launcher form", 
   assert.equal(out.includes("npx"), false);
 });
 
+test("rewriteCliInvocation maps an agent source link to the generated agent file and leaves code spans alone", () => {
+  const out = rewriteCliInvocation("See [agent](../../agents/dev-loop.agent.md#subagent-delegation), [refiner](../../agents/refiner.agent.md) and `agents/review.agent.md`.");
+  assert.equal(out, "See [agent](../../agents/dev-loop.md#subagent-delegation), [refiner](../../agents/refiner.md) and `agents/review.agent.md`.");
+});
+
 test("rewriteCliInvocation renders node <resolved-skill-scripts>/ as the dev-loops-run scripts/ launcher form", () => {
   const out = rewriteCliInvocation("Run `node <resolved-skill-scripts>/github/manage-sub-issues.mjs add --repo r` then `node <resolved-skill-scripts>/loop/x.mjs`.");
   assert.equal(out.includes("<resolved-skill-scripts>"), false);
@@ -37,12 +42,12 @@ test("rewriteCliInvocation keeps a top-level skill-local <resolved-skill-scripts
 
 test("transformAgent and transformSkill rewrite the package-local CLI form to the launcher form", () => {
   const agentRaw = `---\nname: a\ndescription: d\ntools: [read]\n---\nRun \`node <dev-loops-package-root>/cli/index.mjs loop startup\`.\n`;
-  const agent = transformAgent({ source: "agents/a.agent.md", raw: agentRaw, version: "1.2.3" });
+  const agent = transformAgent({ source: "agents/a.agent.md", raw: agentRaw });
   assert.ok(agent.includes("dev-loops-run cli/index.mjs loop startup"));
   assert.equal(agent.includes("<dev-loops-package-root>"), false);
 
   const skillRaw = `---\nname: s\ndescription: d\nallowed-tools: read\n---\nRun \`node <dev-loops-package-root>/cli/index.mjs loop info\`.\n`;
-  const skill = transformSkill({ source: "skills/s/SKILL.md", raw: skillRaw, version: "1.2.3" });
+  const skill = transformSkill({ source: "skills/s/SKILL.md", raw: skillRaw });
   assert.ok(skill.includes("dev-loops-run cli/index.mjs loop info"));
   assert.equal(skill.includes("<dev-loops-package-root>"), false);
 });
@@ -188,7 +193,7 @@ test("isSkillExcludedFromClaude detects exclusion flags", () => {
 
 test("transformCommand keeps description+argument-hint, rewrites CLI, adds banner (#972)", () => {
   const raw = `---\ndescription: "Show state."\nargument-hint: "<issue|pr>"\n---\nRun \`node <dev-loops-package-root>/cli/index.mjs loop info --issue $ARGUMENTS\`.\n`;
-  const out = transformCommand({ source: "commands/info.command.md", raw, version: "1.2.3" });
+  const out = transformCommand({ source: "commands/info.command.md", raw });
   assert.match(out, /^---\ndescription: "Show state\."\nargument-hint: "<issue\|pr>"\n---\n/);
   assert.match(out, /<!-- GENERATED from commands\/info\.command\.md by/);
   assert.ok(out.includes("dev-loops-run cli/index.mjs loop info --issue $ARGUMENTS"));
@@ -228,15 +233,8 @@ test("transformSkill preserves user-invocable: true for the public entry skill",
 const agentSrcFor = (name) =>
   `---\nname: "${name}"\ndescription: "d"\ntools: [read]\n---\nBody.\n`;
 
-test("transformAgent stamps the low tier (opus) for routine roles", () => {
-  for (const role of ["developer", "docs", "fixer", "quality"]) {
-    const out = transformAgent({ source: `agents/${role}.agent.md`, raw: agentSrcFor(role) });
-    assert.match(out, /\nmodel: "opus"\n/, `${role} should carry model: "opus"`);
-  }
-});
-
-test("transformAgent stamps the high tier (opus) for refiner and review", () => {
-  for (const role of ["refiner", "review"]) {
+test("transformAgent stamps the default model on every non-inherit role", () => {
+  for (const role of ["developer", "docs", "fixer", "quality", "refiner", "review"]) {
     const out = transformAgent({ source: `agents/${role}.agent.md`, raw: agentSrcFor(role) });
     assert.match(out, /\nmodel: "opus"\n/, `${role} should carry model: "opus"`);
   }

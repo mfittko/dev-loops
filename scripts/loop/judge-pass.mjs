@@ -44,7 +44,8 @@ import { findRetirementAfter } from "../github/pull-work-order.mjs";
 import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
-import { shellQuote } from "../lib/checkout-delegation-refusal.mjs";
+import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
+import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import {
@@ -108,7 +109,10 @@ Inputs:
                                clusterFingerprints } (clusterFingerprints is [] when
                                no sibling was withheld) and the stdout result
                                carries it too, plus escalationsSkipped when the round head
-                               commit is not in the repository, so the durable disposition ledger
+                               commit is not in the repository, and overridden ({ index, applied, reason })
+                               when a judge act or defer cluster was changed by a later step, and questions
+                               ([{ fingerprint, summary }] for each question finding the round
+                               disposes defer; omitted when none), so the durable disposition ledger
                                carries what the judge consciously marked act/defer/reject.
                                Every disposed finding also carries a \`fingerprint\`; a
                                \`defer\` finding additionally carries \`followUpIssueNumber\`
@@ -192,9 +196,30 @@ Exit codes:
 
 const GATES = GATE_NAMES;
 
-function parseError(message) {
-  return Object.assign(new Error(message), { usage: USAGE });
-}
+const parseError = buildParseError(USAGE);
+
+const STRING_FLAG_KEYS = {
+  repo: "repo",
+  pr: "pr",
+  gate: "gate",
+  "head-sha": "headSha",
+  "findings-file": "findingsFile",
+  "judge-verdict": "judgeVerdict",
+  "judge-plan": "judgePlan",
+  out: "out",
+  "ledger-out": "ledgerOut",
+  "context-tmp-root": "contextTmpRoot",
+  "tmp-root": "tmpRoot",
+  "repo-root": "repoRoot",
+  "spec-file": "specFile",
+  "content-digest": "contentDigest",
+  "spec-authority-verdict": "specAuthorityVerdict",
+  "prior-approvals": "priorApprovals",
+  "approvals-out": "approvalsOut",
+  "carry-forward-proof": "carryForwardProof",
+  "changed-paths": "changedPaths",
+  "coverage-map": "coverageMap",
+};
 
 export function parseJudgePassCliArgs(argv) {
   const options = {
@@ -261,90 +286,13 @@ export function parseJudgePassCliArgs(argv) {
       options.help = true;
       continue;
     }
-    if (matchJqOutputToken(token, options)) continue;
-    if (token.name === "repo") {
-      options.repo = token.value;
-      continue;
-    }
-    if (token.name === "pr") {
-      options.pr = token.value;
-      continue;
-    }
-    if (token.name === "gate") {
-      options.gate = token.value;
-      continue;
-    }
-    if (token.name === "head-sha") {
-      options.headSha = token.value;
-      continue;
-    }
-    if (token.name === "findings-file") {
-      options.findingsFile = token.value;
-      continue;
-    }
-    if (token.name === "judge-verdict") {
-      options.judgeVerdict = token.value;
-      continue;
-    }
-    if (token.name === "judge-plan") {
-      options.judgePlan = token.value;
-      continue;
-    }
-    if (token.name === "out") {
-      options.out = token.value;
-      continue;
-    }
-    if (token.name === "ledger-out") {
-      options.ledgerOut = token.value;
-      continue;
-    }
-    if (token.name === "context-tmp-root") {
-      options.contextTmpRoot = token.value;
-      continue;
-    }
-    if (token.name === "tmp-root") {
-      options.tmpRoot = token.value;
-      continue;
-    }
-    if (token.name === "repo-root") {
-      options.repoRoot = token.value;
-      continue;
-    }
-    if (token.name === "spec-file") {
-      options.specFile = token.value;
-      continue;
-    }
-    if (token.name === "content-digest") {
-      options.contentDigest = token.value;
-      continue;
-    }
-    if (token.name === "spec-authority-verdict") {
-      options.specAuthorityVerdict = token.value;
-      continue;
-    }
-    if (token.name === "prior-approvals") {
-      options.priorApprovals = token.value;
-      continue;
-    }
-    if (token.name === "approvals-out") {
-      options.approvalsOut = token.value;
-      continue;
-    }
-    if (token.name === "carry-forward-proof") {
-      options.carryForwardProof = token.value;
-      continue;
-    }
-    if (token.name === "changed-paths") {
-      options.changedPaths = token.value;
-      continue;
-    }
-    if (token.name === "coverage-map") {
-      options.coverageMap = token.value;
-      continue;
-    }
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
+    const key = STRING_FLAG_KEYS[token.name];
+    if (key === undefined) throw parseError(`Unknown argument: ${token.rawName}`);
+    options[key] = requireTokenValue(token, parseError);
   }
-  return validateCliArgs(options);
+  // --help wins over the required-argument check.
+  return options.help ? options : validateCliArgs(options);
 }
 
 function requireValue(value, flag, parseErr) {
@@ -451,6 +399,13 @@ export function validateCliArgs(options) {
   return options;
 }
 
+// Issue 3723: each question the round newly disposes defer is an operator decision in the coordinator hand-back; it blocks nothing.
+export function questionsForHandback(enriched) {
+  return [...new Map(enriched
+    .filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) === "question")
+    .map((f) => [f.fingerprint ?? fingerprintFinding(f), { fingerprint: f.fingerprint ?? fingerprintFinding(f), summary: String(f.summary ?? "").trim() }])).values()];
+}
+
 /**
  * Apply a valid, current-head judge verdict to a consolidated findings ledger and
  * derive the fixer's ACT list. Pure + fail-closed:
@@ -469,11 +424,11 @@ export function validateCliArgs(options) {
  * @param {Array<object>} findings — the flat consolidated findings array (already unwrapped)
  * @param {object} judgeVerdict — the judge agent's verdict artifact (JSON object)
  * @param {string} headSha — the round's current head (the verdict must be current-head)
- * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate only (the draft gate fixes a low at the cap round)
+ * @param {{ pastCap?: boolean, round?: number }} [options] — `pastCap` receives the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate only (the draft gate floors a low at reject from round 2, ADR 0339)
  * @returns {{ enriched: Array<object>, act: Array<object>, scopeDrift: object,
  *             counts: { act: number, defer: number, reject: number } (act excludes evidence-only remedies), headSha: string }}
  */
-export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false, round = 0 } = {}) {
+export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false, round = 0, operatorDeferred, operatorRejected } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const verdictHead = validated.headSha.trim().toLowerCase();
   const currentHead = String(headSha).trim().toLowerCase();
@@ -485,7 +440,7 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
   // applyJudgeDispositions fails closed on both an out-of-range index and an
   // undisposed finding (the coverage check lives in that shared pure seam),
   // so runJudgePass inherits fail-closed coverage without restating it here.
-  const applied = applyJudgeDispositions(findings, judgeVerdict, { pastCap, round });
+  const applied = applyJudgeDispositions(findings, judgeVerdict, { pastCap, round, operatorDeferred, operatorRejected });
   // Cluster duplicate root-cause findings, then project the representative
   // member's judge disposition onto every other member — one judge decision
   // per root cause, not one per reviewer that happened to report it.
@@ -509,7 +464,7 @@ export function runJudgePass(findings, judgeVerdict, headSha, { pastCap = false,
     ? clustersFromStampedIds(applied.findings)
     : clusterFindings(applied.findings, { headSha: validated.headSha }).clusters;
   const enriched = projectClusterDisposition(applied.findings, clusters);
-  // The never-deferred rule also holds after projection: a defer on one member must not reach a high, a question or an all-nit cluster.
+  // The never-deferred rule also holds after projection: a defer on one member must not reach a high or an all-nit cluster.
   assertNoProjectedForbiddenDefer(enriched, clusters);
   return {
     enriched,
@@ -568,25 +523,27 @@ function validateFindingsArray(parsed, flagLabel) {
  * already the judge-pass's own fresh copy from `applyJudgeDispositions`). A
  * re-run does not append a fingerprint the target already lists.
  */
-async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider }, deps) {
+async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider, operatorDeferred = [] }, deps) {
   for (const f of enriched) {
     f.fingerprint = fingerprintFinding(f);
   }
   // A nit member of a deferred mixed cluster is never filed (matches selectFoldedFileableEntries).
   const deferred = enriched.filter((f) => f.judgeDisposition === "defer" && normalizeSeverity(f.severity) !== "nit");
   if (deferred.length === 0) return;
+  const seen = new Set();
   const entries = deferred.map((f) => ({
-    fingerprint: f.fingerprint,
+    // An inherited operator defer lists the decided fingerprint, so a target that already holds it adds no second entry.
+    fingerprint: typeof f.resurfaces === "string" && operatorDeferred.includes(f.resurfaces) ? f.resurfaces : f.fingerprint,
     severity: f.severity,
     angle: f.angle,
     summary: f.summary,
-  }));
+  })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
   const { issueNumber } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
-  // #2724 slice 0: a pre_approval_gate low_fix_until_cap defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
+  // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
   if (gate === "pre_approval_gate" && issueNumber === pr) {
     for (const f of enriched) {
-      if (f.judgeDisposition !== "defer" || !f.judgeReason?.startsWith("low_fix_until_cap ")) continue;
+      if (f.judgeDisposition !== "defer" || !f.judgeReason?.startsWith("low_floor ")) continue;
       f.judgeDisposition = "reject";
       delete f.followUpDraft;
       delete f.followUpIssueNumber;
@@ -754,7 +711,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
     .map((d) => ({ index: d.index, checkedCriteria: d.checkedCriteria, authorizedRemediation: d.authorizedRemediation }));
 
-  // The defect class and site query ride the act item to the fixer and the delta review.
+  // The defect class and site query ride the act item to the fixer.
   const remediationScopes = validated.decisions
     .filter((d) => d.outcome === SPEC_AUTHORITY_OUTCOMES.VALID_COMPLIANT)
     .map(({ index, authorizedRemediation, remedyKind, defectClass, siteQuery, defectKind, acceptedForms, rejectedForms, statedSurfaces }) => ({
@@ -988,8 +945,8 @@ export async function judgePassCli(
   );
   // The durable log is written after this pass, and its writer counts the completed live same-head ledger of an earlier round: count it here too, with this judge execution as the round identity (a repeated write of this round is not counted).
   const judgeExecution = /^j\d+-[0-9a-f]+$/.exec(path.basename(path.dirname(path.resolve(resolvedRoot, options.judgeVerdict))))?.[0] ?? null;
-  const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), roundIdentity: { roundId: await emitPlanRoundId(options, resolvedRoot), judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true });
-  const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round });
+  const { lowFixCapped, round } = await resolveDraftRoundCap({ repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot), roundIdentity: { roundId: await emitPlanRoundId(options, resolvedRoot), judgeExecution, completed: true } }, { repoRoot: resolvedRoot, includeLiveCurrentHead: true, contextTmpRoot: options.contextTmpRoot });
+  const result = runJudgePass(judged, judgeVerdict, options.headSha, { pastCap: lowFixCapped, round, operatorDeferred: pinned.order.operatorDeferred, operatorRejected: pinned.order.operatorRejected });
 
   // Only the pinned work order's sliceLinkageIssues arm the coercion; the emitter already read the spec and PR body Non-goals.
   if (rejectClosingRefRemoval(result.enriched, pinned.sliceLinkageIssues) > 0) {
@@ -1076,7 +1033,7 @@ export async function judgePassCli(
   } else {
     await applyDeferralComment(
       result.enriched,
-      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider },
+      { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
     );
     result.counts = countByDisposition(result.enriched);
@@ -1157,6 +1114,16 @@ export async function judgePassCli(
     }
   }
 
+  // GATE-EXEC-LOW-ROUND-FLOOR: name each judge `act` or `defer` cluster a later step changed (derived, no state).
+  const overridden = [];
+  for (const d of judgeVerdict.dispositions) {
+    if (d.disposition === "reject") continue;
+    const changed = result.enriched.find((f, i) => (Number.isInteger(f.clusterId) ? f.clusterId : i) === d.index && f.judgeDisposition !== d.disposition);
+    if (changed) overridden.push({ index: d.index, applied: changed.judgeDisposition, reason: changed.judgeReason === (typeof d.reason === "string" ? d.reason.trim() : undefined) ? null : changed.judgeReason ?? null });
+  }
+
+  const questions = questionsForHandback(result.enriched);
+
   const payload = {
     ok: true,
     gate: options.gate,
@@ -1169,6 +1136,8 @@ export async function judgePassCli(
     act: fixerAct,
     ...(escalationRecords.length > 0 ? { escalations: escalationRecords } : {}),
     ...(escalationsSkipped ? { escalationsSkipped } : {}),
+    ...(overridden.length > 0 ? { overridden } : {}),
+    ...(questions.length > 0 ? { questions } : {}),
     ledgerOut: options.ledgerOut || undefined,
     out: options.out || undefined,
     specAuthority: specAuthority || undefined,
@@ -1181,8 +1150,7 @@ function main() {
   try {
     opts = parseJudgePassCliArgs(process.argv.slice(2));
   } catch (err) {
-    process.stderr.write(`${err.message}\n`);
-    if (err && err.usage) process.stderr.write(`\n${err.usage}\n`);
+    process.stderr.write(`${formatCliError(err)}\n`);
     process.exitCode = 1;
     return;
   }
@@ -1199,7 +1167,7 @@ function main() {
   loadCommentTrustConfigOrExit({ repoRoot: opts.repoRoot });
   judgePassCli(opts)
     .then((payload) => {
-      process.exitCode = emitResult(payload, { jq: opts.jq, silent: opts.silent });
+      process.exitCode = emitResult(payload, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
     })
     .catch((err) => {
       process.stderr.write(`${err.message}\n`);
@@ -1207,8 +1175,6 @@ function main() {
     });
 }
 
-const isDirectRun =
-  process.argv[1] && process.argv[1].endsWith(path.sep + "judge-pass.mjs");
-if (isDirectRun) {
+if (isDirectCliRun(import.meta.url)) {
   main();
 }

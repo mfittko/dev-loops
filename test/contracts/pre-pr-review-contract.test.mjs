@@ -7,7 +7,7 @@ import { test } from "bun:test";
 
 import { loadDevLoopConfig, resolveRoleModel } from "@dev-loops/core/config";
 
-import { assertRulePresent, assertRuleOwned } from "./_rule-helpers.mjs";
+import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 // Behavioral/contract pins for the pre-PR review phase (issue #2305): a
 // developer-briefed, fresh-context, general-purpose review pass that runs
@@ -51,13 +51,11 @@ function ruleParagraph(doc, id) {
 
 test("pre-PR contract rules are present and owned by the contract doc", () => {
   for (const id of CONTRACT_RULES) {
-    assertRulePresent(id);
     assertRuleOwned(id, CONTRACT);
   }
 });
 
 test("the local-implementation SKILL wires the phase before first push and references the contract", () => {
-  assertRulePresent("LOCAL-PRE-PR-REVIEW-BEFORE-PUSH");
   assertRuleOwned("LOCAL-PRE-PR-REVIEW-BEFORE-PUSH", SKILL);
   const skill = readRepo(SKILL);
   assert.ok(skill.includes("pre-pr-review-contract.md"), "SKILL must link the pre-PR review contract");
@@ -73,7 +71,7 @@ test("each pre-PR rule states its invariant with RFC-2119 modality and the right
   // [rule, /modal/, [required keywords...]]
   const checks = [
     ["PRE-PR-BEFORE-FIRST-PUSH", /MUST/, ["before the first push", "committed"]],
-    ["PRE-PR-ONE-FRESH-REVIEWER", /MUST/, ["exactly ONE", "fresh-context", "general-purpose", "brief", "artifact paths", "read-only evidence rule", "carries no `patchPath`", "file:line or test path:line read", "MUST NOT prescribe `sed`, a pipe to `head`, or test execution"]],
+    ["PRE-PR-ONE-FRESH-REVIEWER", /MUST/, ["exactly ONE", "fresh-context", "general-purpose", "brief", "artifact paths", "read-only evidence rule","file:line or test path:line read", "MUST NOT prescribe `sed`, a pipe to `head`, or test execution"]],
     ["PRE-PR-BOUNDED-TWO-ROUNDS", /MUST NOT/, ["one general-purpose reviewer per round", "two", "reviewer"]],
     ["PRE-PR-EPHEMERAL-NO-ARTIFACTS", /MUST NOT/, ["pull request", "comment", "review thread", "copilot"]],
     ["PRE-PR-MODEL-CONFIG-RESOLVED", /MUST/, ["resolveRoleModel", "pre-push-reviewer", "non-null"]],
@@ -226,63 +224,18 @@ test("every PR-creating route loads Copilot Loop Operations or the local SKILL",
   );
 });
 
-// Delta mode: one fresh reviewer between the gate act-list fix commit and its
-// push. The contract owns the rules; the SKILL and fixer only cross-reference.
-const DELTA_RULES = [
-  ["PRE-PUSH-DELTA-TRIGGER", /MUST NOT/, ["act list", "before that fix is pushed", "no act-list fix", "thread route", "unresolved review threads", "passed to the `commit_only` emission"]],
-  ["PRE-PUSH-DELTA-PINNED-BASELINE", /MUST/, ["reviewBaselineHead..candidateHead", "A..C", "B..C", "new gate round"]],
-  ["PRE-PUSH-DELTA-INPUT", /MUST NOT/, ["judge dispositions", "spec identity", "surface hints", "checklist", "diff bytes", "sibling reviewer verdicts", "widenedReads[]", "MUST review every hunk", "provenance.perAngle", "staleSurfaceHits[]", "an act-list input run without `--findings-log`"]],
-  ["PRE-PUSH-DELTA-RESULT", /MUST/, ["resolved", "not_resolved", "cannot_verify", "widenedReads[]", "{ path, reason }", "missing or unknown status", "the reported defect is gone", "introduces no new finding of severity medium or higher", "staleSurfaceHits[]", "stale-surface-hits-truncated"]],
-  ["PRE-PUSH-DELTA-EXIT-BOUND", /MUST NOT/, ["locally_clear", "medium or higher", "three", "bounded_out", "no fourth review", "normal gate path"]],
-  ["PRE-PUSH-DELTA-FRESHNESS", /MUST NOT/, ["candidateHead", "current worktree head", "authorize the push"]],
-  ["PRE-PUSH-DELTA-NOT-GATE-EVIDENCE", /MUST NOT/, ["gate verdict", "ledger", "thread", "fan-out", "authorize merge"]],
-];
-
-test("delta-mode rules are registered, owned by the contract, and state their invariant", () => {
-  const doc = readRepo(CONTRACT);
-  for (const [id, modal, keywords] of DELTA_RULES) {
-    assertRulePresent(id);
-    assertRuleOwned(id, CONTRACT);
-    const para = ruleParagraph(doc, id);
-    assert.match(para, modal, `${id} must carry RFC-2119 modality`);
-    for (const kw of keywords) {
-      assert.ok(para.toLowerCase().includes(kw.toLowerCase()), `${id} paragraph must mention "${kw}"`);
-    }
-  }
-  assert.ok(doc.includes("Full mode is unchanged by delta mode."), "contract must state full mode is unchanged");
-  assert.ok(doc.includes("`pre-push-reviewer` role and its two bounded modes"), "contract must name the one role with two modes");
-});
-
-test("the gate fix pass and the fixer cross-reference delta mode between the fix commit and the push", () => {
-  const skill = readRepo("skills/dev-loop/SKILL.md");
-  const actListIdx = skill.indexOf("The fix pass consumes ONLY `--out`'s act list");
-  const deltaIdx = skill.indexOf("`PRE-PUSH-DELTA-TRIGGER`");
-  assert.ok(actListIdx !== -1 && deltaIdx > actListIdx, "dev-loop SKILL must wire delta mode after the act-list fix pass");
-  assert.ok(skill.slice(deltaIdx - 400, deltaIdx + 400).includes("pre-pr-review-contract.md#delta-mode"));
-
+test("the contract and the fixer state that a gate fix pass pushes in the full phase (ADR 0337)", () => {
+  const contract = readRepo(CONTRACT).replace(/\s+/g, " ");
+  assert.ok(contract.includes("A gate fix pass emits a full-phase fixer work order from the act list or the unresolved threads (ADR 0337)"), "contract must state the full-phase fix pass");
+  assert.ok(contract.includes("the `pre-push-reviewer` role."), "contract must name the one role");
   const fixer = readRepo("agents/fixer.agent.md");
-  const commitIdx = fixer.indexOf("7. Create a focused commit");
-  const fixerDeltaIdx = fixer.indexOf("PRE-PUSH-DELTA-TRIGGER");
-  const pushIdx = fixer.indexOf("8. Push the commit");
-  assert.ok(commitIdx < fixerDeltaIdx && fixerDeltaIdx < pushIdx, "fixer must run delta mode after the commit and before the push");
-  assert.match(fixer.slice(commitIdx, pushIdx), /hand back the commit SHA unpushed/);
+  assert.match(fixer, /A gate fix work order \(source `act-list` or `threads`, full phase, ADR 0337\)/);
+  assert.match(fixer, /A gate fix pass pushes in the full phase \(ADR 0337\)/);
 });
 
-test("delta mode states the decision record, the full-phase refusal and the fixed-reply refusal", () => {
-  const doc = readRepo(CONTRACT).replace(/\s+/g, " ");
-  for (const text of ["<tmp-root>/gate-delta/<reviewBaselineHead>.json", "The run without `--result` writes only the cumulative patch", "refuses `--phase full`", "`--phase commit_only` first", "A fixed reply", "`not_resolved` or `cannot_verify`", "`threadId` or by the fingerprint"]) {
-    assert.ok(doc.includes(text), `contract must state: ${text}`);
-  }
-  assert.doesNotMatch(readRepo("scripts/loop/check-pre-push-delta.mjs"), /Read-only:/, "the --result run is no longer read-only");
-});
-
-test("the Copilot follow-up skill emits commit_only, runs the thread-route delta review, then emits full", () => {
+test("the Copilot follow-up skill emits the thread fix pass in the full phase", () => {
   const skill = readRepo("skills/copilot-pr-followup/SKILL.md");
-  const line = skill.split("\n").find((l) => l.includes("--phase commit_only --threads-file")) ?? "";
-  for (const text of ["check-pre-push-delta.mjs --threads-file", "--baseline <headRefOid> --pr-head <PR head just read from GitHub> --spec-identity <id>", "--baseline <headRefOid> --pr-head <PR head just read from GitHub> --result <path> --invocation <1-3>", "`--result` run", "`PRE-PUSH-DELTA-TRIGGER`", "`--phase full`"]) {
-    assert.ok(line.includes(text), `follow-up skill must state: ${text}`);
-  }
-  assert.doesNotMatch(skill, /--phase full --threads-file/);
+  assert.match(skill, /--phase full --threads-file/);
   assert.match(skill, /`fixerDispositionWarning` on any status except `suppressed_draft` and `blocked_by_copilot_comment` \(they return before the disposition read\): the fixer disposition is incomplete/);
 });
 
@@ -297,13 +250,6 @@ test("every verify-fixer-disposition.mjs invocation under skills/ shows the full
       assert.ok(call.includes(flag), `${line.split(":").slice(0, 2).join(":")}: invocation lacks ${flag}`);
     }
   }
-});
-
-test("bounded_out residual threads are handed off as deferred, never tackled", () => {
-  // evaluateFixerDisposition blocks the gate on a tackled-but-unresolved thread.
-  const residual = /MUST NOT mark these\s+residual threads `tackled`; its handoff disposition records them as\s+`deferred`/;
-  assert.match(readRepo(CONTRACT), residual);
-  assert.match(readRepo("agents/fixer.agent.md"), residual);
 });
 
 test("no pre-PR-reviewer role key remains in config, code or contract prose (no alias)", () => {

@@ -12,12 +12,13 @@ import { createHash } from "node:crypto";
 import { readFile, readdir } from "node:fs/promises";
 import path from "node:path";
 import { isCleanDraftVerdict } from "@dev-loops/core/loop/pr-gate-coordination";
+import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue } from "@dev-loops/core/github/issue-ops";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
-import { runChild as defaultRunChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
   parseJsonText,
   resolveDraftGateRoundResetMs,
@@ -27,7 +28,8 @@ import {
   summarizeGateReviewComments,
 } from "../_core-helpers.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
-import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, runGhJson, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { ghJson } from "@dev-loops/core/github/gh";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { carryFromPostedVerdict } from "./_carried-verdict.mjs";
@@ -101,11 +103,9 @@ export const isFileableDeferral = isDeferredAtRound;
 // inline is the fail-safe surface — it creates a resolvable thread that blocks
 // gate-close, never silently hidden.
 //
-// A `question` NEVER folds, at any floor: unlike a defect severity, a question
-// is answered (never deferred) and an unanswered question blocks gate-close
-// exactly like an open defect via its resolvable thread (GATE-EXEC-THREAD-DISPOSITION).
-// Folding it would drop that thread and let an unanswered question slip past
-// ready-for-review. `question` sorts ABOVE `medium` in SEVERITY_ORDER, so the
+// A `question` NEVER folds, at any floor: it stays inline and visible so the operator sees it
+// (issue 3723: a question never blocks; its thread leaves through the deferral close).
+// `question` sorts ABOVE `medium` in SEVERITY_ORDER, so the
 // default floor already keeps it inline. The config floor enum is now constrained
 // to <= `medium` (["medium","low","nit"]), so a config-driven floor can no longer
 // even reach the case where a question would rank below it. This guard is
@@ -218,14 +218,54 @@ export function collectFingerprints(text, set) {
   }
 }
 
+/** A gate thread is deferred only when its body carries a finding marker and every marker fingerprint on it is in deferredFps. */
+export function isDeferredGateThread(body, deferredFps) {
+  const marker = parseFindingMarker(body);
+  if (!marker) return false;
+  const fps = new Set([marker.fp]);
+  collectFingerprints(body, fps);
+  return [...fps].every((fp) => deferredFps.has(fp));
+}
+
+/**
+ * The resolved gate-authored threads of a raw review-threads payload, kept slim for the decline-closed set:
+ * { fps, repliedAt } per thread whose root comment author is the authenticated gate login and whose root carries a finding marker.
+ * `repliedAt` holds the creation time (ms) of each later comment authored by that login; a reply by another login closes nothing. A missing login yields none (GATE-REVIEW-COMMENT-TRUST).
+ */
+export function resolvedGateThreadsOf(threadsPayload, login) {
+  if (!login || !Array.isArray(threadsPayload)) return [];
+  return threadsPayload.flatMap((node) => {
+    const [root, ...replies] = node?.comments?.nodes ?? [];
+    if (!node?.isResolved || root?.author?.login !== login) return [];
+    const marker = parseFindingMarker(root.body);
+    if (!marker) return [];
+    const fps = new Set([marker.fp]);
+    collectFingerprints(root.body, fps);
+    return [{ fps: [...fps], repliedAt: replies.filter((r) => r?.author?.login === login).map((r) => Date.parse(r?.createdAt)).filter(Number.isFinite) }];
+  });
+}
+
+/**
+ * GATE-EXEC-THREAD-DISPOSITION: the fingerprints the coordinator closed with a decline reply for the round logged at `since` (ms).
+ * One reply posted after the round's ledger was logged binds the thread to that round: an earlier round's close replies predate it.
+ * A merged thread counts only when every member fingerprint is in `actFps`, as the coordinator replies `rejected` only then.
+ * No usable `since` closes nothing.
+ */
+export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
+  const closed = new Set();
+  if (!Number.isFinite(since)) return closed;
+  for (const { fps, repliedAt } of resolvedGateThreads ?? []) {
+    if (repliedAt.some((t) => t > since) && fps.every((fp) => actFps.has(fp))) fps.forEach((fp) => closed.add(fp));
+  }
+  return closed;
+}
+
 // ---------------------------------------------------------------------------
 // Deferral comment target for deferred findings (GATE-EXEC-DEFERRAL-RECORD)
 // ---------------------------------------------------------------------------
 //
-// A `defer` disposition (judge-pass.mjs's relevance defer, or
-// close-gate-findings.mjs's severity/round auto-defer) is recorded as ONE
-// batched comment per tool run (at most one from judge-pass.mjs and one from
-// close-gate-findings.mjs per round) on the linked spec issue (the configured
+// A judge `defer` disposition (judge-pass.mjs's relevance defer) is recorded as ONE
+// batched comment per tool run on the linked spec issue (the configured
 // tracker is GitHub and the PR has exactly one closing issue reference). A PR
 // target posts no comment: a folded deferral is recorded by its Details marker, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
@@ -286,7 +326,7 @@ export async function resolveDeferralCommentTarget(
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
   if (trackerProvider !== "github") return pr;
-  const view = await runGhJson(
+  const view = await ghJson(
     ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences"],
     { env, ghCommand, runChild: run },
   );
@@ -377,8 +417,8 @@ export async function commentDeferredFindings(
 // non-locatable blocks. The inline thread uses renderInlineCommentBody. `severity` is normalized (legacy spelling
 // renders under its canonical name) AND sanitized with sanitizeInline, not
 // sanitizeCodeSpan: it renders bare ("**${severity}**", not in a code span),
-// and sanitizing it also blocks a newline from escaping the blockquote a
-// body-filed block relies on (see renderNonLocatableBlock). angle keeps
+// and sanitizing it also blocks a newline from escaping a blockquote the
+// caller wraps around it. angle keeps
 // sanitizeCodeSpan (it is in a code span); summary already uses
 // sanitizeInline. normalizeSeverity alone does not neutralize hostile
 // characters, so it is applied in addition to, never instead of,
@@ -400,10 +440,6 @@ export function renderFindingLine({ severity, angle, summary, judgeDisposition, 
     ? ` — judge: ${sanitizeInline(judgeDisposition)}${renderJudgeDetail({ judgeReason, followUpIssueNumber })}${renderEvidenceOnlyLabel({ judgeDisposition, remedyKind })}`
     : "";
   return `**${safeSeverity}** (\`${sanitizeCodeSpan(angle)}\`): ${escapeProse(summary).replace(/judge:/gi, "judge -")}${judgeSuffix}`;
-}
-
-function renderRecommendationLine(recommendation) {
-  return `Recommendation: ${escapeProse(recommendation)}`;
 }
 
 function hasRecommendation(finding) {
@@ -485,8 +521,7 @@ function fenceCode(text) {
 }
 
 export function renderInlineCommentBody(finding, { round }) {
-  // Normalized ONCE and reused for both the marker and the header (mirrors
-  // renderNonLocatableBlock below): a legacy-spelled severity must never
+  // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
   // render its retired spelling here while its own marker parses back as the
   // canonical one.
   const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
@@ -599,43 +634,14 @@ export function renderInlineCommentBody(finding, { round }) {
 export function buildNonLocatableFindingMarker(finding, { round, issue }) {
   const fp = fingerprintFinding(finding);
   const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-  // A nit, high or question member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
+  // A nit or high member gets no stamp: those severities are never deferred (GATE-EXEC-THREAD-DISPOSITION).
   const stamp = isDeferredAtRound(finding.judgeDisposition) ? "deferred" : undefined;
-  const disposition = severity === "nit" || severity === "high" || severity === "question" ? undefined : stamp;
+  const disposition = severity === "nit" || severity === "high" ? undefined : stamp;
   // Carry the operator-visibility signal onto the marker (ov=1 only when
   // true) so a later reader (the folded-filing pass, close-gate-findings.mjs)
   // can decide fileability without re-reading the ephemeral ledger. Backward
   // compatible: omitted when false/absent, exactly like renderInlineCommentBody.
   return buildFindingMarker({ fp, severity, angle: finding.angle, round, operatorVisible: finding.operatorVisible === true, disposition, issue });
-}
-
-// Human-readable rendering of a body-filed finding, kept for callers that
-// still want the full blockquoted block (e.g. this module's own tests) — no
-// longer spliced into the posted verdict body itself (upsert-checkpoint-verdict.mjs
-// splices buildNonLocatableFindingMarker alone; see its own doc for why).
-export function renderNonLocatableBlock(finding, { round }) {
-  // renderFindingLine below normalizes AND sanitizes severity again on its
-  // own; that sanitizeInline call, not this outer normalize, is what keeps a
-  // hostile (e.g. newline-bearing) severity out of the posted body.
-  const severity = /** @type {string} */ (normalizeSeverity(finding.severity));
-  const lines = [
-    buildNonLocatableFindingMarker(finding, { round }),
-    `> ${renderFindingLine({ ...finding, severity })}`,
-  ];
-  if (hasRecommendation(finding)) {
-    lines.push(`> ${renderRecommendationLine(finding.recommendation)}`);
-  }
-  if (Array.isArray(finding.files) && finding.files.length > 0) {
-    // The line ref belongs to files[0] (the anchor isLocatableFinding keys on),
-    // so it renders INSIDE that entry's own code span rather than trailing the
-    // whole list, where it would read as belonging to the last file instead.
-    const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
-    const refs = finding.files
-      .map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``)
-      .join(", ");
-    lines.push(`> Location: ${refs}`);
-  }
-  return lines.join("\n");
 }
 
 // Verdict-body visibility (GATE-COMMENT-INLINE-SEVERITY-FLOOR): a finding the
@@ -645,7 +651,7 @@ export function renderNonLocatableBlock(finding, { round }) {
 export function isVisibleFinding(finding, { floor, blockingSeverities = [] }) {
   if (finding.judgeDisposition === "act") return true;
   const severity = normalizeSeverity(finding.severity);
-  // A question never folds (its thread blocks gate-close) and an unrecognized severity fails open.
+  // A question never folds (it stays visible; a judge-deferred one closes through the deferral close) and an unrecognized severity fails open.
   if (severity === "question" || !SEVERITY_ORDER.includes(severity)) return true;
   if (blockingSeverities.some((s) => normalizeSeverity(s) === severity)) return true;
   return !finding.judgeDisposition && !isBelowInlineFloor(finding.severity, floor);
@@ -679,8 +685,7 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
       const target = Number.isInteger(finding.followUpIssueNumber) && finding.followUpIssueNumber > 0 ? finding.followUpIssueNumber : pr;
       const issue = group === "Deferred" && severity !== "nit" && Number.isInteger(target) && target > 0 ? target : undefined;
       lines.push(buildNonLocatableFindingMarker(finding, { round, issue }));
-      // Location prefix mirrors renderNonLocatableBlock's Location logic:
-      // files[0] gets the :line ref, absent files renders no prefix.
+      // Location prefix: files[0] gets the :line ref, absent files renders no prefix.
       const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
       const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";
       const locationPrefix = hasFile ? `\`${sanitizeCodeSpan(finding.files[0])}${lineRef}\` ` : "";
@@ -784,7 +789,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     const { owner, name } = parseRepoSlug(typeof repo === "string" ? repo.trim() : repo);
     repoSlug = `${owner}/${name}`;
   } catch {
-    throw fail(`Gate findings ledger "${ledgerPath}" "repo" must be an owner/name slug`);
+    throw fail(`Gate findings ledger "${ledgerPath}" "repo" must be an owner/name slug (the expected file is the durable findings log at tmp/gate-findings/<owner-name>/pr-<N>/<gate>-<headSha>.json, the path write-gate-findings-log.mjs writes and the round result returns)`);
   }
   if (!Number.isInteger(pr) || pr <= 0) {
     throw fail(`Gate findings ledger "${ledgerPath}" is missing a valid "pr" number`);
@@ -837,8 +842,7 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
   // filters blank entries but does not trim; a hand-authored path can carry an
   // untrimmed value). fingerprintFinding also trims defensively, but
   // normalizing here keeps every downstream consumer (isLocatableFinding's
-  // commentable-set lookup, the posted review `path`, renderNonLocatableBlock's
-  // Location line) on the same trimmed value too.
+  // commentable-set lookup, the posted review `path`, the Location line) on the same trimmed value too.
   const normalizedFindings = findings.map((f) => (
     Array.isArray(f.files) ? { ...f, files: f.files.map((entry) => entry.trim()) } : f
   ));
@@ -873,14 +877,6 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
 // gh plumbing
 // ---------------------------------------------------------------------------
 
-/** One assertion for every gh invocation in the gate finding-surface paths. */
-function assertGhSuccess(result) {
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-}
-
 // The one spelling of the reviews endpoint every reader shares (the path is
 // exported separately for callers that also need a REST fallback URL).
 export const prReviewsApiPath = (repo, pr) => `repos/${repo}/pulls/${pr}/reviews?per_page=100`;
@@ -888,11 +884,11 @@ export const prReviewsApiArgs = (repo, pr) => ["api", "--paginate", "--slurp", p
 
 /** The PR's raw REST reviews (node_id, user, author_association, commit_id, body kept), for readers that pin one review. */
 export async function listRestPrReviews({ repo, pr }, runtime) {
-  return flattenPaginatedSlurp(await runGhJson(prReviewsApiArgs(repo, pr), runtime));
+  return flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), runtime));
 }
 
 export async function listPrReviews({ repo, pr }, { env, ghCommand, runChild }) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   // A PENDING (unsubmitted) review must never feed round resolution or
   // fingerprint suppression any more than it may feed verdict evidence.
   return flattenPaginatedSlurp(payload)
@@ -954,7 +950,7 @@ export async function fetchGateEvidenceComments({ repo, pr }, { env, ghCommand, 
   let reviewSurfaceRead = false;
   let rawReviews = [];
   try {
-    rawReviews = flattenPaginatedSlurp(await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
+    rawReviews = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild }));
     reviewSurfaceRead = true;
   } catch {
     // Non-fatal: continue on the issue-comment stream alone.
@@ -996,7 +992,7 @@ export async function resolveDraftGateAdjustedRoundCount({ repo, pr, currentHead
  * `dev-loops:finding` marker (any severity). This is the gate-close predicate
  * (GATE-EXEC-FINDING-THREADS) fetchDraftGateEvidence wires in: a clean verdict alone no longer
  * satisfies the gate — every gate-authored thread must be resolved
- * (fix-closed by the fixer, or defer-closed by the disposition pass) first.
+ * (closed by the disposition pass: defer, reject, fixed-act, evidence-only or PR-body act) first.
  *
  * When `login` is `null`, the author-identity check is skipped and the count
  * is MARKER-ONLY (any unresolved thread carrying a finding marker) — a
@@ -1017,17 +1013,7 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
   if (!Array.isArray(threads)) {
     throw new Error(`countUnresolvedGateAuthoredThreads: threads must be an array, got ${typeof threads}`);
   }
-  // Any falsy login (null/undefined/"") falls back to the MARKER-ONLY proxy —
-  // it must over-count and block (fail-closed), never silently skip threads.
-  const loginKnown = typeof login === "string" && login.length > 0;
-  let count = 0;
-  for (const thread of threads) {
-    if (thread.isResolved) continue;
-    if (loginKnown && thread.author !== login) continue;
-    if (!parseFindingMarker(thread.body)) continue;
-    count += 1;
-  }
-  return count;
+  return countUnresolvedGateAuthoredThreadsBySeverity(threads, login).total;
 }
 
 /**
@@ -1035,8 +1021,8 @@ export function countUnresolvedGateAuthoredThreads(threads, login) {
  * bucket ("question", "nit", and every other (defect: high/medium/low)
  * gate-authored severity) so a refusal surface (ready-for-review.mjs) can
  * name a remedy specific to each reported blocking reason, instead of one
- * generic instruction that cannot clear every case: a judge-rejected-but-
- * unanswered question cannot be cleared by fixer triage alone
+ * generic instruction that cannot clear every case: a judge-rejected
+ * question is closed by a close-gate-findings rerun, not by fixer triage
  * (GATE-EXEC-FINDING-THREADS, ADR 0088), and a nit is never a fixer target
  * at all — it is closed by the disposition
  * pass (close-gate-findings.mjs) on a judge reject, a judge defer or an evidence-only judge act, unlike a defect severity, which the fixer
@@ -1082,7 +1068,7 @@ export function countUnresolvedGateAuthoredThreadsBySeverity(threads, login) {
  */
 export function countUnresolvedGateAuthoredThreadsFromRawNodes(rawNodes, login = null) {
   // A non-array `rawNodes` is a caller contract violation; fail CLOSED — let
-  // the TypeError propagate (detect-checkpoint-evidence sets
+  // the Error propagate (detect-checkpoint-evidence sets
   // unresolvedGateThreadCount = -1/blocked) rather than silently coerce to
   // [] and under-count.
   if (!Array.isArray(rawNodes)) {
@@ -1107,7 +1093,7 @@ export function countUnresolvedGateAuthoredThreadsFromRawNodes(rawNodes, login =
  * trust boundary for the gate-authored provenance decision, identical to
  * `selectDispositionTargets`' author check) and lists review threads once,
  * reusing that same fetch for both countUnresolvedGateAuthoredThreads (the
- * total fetchUnresolvedGateThreadCount below returns) and
+ * total fetchUnresolvedGateThreadState below returns) and
  * countUnresolvedGateAuthoredThreadsBySeverity (the breakdown
  * fetchDraftGateEvidence's `unresolvedGateThreadBreakdown` field returns) — no
  * extra gh round-trip for the breakdown. Throws on gh failure — callers
@@ -1122,15 +1108,6 @@ async function fetchUnresolvedGateThreadState({ repo, pr }, gh) {
     count: countUnresolvedGateAuthoredThreads(threads, login),
     breakdown: countUnresolvedGateAuthoredThreadsBySeverity(threads, login),
   };
-}
-
-/**
- * Fetch the unresolved gate-authored thread count for a PR (fetchDraftGateEvidence's
- * `unresolvedGateThreadCount` field, and this module's own public shorthand
- * for a caller that needs only the count).
- */
-export async function fetchUnresolvedGateThreadCount({ repo, pr }, gh) {
-  return (await fetchUnresolvedGateThreadState({ repo, pr }, gh)).count;
 }
 
 /**
@@ -1168,7 +1145,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
       // become the strict current-head marker.
       const carried = await carryFromPostedVerdict(candidate, {
         gate: "draft_gate", repo, pr, currentHeadSha: headSha, repoRoot: gh.repoRoot ?? resolveRepoRoot(process.cwd()), env: gh.env,
-        runJson: (args) => runGhJson(args, { env: gh.env, ghCommand: gh.ghCommand, runChild: gh.runChild }), comments: [...comments],
+        runJson: (args) => ghJson(args, { env: gh.env, ghCommand: gh.ghCommand, runChild: gh.runChild }), comments: [...comments],
       });
       if (carried.carriedFrom) draftGateMarker = carried;
     }
@@ -1206,7 +1183,6 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
     draftGateMarker,
     unresolvedGateThreadCount,
     unresolvedGateThreadBreakdown,
-    draftGatePostedHeads: draftGatePostedHeads(comments.map((c) => c?.body)),
     currentHeadClean,
     preApprovalCurrentHeadClean,
     cleanEvidenceExists,
@@ -1215,7 +1191,7 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
 }
 
 export async function fetchPrFiles({ repo, pr }, { env, ghCommand, runChild }) {
-  const payload = await runGhJson(
+  const payload = await ghJson(
     ["api", "--paginate", "--slurp", `repos/${repo}/pulls/${pr}/files?per_page=100`],
     { env, ghCommand, runChild },
   );
@@ -1264,7 +1240,12 @@ export async function createGateReview({ repo, pr, headSha, body, comments, allo
     env,
     `${JSON.stringify(payload)}\n`,
   );
-  assertGhSuccess(result);
+  try {
+    assertGhSuccess(result);
+  } catch (error) {
+    // gh prints only the top-level message to stderr; the 422 detail is in the stdout body.
+    throw Object.assign(error, { stdout: result.stdout ?? "" });
+  }
   return parseReviewMutationResponse(parseJsonText(result.stdout, { label: "gh api pulls reviews (POST)" }));
 }
 
@@ -1316,7 +1297,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
 const REVIEW_GATE_PENDING_HEADER_RE = /^###[ \t]+Gate review:[ \t]*`review`[ \t]*(?:\r?\n|$)/;
 
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
   const match = flattenPaginatedSlurp(payload).find((r) =>
     r?.state === "PENDING"
     && Number.isInteger(r?.id)
@@ -1330,6 +1311,18 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
     body: typeof match.body === "string" ? match.body : "",
     sameHead: commitId !== null && commitId === headSha,
   };
+}
+
+/**
+ * Find the caller's own PENDING review of any body. GitHub lists a PENDING review only to its
+ * author, so a PENDING entry in the reviews list is the caller's. `isToolDraft` marks a review
+ * that `buildDraftReviewBody` wrote (the UI review's head-pinned draft). Returns `null` when none.
+ */
+export async function findOwnPendingDraft({ repo, pr }, gh) {
+  const match = flattenPaginatedSlurp(await ghJson(prReviewsApiArgs(repo, pr), gh))
+    .find((r) => r?.state === "PENDING" && Number.isInteger(r?.id));
+  if (!match) return null;
+  return { id: match.id, isToolDraft: typeof match.body === "string" && match.body.startsWith(DRAFT_VERDICT_PREFIX) };
 }
 
 /**
@@ -1349,7 +1342,7 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
  * Returns `{ id, body, commentUrl }` or `null`.
  */
 export async function findOwnSubmittedReview({ repo, pr, headSha }, gh) {
-  const payload = await runGhJson(prReviewsApiArgs(repo, pr), gh);
+  const payload = await ghJson(prReviewsApiArgs(repo, pr), gh);
   const candidates = flattenPaginatedSlurp(payload).filter((r) =>
     r?.state !== "PENDING"
     && Number.isInteger(r?.id)
@@ -1439,14 +1432,6 @@ export function collectVerdictHeadShas(comments, gate, headShas) {
     const headSha = extractReviewedHeadSha(comment.body);
     if (headSha) headShas.add(headSha);
   }
-}
-
-// The head SHAs (as recorded in the header, possibly abbreviated) of every posted draft_gate review body.
-export function draftGatePostedHeads(bodies) {
-  return (bodies ?? []).flatMap((body) => {
-    const header = typeof body === "string" ? body.match(REVIEW_HEADER_RE) : null;
-    return header && header[1] === "draft_gate" ? [{ head: header[2].toLowerCase(), round: Number(header[3]) }] : [];
-  });
 }
 
 // Scoped strictly to review bodies carrying THIS gate's own header marker —
@@ -1650,6 +1635,14 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
     return { ambiguous: true }; // Tied on the greatest loggedAt, and those tied candidates disagree.
   }
   return { disposition: winners[0].disposition, rationale: winners[0].rationale, reason: winners[0].reason, ...(winners[0].remedyKind ? { remedyKind: winners[0].remedyKind } : {}), ...verdictHeadOf(winners) };
+}
+
+// GATE-EXEC-THREAD-DISPOSITION: the one prior-act test of the fixed-act close and of the coordinator's route to it. True when the newest
+// ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a head other than `headSha` (a push or a
+// rebase moved the head). Both callers pass the gate whose round runs next, so the route predicts exactly what that round's close reads.
+export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
+  const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
+  return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());
 }
 
 // Tier 3 (last-resort) of the reject-close judge-disposition lookup: parses

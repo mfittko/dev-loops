@@ -70,6 +70,18 @@ test("parseDiffAnchors: hunk content that renders as +++/--- is not misread as a
   assert.deepEqual([...anchors.get("app/x.rb")].sort((a, b) => a - b), [2, 4]);
 });
 
+test("parseDiffAnchors: an added line before any hunk header (line 0) is not an anchor", () => {
+  const diff = `diff --git a/app/y.rb b/app/y.rb
+--- a/app/y.rb
++++ b/app/y.rb
++stray
+@@ -1,1 +1,2 @@
+ keep
++real
+`;
+  assert.deepEqual([...parseDiffAnchors(diff).get("app/y.rb")], [2]);
+});
+
 // ── exception + frame parsing ───────────────────────────────────────────────
 
 test("parseException: extracts the type and message from a JS stack and a Ruby traceback", () => {
@@ -316,6 +328,12 @@ test("parseUiReviewDiagnoseCliArgs: requires --pr and --drive-result", () => {
   assert.equal(o.pr, 7);
   assert.equal(o.driveResult, "/r.json");
   assert.equal(o.repo, "o/n");
+});
+
+test("parseUiReviewDiagnoseCliArgs: --out takes a value and rejects a missing one", () => {
+  const base = ["--pr", "7", "--drive-result", "/r.json"];
+  assert.equal(parseUiReviewDiagnoseCliArgs([...base, "--out", "/o.json"]).out, "/o.json");
+  assert.throws(() => parseUiReviewDiagnoseCliArgs([...base, "--out"]), /--out/);
 });
 
 test("normalizePrInfo: surfaces the reviewed head SHA (headRefOid -> headSha) into the emitted pr envelope", () => {

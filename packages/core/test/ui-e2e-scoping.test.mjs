@@ -52,16 +52,17 @@ test("non-rendered and near-miss paths classify as null", () => {
 });
 
 test("original Simulator views require registered automatic browser coverage", () => {
-  for (const [path, suite] of [
-    ["docs/articles/simulator.html", "test:playwright:simulator-article"],
-    ["docs/articles/simulator-overview.html", "test:playwright:simulator-overview-article"],
-    ["docs/articles/assets/simulator-model.mjs", "test:playwright:simulator-article"],
-    ["docs/articles/assets/simulator-overview-model.mjs", "test:playwright:simulator-overview-article"],
+  for (const [path, suites] of [
+    ["docs/articles/simulator.html", ["test:playwright:simulator-article"]],
+    ["docs/articles/simulator-overview.html", ["test:playwright:simulator-overview-article"]],
+    ["docs/articles/assets/simulator-model.mjs", ["test:playwright:simulator-article"]],
+    ["docs/articles/assets/simulator-overview-model.mjs", ["test:playwright:simulator-overview-article"]],
+    ["docs/articles/assets/simulator-shared.mjs", ["test:playwright:simulator-article", "test:playwright:simulator-overview-article"]],
   ]) {
     assert.equal(evaluateUiE2eScoping([path]).required, true);
     assert.equal(evaluateUiE2eScoping([path]).satisfied, false);
     assert.equal(evaluateUiE2eScoping([path], { uiE2ePassed: true }).satisfied, true);
-    assert.deepEqual(resolveTargetedValidation([path]).gateSuites, [suite]);
+    assert.deepEqual(resolveTargetedValidation([path]).gateSuites, suites);
   }
 });
 

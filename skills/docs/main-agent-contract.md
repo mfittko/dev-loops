@@ -15,7 +15,7 @@ gate evidence/ledgers under `tmp/gate-findings/`; tracked files of a loop worktr
 this boundary: opt-in via `DEVLOOPS_COORDINATOR_READONLY=1` (default fail-open), fail-closed once
 enforced, it denies a tracked-file Write/Edit whose `agent_type` is `dev-loop` or `gate-coordinator`; a worker
 subagent's `agent_type` is unaffected. It is a targeted denylist, not an airtight sandbox:
-Bash-driven tracked mutations (`git commit`, `sed -i`, `> file`) stay convention-enforced, and
+Bash-driven tracked mutations (`git commit`, `git push`, branch creation) stay convention-enforced (a shell file write is denied by `OPS-EDITOR-TOOL-WRITES`), and
 the top-level/inline agent (`agent_type: null`) falls under the opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook described at the end of this section. On Pi, see
 "Guarded surface and deliberate ceilings" below for what it does and does not cover. **The coordinator also
 delegates code-verification/build runs** (#2082): it MUST NOT run `bun run verify`/`bun test`/
@@ -45,7 +45,7 @@ subagent routes them to the orchestrator:
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
 - ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`node <dev-loops-package-root>/cli/index.mjs pr waive-adr-tripwire`).
 
-Review-thread unresolve, through `scripts/github/unresolve-review-thread.mjs`, is shared with the `dev-loop` coordinator and listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type, including fixer, review and judge. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
+Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
 Known gaps outside this contract's current scope still create issues directly. They include the
 issue-creation guidance in `AGENTS.md`, which names raw `gh issue create`.
@@ -73,22 +73,40 @@ actions, classifier or permission denials, an undecidable spec (`spec_cannot_dec
 authoritative state. The orchestrator answers every other question from the
 contracts and its own judgement and records the source. This rule governs autonomous lane execution. An operator-invoked interactive flow (such as the loop grill) and a start-implementation confirmation keep their own questions. A coordinator or procedure stop-and-ask for human direction reaches the orchestrator first. The orchestrator applies this rule to it and asks the operator only when the question falls on the operator-owned list. ADR 0270 records this rule.
 
+Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions](./merge-preconditions.md), ADR 0315). Under Claude Code, the orchestrator obtains the per-merge approval of an escalated or stable-release merge by asking one question: `Approve merge of <owner/name> PR #<n> at head <40-hex> with patch-id <40-hex>?` The orchestrator fills in the current head SHA and patch-id (it leaves out ` with patch-id <40-hex>` when the merge check prints none), offers the options exactly `Yes` (description exactly `Approve this merge`) and `No` (description exactly `Do not merge`) with no other field such as a preview, and sets single select. Only the answer exactly `Yes` counts. A yes answer is the approval. The PostToolUse hook records it and posts the `approve merge` line. The orchestrator and every subagent never post that line and never read or write the record directory. The orchestrator asks the question again after any head or patch-id change. On a machine that holds the hook key, `merge-pr.mjs` refuses a hand-typed line, so the question (or an APPROVED review on the current head) is the only path. A reader without the key (Pi, the CI gate-evidence runner) treats a hook-marked comment as a plain line. Under Pi, without the key, the operator keeps posting the comment line by hand. A Pi session on a machine that also holds the key is refused; its recovery is an APPROVED review on the current head, or running the merge under Claude Code.
+
+<!-- rule: MAIN-AGENT-ASK-NOT-BLOCK-LANES -->
+`MAIN-AGENT-ASK-NOT-BLOCK-LANES`: The question tool blocks the orchestrator's turn, so a pending question never halts running lanes (operator, 2026-11-20). While lanes run and the operator may be away, the orchestrator parks the pending decision in its reply text and on the PR or issue, leaves only that PR at its stop point, and keeps dispatching the other lanes. The orchestrator opens a blocking question only when every running lane waits on the answer, or when the operator is active in the session, meaning the operator wrote in the last few turns (operator, 2026-11-21). When the operator is active, the orchestrator asks through the question tool at once and does not park the pending decision. Parent: `MAIN-AGENT-OPERATOR-QUESTION-SCOPE`.
+
+## Lanes and status replies
+
+<!-- rule: MAIN-AGENT-LANE-LIMIT -->
+`MAIN-AGENT-LANE-LIMIT`: The operator sets the lane cap, and the release tracker records the current cap with its date (the "Ordering rules" of issue 3753). The cap guards the GitHub rate limit and the token budget. Lanes start a few minutes apart, and the orchestrator drops one lane on the first GitHub secondary rate-limit hit. P0 issues take free lanes first, within the cap (operator, 2026-11-21). File-disjoint units are preferred, and two units that rewrite the same module run serially. A lane in another harness runs in an operator instance from a brief.
+
+<!-- rule: MAIN-AGENT-STATUS-REPLY -->
+`MAIN-AGENT-STATUS-REPLY`: Every orchestrator reply ends with one line: `Needed from you: <exact action>` or `Nothing needed from you.` (operator, 2026-11-16). While lanes run, a progress reply carries the table `Lane | Running now`, one row per active lane with the PR or issue, its priority, the current step and the next step. Merges and new issues go above the table in one or two lines (operator, 2026-11-20).
+
+<!-- rule: MAIN-AGENT-CONFIRM-STOP -->
+`MAIN-AGENT-CONFIRM-STOP`: On a stop instruction the orchestrator reaps orphaned shells and finished-agent leftovers with process tools. It stops an active coordinator only on an instruction that names that coordinator's work. When the referent is ambiguous, the orchestrator names the referent back and asks first (operator, 2026-09-21).
+
+<!-- rule: MAIN-AGENT-DISPATCH-CLOSES-ISSUE -->
+`MAIN-AGENT-DISPATCH-CLOSES-ISSUE`: Each new coordinator dispatch targets an issue that closes in one PR (`Closes #N`), and the orchestrator cuts no new slices unless a lane is blocked now (operator, 2026-11-17). A recurring issue may close the small folded issues listed under it. The PR keeps one `Closes #N` line for the recurring issue, and the orchestrator closes each folded issue with a fix comment after the merge.
+
 ## Generic Codex dispatch
 
 Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners), docs and coordinator dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. Pull-pointer coordinators and fixers retain their exact emitted payloads and learn applicable setup after their bootstrap; never append generic setup to those payloads.
 
 For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
 pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
-from the target repository. Only exit 0 permits dispatch; exit 1 config refusal
-and exit 2 argument/runtime errors stop it. Pass returned `nativeOverrides`
+from the target repository. Only exit 0 permits dispatch; exit 1 (config refusal)
+and exit 2 (argument or runtime error) stop it. Pass the returned `nativeOverrides`
 unchanged as `collaboration.spawn_agent` fields with the authorized task and
 `fork_turns: "none"`; omit absent fields. Native rejection stops this dispatch:
 report harness, role, config path and requested values; never retry with dropped
 fields or an inherited replacement. Do not add model instructions to pointers.
-Judge/fixer names can be resolved, but their immutable emitters do not yet bind
-these settings; keep their emitted payloads unchanged. Use the selected source
-worktree's CLI for this slice; an older main-checkout/installed consumer lacks
-`--role` and must not be treated as qualified by tests of the PR-head source.
+Judge and fixer names resolve, but their immutable emitters do not bind these
+settings; keep their emitted payloads unchanged. Use the selected source
+worktree's CLI: an older main-checkout or installed consumer lacks `--role` and must not be treated as qualified by tests of the PR-head source.
 
 Codex `models.harnesses.codex.roles.<name>` and `.tiers.<alias>` use the same
 strict nullable model/effort object as conductor. Fields merge across layers;
@@ -96,7 +114,7 @@ null clears a field. Shared `models.roleTiers` aliases validate against final
 merged tier definitions. An explicit role object wins as a whole, even when its
 tier is `inherit`; otherwise select the shared/built-in role tier. Missing Codex
 mappings inherit. Never borrow omitted effort or legacy Claude/Pi concrete
-values. Gate-angle settings remain unsupported. Requested/emitted values are
+values. Gate-angle settings remain unsupported. Requested and emitted values stay
 separate from observed runtime telemetry; missing telemetry is unknown.
 
 ## Codex coordinator dispatch
@@ -125,10 +143,9 @@ models:
 
 Fields merge across config layers; omission preserves a field and explicit null
 clears it. The selected conductor object is the only source: legacy Claude/Pi
-concrete settings cannot supply Codex model or effort. Codex angle overrides
-remain unsupported schema fields. Requested/emitted settings
-are distinct from observed runtime telemetry; unavailable telemetry is unknown,
-and child self-report is not proof of an effective model.
+concrete settings cannot supply Codex model or effort. Observed telemetry stays
+separate from requested settings (see Generic Codex dispatch); child self-report is
+not proof of an effective model.
 
 For resumed direct/queue entries, emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
@@ -193,20 +210,20 @@ of the installed binary. No watchdog, harness patch or durable-sleep experiment 
 
 ## Unit coordinator boundaries (issue 2532, amended by issues 2955 and 3069)
 
-One coordinator runs one step: up to its first gate-round end, fix-pass end or other run-ending case. The boundary list is tooling-emitted: the handoff envelope
+One coordinator runs until its first stop: a gate-round end or fix-pass end with a non-routine `nextAction`, the routine-boundary cap, or another run-ending case (`COORDINATOR-ROUND-BOUNDARY-HANDBACK`). The boundary list is tooling-emitted: the handoff envelope
 carries `unitBoundaries` (`reportAfter` + `resume`, derived from the target and route; see
 [Workflow Handoff Contract](workflow-handoff-contract.md#envelope-schema)). `reportAfter` is an
 ordered list of **report points**. At the `draft_pr_opened` report point, the coordinator
 records status through existing evidence (PR comment or gate ledger), re-resolves authoritative
-state with `unitBoundaries.resume` and **continues**. At `gate_verdict_posted` it hands back under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`. Re-resolving is a read of current state through
+state with `unitBoundaries.resume` and **continues**. At `gate_verdict_posted` it re-runs `loop gate-coordination` and continues at a routine `nextAction`, or hands back at a stop, under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`. Re-resolving is a read of current state through
 the resume identity. A pull-dispatched coordinator keeps the pulled work order as its digest-pinned
 authority and builds no new envelope. After draft PR creation, it adopts the new PR
-identity for state reads and gate calls under the same assigned task. The `draft_pr_opened` report point never forces a successor. The end of a gate round and the end of a fix pass are run-ending cases under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`, so the coordinator does not continue past them.
+identity for state reads and gate calls under the same assigned task. The `draft_pr_opened` report point never forces a successor.
 
 The following is the one canonical list of run-ending cases (the "run-ending cases"). The coordinator hands
 back only at `final_approval_ready`, the end of a gate round, the end of a fix pass, a stop that needs a decision, the route's own terminal
 completion, a changed route, a lockout, genuine recovery, an unavailable actor, a runtime
-constraint, or explicit operator direction. The one other hand-back is the interim hand-back sent with a child in flight under `GATE-EXEC-HARNESS-JOIN`, which names no run-ending case. The issue-to-PR re-target caused by the unit's own draft PR is a continuation, not a changed route. When the orchestrator dispatches a replacement for one of those
+constraint, or explicit operator direction. The end of a gate round or a fix pass is a run-ending case only at a stop: a non-routine `nextAction` or the routine-boundary cap. The one other hand-back is the interim hand-back sent with a child in flight under `GATE-EXEC-HARNESS-JOIN`, which names no run-ending case. The issue-to-PR re-target caused by the unit's own draft PR is a continuation, not a changed route. When the orchestrator dispatches a replacement for one of those
 reasons, it emits the work order with
 `scripts/loop/emit-coordinator-work-order.mjs --input <startup-output path> --harness <claude|pi|codex> --entry <queue|direct>`
 and dispatches the printed `dispatchPayload` unchanged. The input is the startup-output path a
@@ -246,14 +263,15 @@ The rule binds the coordinator on every harness, so it stays outside the section
 - Every hand-back names the last relayed message it consumed, by first line and arrival time, or states that it consumed none.
 
 <!-- rule: COORDINATOR-ROUND-BOUNDARY-HANDBACK -->
-`COORDINATOR-ROUND-BOUNDARY-HANDBACK`: A unit coordinator hands back at the end of every gate round and at the end of every fix pass. It never continues into the next round. ADR 0274 amends ADR 0181 with these two run-ending cases.
+`COORDINATOR-ROUND-BOUNDARY-HANDBACK`: A unit coordinator continues at a routine boundary and hands back at a stop. At the end of every gate round and at the end of every fix pass, and after a ready flip, it re-runs `loop gate-coordination` and runs the routine `nextAction` in the same run with the runner claim it already holds. A non-empty judge act list on the current head runs its fix pass before that `nextAction` (see the act-list bullet below). The routine set is `ROUTINE_NEXT_ACTIONS`: run_draft_gate, address_review_feedback, mark_ready_for_review, run_pre_approval_gate and wait_for_ci. It hands back when `nextAction` is not routine (for example `report_blocked`, `await_final_human_approval`, `report_done`, `resolve_merge_conflicts`), after `ROUTINE_BOUNDARY_CAP` (3) routine boundaries, at the `ci_red` verdict refusal, or at any other run-ending case. Each gate round still runs in a fresh gate-coordinator child and each fix pass in a fresh fixer child. ADR 0274 amended ADR 0181 with the round-end cases; ADR 0325 supersedes it in part: the context bound becomes the routine-boundary cap.
 
-- A gate round ends when the coordinator records the round's verdict. A fix pass ends after a draft or pre_approval fixer pass with its delta review, its push and its CI wait. On a round that is eligible under `GATE-EXEC-LOW-NIT-CONVERGENCE`, the fix pass ends only after the `--converged-json` post.
+- The packet carries one optional integer `routineBoundaries`: the gate-round ends and fix-pass ends this run already crossed. The coordinator counts it in its own context and writes it nowhere; a missing field counts as 0, so a fresh coordinator starts at 0. `validateCoordinatorHandback` refuses a packet whose `status`, after trimming, is `gate_round_end`, `fix_pass_end`, the report point name `gate_verdict_posted` or missing, whose `nextAction` is routine and whose `routineBoundaries` is below the cap (`routine_boundary`). A `status` that is null, empty or not a string counts as missing. Its `recovery` names `loop gate-coordination --pr <n> --repo <owner/name>` and the routine action. Each routine boundary is a new step, so a `routine_boundary` refusal at a later boundary with a higher `routineBoundaries` count is not a recurrence under `RECOVERY-COMMAND-REQUIRED`. The count is self-attested.
+- A gate round ends when the coordinator records the round's verdict. A fix pass ends after a draft or pre_approval fixer pass with its push and its CI wait. On a round whose open act items are all PR-body items, the fix pass ends only after the body-only `--converged-json` post.
 - When `gate upsert-verdict` refuses the post because current-head CI is red, the round still ends. The hand-back adds `verdictRefusal` (`{ reason: "ci_red", actListPath }`, the round's judge-pass act list) and sets `nextAction` to `fix_ci_failure`. The next fix pass runs `emit-fixer-work-order.mjs --phase full --ci-file <wait-pr-checks JSON> --act-list-file <act list> --gate <gate>`, where the fresh coordinator locates `<act list>` from state it derives: the judge-pass act list at `tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json` for the refused round (never a copy in the brief, `actListPath` only records it), so the act items and the CI failure feed one fixer order and the round is not repeated (issue 3414). The validator refuses a `ci_red` refusal without the route and answers with a `recovery` field (issue 3420).
-- The hand-back is the run's one `SubagentHandback` report under `COORDINATOR-HANDBACK-ONE-REPORT`. Its packet adds four typed fields to the compact relay packet, which still carries `status` and the startup-output path. The `status` names the run-ending case (`gate_round_end` or `fix_pass_end`). The four typed fields are: `pr` (the PR number), `head` (the PR head SHA), `nextAction` (the next action from `loop gate-coordination`, or the hand-back-only route token `fix_ci_failure` that `loop gate-coordination` never returns) and `workerRunning` (true while any worker the coordinator dispatched still runs).
-- A coordinator never sends a round-boundary or fix-pass hand-back while a worker it dispatched runs; the interim hand-back under `GATE-EXEC-HARNESS-JOIN` is unchanged. `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` refuses a hand-back with `workerRunning: true` (`worker_running`), a hand-back with a missing or invalid field (`missing_fields`) and a `verdictRefusal` without `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure` (`verdict_refusal_route`). Before the hand-back, the coordinator writes the packet to a file and runs `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path>`. Exit 1 means a refusal or an unreadable packet. On exit 1 it fixes the cause and runs the check again; it never hands back a refused packet.
+- The hand-back is the run's one `SubagentHandback` report under `COORDINATOR-HANDBACK-ONE-REPORT`. Its packet adds four typed fields to the compact relay packet, which still carries `status` and the startup-output path. The `status` names the run-ending case: `gate_round_end` or `fix_pass_end` at a round boundary, any other non-empty value for another run-ending case. The four typed fields are: `pr` (the PR number), `head` (the PR head SHA), `nextAction` (the next action from `loop gate-coordination`, or the hand-back-only route token `fix_ci_failure` that `loop gate-coordination` never returns) and `workerRunning` (true while any worker the coordinator dispatched still runs).
+- A coordinator never sends a round-boundary or fix-pass hand-back while a worker it dispatched runs; the interim hand-back under `GATE-EXEC-HARNESS-JOIN` is unchanged. `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` refuses a hand-back with `workerRunning: true` (`worker_running`), a hand-back with a missing or invalid field (`missing_fields`), a routine `nextAction` at a round boundary below the cap (`routine_boundary`) and a `verdictRefusal` without `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure` (`verdict_refusal_route`). Before the hand-back, the coordinator writes the packet to a file and runs `dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path>`. Exit 1 means a refusal or an unreadable packet. On exit 1 it fixes the cause and runs the check again; it never hands back a refused packet.
 - The order before a hand-back is fixed: join every dispatched worker, run `validate-coordinator-handback.mjs`, release the runner claim under `RUNNER-HANDOFF-TEARDOWN` only after exit 0, then hand back. A coordinator releases its runner claim before every run-ending hand-back.
-- The orchestrator dispatches a fresh coordinator for the next step with `scripts/loop/emit-coordinator-work-order.mjs`. The fresh coordinator re-resolves state with `loop startup --pr <n>` and `loop gate-coordination`. The hand-back names the startup-output path under the compact relay packet rule. A coordinator that started from an issue target runs `loop startup --pr <n>` before the hand-back and names that output. Its brief names the PR and the bounds and carries no head SHA, ledger path or other state copy. The brief text is unchanged: the work order cites this rule under `ruleReferences.stateDerivation`, and the coordinator follows that reference to derive state. When the current head carries a `findings_present` gate verdict whose judge verdict has a non-empty act list, the fresh coordinator runs the fix pass on that act list before it takes `nextAction`, unless `loop gate-coordination` returns `resolve_merge_conflicts` (that action goes first) or the head already has an authenticated `no_commit` fixer result (the saved act list is spent, so it takes the push-to-gate route of step 2 in the [pre-push review contract](pre-pr-review-contract.md#delta-mode): a full gate round with the open threads as `--known-findings`, not `nextAction`, because `loop gate-coordination` returns `address_review_feedback` while those threads are open).
+- The orchestrator dispatches a fresh coordinator for the next step with `scripts/loop/emit-coordinator-work-order.mjs`. The fresh coordinator re-resolves state with `loop startup --pr <n>` and `loop gate-coordination`. The hand-back names the startup-output path under the compact relay packet rule. A coordinator that started from an issue target runs `loop startup --pr <n>` before the hand-back and names that output. Its brief names the PR and the bounds and carries no head SHA, ledger path or other state copy. The brief text is unchanged: the work order cites this rule under `ruleReferences.stateDerivation`, and the coordinator follows that reference to derive state. When the current head carries a `findings_present` gate verdict whose judge verdict has a non-empty act list, the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`, unless `loop gate-coordination` returns `resolve_merge_conflicts` (that action goes first) or the head already has an authenticated `no_commit` fixer result (the saved act list is spent, so it takes the no-commit route of the [pre-push review contract](pre-pr-review-contract.md#gate-fix-pass): a full gate round with the open threads as `--known-findings`, not `nextAction`, because `loop gate-coordination` returns `address_review_feedback` while those threads are open).
 - `COORDINATOR-CONTINUITY-SOFT-CAP` stays advisory.
 
 <!-- rule: MAIN-AGENT-COORDINATOR-REPORT-READ -->
@@ -441,7 +459,8 @@ the full run.
   `Write`/`Edit` tracked-file mutations and its use of a recognized code-verification/build
   command ENTRYPOINT. Three deliberate ceilings apply:
   1. Bash-driven tracked mutations the contract also forbids (`git commit`/`git push`/branch
-     creation, `sed -i`, `> file` / `tee`) are convention-enforced, not denied by either boundary.
+     creation) are convention-enforced, not denied by either boundary. A shell file write (`sed -i`, `> file`, `tee`,
+     `cp`/`mv`/`rm`) is denied on Claude by `OPS-EDITOR-TOOL-WRITES`, which amends ADR 0080 ceiling 1 (ADR 0328).
   2. The top-level/inline agent (`agent_type: null`) is governed by the separate main-agent
      boundary (`DEVLOOPS_MAIN_AGENT_READONLY`), not by `DEVLOOPS_COORDINATOR_READONLY`.
   3. The verify-command denylist is a targeted classifier of the known invocation shapes; an
@@ -455,3 +474,7 @@ the full run.
 - Changing dev-loop resolver behavior
 - Modifying the subagent API itself
 <!-- /pi-only -->
+
+## Hook stop class
+
+- On a hand-back that quotes a `stop: process-change` marker, the main agent files the follow-up named by `OPS-HOOK-STOP-CLASS`. An orchestrator brief follows the command-ban scope of `OPS-HOOK-STOP-CLASS`.

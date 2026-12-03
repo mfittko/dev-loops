@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { mkdtempSync, mkdirSync, symlinkSync, rmSync, realpathSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, mkdirSync, symlinkSync, rmSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
@@ -15,8 +16,8 @@ import {
   classifyWorktreeIsolation,
   realpathNearestExisting,
   resolveTrackedFromCheckIgnore,
+  classifyRepoMutation,
   detectSubagentAvailability,
-  DEVLOOPS_SUBAGENT_AVAILABLE_VAR,
 } from "../src/loop/worktree-guard.mjs";
 
 // ---------------------------------------------------------------------------
@@ -242,34 +243,11 @@ test("detectSubagentAvailability: ignores the dropped legacy Pi availability env
   assert.equal(detectSubagentAvailability({ env: { [droppedPiAvailable]: "1" } }), false);
 });
 
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is not set", () => {
+test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is unset, empty, zero or whitespace", () => {
   assert.equal(detectSubagentAvailability({ env: {} }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is empty", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "" } }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is zero", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "0" } }), false);
-});
-
-test("detectSubagentAvailability: false when DEVLOOPS_SUBAGENT_AVAILABLE is whitespace", () => {
-  assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: "  " } }), false);
-});
-
-test("detectSubagentAvailability: defaults to process.env when no arg", () => {
-  // Trivial smoke: call without args to confirm no throw.
-  const result = detectSubagentAvailability();
-  assert.equal(typeof result, "boolean");
-});
-
-// ---------------------------------------------------------------------------
-// DEVLOOPS_SUBAGENT_AVAILABLE_VAR constant
-// ---------------------------------------------------------------------------
-
-test("DEVLOOPS_SUBAGENT_AVAILABLE_VAR: matches the env var name", () => {
-  assert.equal(DEVLOOPS_SUBAGENT_AVAILABLE_VAR, "DEVLOOPS_SUBAGENT_AVAILABLE");
+  for (const value of ["", "0", "  "]) {
+    assert.equal(detectSubagentAvailability({ env: { DEVLOOPS_SUBAGENT_AVAILABLE: value } }), false, JSON.stringify(value));
+  }
 });
 
 // ---------------------------------------------------------------------------
@@ -574,4 +552,39 @@ test("resolveTrackedFromCheckIgnore maps check-ignore exit status to guarded/all
   assert.equal(resolveTrackedFromCheckIgnore(128), true);
   assert.equal(resolveTrackedFromCheckIgnore(null), true);
   assert.equal(resolveTrackedFromCheckIgnore(undefined), true);
+});
+
+test("classifyRepoMutation fails closed when git rev-parse is killed or times out (a slow git is not outside every repo)", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wg-crm-kill-")));
+  const stub = path.join(base, "bin");
+  const oldPath = process.env.PATH;
+  try {
+    mkdirSync(stub);
+    writeFileSync(path.join(stub, "git"), "#!/bin/sh\nkill -9 $$\n", { mode: 0o755 });
+    process.env.PATH = `${stub}:${oldPath}`;
+    const result = classifyRepoMutation(path.join(base, "src", "a.mjs"));
+    assert.equal(result.isRepoMutation, true);
+    assert.equal(result.repoRoot, null);
+  } finally {
+    process.env.PATH = oldPath;
+    rmSync(base, { recursive: true, force: true });
+  }
+});
+
+test("classifyRepoMutation fails closed when git check-ignore errors (AC5, corrupt index) and reports the scrubbed repo root", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "wg-crm-")));
+  try {
+    const gitEnv = { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined };
+    execFileSync("git", ["init", "-q"], { cwd: base, env: gitEnv });
+    writeFileSync(path.join(base, ".gitignore"), "tmp/\n");
+    const ignored = classifyRepoMutation(path.join(base, "tmp", "x.md"));
+    assert.equal(ignored.isRepoMutation, false);
+    assert.equal(ignored.repoRoot, base);
+    writeFileSync(path.join(base, ".git", "index"), "corrupt");
+    const broken = classifyRepoMutation(path.join(base, "tmp", "x.md"));
+    assert.equal(broken.isRepoMutation, true);
+    assert.equal(classifyRepoMutation(path.join(tmpdir(), "wg-crm-none", "x")).repoRoot, null);
+  } finally {
+    rmSync(base, { recursive: true, force: true });
+  }
 });

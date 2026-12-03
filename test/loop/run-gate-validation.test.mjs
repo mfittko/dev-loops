@@ -1,5 +1,4 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdtemp, mkdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -16,7 +15,7 @@ import {
   defaultReadPrTitle,
   classifyPackageSuites,
 } from "../../scripts/loop/run-gate-validation.mjs";
-import { initGitFixture, runNode } from "../_helpers.mjs";
+import { initGitFixture, runGitFixture, runNode } from "../_helpers.mjs";
 
 // Hermetic: the default PR title reader would otherwise shell out to gh.
 process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
@@ -24,7 +23,7 @@ process.env.DEVLOOPS_SKIP_PR_TITLE_READ = "1";
 const SCRIPT = fileURLToPath(new URL("../../scripts/loop/run-gate-validation.mjs", import.meta.url));
 
 function git(repoRoot, args) {
-  return execFileSync("git", args, { cwd: repoRoot, encoding: "utf8" });
+  return runGitFixture(repoRoot, args);
 }
 
 // The CLI attests the worktree is checked out at the declared --head-sha before
@@ -136,11 +135,14 @@ test("package script reach follows aliases and refuses recursion or unknown shel
 
 test("legacy gate refuses an unknown script entrypoint before execution", async () => {
   const { repoRoot, headSha } = await makeFixtureRepo({ "test:quick": "bun scripts/run-full.mjs" });
+  const marker = path.join(repoRoot, "run-full.marker");
   try {
+    // The entrypoint exists and leaves a marker, so an execution is observable on disk.
+    await writeFile(path.join(repoRoot, "scripts", "run-full.mjs"), `import { writeFileSync } from "node:fs"; writeFileSync(${JSON.stringify(marker)}, "ran");`);
     const out = await runNode(SCRIPT, ["--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate", "--head-sha", headSha, "--suite", "test:quick"], { cwd: repoRoot });
+    await assert.rejects(readFile(marker, "utf8"), { code: "ENOENT" });
     assert.equal(out.code, 1);
     assert.match(out.stderr, /Cannot classify package script/);
-    assert.doesNotMatch(out.stdout, /should-not-run/);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -148,9 +150,9 @@ test("legacy gate refuses a dot-segment alias to full verification", async () =>
   const { repoRoot, headSha } = await makeFixtureRepo({ "test:quick": "bun scripts/../scripts/verify.mjs" });
   try {
     const out = await runNode(SCRIPT, ["--repo", "owner/repo", "--pr", "1", "--gate", "draft_gate", "--head-sha", headSha, "--suite", "test:quick"], { cwd: repoRoot });
+    assert.doesNotMatch(out.stdout, /verify-ran/);
     assert.equal(out.code, 1);
     assert.match(out.stderr, /Full-repository validation must run through/);
-    assert.doesNotMatch(out.stdout, /verify-ran/);
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
@@ -294,8 +296,9 @@ test("per-suite log file is written at the recorded outputPath with the suite's 
     const suite = artifact.suites[0];
     const logContent = await readFile(path.resolve(repoRoot, suite.outputPath), "utf8");
     assert.match(logContent, /passing-ran/);
-    // outputTail is the (possibly-truncated) tail of the same content.
-    assert.ok(logContent.endsWith(suite.outputTail.length > 0 ? suite.outputTail.trimEnd() + "\n" : ""));
+    // The suite output is short, so its tail is the whole log.
+    assert.match(suite.outputTail, /passing-ran/);
+    assert.equal(logContent, suite.outputTail);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

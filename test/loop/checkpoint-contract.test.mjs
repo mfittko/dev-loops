@@ -341,7 +341,7 @@ test("checkpoint-contract CLI rejects a --record-source that does not resolve to
         { cwd },
       );
       assert.equal(code, 1, `expected rejection for --record-source ${badSource}`);
-      assert.match(JSON.parse(stderr).error, /existing, non-empty file/i);
+      assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*existing, non-empty file/i);
     }
   });
 });
@@ -356,17 +356,6 @@ test("checkpoint-contract CLI refuses a present record that does not name the me
     );
     assert.equal(code, 1);
     assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*unrelated\.md.*does not contain.*abcdef/);
-  });
-});
-
-test("checkpoint-contract CLI refuses a nonexistent --record-source with retro_artifact_missing", async () => {
-  await withIsolatedCwd(async (cwd) => {
-    const { code, stderr } = await runNode(
-      ["--state", "complete", "--notes", "ok", "--retro-context", "fresh", "--record-source", "tmp/retro/nope.md", "--repo", "mfittko/dev-loops", "--pr", "5", "--merge-commit", VALID_SHA],
-      { cwd },
-    );
-    assert.equal(code, 1);
-    assert.match(JSON.parse(stderr).error, /retro_artifact_missing.*nope\.md/);
   });
 });
 
@@ -492,6 +481,22 @@ test("resolveCheckpointRepoRoot: falls back to cwd itself outside any git repo",
     assert.equal(resolveCheckpointRepoRoot(tempDir), tempDir);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+test("resolveCheckpointRepoRoot: an ambient GIT_DIR resolves the checkout under test, not the foreign repository", async () => {
+  const mainDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-ambient-"));
+  const foreignDir = await mkdtemp(path.join(os.tmpdir(), "checkpoint-root-foreign-"));
+  const saved = process.env.GIT_DIR;
+  try {
+    initGitFixture(mainDir);
+    initGitFixture(foreignDir);
+    process.env.GIT_DIR = path.join(foreignDir, ".git");
+    assert.equal(realpathSync(resolveCheckpointRepoRoot(mainDir)), realpathSync(mainDir));
+  } finally {
+    if (saved === undefined) delete process.env.GIT_DIR; else process.env.GIT_DIR = saved;
+    await rm(mainDir, { recursive: true, force: true });
+    await rm(foreignDir, { recursive: true, force: true });
   }
 });
 

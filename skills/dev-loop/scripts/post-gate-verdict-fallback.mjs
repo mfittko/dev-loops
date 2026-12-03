@@ -435,7 +435,6 @@ export function renderFallbackGateReviewCommentBody({
   verdict,
   findingsSummary,
   nextAction,
-  blockCleanOnFindingSeverities,
 }) {
   // A clean draft_gate has one legal next step (GATE-COMMENT-REQUIRED-FIELDS); mirrors deriveEffectiveNextAction.
   if (gate === "draft_gate" && verdict === "clean") nextAction = "mark ready for review";
@@ -450,17 +449,6 @@ export function renderFallbackGateReviewCommentBody({
     `**Reviewed head SHA:** \`${headSha}\``,
     `**Verdict:** ${verdict}`,
   ];
-  if (
-    (verdict === "findings_present" || verdict === "blocked")
-    && Array.isArray(blockCleanOnFindingSeverities)
-    && blockCleanOnFindingSeverities.length > 0
-  ) {
-    const sevs = blockCleanOnFindingSeverities.join(", ");
-    // Renderer-only line: hidden in an HTML comment, one field per line at column 0.
-    const hidden = `**Blocking severities:** ${sevs} (clean requires no findings matching these severities)`
-      .replaceAll("-->", "--&gt;").replaceAll("--!>", "--!&gt;").replaceAll("<!--", "&lt;!--");
-    lines.push("<!--", hidden, "-->");
-  }
   lines.push(
     "",
     `**Findings summary:** ${summary}`,

@@ -26,7 +26,7 @@ export async function writeGhStub(tempDir) {
   };
   const requestedReviewersEntry = {
     assertArgs: ["api", "repos/owner/repo/pulls/55/requested_reviewers"],
-    stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }, { login: "reviewer-user" }] }) + "\n",
+    stdout: JSON.stringify({ users: [{ login: "copilot-pull-request-reviewer[bot]" }, { login: "reviewer-user" }, { login: "second-reviewer-user" }] }) + "\n",
   };
   const reviewsEntry = {
     assertArgs: ["api", "repos/owner/repo/pulls/55/reviews"],

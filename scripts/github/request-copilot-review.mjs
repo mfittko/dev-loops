@@ -19,8 +19,8 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { buildSnapshotFromPrFacts, interpretLoopState } from "@dev-loops/core/loop/copilot-loop-state";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
-import { recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mjs";
+import { fetchCopilotRequested, resolveCopilotReviewRequestStatus } from "../loop/_copilot-review-request-status.mjs";
+import { REQUEST_NOT_OBSERVABLE_THRESHOLD, recordUnobservableRequest } from "../loop/_unobservable-review-request-record.mjs";
 import { getLastCopilotReviewHeadSha, resolveCarriedConvergence, resolvePostConvergenceReviewSuppressed } from "../loop/_copilot-convergence-carry.mjs";
 import { resolveCurrentHeadBodyFeedback } from "./_copilot-body-disposition.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -65,13 +65,15 @@ Verification:
   Copilot review that the REST reads above can miss (#1980). If the POST
   succeeded (exit 0) but nothing is observable via either surface within the
   window, this reports "requested" with an eventually-consistent detail
+  below 2 unobservable requests on the head and "copilot_unavailable" at 2 or
+  more (gate coordination then continues to pre_approval_gate without Copilot)
   instead of failing — a genuine 422 (Copilot truly unavailable) still fails
   as "unavailable".
 Debug:
   DEVLOOPS_DEBUG=1      Emit stderr traces when best-effort same-head clean
                             convergence detection falls back to unsuppressed behavior
 Output (stdout, JSON):
-  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_post_convergence_docs_only"|"suppressed_draft",
+  { "ok": true, "status": "requested"|"already-requested"|"unavailable"|"copilot_unavailable"|"suppressed_same_head_clean"|"blocked_by_copilot_comment"|"round_cap_reached"|"no_changes_since_last_review"|"suppressed_post_convergence"|"suppressed_post_convergence_docs_only"|"suppressed_draft",
     "repo": "...", "pr": N, "reviewer": "Copilot", "detail"?: "...",
     "warning"?: "<why the unobservable request could not be recorded; the request itself succeeded>",
     "sameHeadCleanConverged"?: true, "violationCommentIds"?: [N], "completedRounds"?: N, "maxRounds"?: N,
@@ -83,6 +85,7 @@ Request statuses:
   requested                     Copilot review was successfully requested
   already-requested             Copilot review was already observably in progress; no new request needed
   unavailable                   Copilot review is not enabled/requestable and no in-progress evidence was found
+  copilot_unavailable           2 requests on this head were accepted but never observable (request_not_observable); continue to pre_approval_gate without Copilot
   suppressed_same_head_clean    Current head is already clean-converged; no new request is made
   blocked_by_copilot_comment    A non-Copilot PR comment contains @copilot or /copilot; delete the comment(s) first
   round_cap_reached             Maximum Copilot review rounds reached; no further re-requests will be made
@@ -134,7 +137,7 @@ alone — every non-"requested" status (including blocked_by_copilot_comment)
 is a caller-must-branch outcome, not a silent success.
 --silent exit code: 0 only when status is "requested" (a new request was just
 placed this run); non-zero for every other status, including
-already-requested/suppressed_same_head_clean/unavailable/blocked_by_copilot_comment/
+already-requested/copilot_unavailable/suppressed_same_head_clean/unavailable/blocked_by_copilot_comment/
 round_cap_reached/no_changes_since_last_review/suppressed_post_convergence/suppressed_post_convergence_docs_only/
 suppressed_draft. Without
 --silent the JSON body always prints regardless of status. --jq combined with
@@ -208,21 +211,6 @@ export function parseRequestCliArgs(argv) {
   }
   return options;
 }
-function parseRequestedReviewersPayload(text) {
-  let payload;
-  try {
-    payload = JSON.parse(text);
-  } catch {
-    throw new Error(`Invalid JSON from gh: ${text.trim() || "<empty>"}`);
-  }
-  const users = Array.isArray(payload?.users) ? payload.users : [];
-  const teams = Array.isArray(payload?.teams) ? payload.teams : [];
-  return {
-    users,
-    teams,
-    requested: users.some((user) => isSanctionedCopilotReviewerLogin(user?.login)),
-  };
-}
 function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
   let payload;
   try {
@@ -249,18 +237,6 @@ function parseReviewsPayload(text, { draftGateResetAtMs = null } = {}) {
     hasBodyFindingOnCurrentHead: reviewSummary.hasBodyFindingOnCurrentHead,
     reviewSummary,
   };
-}
-async function fetchRequestedReviewers({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["api", `repos/${repo}/pulls/${pr}/requested_reviewers`],
-    env,
-  );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh command failed: ${detail}`);
-  }
-  return parseRequestedReviewersPayload(result.stdout);
 }
 async function fetchCopilotReviewIds({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const result = await runChild(
@@ -391,10 +367,10 @@ export async function isCopilotReviewObservableViaGraphql(
 }
 
 async function fetchCopilotReviewState(options, runtime) {
-  const requestedReviewers = await fetchRequestedReviewers(options, runtime);
+  const requested = await fetchCopilotRequested(options, runtime);
   const reviews = await fetchCopilotReviewIds(options, runtime);
   return {
-    requested: requestedReviewers.requested,
+    requested,
     prData: reviews.prData,
     copilotReviewIds: reviews.copilotReviewIds,
     copilotReviewPresent: reviews.copilotReviewPresent,
@@ -425,7 +401,8 @@ async function resolveBodyFeedbackFacts(options, runtime, priorReviewState, revi
     copilotPriorHeadBodyFeedbackUnresolved: bodyFeedback.copilotPriorHeadBodyFeedbackUnresolved,
   };
 }
-async function detectSameHeadCleanConvergence(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+// The loop interpretation both convergence detectors read: live threads and the reconciled request status, folded into one snapshot.
+async function interpretCurrentHead(options, runtime, priorReviewState, refinementConfig) {
   const {
     requested = false,
     prData = null,
@@ -434,6 +411,46 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
     hasSubmittedReviewOnCurrentHead = false,
     latestSubmittedReviewOnCurrentHeadAt = null,
   } = priorReviewState;
+  const threadsPayload = await fetchGithubReviewThreadsPayload(
+    { repo: options.repo, pr: options.pr },
+    runtime,
+  );
+  const parsedThreads = parseReviewThreads(threadsPayload);
+  const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
+    {
+      repo: options.repo,
+      pr: options.pr,
+      reviewSummary: {
+        hasPendingReviewOnCurrentHead,
+        hasSubmittedReviewOnCurrentHead,
+        latestSubmittedReviewOnCurrentHeadAt,
+        // Includes an error review (ADR 0114), so a request it answered settles.
+        latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
+      },
+      copilotRequested: requested,
+    },
+    runtime,
+  );
+  const snapshot = buildSnapshotFromPrFacts({
+    prData,
+    prNumber: options.pr,
+    copilotReviewRequestStatus,
+    copilotReviewPresent,
+    copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
+    unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
+    actionableThreadCount: parsedThreads.summary.actionableThreads,
+    copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
+    copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
+    ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
+  });
+  return interpretLoopState(snapshot, refinementConfig);
+}
+async function detectSameHeadCleanConvergence(options, runtime, priorReviewState = {}, refinementConfig = {}) {
+  const {
+    prData = null,
+    hasPendingReviewOnCurrentHead = false,
+    hasSubmittedReviewOnCurrentHead = false,
+  } = priorReviewState;
   if (typeof options.sameHeadCleanConverged === "boolean") {
     return options.sameHeadCleanConverged;
   }
@@ -441,40 +458,7 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
     return false;
   }
   try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload(
-      { repo: options.repo, pr: options.pr },
-      runtime,
-    );
-    const parsedThreads = parseReviewThreads(threadsPayload);
-    const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-      {
-        repo: options.repo,
-        pr: options.pr,
-        reviewSummary: {
-          hasPendingReviewOnCurrentHead,
-          hasSubmittedReviewOnCurrentHead,
-          latestSubmittedReviewOnCurrentHeadAt,
-          // Includes an error review (ADR 0114), so a request it answered settles.
-          latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-        },
-        copilotRequested: requested,
-      },
-      runtime,
-    );
-    const snapshot = buildSnapshotFromPrFacts({
-      prData,
-      prNumber: options.pr,
-      copilotReviewRequestStatus,
-      copilotReviewPresent,
-      copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-      unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-      actionableThreadCount: parsedThreads.summary.actionableThreads,
-      copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-      copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-      ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-    });
-    const interpretation = interpretLoopState(snapshot, refinementConfig);
-    return interpretation.sameHeadCleanConverged;
+    return (await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig)).sameHeadCleanConverged;
   } catch (error) {
     if (runtime?.env?.DEVLOOPS_DEBUG === "1") {
       const detail = error instanceof Error ? error.message : String(error);
@@ -484,51 +468,11 @@ async function detectSameHeadCleanConvergence(options, runtime, priorReviewState
   }
 }
 async function detectRoundCapAutoRerequestEligibility(options, runtime, priorReviewState = {}, refinementConfig = {}) {
-  const {
-    requested = false,
-    prData = null,
-    copilotReviewPresent = false,
-    hasPendingReviewOnCurrentHead = false,
-    hasSubmittedReviewOnCurrentHead = false,
-    latestSubmittedReviewOnCurrentHeadAt = null,
-  } = priorReviewState;
-  if (prData === null) {
+  if ((priorReviewState.prData ?? null) === null) {
     return { eligible: false, interpretation: null };
   }
   try {
-    const threadsPayload = await fetchGithubReviewThreadsPayload(
-      { repo: options.repo, pr: options.pr },
-      runtime,
-    );
-    const parsedThreads = parseReviewThreads(threadsPayload);
-    const copilotReviewRequestStatus = await resolveCopilotReviewRequestStatus(
-      {
-        repo: options.repo,
-        pr: options.pr,
-        reviewSummary: {
-          hasPendingReviewOnCurrentHead,
-          hasSubmittedReviewOnCurrentHead,
-          latestSubmittedReviewOnCurrentHeadAt,
-          // Includes an error review (ADR 0114), so a request it answered settles.
-          latestCopilotReviewOnCurrentHeadAt: priorReviewState.reviewSummary?.latestCopilotReviewOnCurrentHeadAt ?? null,
-        },
-        copilotRequested: requested,
-      },
-      runtime,
-    );
-    const snapshot = buildSnapshotFromPrFacts({
-      prData,
-      prNumber: options.pr,
-      copilotReviewRequestStatus,
-      copilotReviewPresent,
-      copilotReviewOnCurrentHead: hasSubmittedReviewOnCurrentHead,
-      unresolvedThreadCount: parsedThreads.summary.unresolvedThreads,
-      actionableThreadCount: parsedThreads.summary.actionableThreads,
-      copilotReviewRoundCount: priorReviewState.completedCopilotReviewRounds ?? 0,
-      copilotErrorReviewCountOnCurrentHead: priorReviewState.reviewSummary?.errorReviewCountOnCurrentHead,
-      ...(await resolveBodyFeedbackFacts(options, runtime, priorReviewState, parsedThreads.threads)),
-    });
-    const interpretation = interpretLoopState(snapshot, refinementConfig);
+    const interpretation = await interpretCurrentHead(options, runtime, priorReviewState, refinementConfig);
     return {
       eligible: interpretation.state === "ready_to_rerequest_review" && interpretation.autoRerequestEligible === true,
       interpretation,
@@ -721,6 +665,9 @@ async function performRequest(
       };
     }
   }
+  // The one config load of this request; a config load error throws config_load_failed
+  // and the round cap never falls back to a default.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot });
   // Operator-marker suppression, checked BEFORE the round-cap logic so a
   // below-cap re-request cannot immediately re-strand the withdrawn head. The
   // shared resolver is the one the gate coordination detector calls; it
@@ -743,12 +690,12 @@ async function performRequest(
   if (fixerDisposition?.warning) advisory.fixerDispositionWarning = { warning: fixerDisposition.warning, incomplete: fixerDisposition.incomplete };
   if (currentHeadSha && !before.requested && !before.hasPendingReviewOnCurrentHead && !before.hasSubmittedReviewOnCurrentHead) {
     const markerCarry = await resolvePostConvergenceReviewSuppressed(
-      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules((await loadDevLoopConfigStrict({ repoRoot })).config) },
+      { repo: options.repo, pr: options.pr, currentHeadSha, prData: before.prData, copilotReviewRequestStatus: "none", rules: resolveClassifyRules(config) },
       { ...runtime, checkpointDir: options.checkpointDir },
     );
     if (markerCarry.carried) {
       // The status names the mode, as carriedStatus below does.
-      const strict = resolveRequireCopilotConvergenceAtLatestHead((await loadDevLoopConfigStrict({ repoRoot })).config);
+      const strict = resolveRequireCopilotConvergenceAtLatestHead(config);
       return {
         ok: true,
         status: strict ? SUPPRESSED_POST_CONVERGENCE_DOCS_ONLY_STATUS : SUPPRESSED_POST_CONVERGENCE_STATUS,
@@ -787,9 +734,6 @@ async function performRequest(
     });
   let refinementConfig = { maxCopilotRounds: 5 };
   let maxRounds = 5; // Built-in default; overridden by config when it carries a valid cap
-  // A config load error throws config_load_failed: the round cap never
-  // falls back to a default.
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
   refinementConfig = resolveRefinement(config);
   requireCopilotConvergenceAtLatestHead = resolveRequireCopilotConvergenceAtLatestHead(config);
   // Light-dispatched PRs enforce the COMPOSED cap —
@@ -1039,13 +983,22 @@ async function performRequest(
     // report Copilot unavailable after repeated unobservable requests.
     // The POST already succeeded, so a failed record write is a warning, not a failure.
     let recordWarning = null;
+    let unobservableRequests = 0;
     try {
-      await recordUnobservableRequest(
+      const record = await recordUnobservableRequest(
         { repo: options.repo, pr: options.pr, headSha: currentHeadSha },
         { checkpointDir: runtime.checkpointDir },
       );
+      unobservableRequests = record?.unobservableRequests ?? 0;
     } catch (error) {
       recordWarning = `could not record the unobservable request: ${error?.message ?? error}`;
+    }
+    if (unobservableRequests >= REQUEST_NOT_OBSERVABLE_THRESHOLD) {
+      return ({
+        ...requestResult,
+        status: "copilot_unavailable",
+        detail: `request_not_observable: ${unobservableRequests} Copilot review requests on this head were accepted but never observable; gate coordination continues to pre_approval_gate without Copilot.`,
+      });
     }
     return ({
       ...requestResult,
@@ -1085,7 +1038,7 @@ export async function runCli(
   // --silent exit-code contract (see USAGE "Status contract" above): 0 only
   // for status "requested", never derived from `ok`.
   const silentOk = options.silent ? result.status === "requested" : undefined;
-  setExitCode(emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: silentOk }));
+  setExitCode(emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: silentOk }));
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseRequestCliArgs(process.argv.slice(2)).help);

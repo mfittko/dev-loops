@@ -51,11 +51,12 @@ async function removeParseFailedArtifact(argv) {
 export function parseResolveValidationArgs(argv) {
   const args = [...argv];
   if (args.includes("--help") || args.includes("-h")) return { help: true };
-  const indices = args.flatMap((arg, index) => arg === "--profile" ? [index] : []);
-  if (indices.length !== 1 || !args[indices[0] + 1]) throw new Error("exactly one --profile is required");
-  const profile = args[indices[0] + 1];
+  const indices = args.flatMap((arg, index) => arg === "--profile" || arg.startsWith("--profile=") ? [index] : []);
+  const inline = indices.length === 1 && args[indices[0]].startsWith("--profile=");
+  const profile = inline ? args[indices[0]].slice("--profile=".length) : args[indices[0] + 1];
+  if (indices.length !== 1 || !profile) throw new Error("exactly one --profile is required");
   if (!["targeted", "full-repository"].includes(profile)) throw new Error("--profile must be targeted or full-repository");
-  args.splice(indices[0], 2);
+  args.splice(indices[0], inline ? 1 : 2);
   const hasSuite = args.some((arg) => arg === "--suite" || arg.startsWith("--suite="));
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
   if (profile === "full-repository" && !hasSuite) args.push("--suite", "verify");
@@ -110,7 +111,7 @@ export function readCheckoutValidation(repoRoot) {
   return { validation: resolveValidationConfig({ validation: parsed.data }) };
 }
 
-// ADR 0192 (ADR0192-PATHS-ONLY-ADMIT): `paths` is never executed by the gate, so a difference in `paths`
+// GATE-EXEC-VALIDATION-RESOLUTION: `paths` is never executed by the gate, so a difference in `paths`
 // alone is admitted. Any other difference refuses. Execution reads only the base block, and a targeted
 // request's suites are replaced by the suites the base paths select in `resolveValidation`.
 export function validationDifferenceRefusal(checkout, base) {
@@ -124,7 +125,7 @@ export function validationDifferenceRefusal(checkout, base) {
 const SECRET_ENV = /token|secret|password|passwd|credential|api_?key|^gh_|^github_|^npm_/i;
 // Inherited Git repository pointers would aim a Git command at another repository.
 const GIT_POINTER_ENV = /^git_(dir|work_tree|index_file)$/i;
-const commandEnv = (env) => Object.fromEntries(Object.entries(env).filter(([key]) => !SECRET_ENV.test(key) && !GIT_POINTER_ENV.test(key)));
+export const commandEnv = (env) => Object.fromEntries(Object.entries(env).filter(([key]) => !SECRET_ENV.test(key) && !GIT_POINTER_ENV.test(key)));
 
 // Run the declared full command (the base branch's `validation.fullCommand`,
 // never PR content) through `sh -c` and shape its result like a package suite.
@@ -189,7 +190,8 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     };
     const beforeProblem = currentTreeProblem();
     if (beforeProblem) return incomplete(beforeProblem.reason, beforeProblem);
-    const stale = await staleBaseReason({ head: options.headSha, cwd: repoRoot, env });
+    // A draft_gate round runs at a stale head; only pre_approval_gate needs the current base.
+    const stale = options.gate === "draft_gate" ? null : await staleBaseReason({ head: options.headSha, cwd: repoRoot, env });
     if (stale) return incomplete(stale);
     const checkout = readCheckoutValidation(repoRoot);
     if (checkout.reason) return incomplete(checkout.reason);
@@ -197,9 +199,13 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     if (base.reason) return incomplete(base.reason);
     // A PR that edits its own validation block never runs what it declared.
     const refusal = validationDifferenceRefusal(checkout.validation, base.validation);
-    if (refusal) return incomplete(refusal);
+    if (refusal) {
+      // GATE-EXEC-BASE-REFRESH: a stale draft_gate head can differ from the base block because the base moved on or because the PR edited it; the reason names both.
+      const staleDraft = options.gate === "draft_gate" ? await staleBaseReason({ head: options.headSha, cwd: repoRoot, env }) : null;
+      return incomplete(staleDraft ? `${refusal} The head is also stale: ${staleDraft}` : refusal);
+    }
     const { mode, fullCommand } = base.validation;
-    // ADR 0192: an admitted paths-only difference must not let checkout `paths` choose the suites.
+    // GATE-EXEC-VALIDATION-RESOLUTION: an admitted paths-only difference must not let checkout `paths` choose the suites.
     // The base paths select the suites for the PR's changed paths. When they select full-repository validation or no gate suite,
     // the full-repository profile runs, as it does with no difference; a PR cannot narrow it.
     let runOptions = options;

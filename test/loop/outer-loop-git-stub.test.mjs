@@ -3,7 +3,7 @@ import { spawnSync } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import test from "node:test";
+import { test } from "bun:test";
 
 import { writeGitStub } from "./outer-loop-test-helpers.mjs";
 
@@ -21,7 +21,7 @@ test("writeGitStub forwards only the four trust-read shapes and exits 97 for eve
     ]) assert.equal(run(args), 97, args.join(" "));
     // Accepted forms reach real git (not exit 97); in a non-repo cwd real git fails with another status.
     for (const args of [
-      ["symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+      ["symbolic-ref", "refs/remotes/origin/HEAD"],
       ["rev-parse", "--verify", "--quiet", "origin/main^{commit}"],
       ["ls-tree", "--full-tree", "--name-only", "origin/main", "--", ".devloops"],
       ["show", "origin/main:.devloops"],

@@ -6,15 +6,18 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
+import { resolveFanoutGroups } from "@dev-loops/core/config";
+import { orderAnglesByCatalog } from "@dev-loops/core/loop/gate-fanin";
 
 import {
   buildCarryForwardPlan,
   main,
   parseResolveAngleCarryForwardCliArgs,
+  planOverWriterUnits,
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { buildLogPath, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath, buildGateContext, main as writeGateContextMain, readFullLabel, readGateContext, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer
@@ -75,12 +78,15 @@ test("async Git runner surfaces the close signal and keeps a null exit code as 1
 
 // Run the CLI main() against a repoRoot and return the parsed JSON result it
 // writes to stdout (default emitResult mode).
-async function runMain(argv, { repoRoot }) {
+// No CLI test spawns gh: the label read fails like an offline host (fail closed to labelled) unless a test injects `run`.
+const OFFLINE = { run: async () => ({ code: 1, stdout: "", stderr: "offline" }), evaluateSize: async () => null };
+
+async function runMain(argv, { repoRoot, ...deps }) {
   const chunks = [];
   const orig = process.stdout.write;
   process.stdout.write = (chunk) => { chunks.push(String(chunk)); return true; };
   try {
-    await main(argv, { repoRoot });
+    await main(argv, { repoRoot, ...OFFLINE, ...deps });
   } finally {
     process.stdout.write = orig;
   }
@@ -89,7 +95,7 @@ async function runMain(argv, { repoRoot }) {
 
 // Run main() capturing stdout+stderr and the exit code, WITHOUT parsing — for the
 // fail-closed paths where main writes an error and sets process.exitCode = 1.
-async function runMainRaw(argv, { repoRoot }) {
+async function runMainRaw(argv, { repoRoot, ...deps }) {
   const out = [];
   const err = [];
   const origOut = process.stdout.write;
@@ -99,7 +105,7 @@ async function runMainRaw(argv, { repoRoot }) {
   process.stderr.write = (chunk) => { err.push(String(chunk)); return true; };
   process.exitCode = 0;
   try {
-    await main(argv, { repoRoot });
+    await main(argv, { repoRoot, ...OFFLINE, ...deps });
     return { stdout: out.join(""), stderr: err.join(""), exitCode: process.exitCode };
   } finally {
     process.stdout.write = origOut;
@@ -108,17 +114,20 @@ async function runMainRaw(argv, { repoRoot }) {
   }
 }
 
-async function makeCarryForwardRepo({ mandatoryAngles = [], perAngle, mutate, verdict = "clean", findings = [] }) {
+async function makeCarryForwardRepo({ mandatoryAngles = [], optionalAngles = [], perAngle, mutate, verdict = "clean", findings = [], maxAnglesPerGroup = 1, noGroups = false }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "carry-forward-cli-"));
   git(repoRoot, ["init", "-q"]);
   git(repoRoot, ["config", "user.email", "test@example.com"]);
   git(repoRoot, ["config", "user.name", "Test"]);
-  const angleLines = mandatoryAngles.length > 0
-    ? mandatoryAngles.map((name) => `      - name: ${name}\n        mandatory: true`).join("\n")
-    : "      []";
+  const angleEntries = [
+    ...mandatoryAngles.map((name) => `      - name: ${name}\n        mandatory: true`),
+    ...optionalAngles.map((name) => `      - name: ${name}`),
+  ];
+  const angleLines = angleEntries.length > 0 ? angleEntries.join("\n") : "      []";
   await writeFile(
     path.join(repoRoot, ".devloops.yaml"),
-    `version: 1\ngates:\n  draft:\n    angles:\n${angleLines}\n`,
+    // maxAnglesPerGroup 1 keeps each ungrouped angle its own base unit, so a fresh mandatory angle never shares a unit with a carried one.
+    `version: 1\ngates:\n  fanout:\n    maxAnglesPerGroup: ${maxAnglesPerGroup}\n${noGroups ? "    groups: []\n" : ""}  draft:\n    angles:\n${angleLines}\n`,
     "utf8",
   );
   const base = {
@@ -204,9 +213,227 @@ test("buildCarryForwardPlan attributes copilot-body to configured perAngle rows 
   for (const entry of plan.mustRerun) assert.match(entry.reason, /attribution is ambiguous/);
 });
 
-test("buildCarryForwardPlan still fails closed on non-synthetic or case-drifted copilot-body angles", () => {
+test("buildCarryForwardPlan re-runs non-synthetic or case-drifted copilot-body angles", () => {
   for (const angle of ["copilot-body-x", "Copilot-Body"]) {
-    assert.throws(() => buildCarryForwardPlan({ log: withFindings(cleanLog, [bodyFinding(angle)]), changedFiles: ["docs/guide.md"] }), /matches no provenance\.perAngle entry/);
+    const plan = buildCarryForwardPlan({ log: withFindings(cleanLog, [bodyFinding(angle)]), changedFiles: ["docs/guide.md"] });
+    assert.ok(plan.mustRerun.some((m) => m.angle === angle), `${angle} must re-run`);
+  }
+});
+
+test("buildCarryForwardPlan carries a base unit whole or not at all (base_unit_rerun)", () => {
+  const delta = { log: cleanLog, changedFiles: ["docs/guide.md"] };
+  const names = (list) => list.map((e) => e.angle).sort();
+  // A unit with a re-run member (docs) pulls every carried member into mustRerun.
+  const whole = buildCarryForwardPlan({ ...delta, baseUnits: [["correctness", "coverage", "docs"]] });
+  assert.deepEqual(whole.carried, []);
+  assert.deepEqual(names(whole.mustRerun), ["correctness", "coverage", "docs"]);
+  assert.deepEqual(whole.mustRerun.filter((m) => m.angle !== "docs").map((m) => m.reason), ["base_unit_rerun", "base_unit_rerun"]);
+  // A unit with no re-run member still carries every eligible angle.
+  const split = buildCarryForwardPlan({ ...delta, baseUnits: [["correctness", "coverage"], ["docs"]] });
+  assert.deepEqual(names(split.carried), ["correctness", "coverage"]);
+  // A mandatory angle and an operator --rerun-angle each pull their whole unit.
+  const mandatory = buildCarryForwardPlan({ log: cleanLog, changedFiles: [], deltaComplete: true, alwaysRerun: ["docs"], baseUnits: [["correctness", "docs"], ["coverage"]] });
+  assert.deepEqual(names(mandatory.carried), ["coverage"]);
+  const operator = buildCarryForwardPlan({ log: cleanLog, changedFiles: [], deltaComplete: true, rerunAngles: ["coverage"], baseUnits: [["correctness", "coverage"], ["docs"]] });
+  assert.deepEqual(names(operator.carried), ["docs"]);
+  assert.equal(operator.mustRerun.find((m) => m.angle === "correctness").reason, "base_unit_rerun");
+});
+
+test("buildCarryForwardPlan moves the docs-surface unit whole when contract-surface, a fresh angle or a delta-suffixed angle re-runs", () => {
+  const unit = [["link-check", "config-drift", "contract-surface"]];
+  const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 3, perAngle: [
+    { angle: "link-check", reviewer: "r1" }, { angle: "config-drift", reviewer: "r2" }, { angle: "contract-surface", reviewer: "r3" },
+  ] } };
+  const rerunOnly = (plan) => plan.mustRerun.map((m) => `${m.angle}:${m.reason}`).sort();
+  const viaMandatory = buildCarryForwardPlan({ log, changedFiles: [], deltaComplete: true, alwaysRerun: ["contract-surface"], baseUnits: unit });
+  assert.deepEqual(viaMandatory.carried, []);
+  assert.deepEqual(rerunOnly(viaMandatory).filter((r) => !r.startsWith("contract-surface")), ["config-drift:base_unit_rerun", "link-check:base_unit_rerun"]);
+  // A fresh always-re-run angle with no prior row re-runs its unit's carried members.
+  const fresh = buildCarryForwardPlan({ log, changedFiles: [], deltaComplete: true, alwaysRerun: ["docs"], baseUnits: [[...unit[0], "docs"]] });
+  assert.deepEqual(fresh.carried, []);
+  assert.equal(fresh.mustRerun.length, 3);
+  // A delta-suffixed angle re-runs and counts toward its base angle's unit, so a carried member moves with it.
+  const suffixed = { ...log, provenance: { distinctReviewers: 3, perAngle: [
+    { angle: "link-check-delta-at-abc1234", reviewer: "r1" }, { angle: "config-drift", reviewer: "r2" }, { angle: "contract-surface", reviewer: "r3" },
+  ] } };
+  const plan = buildCarryForwardPlan({ log: suffixed, changedFiles: [], deltaComplete: true, alwaysRerun: ["contract-surface"], baseUnits: unit });
+  assert.deepEqual(plan.carried, []);
+  assert.deepEqual(plan.mustRerun.map((m) => m.angle).sort(), ["config-drift", "contract-surface", "link-check-delta-at-abc1234"]);
+  assert.equal(plan.mustRerun.find((m) => m.angle === "config-drift").reason, "base_unit_rerun");
+});
+
+test("buildCarryForwardPlan moves the docs-surface unit whole when a delta touches only contract-surface, and carries all three when it touches none", () => {
+  const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 3, perAngle: [
+    { angle: "link-check", reviewer: "r1" }, { angle: "config-drift", reviewer: "r2" }, { angle: "contract-surface", reviewer: "r3" },
+  ] } };
+  const baseUnits = [["link-check", "config-drift", "contract-surface"]];
+  // A source file is claimed by contract-surface alone, so the delta drives the unit's re-run.
+  const touched = buildCarryForwardPlan({ log, changedFiles: ["src/foo.mjs"], deltaComplete: true, baseUnits });
+  assert.deepEqual(touched.carried, []);
+  assert.deepEqual(touched.mustRerun.filter((m) => m.angle !== "contract-surface").map((m) => `${m.angle}:${m.reason}`).sort(), ["config-drift:base_unit_rerun", "link-check:base_unit_rerun"]);
+  // A test file touches none of the three surfaces, so the unit has no re-run member and all three carry.
+  const untouched = buildCarryForwardPlan({ log, changedFiles: ["test/foo.test.mjs"], deltaComplete: true, baseUnits });
+  assert.deepEqual(untouched.carried.map((c) => c.angle).sort(), ["config-drift", "contract-surface", "link-check"]);
+  assert.deepEqual(untouched.mustRerun, []);
+});
+
+test("CLI derives base units over the prior angles plus the always-re-run angles", async () => {
+  // docs is mandatory with no prior row; link-check shares its shipped docs-surface unit, so it must not carry.
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    mandatoryAngles: ["docs"],
+    perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
+    mutate: async (root) => {
+      await writeFile(path.join(root, "src/foo.mjs"), "export function foo() { return 2; }\n", "utf8");
+    },
+  });
+  try {
+    const result = await runMain([
+      "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha,
+    ], { repoRoot });
+    assert.equal(result.ok, true);
+    assert.ok(!result.carried.some((c) => c.angle === "link-check"), "link-check shares docs-surface with the fresh docs angle");
+    assert.equal(result.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("buildCarryForwardPlan re-runs a carried angle whose unit holds a resolved angle that is new at this head", () => {
+  const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 2, perAngle: [
+    { angle: "link-check", reviewer: "r1" }, { angle: "config-drift", reviewer: "r2" },
+  ] } };
+  const baseUnits = [["link-check", "config-drift", "contract-surface"]];
+  const args = { log, changedFiles: [], deltaComplete: true, baseUnits };
+  assert.deepEqual(buildCarryForwardPlan(args).carried.map((c) => c.angle), ["link-check", "config-drift"]);
+  const plan = buildCarryForwardPlan({ ...args, freshAngles: ["link-check", "contract-surface"] });
+  assert.deepEqual(plan.carried, []);
+  assert.deepEqual(plan.mustRerun.map((m) => `${m.angle}:${m.reason}`).sort(), ["config-drift:base_unit_rerun", "link-check:base_unit_rerun"]);
+});
+
+test("CLI derives base units over the angles the head resolves, so a group member new at this head re-runs its carried sibling", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    optionalAngles: ["link-check", "contract-surface", "correctness"],
+    perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
+    mutate: async (root) => {
+      await writeFile(path.join(root, "src/foo.mjs"), "export function foo() { return 2; }\n", "utf8");
+    },
+  });
+  try {
+    // The base diff (origin/main...HEAD) resolves the head's angles; the fixture has no remote, so point the ref at the first commit.
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", prevHead]);
+    const result = await runMain([
+      "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha,
+    ], { repoRoot });
+    assert.equal(result.ok, true);
+    assert.equal(result.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("planOverWriterUnits derives the units over the writer's angle set: a touched prior angle the head no longer resolves does not shift the auto-chunk boundary", () => {
+  // Default maxAnglesPerGroup (5), no configured groups: ungrouped angles chunk by position.
+  const pool = ["link-check", "correctness", "coverage", "determinism", "state-concurrency", "input-validation"];
+  const config = { gates: { fanout: { groups: [] } } };
+  const deriveUnits = (angles) => resolveFanoutGroups(config, "draft", orderAnglesByCatalog([...new Set(angles)], pool)).map((g) => g.angles);
+  const log = { headSha: "aaaaaaa", verdict: "clean", provenance: { distinctReviewers: 6, perAngle: pool.map((angle) => ({ angle, reviewer: `r-${angle}` })) } };
+  // The delta touches link-check's docs surface; the head resolves the first four code angles, not link-check.
+  const fixedAngles = pool.slice(1, 5);
+  const plan = planOverWriterUnits({
+    priorAngles: pool, fixedAngles, deriveUnits,
+    buildPlan: (baseUnits) => buildCarryForwardPlan({ log, changedFiles: ["docs/guide.md"], deltaComplete: true, baseUnits, freshAngles: fixedAngles }),
+  });
+  assert.deepEqual(plan.mustRerun.map((m) => m.angle), ["link-check"]);
+  const carried = new Set(plan.carried.map((c) => c.angle));
+  assert.deepEqual([...carried].sort(), pool.slice(1).sort());
+  // The writer sees the resolved angles plus the carried ones; every unit over that set is wholly carried, so no dispatch unit splits one.
+  for (const unit of deriveUnits([...fixedAngles, ...carried])) assert.ok(unit.every((a) => carried.has(a)), `unit ${unit} is split`);
+});
+
+test("CLI label read: a labelled, an unlabelled and a failing gh read each resolve through the injected runner", async () => {
+  const labelled = { code: 0, stdout: JSON.stringify({ labels: [{ name: "gate:full" }] }), stderr: "" };
+  const unlabelled = { code: 0, stdout: JSON.stringify({ labels: [] }), stderr: "" };
+  const calls = [];
+  const resolved = async (run) => {
+    const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+      optionalAngles: ["link-check", "contract-surface", "correctness"],
+      perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
+      mutate: async (root) => { await writeFile(path.join(root, "src/foo.mjs"), "export function foo() { return 2; }\n", "utf8"); },
+    });
+    try {
+      git(repoRoot, ["update-ref", "refs/remotes/origin/main", prevHead]);
+      return await runMain(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha], { repoRoot, run });
+    } finally {
+      await rm(repoRoot, { recursive: true, force: true });
+    }
+  };
+  const reasonOfLinkCheck = (result) => result.mustRerun.find((m) => m.angle === "link-check")?.reason;
+  for (const answer of [labelled, unlabelled, { code: 1, stdout: "", stderr: "boom" }]) {
+    const result = await resolved(async (...args) => { calls.push(args); return answer; });
+    assert.equal(result.ok, true);
+    // The read goes through the injected runner with a bounded timeout, never a live gh.
+    assert.equal(calls.at(-1)[4].timeoutMs > 0, true);
+    if (answer !== unlabelled) assert.equal(reasonOfLinkCheck(result), "base_unit_rerun");
+  }
+  assert.equal(calls.length, 3);
+});
+
+test("readFullLabel reads the label: unlabelled is false, labelled is true, an ENOENT runner fails closed with the error", async () => {
+  const answer = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
+  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([]) }), { fullLabel: false });
+  assert.deepEqual(await readFullLabel({ repo: "o/n", pr: 7 }, { run: answer([{ name: "gate:full" }]) }), { fullLabel: true });
+  const missing = Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" });
+  const closed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw missing; } });
+  assert.equal(closed.fullLabel, true);
+  assert.equal(closed.error, missing);
+  for (const code of ["EACCES", "EAGAIN"]) {
+    const spawnError = Object.assign(new Error(`spawn gh ${code}`), { code });
+    const failed = await readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw spawnError; } });
+    assert.equal(failed.fullLabel, true, code);
+    assert.equal(failed.error, spawnError);
+  }
+  await assert.rejects(readFullLabel({ repo: "o/n", pr: 7 }, { run: async () => { throw new ReferenceError("x is not defined"); } }), ReferenceError);
+});
+
+test("CLI label read: a timed-out gh read fails closed to labelled and a non-gh error propagates", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    optionalAngles: ["link-check", "contract-surface", "correctness"],
+    perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
+    mutate: async (root) => { await writeFile(path.join(root, "src/foo.mjs"), "export function foo() { return 2; }\n", "utf8"); },
+  });
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", prevHead]);
+    const argv = ["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha];
+    const timedOut = await runMain(argv, { repoRoot, run: async () => ({ code: null, stdout: "", stderr: "", timedOut: true }) });
+    assert.equal(timedOut.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
+    for (const [code, message] of [["RATE_LIMITED", "gh command failed: secondary rate limit"], ["GH_THROTTLE_UNAVAILABLE", "gh throttle unavailable: slot timeout"], ["ENOENT", "spawn gh ENOENT"]]) {
+      const closed = await runMain(argv, { repoRoot, run: async () => { throw Object.assign(new Error(message), { code }); } });
+      assert.equal(closed.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun", code);
+    }
+    const badJson = await runMain(argv, { repoRoot, run: async () => ({ code: 0, stdout: "not json", stderr: "" }) });
+    assert.equal(badJson.mustRerun.find((m) => m.angle === "link-check")?.reason, "base_unit_rerun");
+    const failed = await runMainRaw(argv, { repoRoot, run: async () => { throw new TypeError("not a gh failure"); } });
+    assert.equal(failed.exitCode, 1);
+    assert.match(failed.stderr, /not a gh failure/);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("CLI size-budget read: a throwing size-budget read does not abort the resolver", async () => {
+  const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
+    optionalAngles: ["link-check", "contract-surface", "correctness"],
+    perAngle: [{ angle: "link-check", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }],
+    mutate: async (root) => { await writeFile(path.join(root, "src/foo.mjs"), "export function foo() { return 2; }\n", "utf8"); },
+  });
+  try {
+    git(repoRoot, ["update-ref", "refs/remotes/origin/main", prevHead]);
+    let asked = 0;
+    const result = await runMain(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha], { repoRoot, evaluateSize: async () => { asked++; throw new Error("size read failed"); } });
+    assert.equal(asked, 1);
+    assert.equal(result.ok, true);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
@@ -519,7 +746,7 @@ test("CLI carries code angles + Copilot convergence across an integrate-only bas
     git(repoRoot, ["init", "-q", "-b", "main"]);
     git(repoRoot, ["config", "user.email", "test@example.com"]);
     git(repoRoot, ["config", "user.name", "Test"]);
-    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  draft: {}\n", "utf8");
+    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  fanout:\n    maxAnglesPerGroup: 1\n  draft: {}\n", "utf8");
     await mkdir(path.join(repoRoot, "src"), { recursive: true });
     await mkdir(path.join(repoRoot, "docs"), { recursive: true });
     await writeFile(path.join(repoRoot, "src/foo.mjs"), "export const foo = 1;\n", "utf8");
@@ -582,7 +809,7 @@ test("CLI excludes against the CONFIGURED base branch, not a hardcoded origin/ma
     git(repoRoot, ["init", "-q", "-b", "release-1"]);
     git(repoRoot, ["config", "user.email", "test@example.com"]);
     git(repoRoot, ["config", "user.name", "Test"]);
-    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\nworkflow:\n  baseBranch: release-1\ngates:\n  draft: {}\n", "utf8");
+    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\nworkflow:\n  baseBranch: release-1\ngates:\n  fanout:\n    maxAnglesPerGroup: 1\n  draft: {}\n", "utf8");
     await mkdir(path.join(repoRoot, "src"), { recursive: true });
     await mkdir(path.join(repoRoot, "docs"), { recursive: true });
     await writeFile(path.join(repoRoot, "src/other.mjs"), "export const other = 1;\n", "utf8");
@@ -1193,22 +1420,43 @@ test("a prior finding on a base angle forces every case-drifted row sharing it t
   assert.ok(rerun.includes("Coverage"), "the case-drifted sibling must re-run too, not silently carry");
 });
 
-test("buildCarryForwardPlan fails closed when a prior finding's angle matches no provenance.perAngle entry", () => {
-  assert.throws(
-    () => buildCarryForwardPlan({
-      log: {
-        headSha: "aaaaaaa",
-        verdict: "clean",
-        findings: [{ angle: "typo-ed-angle", severity: "nice-to-have", summary: "open nit" }],
-        provenance: {
-          distinctReviewers: 1,
-          perAngle: [{ angle: "correctness", reviewer: "review-a" }],
-        },
-      },
-      changedFiles: ["docs/guide.md"],
-    }),
-    /matches no provenance\.perAngle entry/,
-  );
+const orphanLog = {
+  headSha: "aaaaaaa",
+  verdict: "clean",
+  findings: [{ angle: "typo-ed-angle", severity: "nice-to-have", summary: "open nit" }],
+  provenance: {
+    distinctReviewers: 1,
+    perAngle: [{ angle: "correctness", reviewer: "review-a" }],
+  },
+};
+
+test("buildCarryForwardPlan re-runs a prior finding's angle that matches no provenance.perAngle entry", () => {
+  const plan = buildCarryForwardPlan({ log: orphanLog, changedFiles: ["docs/guide.md"] });
+  const orphan = plan.mustRerun.find((m) => m.angle === "typo-ed-angle");
+  assert.ok(orphan, "the orphan angle must re-run");
+  assert.match(orphan.reason, /no provenance\.perAngle entry/);
+  assert.ok(!plan.carried.some((c) => c.angle === "typo-ed-angle"));
+});
+
+test("buildCarryForwardPlan accepts --rerun-angle for an orphan finding angle as operator_rerun", () => {
+  const plan = buildCarryForwardPlan({ log: orphanLog, changedFiles: ["docs/guide.md"], rerunAngles: ["typo-ed-angle"] });
+  assert.deepEqual(plan.mustRerun.find((m) => m.angle === "typo-ed-angle"), { angle: "typo-ed-angle", reason: "operator_rerun" });
+});
+
+test("buildCarryForwardPlan refuses --rerun-angle for a finding angle that matches a perAngle row or is the copilot-body skip", () => {
+  for (const angle of ["Correctness", "correctness-delta-at-abc1234", "copilot-body"]) {
+    const log = { ...orphanLog, findings: [{ angle, severity: "nice-to-have", summary: "x" }] };
+    assert.throws(
+      () => buildCarryForwardPlan({ log, changedFiles: ["docs/guide.md"], rerunAngles: [angle] }),
+      { code: "unknown_rerun_angle" },
+      angle,
+    );
+  }
+});
+
+test("buildCarryForwardPlan keeps the orphan angle in mustRerun on a dev-loop config-source delta", () => {
+  const plan = buildCarryForwardPlan({ log: orphanLog, changedFiles: [".devloops"], incrementalFiles: [".devloops"] });
+  assert.ok(plan.mustRerun.some((m) => m.angle === "typo-ed-angle"));
 });
 
 test("buildCarryForwardPlan fails closed when the prior log's findings field is not an array", () => {
@@ -1508,8 +1756,9 @@ for (const [name, conflict, decision] of [["same-file line shift", false, "parti
       const result = await runMain(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha], { repoRoot });
       assert.equal(result.baseMergeCarry, decision);
       assert.deepEqual(result.rerunPaths, ["src/foo.mjs"]);
-      assert.deepEqual(result.mustRerun.map((m) => m.angle), ["correctness"]);
-      assert.deepEqual(result.carried.map((c) => c.angle), ["docs"]);
+      // docs shares a base unit with contract-surface, which this head resolves with no prior row, so docs re-runs with it.
+      assert.deepEqual(result.mustRerun.map((m) => `${m.angle}:${m.reason === "base_unit_rerun"}`), ["correctness:false", "docs:true"]);
+      assert.deepEqual(result.carried, []);
       assert.deepEqual(result.resolutionDeltaPaths, conflict ? ["src/foo.mjs"] : undefined);
       assert.equal(conflict ? result.resolutionDeltaMerges?.length : result.resolutionDeltaMerges, conflict ? 1 : undefined);
       assert.deepEqual(result.resolutionDeltaFullPaths, conflict ? [] : undefined);
@@ -1561,5 +1810,116 @@ for (const [fileClass, opts, want] of [
     } finally {
       await rm(repoRoot, { recursive: true, force: true });
     }
+  });
+}
+
+// Issue 3647: the dispatch set is the head-resolved angles plus every mustRerun angle of the keyed plan.
+const planId = { repo: "owner/repo", pr: 12, gate: "draft_gate", headSha: "abc1234567890" };
+const orphanRow = [{ angle: "orphan-angle", reason: "no_perangle_row" }];
+async function withPlanContext(plan, gate, fn, orphanEntry = { name: "orphan-angle", persona: "review", prompt: "p" }) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-"));
+  const id = { ...planId, gate };
+  // orphan-angle sits in another gate's pool: configured with a prompt, yet not resolved at this head.
+  const input = { config: { version: 1, gates: { draft: { angles: ["correctness"] }, spike: { angles: [orphanEntry] }, review: { angles: ["correctness"] } } }, ...id, hasFullLabel: true };
+  try {
+    await fn({
+      writePlan: async () => {
+        const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
+        await mkdir(path.dirname(planPath), { recursive: true });
+        await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], ...plan }));
+      },
+      build: async () => (await buildGateContext(input, { repoRoot })).artifact.resolvedAngles,
+      buildArtifact: async () => (await buildGateContext(input, { repoRoot })).artifact,
+    });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test("buildGateContext adds a mustRerun orphan angle only on the rebuild after the plan exists", async () => {
+  await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, build }) => {
+    assert.deepEqual(await build(), ["correctness"]);
+    await writePlan();
+    assert.deepEqual(await build(), ["correctness", "orphan-angle"]);
+  });
+});
+
+test("buildGateContext records an added rationale row for a union-added angle and a skipped row for an unconfigured one", async () => {
+  const plan = { mustRerun: [...orphanRow, { angle: "ghost-angle", reason: "x" }] };
+  await withPlanContext(plan, "draft_gate", async ({ writePlan, buildArtifact }) => {
+    await writePlan();
+    const artifact = await buildArtifact();
+    assert.deepEqual(artifact.resolvedAngles, ["correctness", "orphan-angle"]);
+    assert.deepEqual(artifact.rationale.filter((r) => r.angle !== "correctness"), [
+      { angle: "orphan-angle", action: "added", reason: "carry_forward_must_rerun" },
+      { angle: "ghost-angle", action: "dropped", reason: "skipped: no_resolvable_prompt_or_disabled_entry" },
+    ]);
+    assert.ok(artifact.fanout.preflight.pendingGroups.some((g) => JSON.stringify(g).includes("orphan-angle")));
+  });
+});
+
+test("buildGateContext mustRerun union skips an angle whose only config entry is enabled false", async () => {
+  await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, buildArtifact }) => {
+    await writePlan();
+    const artifact = await buildArtifact();
+    assert.deepEqual(artifact.resolvedAngles, ["correctness"]);
+    assert.ok(artifact.rationale.some((r) => r.angle === "orphan-angle" && r.reason.startsWith("skipped:")));
+  }, { name: "orphan-angle", persona: "review", prompt: "p", enabled: false });
+});
+
+test("buildGateContext mustRerun union matches angle names case-insensitively across gates", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-case-"));
+  const id = { ...planId, gate: "draft_gate" };
+  const config = { version: 1, gates: { draft: { angles: ["correctness", { name: "Foo", persona: "review", prompt: "p", enabled: false }] }, preApproval: { angles: [{ name: "foo", persona: "review", prompt: "p" }] }, review: { angles: ["correctness"] } } };
+  try {
+    const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "foo", reason: "x" }] }));
+    const { artifact } = await buildGateContext({ config, ...id, hasFullLabel: true }, { repoRoot });
+    assert.ok(artifact.resolvedAngles.map((a) => a.toLowerCase()).includes("foo"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+test("unionRationale replaces the resolver dropped row of a union-added angle with the added row", () => {
+  const rows = unionRationale([{ angle: "orphan-angle", action: "dropped", reason: "not relevant" }, { angle: "correctness", action: "kept", reason: "k" }], { added: ["orphan-angle"], skipped: [] });
+  assert.deepEqual(rows.filter((r) => r.angle === "orphan-angle"), [{ angle: "orphan-angle", action: "added", reason: "carry_forward_must_rerun" }]);
+});
+
+test("write-gate-context main() adds the mustRerun orphan angle from the keyed plan", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-main-mustrerun-"));
+  const id = { ...planId, gate: "draft_gate" };
+  try {
+    await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: correctness\n  spike:\n    angles:\n      - name: orphan-angle\n        persona: review\n        prompt: p\n", "utf8");
+    const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: orphanRow }));
+    const run = async (_command, args) => (args[0] === "pr" && args[1] === "view"
+      ? { code: 0, stdout: JSON.stringify({ body: "b", closingIssuesReferences: [], baseRefName: "main", labels: [{ name: "gate:full" }] }), stderr: "" }
+      : { code: 0, stdout: JSON.stringify({ body: "b" }), stderr: "" });
+    await writeGateContextMain(["--repo", id.repo, "--pr", String(id.pr), "--gate", id.gate, "--head-sha", id.headSha], { repoRoot, run, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
+    const artifact = await readGateContext(id, { repoRoot });
+    assert.ok(artifact.resolvedAngles.includes("orphan-angle"));
+    assert.ok(artifact.rationale.some((r) => r.angle === "orphan-angle" && r.action === "added"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
+
+for (const [name, plan, gate, want] of [
+  ["a sibling name maps to its base angle", { mustRerun: [{ angle: "orphan-angle-delta-at-abc1234", reason: "x" }] }, "draft_gate", ["correctness", "orphan-angle"]],
+  ["copilot-body adds nothing", { mustRerun: [{ angle: "copilot-body", reason: "x" }] }, "draft_gate", ["correctness"]],
+  ["case-differing duplicates add one angle", { mustRerun: [{ angle: "Correctness", reason: "x" }, { angle: "Orphan-Angle", reason: "x" }, { angle: "orphan-angle", reason: "x" }] }, "draft_gate", ["correctness", "orphan-angle"]],
+  ["an unconfigured angle is skipped", { mustRerun: [{ angle: "ghost-angle", reason: "x" }] }, "draft_gate", ["correctness"]],
+  ["a plan for another head adds nothing", { headSha: "fff9999999999", mustRerun: orphanRow }, "draft_gate", ["correctness"]],
+  ["a plan with ok:false adds nothing", { ok: false, mustRerun: orphanRow }, "draft_gate", ["correctness"]],
+  ["the review gate takes no union", { mustRerun: orphanRow }, "review", ["correctness"]],
+]) {
+  test(`buildGateContext mustRerun union: ${name}`, async () => {
+    await withPlanContext(plan, gate, async ({ writePlan, build }) => {
+      await writePlan();
+      assert.deepEqual(await build(), want);
+    });
   });
 }

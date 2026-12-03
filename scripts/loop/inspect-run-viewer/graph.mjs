@@ -100,7 +100,7 @@ export function buildInspectionGraph(snapshot) {
   else if (outerState === OUTER_STATE.HANDOFF_TO_COPILOT_LOOP || outerAction === 'reenter_copilot_loop') focusTargets = [focus(layers[1])];
   else if (outerState === OUTER_STATE.HANDOFF_TO_REVIEWER_LOOP || outerAction === 'reenter_reviewer_loop') focusTargets = [focus(layers[2])];
   else focusTargets = layers[1].current.nodeId ? [focus(layers[1])] : layers.map(focus);
-  return { layers, focusTargets, initialLayerId: focusTargets[0].layerId };
+  return { layers, initialLayerId: focusTargets[0].layerId };
 }
 
 function classification(node) {

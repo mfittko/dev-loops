@@ -12,7 +12,6 @@ import {
   findEntry,
   allDone,
   RECOVERABLE_FAILURES,
-  appendBugIssue,
 } from "./queue-state.mjs";
 import {
   syncBoardStatus,
@@ -32,7 +31,6 @@ import { resolveSizeBudgetHumanApprovalRequired } from "./size-budget-merge-gate
 export const DEFAULT_QUEUE_DRIVER_OPTIONS = {
   mergeAuthorized: false,
   reDispatchMaxRetries: 1,
-  maxAutoFiledIssues: 10,
   env: process.env,
 };
 
@@ -169,7 +167,6 @@ export async function runQueue(repoRoot, repo, options = {}) {
     }
   }
 
-  let autoFiledCount = 0;
   const results = [];
   let incomplete = false;
 
@@ -272,7 +269,7 @@ export async function runQueue(repoRoot, repo, options = {}) {
       }
     } catch (err) {
       const fallbackColumn = nonSuccessBoardColumn(repoRoot, "Backlog");
-      await recordBoardSync(syncBoardStatus(repo, repoRoot, entry.target, fallbackColumn, opts.env ?? process.env, boardSyncDeps));
+      await syncColumn(entry.target, fallbackColumn);
 
       const failureKind = classifyFailure(err);
       const recoverable = isRecoverable(failureKind);
@@ -289,10 +286,6 @@ export async function runQueue(repoRoot, repo, options = {}) {
         await doTransition(entry, "blocked", queue, repoRoot, opts, {
           failureReason: err.message, failureKind,
         });
-        if (autoFiledCount < opts.maxAutoFiledIssues && failureKind !== "blocked_needs_user_decision") {
-          appendBugIssue(queue, entry.target + 1000, entry.target);
-          autoFiledCount++;
-        }
         results.push({
           target: entry.target, ok: false, recoverable: false,
           failureKind, entry: snapshotEntry(entry), boardSync,

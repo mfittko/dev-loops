@@ -1,11 +1,11 @@
 #!/usr/bin/env node
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { runChild as _runChild } from "../_cli-primitives.mjs";
-import { resolveProjectSelector, findProject, applyDevloopsBoard, parseItemRef } from "./_resolve-project.mjs";
+import { runChild as _runChild, requireTokenValue } from "../_cli-primitives.mjs";
+import { resolveProjectSelector, applyDevloopsBoard, parseItemRef } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { ghGraphql, resolveOwner } from "@dev-loops/core/github/gh";
-import { validateProjectsRepo, discoverProjects, paginateNodes, extractStatus, resolveProjectItem } from "@dev-loops/core/projects/projects-access";
+import { ghGraphql } from "@dev-loops/core/github/gh";
+import { validateProjectsRepo, paginateNodes, extractStatus, resolveProjectItem, resolveBoardProject, classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage:
   dev-loops queue reorder --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> [--after <number|node-id>]
@@ -54,14 +54,6 @@ const SUBCOMMANDS = new Set(["move-to-top", "move-after", "order"]);
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = { _positional: [] };
   let rest = argv;
 
@@ -102,16 +94,16 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "item":
-        args.item = requireValue(token, "--item requires a value (number or node ID)");
+        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "after":
-        args.after = requireValue(token, "--after requires a value (number or node ID)");
+        args.after = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "dry-run":
         if (token.value !== undefined) {
@@ -120,17 +112,13 @@ function parseCliArgs(argv) {
         args.dryRun = true;
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
   }
   return args;
 }
-// ── Validation ───────────────────────────────────────────────────────────
-
-const validateRepo = validateProjectsRepo;
-
 // ── GraphQL fragments ────────────────────────────────────────────────────
 
 const GET_PROJECT_ITEMS_BY_CONTENT = [
@@ -169,10 +157,6 @@ const UPDATE_ITEM_POSITION = [
 ].join("\n");
 
 
-// ── Paginated project listing ────────────────────────────────────────────
-
-const listAllProjects = discoverProjects;
-
 // ── Fetch all project items (paginated, position order) ────────────────
 
 function fetchAllItems(projectId, env, runChild) {
@@ -186,14 +170,12 @@ function fetchAllItems(projectId, env, runChild) {
   });
 }
 
-const statusOf = extractStatus;
-
 function describeItem(node) {
   return {
     itemId: node.id,
     issueNumber: node.content?.__typename === "Issue" ? node.content.number : null,
     prNumber: node.content?.__typename === "PullRequest" ? node.content.number : null,
-    status: statusOf(node),
+    status: extractStatus(node),
   };
 }
 
@@ -202,7 +184,7 @@ function describeItem(node) {
 function snapshotFromItems(items, repo, statusFilter) {
   return items
     .filter((it) => it.content && it.content.repository?.nameWithOwner === repo)
-    .filter((it) => (statusFilter == null ? true : statusOf(it) === statusFilter))
+    .filter((it) => (statusFilter == null ? true : extractStatus(it) === statusFilter))
     .map(describeItem);
 }
 
@@ -218,30 +200,6 @@ async function resolveRef(itemRef, { projectId, projectTitle, repo, env, child }
   return describeItem(await resolveProjectItem({ projectId, projectTitle, repo, itemRef, env, runChild: child }));
 }
 
-// ── Exit code classification ────────────────────────────────────────────
-
-function classifyExitCode(err) {
-  if (err.code === "INVALID_REPO" || err.code === "INVALID_PROJECT" || err.code === "INVALID_ITEM" ||
-      err.code === "INVALID_AFTER" || err.code === "INVALID_ARGS") return 1;
-  if (err.code === "PROJECT_NOT_FOUND" || err.code === "ITEM_NOT_FOUND" || err.code === "AFTER_ITEM_NOT_FOUND") return 3;
-  return 2;
-}
-
-// ── Resolve owner + project (shared) ──────────────────────────────────────
-
-// Resolve the project based on a selector (from resolveProjectSelector).
-// When the selector contains a URI ref, the URI-encoded owner overrides the
-// repo-derived owner so cross-scope boards (user vs org) resolve unambiguously.
-async function resolveProject(repoOwner, selector, env, child) {
-  const projectRef = selector.projectRef;
-  const effectiveOwner = projectRef?.kind === "uri" ? projectRef.owner : repoOwner;
-  const ownerKind = projectRef?.kind === "uri"
-    ? projectRef.ownerKind
-    : (await resolveOwner(repoOwner, env, child)).kind;
-  const projects = await listAllProjects(effectiveOwner, ownerKind, env, child);
-  return findProject(projects, selector, effectiveOwner);
-}
-
 function executePosition(projectId, itemId, afterId) {
   return {
     query: UPDATE_ITEM_POSITION,
@@ -253,53 +211,11 @@ function executePosition(projectId, itemId, afterId) {
 
 // ── Legacy flag form: --item [--after] ────────────────────────────────────
 
-async function mainFlagForm(args, { env, child, repo, project }) {
-  const itemRef = parseItemRef(args.item);
-  let afterRef = null;
-  if (args.after !== undefined) afterRef = parseItemRef(args.after, "--after");
-
-  const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
-  const item = await resolveRef(itemRef, scope);
-
-  let afterItem = null;
-  if (afterRef) {
-    afterItem = await resolveRef(afterRef, scope);
-    if (afterItem.itemId === item.itemId) {
-      throw Object.assign(new Error("Cannot reorder an item after itself"), { code: "INVALID_AFTER" });
-    }
-  }
-
-  const mutation = executePosition(project.id, item.itemId, afterItem ? afterItem.itemId : null);
-
-  if (args.dryRun) {
-    // Include the before snapshot for parity with the subcommand dry-run form.
-    const before = await snapshotOrder(project.id, repo, item.status ?? null, env, child);
-    return {
-      ok: true,
-      dryRun: true,
-      mutations: [mutation],
-      before,
-    };
-  }
-
-  const mutationPayload = await ghGraphql(mutation.query, mutation.variables, env, child);
-  if (!mutationPayload?.data?.updateProjectV2ItemPosition) {
-    throw Object.assign(new Error("Failed to reorder item"), { code: "MUTATION_FAILED" });
-  }
-
-  return {
-    ok: true,
-    item: {
-      itemId: item.itemId,
-      issueNumber: item.issueNumber,
-      prNumber: item.prNumber,
-      status: item.status,
-      position: afterItem ? "after" : "top",
-    },
-    after: afterItem
-      ? { itemId: afterItem.itemId, issueNumber: afterItem.issueNumber, prNumber: afterItem.prNumber }
-      : null,
-  };
+// The flag form is a move-to-top or move-after through the shared executeReorder path.
+function mainFlagForm(args, ctx) {
+  const refs = [parseItemRef(args.item)];
+  if (args.after !== undefined) refs.push(parseItemRef(args.after, "--after"));
+  return executeReorder(refs.length === 1 ? "move-to-top" : "move-after", refs, args, ctx);
 }
 
 // ── Subcommand forms: move-to-top / move-after / order ────────────────────
@@ -320,14 +236,16 @@ function requirePositionals(subcommand, positional) {
   }
 }
 
-async function mainSubcommand(args, { env, child, repo, project }) {
+function mainSubcommand(args, ctx) {
   const subcommand = args._subcommand;
   const positional = args._positional ?? [];
   requirePositionals(subcommand, positional);
+  return executeReorder(subcommand, positional.map((p) => parseItemRef(p, "<ref>")), args, ctx);
+}
 
+async function executeReorder(subcommand, refs, args, { env, child, repo, project }) {
   // Resolve all referenced items up-front (fail closed before any mutation).
   // The board listing is read only for the before/after snapshot.
-  const refs = positional.map((p) => parseItemRef(p, "<ref>"));
   const scope = { projectId: project.id, projectTitle: project.title, repo, env, child };
   const resolved = [];
   for (const ref of refs) resolved.push(await resolveRef(ref, scope));
@@ -344,7 +262,7 @@ async function mainSubcommand(args, { env, child, repo, project }) {
           `All reordered items must be in the same Status column as the first item (${primaryStatus ?? "(none)"}); ` +
             `${offender.itemId} is in ${offender.status ?? "(none)"}.`,
         ),
-        { code: "MIXED_STATUS" },
+        { code: "INVALID_MIXED_STATUS" },
       );
     }
   }
@@ -443,7 +361,7 @@ async function mainSubcommand(args, { env, child, repo, project }) {
 
 async function main(args, { env = process.env, runChild } = {}) {
   const child = runChild ?? _runChild;
-  const repo = validateRepo(args.repo);
+  const repo = validateProjectsRepo(args.repo);
   const [owner] = repo.split("/");
   const selector = resolveProjectSelector(args);
 
@@ -456,7 +374,7 @@ async function main(args, { env = process.env, runChild } = {}) {
     );
   }
 
-  const project = await resolveProject(owner, selector, env, child);
+  const project = await resolveBoardProject({ owner, selector, env, runChild: child });
 
   if (args._subcommand) {
     return mainSubcommand(args, { env, child, repo, project });
@@ -485,10 +403,10 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
 
   try {
     const result = await main(args, { env });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

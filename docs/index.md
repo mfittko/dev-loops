@@ -4,11 +4,9 @@ Start here for repository documentation.
 
 ## Current operator + contract surface
 
-- [Implementation State](./IMPLEMENTATION_STATE.md) — current execution snapshot and fresh-session read order
-- [Implementation Workflow](./IMPLEMENTATION_WORKFLOW.md) — workflow/process authority boundaries
 - [Conductor Routing Contract](../skills/docs/conductor-routing-contract.md) — canonical outer-loop routing contract
 - [PR Lifecycle Contract](../skills/docs/pr-lifecycle-contract.md) — canonical family-local PR lifecycle contract
-- [Pre-push Review Contract](../skills/docs/pre-pr-review-contract.md) — developer-briefed fresh-context general-purpose review before the first push; ephemeral, bounded, config-resolved model, pre-filter to the fan-out gate (issue #2305); plus bounded delta mode before a gate act-list or Copilot-thread fix push (issues #2423, #2575)
+- [Pre-push Review Contract](../skills/docs/pre-pr-review-contract.md) — developer-briefed fresh-context general-purpose review before the first push; ephemeral, bounded, config-resolved model, pre-filter to the fan-out gate (issue #2305)
 - [Artifact Authority Contract](../skills/docs/artifact-authority-contract.md) — canonical artifact-selection model (tracker-first, local-planning, and PR-body-as-spec) and the local-first plan-file flow
 - [Tracker Seam Contract](../skills/docs/tracker-seam-contract.md) — the `Tracker` provider interface/registry (issue #1408); GitHub is the built-in default, external providers are a post-1.0 drop-in
 - [Local Planning](../skills/docs/local-planning.md) — plan-file contract, operator sequence for the local-first plan-file flow, and a worked example of one plan file through every stage
@@ -20,6 +18,11 @@ Start here for repository documentation.
 - [Gate Review Comment Contract](../skills/docs/gate-review-comment-contract.md)
 - [Worktree Usage Guidance](../skills/docs/worktree-guidance.md) — canonical local checkout isolation and cleanup rules
 - [Steering Contract](./steering-contract.md)
+- [Fix Loop State Graph](./fix-loop-state-graph.md)
+- [Refinement Grill State Graph](./refinement-grill-state-graph.md)
+- [Migrating to dev-loops](./migrating-to-dev-loops.md)
+- [Repo Wiki, Manual First](./repo-wiki-manual-first.md)
+- [Simulator](./simulator.md)
 - [UI Validation Contract](../skills/docs/ui-validation-contract.md)
 - [UI Smoke Harness](../skills/docs/ui-smoke-harness.md)
 - [UI Artifact Contract](../skills/docs/ui-artifact-contract.md)
@@ -30,25 +33,16 @@ Start here for repository documentation.
 - [Docs-Grill Step](../skills/docs/docs-grill-step.md) — autonomous in-loop check of a change against its contracts/docs
 - [Bun 1.4.1 benchmark verdict](./benchmarks/bun-1.4.1/verdict.md) — accepted contributor-toolchain migration evidence
 
-## Active local phase doc
-
-- [Phase 8 Plan](./phases/phase-8.md) — active phase plan
-
-## Deferred local phase docs
-
-- [Phase 7 Plan](./phases/phase-7.md) — deferred second-repo pilot plan
-
 ## Articles
 
 - [Introducing dev-loops](./articles/introducing-dev-loops.md) — start here: what dev-loops is, the proof from its own history, and how to adopt it
 - [dev-loops: A Deep Dive](./articles/dev-loops-deep-dive.md) — deep dive in two parts: why every handoff is an explicit decision on a state graph, then measuring the waiting between actions
 - [The State Graph Is the Surface](./articles/the-state-graph-is-the-surface.md) — reframes dev-loops as a graph/loop control surface: modeled state is authoritative, loops traverse it, and GitHub supplies the durable tracker/review evidence plane
 - [How dev-loops Decided Itself Into Shape](./articles/how-dev-loops-decided-itself.md) — the history: forty dated architecture decisions, the two reversals, and the outcomes, read straight from the decision log
+- [dev-loops Atlas, 2026-11-23 snapshot](./atlas/README.md): 14 sections and 192 Mermaid diagrams derived from the code on 2026-11-23; not maintained
 
 ## Presentations
 
-- [Applied Dev Loops Presentation](./presentations/applied-dev-loops-presentation.md)
-- [Process Observability Presentation](./presentations/process-observability-presentation.md)
 - [The State Graph Is the Surface (deck)](./presentations/state-graph-surface.html) — the graph/loop reframe in a self-contained presentation
 - [The State Graph Is the Surface (Slidev companion)](./presentations/state-graph-surface-presentation.md) — headline-level source companion to the publishable HTML deck
 - [How dev-loops Decided Itself Into Shape (deck)](./presentations/how-dev-loops-decided-itself.html) — the evolution/history narrated through the decision log

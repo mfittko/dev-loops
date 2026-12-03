@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { setTimeout as delay } from "node:timers/promises";
 import { takeGhSlot } from "@dev-loops/core/github/gh-throttle";
-import { rateLimitedError, withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
+import { withSecondaryLimitBackoff } from "@dev-loops/core/github/gh";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber, requireTokenValue } from "../_cli-primitives.mjs";
@@ -34,8 +34,6 @@ Required:
 Optional:
   --timeout <seconds>           Watch budget; 0 = single immediate check. A positive value
                                 must be at least 3600 (persistent-wait floor).
-  --timeout-ms <n>              Deprecated alias for --timeout (milliseconds); warns on
-                                stderr. Passing both flags fails closed.
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP); a longer --timeout
 returns "timed_out" with outcome "pending" and a "reissue" command (it carries the
 internal --resumed flag and the remaining --timeout); run it.
@@ -74,14 +72,24 @@ export async function watchCopilotRunUntilComplete(
   // One deadline for all attempts: a retry after the backoff gets the remaining budget, never a fresh timeoutMs.
   const deadline = Number.isInteger(timeoutMs) && timeoutMs >= 0 ? now() + timeoutMs : null;
   let attempts = 0;
+  let first = null;
   const attempt = async () => {
     attempts += 1;
     const remaining = deadline === null ? timeoutMs : deadline - now();
+    // Budget spent during the backoff: replay the first settled outcome unchanged (a thrown error or a resolved failed result), so a transport failure is never reported as RATE_LIMITED or as success.
     if (attempts > 1 && deadline !== null && remaining <= 0) {
-      throw rateLimitedError("gh command failed", "secondary rate limit; the watch budget was spent during the backoff");
+      if ("error" in first) throw first.error;
+      return first.value;
     }
     if (ghCommand === "gh") await takeGhSlot({ env });
-    return spawnImpl({ repo, runId, timeoutMs: remaining }, { env, ghCommand });
+    try {
+      const value = await spawnImpl({ repo, runId, timeoutMs: remaining }, { env, ghCommand });
+      if (attempts === 1) first = { value };
+      return value;
+    } catch (error) {
+      if (attempts === 1) first = { error };
+      throw error;
+    }
   };
   return ghCommand === "gh" ? withSecondaryLimitBackoff(attempt, { sleep }) : attempt();
 }
@@ -137,7 +145,6 @@ export function parseWatchInitialCopilotPrCliArgs(argv) {
       repo: { type: "string" },
       issue: { type: "string" },
       timeout: { type: "string" },
-      "timeout-ms": { type: "string" },
       resumed: { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -168,8 +175,8 @@ export function parseWatchInitialCopilotPrCliArgs(argv) {
       options.issue = parseIssueNumber(requireTokenValue(token, parseError), parseError);
       continue;
     }
-    if (token.name === "timeout" || token.name === "timeout-ms") {
-      rawTimeout[token.name === "timeout" ? "timeout" : "timeoutMs"] = requireTokenValue(token, parseError);
+    if (token.name === "timeout") {
+      rawTimeout.timeout = requireTokenValue(token, parseError);
       continue;
     }
     if (token.name === "resumed") {
@@ -313,7 +320,7 @@ export async function runCli(
   if (result.status === "timed_out" && remainingMs > 0) {
     result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--resumed": true } }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {

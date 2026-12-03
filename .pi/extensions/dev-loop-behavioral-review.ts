@@ -13,9 +13,10 @@
  * durable retrospective checkpoint marker to
  * `.pi/dev-loop-retrospective-checkpoint.json` with `state: "required"`.
  * The marker persists until the retrospective is recorded (`state: "complete"`)
- * or explicitly skipped (`state: "skipped"`). The public dev-loop routing gate
- * (`evaluateRetrospectiveGate` in `@dev-loops/core`) fails closed on the
- * next start/resume when this marker shows `state: "required"`.
+ * or explicitly skipped (`state: "skipped"`). Startup reports the outstanding
+ * checkpoint as `pendingRetrospectives` without blocking. The merge wrapper
+ * (`workflow.requireRetrospective`) refuses the next merge until the
+ * checkpoint is complete or skipped.
  *
  * Completing the retrospective:
  * The retrospective MUST be a fresh-context, independent pass over the cycle's
@@ -76,8 +77,8 @@ or, to explicitly skip:
     --reason "<reason>" --repo <owner/name> --pr <n> --merge-commit <sha>
 
 Until that file is written with state "complete" or "skipped" carrying the
-current cycle's identity, the next dev-loop start/resume will fail closed at
-the retrospective gate.
+current cycle's identity, startup reports the cycle in pendingRetrospectives
+and the merge wrapper refuses the next merge.
 `.trim();
 
 function isDevLoopCompletion(content: unknown): boolean {

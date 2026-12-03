@@ -13,7 +13,6 @@ import {
 } from "@dev-loops/core/loop/policy-constants";
 import { ensureAsyncRunnerOwnership } from "../loop/_pr-runner-coordination.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { readProbeStartedAt, recordProbeStart, recordTimedOutProbe } from "../loop/_unobservable-review-request-record.mjs";
 import { waitWithHeartbeat } from "./_watch-heartbeat.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
@@ -26,8 +25,6 @@ Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
   --pr <number>                 Pull request number
 Options:
-  --timeout-ms <n>              Deprecated alias for --timeout (milliseconds); warns on stderr.
-                                Passing both flags fails closed.
   --timeout <seconds>           Total watch budget in seconds (default ${COPILOT_REVIEW_WAIT_TIMEOUT_MS / 1000}, i.e. ${COPILOT_REVIEW_WAIT_TIMEOUT_MS / 60_000} min;
                                 0 = single immediate check, no wait — returns "idle" if
                                 no fresh activity). For a quick non-watch thread/state
@@ -38,9 +35,7 @@ One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP
 and the remaining --timeout); run it. --concise prints the outcome and the reissue line too.
 Output (stdout, JSON):
   { "ok": true, "status": "changed"|"timeout"|"idle", "repo": "...", "pr": N, "attempts": N,
-    "newComments": [...], "newReviews": [...], "newIssueComments": [...],
-    "warning"?: "<why the timed-out probe could not be recorded: head unreadable or record write failed>" }
-  Only a probe that waited at least ${WAIT_CAP_MS / 1000} seconds of recorded wall time (first chunk start to final timeout) counts toward the request_not_observable threshold.
+    "newComments": [...], "newReviews": [...], "newIssueComments": [...] }
 Concise mode:
   --concise, --summary      Human-readable summary: status, attempts, new-activity
                             counts, AND the current round's new Copilot comment bodies.
@@ -129,7 +124,6 @@ export function parseWatchCliArgs(argv) {
       repo: { type: "string" },
       pr: { type: "string" },
       timeout: { type: "string" },
-      "timeout-ms": { type: "string" },
       concise: { type: "boolean" },
       summary: { type: "boolean" },
       "baseline-ids": { type: "string" },
@@ -172,8 +166,8 @@ export function parseWatchCliArgs(argv) {
       options.pr = parsePositiveInteger(requireTokenValue(token, parseError), "--pr", parseError);
       continue;
     }
-    if (token.name === "timeout" || token.name === "timeout-ms") {
-      rawTimeout[token.name === "timeout" ? "timeout" : "timeoutMs"] = requireTokenValue(token, parseError);
+    if (token.name === "timeout") {
+      rawTimeout.timeout = requireTokenValue(token, parseError);
       continue;
     }
     if (token.name === "concise" || token.name === "summary") {
@@ -244,33 +238,20 @@ function normalizeAuthorLogin(author) {
 function normalizeBody(body) {
   return typeof body === "string" ? body.trim() : "";
 }
-function extractCopilotReviews(payload) {
-  const reviews = payload?.data?.repository?.pullRequest?.reviews?.nodes;
-  if (!Array.isArray(reviews)) {
+// The trusted sanctioned-Copilot nodes (reviews or issue comments) of one pull request connection.
+function extractCopilotNodes(payload, connection) {
+  const nodes = payload?.data?.repository?.pullRequest?.[connection]?.nodes;
+  if (!Array.isArray(nodes)) {
     return [];
   }
-  return reviews
-    .filter((review) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(review?.author)) && isTrustedGraphqlComment(review, { allowCopilot: true }))
-    .map((review) => ({
-      id: String(review?.id ?? ""),
-      authorLogin: normalizeAuthorLogin(review?.author),
-      body: normalizeBody(review?.body),
+  return nodes
+    .filter((node) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(node?.author)) && isTrustedGraphqlComment(node, { allowCopilot: true }))
+    .map((node) => ({
+      id: String(node?.id ?? ""),
+      authorLogin: normalizeAuthorLogin(node?.author),
+      body: normalizeBody(node?.body),
     }))
-    .filter((review) => review.id.length > 0);
-}
-function extractCopilotIssueComments(payload) {
-  const comments = payload?.data?.repository?.pullRequest?.comments?.nodes;
-  if (!Array.isArray(comments)) {
-    return [];
-  }
-  return comments
-    .filter((comment) => isSanctionedCopilotReviewerLogin(normalizeAuthorLogin(comment?.author)) && isTrustedGraphqlComment(comment, { allowCopilot: true }))
-    .map((comment) => ({
-      id: String(comment?.id ?? ""),
-      authorLogin: normalizeAuthorLogin(comment?.author),
-      body: normalizeBody(comment?.body),
-    }))
-    .filter((comment) => comment.id.length > 0);
+    .filter((node) => node.id.length > 0);
 }
 function parseCopilotActivity(payload) {
   const parsedThreads = parseReviewThreads(payload);
@@ -284,8 +265,8 @@ function parseCopilotActivity(payload) {
     }));
   return {
     reviewThreadComments: newComments,
-    reviews: extractCopilotReviews(payload),
-    issueComments: extractCopilotIssueComments(payload),
+    reviews: extractCopilotNodes(payload, "reviews"),
+    issueComments: extractCopilotNodes(payload, "comments"),
   };
 }
 export function findFreshCopilotActivity(baseline, current) {
@@ -404,7 +385,6 @@ export function formatProbeConcise(result) {
     `Copilot probe: PR #${result.pr} (${result.repo})`,
     `  status:        ${result.status}`,
     `  attempts:      ${result.attempts}`,
-    ...(result.warning === undefined ? [] : [`  warning:       ${result.warning}`]),
     ...(result.outcome === undefined ? [] : [`  outcome:       ${result.outcome} (${result.remainingTimeoutSeconds} s left)`, `  reissue:       ${result.reissue}`]),
     `  new threadComments: ${newComments.length}`,
     `  new reviews:        ${newReviews.length}`,
@@ -427,31 +407,6 @@ export function formatProbeConcise(result) {
   }
   return lines.join("\n");
 }
-// Shared by the probe CLI and the run-watch-cycle Copilot wait. Records a timed-out wait
-// (GATE-EXEC-BOUNDED-WAIT-CAP) and returns the result, with a warning when the record fails.
-export async function recordCopilotWaitTimeout(result, { options, requestedBaseline, startedAt, remainingMs = 0, clock = Date.now, env, ghCommand, checkpointDir }) {
-  const recordOpts = { checkpointDir };
-  try {
-    const view = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "headRefOid"], env);
-    const headSha = view.code === 0 ? parseJsonText(view.stdout)?.headRefOid : null;
-    const key = { repo: options.repo, pr: options.pr, headSha };
-    if (typeof headSha !== "string" || headSha.length === 0) {
-      return { ...result, warning: "could not read the PR head, so the timed-out probe was not recorded" };
-    }
-    if (remainingMs > 0) {
-      // A reissued chunk (it carries --baseline-ids) keeps the start the first chunk stored.
-      if (requestedBaseline === undefined) await recordProbeStart({ ...key, startedAt }, recordOpts);
-    } else {
-      const stored = requestedBaseline === undefined ? null : await readProbeStartedAt(key, recordOpts);
-      // Either way the stored start is spent: a start backs at most one counted probe.
-      if (clock() - (stored ?? startedAt) >= WAIT_CAP_MS) await recordTimedOutProbe({ ...key, probeStartedAt: stored ?? undefined }, recordOpts);
-      else if (stored !== null) await recordProbeStart({ ...key, startedAt: undefined }, recordOpts);
-    }
-    return result;
-  } catch (error) {
-    return { ...result, warning: `could not record the timed-out probe: ${error?.message ?? error}` };
-  }
-}
 export async function runCli(
   argv = process.argv.slice(2),
   {
@@ -470,17 +425,7 @@ export async function runCli(
   const { timeoutMs, remainingMs } = capWait(requested.timeoutMs);
   const options = { ...requested, timeoutMs };
   let baseline;
-  const clock = watchDeps.now ?? Date.now;
-  const startedAt = clock();
   let result = await watchCopilotReview(options, { env, ghCommand, ...watchDeps, onBaseline: (b) => { baseline = b; } });
-  // The record counts a timed-out probe only on the head of an earlier
-  // unobservable request: the head read here must equal the record's head.
-  // The POST/probe already finished, so a failed record is a warning.
-  // The count rests on wall time the loop observed (the start stored on the record
-  // by the first chunk), never on a caller flag, so a short --timeout never counts.
-  if (result.status === "timeout") {
-    result = await recordCopilotWaitTimeout(result, { options, requestedBaseline: requested.baseline, startedAt, remainingMs, clock, env, ghCommand, checkpointDir: watchDeps.checkpointDir });
-  }
   if (result.status === "timeout" && remainingMs > 0) {
     const ids = Object.fromEntries(BASELINE_KINDS.map((kind) => [kind, baseline[kind].map((item) => item.id)]));
     result = { ...result, ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv, carry: { "--baseline-ids": JSON.stringify(ids) } }) };
@@ -489,7 +434,7 @@ export async function runCli(
     stdout.write(`${formatProbeConcise(result)}\n`);
     return result.ok === false ? 1 : 0;
   }
-  return emitResult(result, { jq: options.jq, silent: options.silent, stdout });
+  return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
 }
 if (isDirectCliRun(import.meta.url)) {
   loadCommentTrustConfigOrExit(undefined, () => parseWatchCliArgs(process.argv.slice(2)).help);

@@ -84,7 +84,7 @@ claude --plugin-dir .claude
 
 Installed from npm, point at the bundled copy: `claude --plugin-dir node_modules/dev-loops/.claude`.
 
-The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent rather than running them inline (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands; local full-repository validation (`bun run verify`) is requested only through `dev-loops gate resolve-validation` on a clean commit, not delegated as a direct worker command. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
+The hooks provide the `gh pr ready` draft-gate guard, an opt-in read-only boundary for the main agent (`DEVLOOPS_MAIN_AGENT_READONLY=1`), and an opt-in coordinator→worker delegation boundary — a dispatched dev-loop coordinator delegates tracked-repo-file mutations and targeted code-verification/build checks to a worker subagent (`DEVLOOPS_COORDINATOR_READONLY=1`). The hook blocks known inline verification commands. Local full-repository validation (`bun run verify`) runs only through `dev-loops gate resolve-validation` or `dev-loops loop validation-record` on a clean commit. Skill references to a consumer repo's own `PLAN.md` / `AGENTS.md` resolve against that repo, by design.
 
 The `dev-loop` coordinator agent sets `experimental.cacheTtl: 1h` in its frontmatter. The coordinator often waits more than 5 minutes for its child agents, and the 1-hour prompt cache keeps its context warm across those waits. No other agent sets the key, so short-lived roles keep the cheaper 5-minute default. The key needs Claude Code v2.1.248 or later. Claude Code ignores the key for subagents while a subscription draws on usage credits.
 
@@ -194,7 +194,7 @@ docker build -t dev-loops .
 Smoke test the image with a minimal read-only info call:
 
 ```bash
-docker run --rm -e GH_TOKEN="$GH_TOKEN" dev-loops dev-loops loop info --repo mfittko/dev-loops --issue 1
+docker run --rm -e GH_TOKEN="$GH_TOKEN" dev-loops node cli/index.mjs loop info --repo mfittko/dev-loops --issue 1
 ```
 
 Verify the toolchain is reachable:
@@ -202,7 +202,7 @@ Verify the toolchain is reachable:
 ```bash
 docker run --rm dev-loops node --version
 docker run --rm dev-loops pi --version
-docker run --rm dev-loops dev-loops --version
+docker run --rm dev-loops node cli/index.mjs --version
 docker run --rm dev-loops gh --version
 ```
 
@@ -230,7 +230,7 @@ bun install --frozen-lockfile
 bun run test:docs # example targeted check for documentation changes
 ```
 
-Choose targeted checks with `resolveTargetedValidation(changedPaths)` as described in the [validation policy](./skills/docs/validation-policy.md). For an authorized full local PR-gate run, use `node cli/index.mjs gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree.
+Choose targeted checks with `resolveTargetedValidation(changedPaths)` as described in the [validation policy](./skills/docs/validation-policy.md). For an authorized full local PR-gate run, use `node cli/index.mjs loop validation-record` or `node cli/index.mjs gate resolve-validation --profile full-repository --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA>` from the PR worktree.
 
 CI installs the exactly pinned Bun 1.4.1 and uses `bun install --frozen-lockfile`. It splits the complete Bun test inventory into four parallel, timing-balanced shards, runs docs and workflow validators separately, and joins them through a fail-closed `verify` gate. The conditional Playwright/WebKit viewer smoke remains a Node-run browser test and runs only when its bounded viewer surface or smoke-path dependencies change.
 

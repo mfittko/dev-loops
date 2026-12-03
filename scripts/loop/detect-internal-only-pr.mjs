@@ -1,23 +1,20 @@
 #!/usr/bin/env node
-import { statSync, readFileSync } from "node:fs";
-import path from "node:path";
-import { parse as parseYaml } from "yaml";
+import { parseArgs } from "node:util";
+import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
-const USAGE = `Usage: detect-internal-only-pr.mjs --repo <owner/name> --pr <number> [--config <path>]
+const USAGE = `Usage: detect-internal-only-pr.mjs --repo <owner/name> --pr <number>
 Detect whether a PR only touches internal tooling files (scripts, docs, tests, config)
-and should suppress external Copilot review.
+and should suppress external Copilot review. The patterns come from internalPathPatterns
+in the loaded dev-loop config (.devloops over the shipped defaults).
 
 Required:
   --repo <owner/name>   Repository slug (e.g. owner/repo)
   --pr <number>         Pull request number
-Optional:
-  --config <path>       Path to .devloops (default: auto-detect .devloops at repo root)
-  --label-check         Also check for explicit "internal_only" label on the PR
 Output (stdout, JSON):
   { "ok": true, "internalOnly": true|false, "files": ["path1", "path2", ...],
     "reason": "...", "repo": "...", "pr": N }
@@ -28,81 +25,6 @@ Exit codes:
   2  Invalid --jq filter`.trim();
 
 const parseError = buildParseError(USAGE);
-
-// Shipped default patterns used as fallback when no config is found.
-const SHIPPED_DEFAULT_PATTERNS = [
-  "^scripts/",
-  "^docs/",
-  "^skills/docs/",
-  "^\\.pi/",
-  "^\\.github/",
-  "^test/",
-];
-
-function findRepoRoot(cwd = process.cwd()) {
-  let dir = cwd;
-  while (true) {
-    try {
-      const s = statSync(path.join(dir, ".git"));
-      if (s.isDirectory() || s.isFile()) return dir;
-    } catch {
-    }
-    const parent = path.dirname(dir);
-    if (parent === dir) return null;
-    dir = parent;
-  }
-}
-
-/**
- * Load internal path patterns from config, with precedence:
- *   1. --config flag (explicit path)
- *   2. Auto-detect from repo root (.devloops)
- *   3. Shipped defaults
- *
- * Returns a flat array of regex pattern strings.
- * Falls back to shipped defaults when parsed patterns are empty or invalid.
- */
-function loadInternalPathPatterns(configPath) {
-  // --config flag takes priority
-  if (configPath) {
-    const patterns = tryLoadFromFile(configPath);
-    if (patterns && patterns.length > 0) return patterns;
-    return [...SHIPPED_DEFAULT_PATTERNS];
-  }
-
-  // Auto-detect from repo root
-  const repoRoot = findRepoRoot();
-  if (repoRoot) {
-    const candidates = [
-      // .devloops at repo root
-      path.join(repoRoot, ".devloops"),
-      path.join(repoRoot, ".devloops.yaml"),
-      path.join(repoRoot, ".devloops.yml"),
-      path.join(repoRoot, ".devloops.json"),
-    ];
-    for (const candidate of candidates) {
-      const patterns = tryLoadFromFile(candidate);
-      if (patterns && patterns.length > 0) return patterns;
-    }
-  }
-
-  // Fall back to shipped defaults
-  return [...SHIPPED_DEFAULT_PATTERNS];
-}
-
-function tryLoadFromFile(filePath) {
-  try {
-    const raw = readFileSync(filePath, "utf8");
-    const parsed = filePath.endsWith(".json") ? JSON.parse(raw) : parseYaml(raw);
-    const patterns = parsed?.internalPathPatterns;
-    if (Array.isArray(patterns)) {
-      const trimmed = patterns.filter(p => typeof p === "string" && p.trim()).map(p => p.trim());
-      return trimmed.length > 0 ? trimmed : null;
-    }
-  } catch {
-  }
-  return null;
-}
 
 function buildPatternMatchers(patterns) {
   return patterns.map(p => {
@@ -119,8 +41,6 @@ export function parseCliArgs(argv) {
     help: false,
     repo: undefined,
     pr: undefined,
-    config: undefined,
-    labelCheck: false,
   };
   const { tokens } = parseArgs({
     args: [...argv],
@@ -128,8 +48,6 @@ export function parseCliArgs(argv) {
       help: { type: "boolean", short: "h" },
       repo: { type: "string" },
       pr: { type: "string" },
-      config: { type: "string" },
-      "label-check": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -153,14 +71,6 @@ export function parseCliArgs(argv) {
     }
     if (token.name === "pr") {
       options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
-      continue;
-    }
-    if (token.name === "config") {
-      options.config = requireTokenValue(token, parseError).trim();
-      continue;
-    }
-    if (token.name === "label-check") {
-      options.labelCheck = true;
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
@@ -191,19 +101,6 @@ async function fetchPrFiles({ repo, pr }, { env = process.env, ghCommand = "gh",
   return paths;
 }
 
-async function fetchPrLabels({ repo, pr }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const result = await runChild(
-    ghCommand,
-    ["pr", "view", String(pr), "--repo", repo, "--json", "labels", "--jq", ".labels[].name"],
-    env,
-  );
-  if (result.code !== 0) {
-    return []; // Best-effort: label check failure is not fatal
-  }
-  const labels = result.stdout.trim().split("\n").filter(Boolean);
-  return labels;
-}
-
 /**
  * Detect whether a PR is internal-only using a configurable whitelist.
  *
@@ -213,8 +110,9 @@ async function fetchPrLabels({ repo, pr }, { env = process.env, ghCommand = "gh"
  * - No blacklist needed — a non-matching file is consumer-facing by definition.
  */
 export async function detectInternalOnly(options, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
-  const patterns = loadInternalPathPatterns(options.config);
-  const matchers = buildPatternMatchers(patterns);
+  // Strict: a broken .devloops throws config_load_failed instead of falling back to the shipped patterns.
+  const { config } = await loadDevLoopConfigStrict({ repoRoot: resolveRepoRoot(process.cwd()) });
+  const matchers = buildPatternMatchers(config.internalPathPatterns ?? []);
   const files = await fetchPrFiles(options, { env, ghCommand, runChild });
 
   if (files.length === 0) {
@@ -239,14 +137,6 @@ export async function detectInternalOnly(options, { env = process.env, ghCommand
       repo: options.repo,
       pr: options.pr,
     };
-  }
-
-  // Check for explicit internal_only label if requested (confirmation only)
-  if (options.labelCheck) {
-    const labels = await fetchPrLabels(options, { env, ghCommand, runChild });
-    if (labels.includes("internal_only")) {
-      // Label confirms — path check already passed
-    }
   }
 
   return {
@@ -274,7 +164,7 @@ export async function runCli(
     return;
   }
   const result = await detectInternalOnly(options, { env, ghCommand });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {
@@ -284,4 +174,4 @@ if (isDirectCliRun(import.meta.url)) {
   });
 }
 
-export { findRepoRoot, loadInternalPathPatterns, buildPatternMatchers, tryLoadFromFile, SHIPPED_DEFAULT_PATTERNS };
+export { buildPatternMatchers };

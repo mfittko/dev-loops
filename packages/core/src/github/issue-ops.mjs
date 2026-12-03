@@ -1,6 +1,6 @@
 import { readFile } from "node:fs/promises";
-import { readFileSync, statSync } from "node:fs";
-import { runChild as defaultRunChild } from "../cli/primitives.mjs";
+import { statSync } from "node:fs";
+import { assertGhSuccess, resolveBodyOrFile, runChild as defaultRunChild } from "../cli/primitives.mjs";
 import { parseJsonText } from "./review-threads.mjs";
 import { parseRepoSlug } from "./repo-slug.mjs";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
@@ -19,13 +19,16 @@ import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs"
 
 const ISSUE_URL_NUMBER_PATTERN = /\/issues\/(\d+)(?:\D|$)/u;
 
-/** Coordinator units have at most one closing issue; lifecycle umbrellas may have several. */
-export function selectPrClosingIssue(pr) {
+/** A coordinator unit is one closing issue; with several, `selected` must name one of them. */
+export function selectPrClosingIssue(pr, selected) {
   const numbers = [...new Set((pr?.closingIssuesReferences ?? [])
     .map((issue) => issue?.number).filter((number) => Number.isInteger(number) && number > 0))]
     .sort((a, b) => a - b);
   if (numbers.length > 1) {
-    throw new Error(`PR has multiple closing issues; choose one coordinator unit: ${numbers.map((number) => `#${number}`).join(", ")}`);
+    if (numbers.includes(selected)) return selected;
+    const error = new Error(`PR has multiple closing issues; choose one coordinator unit: ${numbers.map((number) => `#${number}`).join(", ")}`);
+    error.recovery = `dev-loops loop startup --issue ${numbers[0]}`;
+    throw error;
   }
   return numbers[0] ?? null;
 }
@@ -41,10 +44,7 @@ export async function viewIssue(options, { env = process.env, ghCommand = "gh", 
     ["issue", "view", String(options.issue), "--repo", options.repo, "--json", fields],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh issue view failed: ${detail}`);
-  }
+  assertGhSuccess(result, "gh issue view");
   const issue = parseJsonText(result.stdout, { label: "gh issue view" });
   if (issue === null || typeof issue !== "object" || Array.isArray(issue)) {
     throw new Error("gh issue view did not return a JSON object");
@@ -106,12 +106,10 @@ export async function createIssue(options, { env = process.env, ghCommand = "gh"
     const source = options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body";
     throw new Error(`issue body resolved empty from ${source} — refusing to create a bodyless issue`);
   }
+  assertWritableBody(body, options.bodyFile !== undefined ? `--body-file ${options.bodyFile}` : "--body", false, NO_OVERRIDE_BODY_REMEDY);
   const args = buildCreateArgs(options);
   const result = await run(ghCommand, args, env);
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh issue create failed: ${detail}`);
-  }
+  assertGhSuccess(result, "gh issue create");
   // gh prints the created issue URL to stdout.
   const url = (result.stdout ?? "").trim();
   const match = ISSUE_URL_NUMBER_PATTERN.exec(url);
@@ -123,27 +121,20 @@ export async function createIssue(options, { env = process.env, ghCommand = "gh"
 
 // ── edit-issue ──────────────────────────────────────────────────────────
 
-export async function resolveEditBody(options) {
-  if (options.bodyFile === undefined) {
-    if (options.body !== undefined) assertWritableBody(options.body, "--body", options.allowEmptyBody);
-    return options.body;
-  }
-  // Stdin (fd 0): fs/promises readFile does NOT accept an integer fd, so read
-  // it synchronously via the callback-style API (which does). A real path
-  // stays on the async promise read.
-  const body =
-    options.bodyFile === "-" ? readFileSync(0, "utf8") : await readFile(options.bodyFile, "utf8");
-  assertWritableBody(body, `--body-file ${options.bodyFile}`, options.allowEmptyBody);
-  return body;
+export function resolveEditBody(options) {
+  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, allowEmptyBody: options.allowEmptyBody });
 }
+
+/** The `null`-refusal recovery of a writer that has no `--allow-empty-body` flag. */
+export const NO_OVERRIDE_BODY_REMEDY = " Fix the body source and retry.";
 
 // A body that is empty or only `null` is the signature of a failed read written
 // back (an unextracted `--jq` result). Refuse it unless the caller opts in.
-export function assertWritableBody(body, source, allowEmptyBody = false) {
+export function assertWritableBody(body, source, allowEmptyBody = false, remedy = " Pass --allow-empty-body to write it anyway.") {
   if (allowEmptyBody) return;
   if (body.trim().length === 0) throw new Error(`${source} is empty`);
   if (body.trim() === "null") {
-    throw new Error(`${source} is only \`null\`; a failed read written back would wipe the body. Pass --allow-empty-body to write it anyway.`);
+    throw new Error(`${source} is only \`null\`; a failed read written back would wipe the body.${remedy}`);
   }
 }
 
@@ -211,23 +202,19 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
   // Skip the edit call entirely when --state is the only change requested —
   // `gh issue edit` with no field flags errors ("no changed fields").
   if (edited.length > 0) {
-    const result = await run(ghCommand, args, env);
-    if (result.code !== 0) {
-      const detail = result.stderr.trim() || `exit code ${result.code}`;
-      throw new Error(`gh issue edit failed: ${detail}`);
-    }
+    assertGhSuccess(await run(ghCommand, args, env), "gh issue edit");
   }
   if (options.state !== undefined) {
     const stateArgs = buildStateChangeArgs(options);
     const result = await run(ghCommand, stateArgs, env);
-    if (result.code !== 0) {
-      const verb = options.state === "closed" ? "close" : "reopen";
-      const detail = result.stderr.trim() || `exit code ${result.code}`;
+    try {
+      assertGhSuccess(result, `gh issue ${options.state === "closed" ? "close" : "reopen"}`);
+    } catch (error) {
       // Surface the edits that DID land before the state change failed, so a
       // caller (or a human reading the error) knows the field edits are not
       // rolled back — only the state change itself failed.
       const landed = edited.length > 0 ? ` after edits were applied: ${edited.join(", ")}` : "";
-      throw new Error(`state change failed${landed} — gh issue ${verb} failed: ${detail}`);
+      throw new Error(`state change failed${landed} — ${error.message}`);
     }
     edited.push("state");
   }
@@ -236,19 +223,8 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
 
 // ── comment-issue ───────────────────────────────────────────────────────
 
-export async function resolveCommentBody(options) {
-  if (options.bodyFile === undefined) {
-    if (options.body.trim().length === 0) {
-      throw new Error("--body must not be empty");
-    }
-    return options.body;
-  }
-  const source = options.bodyFile === "-" ? 0 : options.bodyFile;
-  const body = await readFile(source, "utf8");
-  if (body.trim().length === 0) {
-    throw new Error(`--body-file ${options.bodyFile} is empty`);
-  }
-  return body;
+export function resolveCommentBody(options) {
+  return resolveBodyOrFile({ body: options.body, bodyFile: options.bodyFile, allowStdin: true, emptyBodyRemedy: NO_OVERRIDE_BODY_REMEDY });
 }
 
 export async function commentIssue(options, { env = process.env, ghCommand = "gh", run = defaultRunChild } = {}) {
@@ -264,10 +240,7 @@ export async function commentIssue(options, { env = process.env, ghCommand = "gh
     ["issue", "comment", String(options.issue), "--repo", options.repo, "--body", body],
     env,
   );
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh issue comment failed: ${detail}`);
-  }
+  assertGhSuccess(result, "gh issue comment");
   const commentUrl = result.stdout
     .split(/\r?\n/u)
     .map((line) => line.trim())
@@ -322,10 +295,7 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
     args.push("--search", options.search);
   }
   const result = await run(ghCommand, args, env);
-  if (result.code !== 0) {
-    const detail = result.stderr.trim() || `exit code ${result.code}`;
-    throw new Error(`gh issue list failed: ${detail}`);
-  }
+  assertGhSuccess(result, "gh issue list");
   const payload = parseJsonText(result.stdout, { label: "gh issue list" });
   if (!Array.isArray(payload)) {
     throw new Error("gh issue list did not return a JSON array");
@@ -335,15 +305,7 @@ export async function listIssues(options, { env = process.env, ghCommand = "gh",
 
 // ── detect-linked-issue-pr ──────────────────────────────────────────────
 
-export const LINKED_ISSUE_PR_QUERY = [
-  "query($owner:String!, $name:String!, $issue:Int!, $after:String) {",
-  "  repository(owner:$owner, name:$name) {",
-  "    issue(number:$issue) {",
-  "      timelineItems(first:100, after:$after, itemTypes:[CONNECTED_EVENT, CROSS_REFERENCED_EVENT]) {",
-  "        pageInfo {",
-  "          hasNextPage",
-  "          endCursor",
-  "        }",
+const LINKED_PR_NODES_LINES = [
   "        nodes {",
   "          __typename",
   "          ... on ConnectedEvent {",
@@ -372,6 +334,18 @@ export const LINKED_ISSUE_PR_QUERY = [
   "            }",
   "          }",
   "        }",
+];
+
+export const LINKED_ISSUE_PR_QUERY = [
+  "query($owner:String!, $name:String!, $issue:Int!, $after:String) {",
+  "  repository(owner:$owner, name:$name) {",
+  "    issue(number:$issue) {",
+  "      timelineItems(first:100, after:$after, itemTypes:[CONNECTED_EVENT, CROSS_REFERENCED_EVENT]) {",
+  "        pageInfo {",
+  "          hasNextPage",
+  "          endCursor",
+  "        }",
+  ...LINKED_PR_NODES_LINES,
   "      }",
   "    }",
   "  }",
@@ -449,7 +423,7 @@ function normalizeRepoSlugForComparison(repo) {
   return typeof repo === "string" ? repo.trim().toLowerCase() : "";
 }
 
-function normalizeOpenSameRepoCandidate(candidate, repo) {
+function normalizeSameRepoCandidate(candidate, repo, wantedState) {
   const pr = candidate?.pr;
   const number = pr?.number;
   const state = pr?.state;
@@ -459,35 +433,7 @@ function normalizeOpenSameRepoCandidate(candidate, repo) {
     return null;
   }
   if (
-    state !== "OPEN"
-    || normalizeRepoSlugForComparison(nameWithOwner) !== normalizeRepoSlugForComparison(repo)
-  ) {
-    return null;
-  }
-  const createdAtMs = Date.parse(candidate.eventCreatedAt);
-  if (!Number.isFinite(createdAtMs)) {
-    return null;
-  }
-  return {
-    prNumber: number,
-    prUrl: typeof url === "string" ? url : null,
-    eventType: candidate.eventType,
-    eventCreatedAt: typeof candidate.eventCreatedAt === "string" ? candidate.eventCreatedAt : null,
-    createdAtMs,
-  };
-}
-
-function normalizeClosedUnmergedSameRepoCandidate(candidate, repo) {
-  const pr = candidate?.pr;
-  const number = pr?.number;
-  const state = pr?.state;
-  const url = pr?.url;
-  const nameWithOwner = pr?.repository?.nameWithOwner;
-  if (!Number.isInteger(number) || number <= 0) {
-    return null;
-  }
-  if (
-    state !== "CLOSED"
+    state !== wantedState
     || normalizeRepoSlugForComparison(nameWithOwner) !== normalizeRepoSlugForComparison(repo)
   ) {
     return null;
@@ -537,10 +483,7 @@ export async function detectLinkedIssuePr({ repo, issue }, { env = process.env, 
       buildLinkedPrQueryArgs({ owner, name, issue, after }),
       env,
     );
-    if (result.code !== 0) {
-      const detail = result.stderr.trim() || `exit code ${result.code}`;
-      throw new Error(`gh command failed: ${detail}`);
-    }
+    assertGhSuccess(result);
     const payload = parseJsonText(result.stdout);
     const { nodes, hasNextPage, endCursor } = readLinkedPrTimelineConnection(payload);
     for (const node of nodes) {
@@ -548,11 +491,11 @@ export async function detectLinkedIssuePr({ repo, issue }, { env = process.env, 
       if (!normalizedNode) {
         continue;
       }
-      const normalizedCandidate = normalizeOpenSameRepoCandidate(normalizedNode, repo);
+      const normalizedCandidate = normalizeSameRepoCandidate(normalizedNode, repo, "OPEN");
       if (normalizedCandidate) {
         candidates.push(normalizedCandidate);
       }
-      const closedUnmergedCandidate = normalizeClosedUnmergedSameRepoCandidate(normalizedNode, repo);
+      const closedUnmergedCandidate = normalizeSameRepoCandidate(normalizedNode, repo, "CLOSED");
       if (closedUnmergedCandidate) {
         closedUnmergedCandidates.push(closedUnmergedCandidate);
       }
@@ -592,4 +535,60 @@ export async function detectLinkedIssuePr({ repo, issue }, { env = process.env, 
       eventCreatedAt: selected.eventCreatedAt,
     },
   };
+}
+
+const LINKED_PR_BATCH_CHUNK = 50;
+
+function buildLinkedPrBatchQueryArgs({ owner, name, issues }) {
+  const aliases = issues.map((n) => [
+    `  i${n}: issue(number:${n}) {`,
+    "    timelineItems(first:100, itemTypes:[CONNECTED_EVENT, CROSS_REFERENCED_EVENT]) {",
+    "      pageInfo { hasNextPage }",
+    ...LINKED_PR_NODES_LINES,
+    "    }",
+    "  }",
+  ].join("\n"));
+  const query = ["query($owner:String!, $name:String!) {", "  repository(owner:$owner, name:$name) {", ...aliases, "  }", "}"].join("\n");
+  return ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `query=${query}`];
+}
+
+// Batched detectLinkedIssuePr: one aliased query per 50 issues. Returns Map<issue, hasOpenLinkedPr>.
+// An errored alias, or a chunk whose stdout carries no `data`, leaves those issues out of the map.
+export async function detectLinkedIssuePrs({ repo, issues }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+  const { owner, name } = parseRepoSlug(repo);
+  const result = new Map();
+  const validIssues = [...new Set(issues.filter((n) => Number.isInteger(n) && n > 0))];
+  for (let start = 0; start < validIssues.length; start += LINKED_PR_BATCH_CHUNK) {
+    const chunk = validIssues.slice(start, start + LINKED_PR_BATCH_CHUNK);
+    let payload;
+    try {
+      const out = await runChild(ghCommand, buildLinkedPrBatchQueryArgs({ owner, name, issues: chunk }), env);
+      // gh exits non-zero when one alias errors, but stdout still carries the partial `data`.
+      payload = parseJsonText(out.stdout);
+    } catch {
+      continue;
+    }
+    const repository = payload?.data?.repository;
+    if (!repository || typeof repository !== "object") continue;
+    for (const n of chunk) {
+      const connection = repository[`i${n}`]?.timelineItems;
+      if (!connection) continue;
+      if (connection.pageInfo?.hasNextPage) {
+        try {
+          result.set(n, (await detectLinkedIssuePr({ repo, issue: n }, { env, ghCommand, runChild })).hasOpenLinkedPr);
+        } catch {
+          // Leave this issue out of the map: it stays inert.
+        }
+        continue;
+      }
+      const candidates = [];
+      for (const node of Array.isArray(connection.nodes) ? connection.nodes : []) {
+        const normalized = normalizeLinkedPrNode(node);
+        const candidate = normalized && normalizeSameRepoCandidate(normalized, repo, "OPEN");
+        if (candidate) candidates.push(candidate);
+      }
+      result.set(n, selectLinkedIssuePr(candidates) !== null);
+    }
+  }
+  return result;
 }

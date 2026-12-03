@@ -9,7 +9,7 @@
 // precondition is the fail-closed block. Any exception thrown here escapes to
 // the isDirectCliRun catch-all below, which also exits non-zero.
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runCommand } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -52,7 +52,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const options = parseScanStagedDiffCliArgs(argv);
   if (options.help) { stdout.write(`${USAGE}\n`); return { ok: true, help: true }; }
 
-  const { stdout: diffText } = await runCommand(gitCommand, ["diff", "--cached", "--no-color", "-U1000000"], { cwd, env });
+  const diff = await runChild(gitCommand, ["diff", "--cached", "--no-color", "-U1000000"], env, undefined, { cwd });
+  if (diff.code !== 0) throw new Error(diff.stderr.trim() || `${gitCommand} exited with code ${diff.code}`);
+  const diffText = diff.stdout;
   let result;
   try {
     result = await scanDiff(diffText);
@@ -68,7 +70,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // A hit (or an unexpected non-ok result) prints to STDERR, mirroring the
   // sibling guards: a git hook's stdout is easy to miss, stderr is what an
   // operator actually reads when a commit is refused.
-  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, stdout: payload.ok ? stdout : stderr, stderr });
+  process.exitCode = emitResult(payload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: payload.ok ? stdout : stderr, stderr });
   return payload;
 }
 

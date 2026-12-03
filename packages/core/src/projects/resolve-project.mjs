@@ -2,40 +2,49 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 import { parse as parseYaml } from "yaml";
 
-// Read .devloops (and extension variants) queue settings, mirroring the
-// resolution used by ensure-queue-board.mjs. Returns { project }, { title },
-// and/or { olderThanDays } when configured; never throws on a missing/bad file.
-//
-// The board resolves from `tracker.board` (issue #1408, the tracker-agnostic
-// seam) — same source as loadBoardConfig in ../loop/queue-board-sync.mjs and
-// resolveTrackerBoard in ../config/config.mjs.
-function resolveSettings(cwd) {
-  const basePath = path.join(cwd, ".devloops");
+// Read .devloops (and extension variants). Returns { settings: <queue>, tracker }
+// from the first readable file, { error } when files exist but none parses, and
+// nulls when no file exists. The one `.devloops` reader for the queue tooling.
+export function readDevloopsSettings(repoRoot) {
+  const base = path.join(repoRoot, ".devloops");
   const extensions = ["", ".yaml", ".yml", ".json"];
+  let foundError = null;
   for (const ext of extensions) {
     try {
-      const raw = readFileSync(basePath + ext, "utf-8");
+      const raw = readFileSync(base + ext, "utf8");
       const settings = ext === ".json" ? JSON.parse(raw) : parseYaml(raw);
-      const queue = settings?.queue;
-      const out = {};
-      const board = settings?.tracker?.board;
-      if (board && typeof board === "object") {
-        if (typeof board.number === "number" && Number.isInteger(board.number) && board.number > 0) {
-          out.project = board.number;
-        } else if (typeof board.title === "string" && board.title.trim().length > 0) {
-          out.title = board.title.trim();
-        }
-      }
-      if (!queue) return Object.keys(out).length > 0 ? out : null;
-      if (typeof queue.archiveOlderThanDays === "number" && Number.isInteger(queue.archiveOlderThanDays) && queue.archiveOlderThanDays > 0) {
-        out.olderThanDays = queue.archiveOlderThanDays;
-      }
-      return out;
-    } catch {
-      // extension not present or unparseable — try next
+      return { settings: settings?.queue ?? null, tracker: settings?.tracker ?? null };
+    } catch (err) {
+      if (err?.code !== "ENOENT" && !foundError) foundError = err;
     }
   }
+  if (foundError) return { error: foundError.message };
+  return { settings: null, tracker: null };
+}
+
+// Read a `tracker.board` selector: { project } for a positive integer number,
+// else { title } for a non-empty title, else null.
+export function boardSelector(board) {
+  if (!board || typeof board !== "object") return null;
+  if (Number.isInteger(board.number) && board.number > 0) return { project: board.number };
+  if (typeof board.title === "string" && board.title.trim().length > 0) return { title: board.title.trim() };
   return null;
+}
+
+// Read .devloops queue settings. Returns { project }, { title }, and/or
+// { olderThanDays } when configured; null on a missing/bad file.
+//
+// The board resolves from `tracker.board` (the tracker-agnostic seam) — same
+// source as loadBoardConfig in ../loop/queue-board-sync.mjs and
+// resolveTrackerBoard in ../config/config.mjs.
+function resolveSettings(cwd) {
+  const { settings: queue, tracker, error } = readDevloopsSettings(cwd);
+  if (error) return null;
+  const out = { ...boardSelector(tracker?.board) };
+  if (Number.isInteger(queue?.archiveOlderThanDays) && queue.archiveOlderThanDays > 0) {
+    out.olderThanDays = queue.archiveOlderThanDays;
+  }
+  return queue || Object.keys(out).length > 0 ? out : null;
 }
 
 // Shape of the node IDs this tooling actually receives from the Projects V2
@@ -86,13 +95,6 @@ function parseProjectRef(raw) {
   if (Number.isInteger(asNum) && asNum > 0 && String(asNum) === trimmed) {
     return { kind: "number", value: asNum };
   }
-  // Reject bare "0" — valid node ID character but not a meaningful project reference
-  if (trimmed === "0") {
-    throw Object.assign(
-      new Error(`--project must be a positive integer, a node ID, or a board URI, got "${raw}"`),
-      { code: "INVALID_PROJECT" },
-    );
-  }
   if (NODE_ID_RE.test(trimmed)) {
     return { kind: "id", value: trimmed };
   }
@@ -119,9 +121,6 @@ function parseItemRef(raw, label = "--item") {
   const asNum = Number(trimmed);
   if (Number.isInteger(asNum) && asNum > 0 && String(asNum) === trimmed) {
     return { kind: "number", value: asNum };
-  }
-  if (trimmed === "0") {
-    throw Object.assign(new Error(`${label} must be a positive integer or an item node ID, got "${raw}"`), { code: "INVALID_ITEM" });
   }
   if (NODE_ID_RE.test(trimmed)) {
     return { kind: "id", value: trimmed };

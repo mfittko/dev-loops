@@ -4,7 +4,6 @@ import { test } from "bun:test";
 import {
   RETROSPECTIVE_CHECKPOINT_STATE,
   RETROSPECTIVE_PROVENANCE,
-  RETROSPECTIVE_QUALIFYING_GATES,
   evaluateRetrospectiveGate,
   normalizeCheckpointCycleIdentity,
   normalizeRetroProvenance,
@@ -38,28 +37,6 @@ test("RETROSPECTIVE_CHECKPOINT_STATE exports all four required state values", ()
 
 test("RETROSPECTIVE_CHECKPOINT_STATE is frozen", () => {
   assert.ok(Object.isFrozen(RETROSPECTIVE_CHECKPOINT_STATE));
-});
-
-// ---------------------------------------------------------------------------
-// RETROSPECTIVE_QUALIFYING_GATES constants
-// ---------------------------------------------------------------------------
-
-test("RETROSPECTIVE_QUALIFYING_GATES includes the two required GitHub-first gates", () => {
-  assert.ok(RETROSPECTIVE_QUALIFYING_GATES.includes("copilot_pr_followup"));
-  assert.ok(RETROSPECTIVE_QUALIFYING_GATES.includes("issue_intake"));
-});
-
-test("RETROSPECTIVE_QUALIFYING_GATES is frozen", () => {
-  assert.ok(Object.isFrozen(RETROSPECTIVE_QUALIFYING_GATES));
-});
-
-test("RETROSPECTIVE_QUALIFYING_GATES aligns with actual DEV_LOOP_GATE values", () => {
-  for (const gate of RETROSPECTIVE_QUALIFYING_GATES) {
-    assert.ok(
-      Object.values(DEV_LOOP_GATE).includes(gate),
-      `qualifying gate "${gate}" must be a valid DEV_LOOP_GATE value`,
-    );
-  }
 });
 
 // ---------------------------------------------------------------------------
@@ -419,19 +396,6 @@ test("resolveCheckpointStateFromArtifact: a complete record with malformed/parti
       `expected MISSING for provenance ${JSON.stringify(provenance)}`,
     );
   }
-});
-
-test("resolveCheckpointStateFromArtifact: provenance does not rescue a stale complete record", () => {
-  const staleArtifact = { state: "complete", completedAt: "2026-08-06T01:00:38.000Z", notes: "old cycle", identity: VALID_IDENTITY, provenance: VALID_PROVENANCE };
-  assert.equal(
-    resolveCheckpointStateFromArtifact(staleArtifact, { hasNewerMergeSinceCheckpoint: true }),
-    RETROSPECTIVE_CHECKPOINT_STATE.MISSING,
-  );
-});
-
-test("resolveCheckpointStateFromArtifact: skipped records are NOT provenance-gated (no retro ran to have provenance)", () => {
-  const artifact = { state: "skipped", skippedAt: "2026-08-08T00:00:00.000Z", reason: "trivial", identity: VALID_IDENTITY };
-  assert.equal(resolveCheckpointStateFromArtifact(artifact), RETROSPECTIVE_CHECKPOINT_STATE.SKIPPED);
 });
 
 test("resolveCheckpointStateFromArtifact: absence and explicit none cannot be armed by recency", () => {

@@ -93,12 +93,13 @@ test("writeManifestSurfaces sets root version, core version, and the ^-pinned co
   }
 });
 
-test("inspectSurfaces confirms all five surfaces when in lockstep and flags each drift", () => {
+test("inspectSurfaces confirms every surface row when in lockstep and flags each drift", () => {
   const dir = makeFixture(PRERELEASE); // fixture already fully at the token
   try {
     const clean = inspectSurfaces(dir, PRERELEASE);
     assert.ok(clean.every((s) => s.ok), `expected all surfaces ok, got ${JSON.stringify(clean)}`);
-    assert.equal(clean.length, 8); // 7 surfaces; the plugin-pin surface reports multiple rows
+    // Root and core version, core range, bun.lock, plugin.json, plugin pin, and the two plugin lock entries.
+    assert.equal(clean.length, 8);
 
     // Drift one surface (the plugin manifest) and confirm exactly it fails closed.
     writeJson(path.join(dir, ".claude/.claude-plugin/plugin.json"), { name: "dev-loops", version: "9.9.9" });
@@ -174,7 +175,7 @@ test("bumpVersion drives surfaces → guards → staging in order and stages onl
 
     // Staging is an explicit enumerated pathspec — never a broad add.
     const stageCall = calls.find((c) => c.startsWith("git add"));
-    assert.ok(stageCall.startsWith("git add -- "), stageCall);
+    assert.ok(stageCall.startsWith("git add -u -- "), stageCall);
     assert.ok(!/git add (-A|\.)/.test(stageCall), `broad add used: ${stageCall}`);
     for (const p of ["package.json", "packages/core/package.json", "CHANGELOG.md", "bun.lock", ".claude"]) {
       assert.ok(stageCall.includes(path.join(dir, p)), `missing staged path ${p}`);
@@ -221,7 +222,7 @@ test("bumpVersion assembles pending changeset fragments into the release section
     assert.equal(existsSync(path.join(dir, "changes", "b-second.md")), false);
     assert.equal(existsSync(path.join(dir, "changes", "README.md")), true);
 
-    // The deletions are staged via the enumerated `git add --` pathspec.
+    // The deletions are staged via the enumerated `git add -u --` pathspec.
     const stageCall = calls.find((c) => c.startsWith("git add"));
     assert.ok(stageCall.includes(path.join(dir, "changes", "a-first.md")), stageCall);
     assert.ok(stageCall.includes(path.join(dir, "changes", "b-second.md")), stageCall);
@@ -593,5 +594,14 @@ test("the fold fails closed and changes no file on a malformed prerelease sectio
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  }
+});
+
+test("bump-version CLI: an unknown flag or a valueless --repo-root or --jq exits 2 with the usage line", () => {
+  const script = fileURLToPath(new URL("../../scripts/release/bump-version.mjs", import.meta.url));
+  for (const args of [["1.2.3", "--bogus"], ["1.2.3", "--repo-root"], ["1.2.3", "--jq"], []]) {
+    const res = spawnSync(process.execPath, [script, ...args], { encoding: "utf8" });
+    assert.equal(res.status, 2, args.join(" "));
+    assert.match(res.stderr, /Usage: node scripts\/release\/bump-version\.mjs/, args.join(" "));
   }
 });

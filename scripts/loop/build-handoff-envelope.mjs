@@ -351,10 +351,10 @@ export async function buildHandoffEnvelopeCli(
   envelopeOptions.worktreeCwd = binding?.worktreeCwd;
   let verifiedResolverOutput = resolverOutput;
   if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
-    const issue = selectPrClosingIssue(binding.pr);
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
-    // Any difference from the startup record fails closed; no ownership check ran on a newly linked issue.
+    // Emission rechecks only that the recorded unit is still a live closing issue. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;
+    const issue = selectPrClosingIssue(binding.pr, recorded);
     if (recorded !== issue) {
       throw parseError(`PR closing issue changed since startup: startup recorded ${recorded === null ? "no issue" : `issue #${recorded}`}, live linkage is ${issue === null ? "no issue" : `issue #${issue}`}; fail closed.`);
     }
@@ -397,7 +397,7 @@ export async function runCli(
 
   try {
     const envelope = await buildHandoffEnvelopeCli(options, { adapter });
-    process.exitCode = emitResult(envelope, { jq: options.jq, silent: options.silent, stdout, stderr });
+    process.exitCode = emitResult(envelope, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (err) {
     const msg = err?.refusal
       ? JSON.stringify({ ok: false, refusal: err.refusal, error: err.message })

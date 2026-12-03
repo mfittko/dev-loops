@@ -12,13 +12,15 @@
 // compatibility. Provenance-only fields (carriedFromHead, resolvedIn) stay a
 // 7-64 prefix — they are recorded values, not path/marker keys.
 
+export const FULL_HEAD_SHA_RE = /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/;
+
 /**
  * Normalize a full head SHA. Returns the lowercased 40- or 64-hex SHA, or null
  * if the value is not a full-length hex SHA (a short prefix returns null).
  */
 export function normalizeFullHeadSha(value) {
   const normalized = String(value).trim().toLowerCase();
-  return /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(normalized) ? normalized : null;
+  return FULL_HEAD_SHA_RE.test(normalized) ? normalized : null;
 }
 
 export const FULL_HEAD_SHA_ERROR =

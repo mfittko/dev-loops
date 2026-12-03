@@ -42,7 +42,6 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
-import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { parse as parseYaml } from "yaml";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
@@ -51,7 +50,8 @@ import { provisionWorktree } from "./provision-worktree.mjs";
 import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktree-deps.mjs";
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
-import { canonicalize } from "./_worktree-path.mjs";
+import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
+import { DEVLOOPS_CONFIG_VARIANTS } from "@dev-loops/core/loop/bash-command-classify";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -187,7 +187,6 @@ export function parseEnsureWorktreeCliArgs(argv) {
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   const selectors = [options.issue, options.pr].filter((v) => v !== undefined);
   if (selectors.length === 0) throw parseError("One of --issue or --pr is required");
@@ -514,9 +513,6 @@ function resolveHooksInstallTarget(gitCommand, root) {
   return { gitDir, hooksPathOverride };
 }
 
-// The push-authority check ships with this package (scripts/), so this side resolves its own path (PRE-PUSH-DELTA-PUSH-AUTHORITY).
-const AUTHORITY_CLI_PATH = fileURLToPath(new URL("./check-fix-push-authority.mjs", import.meta.url));
-
 function installGuard(gitCommand, root, explicitBase) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
@@ -526,14 +522,13 @@ function installGuard(gitCommand, root, explicitBase) {
       defaultBranches: repoDefault,
       explicitBaseBranches: explicitBranch,
       hooksPathOverride,
-      authorityCliPath: AUTHORITY_CLI_PATH,
     });
     if (!result.ok) {
       // A structured refusal (core.hooksPath set, unsafe branch name, bad
       // gitDir) is otherwise silent: emitResult strips `guard` entirely under
       // --jq/--silent, the documented invocation style, so this stderr line is
       // the only signal an operator gets that nothing was installed.
-      process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${result.reason} (gate fix push authority is not enforced either)\n`);
+      process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${result.reason}\n`);
     } else if (result.reason) {
       // ok:true degraded states that carry a reason (a dropped unsafe explicit
       // base, an inert or all-foreign install) surface the same way. A
@@ -541,13 +536,10 @@ function installGuard(gitCommand, root, explicitBase) {
       // guard.skipped.
       process.stderr.write(`[ensure-worktree] WARN default-branch guard degraded: ${result.reason}\n`);
     }
-    if (result.ok && result.skipped?.some((s) => s.hook === "pre-push")) {
-      process.stderr.write("[ensure-worktree] WARN foreign pre-push hook left untouched: gate fix push authority is not enforced\n");
-    }
     return result;
   } catch (err) {
     const detail = (err?.stderr ?? err?.message ?? "").toString().trim();
-    process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${detail} (gate fix push authority is not enforced either)\n`);
+    process.stderr.write(`[ensure-worktree] WARN default-branch guard not installed: ${detail}\n`);
     // Same shape as installDefaultBranchGuard's own refuse(): one skipped
     // entry per guarded hook, not an empty list that reads as "nothing is
     // unguarded" when in fact neither hook could be installed.
@@ -571,7 +563,7 @@ function installGuard(gitCommand, root, explicitBase) {
 function readRequireClaudeSession(gitCommand, root) {
   const repoDefault = guardedBranches(gitCommand, root, null).repoDefault;
   if (!repoDefault) return false;
-  for (const name of [".devloops", ".devloops.yaml", ".devloops.yml", ".devloops.json"]) {
+  for (const name of DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`)) {
     const ref = `refs/remotes/origin/${repoDefault}:${name}`;
     try {
       runGit(gitCommand, ["cat-file", "-e", ref], root);
@@ -680,8 +672,8 @@ export async function ensureWorktree(
 
   // Idempotency / conflict check BEFORE any mutation.
   const list = parseWorktreeList(runGit(gitCommand, ["worktree", "list", "--porcelain"], root));
-  const canonicalTarget = canonicalize(target);
-  const existing = list.find((e) => canonicalize(e.path) === canonicalTarget);
+  const canonicalTarget = realpathNearestExisting(target);
+  const existing = list.find((e) => realpathNearestExisting(e.path) === canonicalTarget);
   if (existing) {
     if (existing.branch && existing.branch !== wantBranch) {
       // Hard conflict — never clobber an unrelated worktree at our path.
@@ -810,7 +802,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     return;
   }
   const result = await ensureWorktree(options);
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

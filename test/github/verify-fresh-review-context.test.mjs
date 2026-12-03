@@ -181,18 +181,21 @@ test("RFC-2: genuine cross-session state bleed (prior reviewer sentinel for the 
 });
 
 test("verify-fresh-review-context --scope rejects path traversal", async () => {
-  const result = runScript(["--scope", "../../.git/config"]);
+  const result = runScript(["--scope", "../../.git/config", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "\.\.\/\.\.\/\.git\/config": must be non-empty/);
 });
 
 test("verify-fresh-review-context --scope rejects empty value", async () => {
-  const result = runScript(["--scope", ""]);
+  const result = runScript(["--scope", "", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
 });
 
 test("verify-fresh-review-context --scope rejects values with slashes", async () => {
-  const result = runScript(["--scope", "foo/bar"]);
+  const result = runScript(["--scope", "foo/bar", "--prefix-hash", "a".repeat(64)]);
   assert.equal(result.status, 2, result.stderr);
+  assert.match(JSON.parse(result.stderr).error, /^Invalid --scope value "foo\/bar": must be non-empty/);
 });
 
 // Issue #1957: a gate-group scope hand-composed from the underscore gate id
@@ -235,8 +238,9 @@ test("verify-fresh-review-context --scope with missing value fails closed", asyn
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
-    const result = runScript(["--scope"], { cwd: tmpDir });
+    const result = runScript(["--scope", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(result.status, 2, result.stderr);
+    assert.match(JSON.parse(result.stderr).error, /^Missing value for --scope/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -282,7 +286,12 @@ test("head round: same scope across commits passes on each new head, fails close
     // Same head, same scope -> contamination fail-closed.
     const r1b = runScript(["--scope", "correctness", "--prefix-hash", "a".repeat(64)], { cwd: tmpDir });
     assert.equal(r1b.status, 1, r1b.stderr);
-    assert.equal(JSON.parse(r1b.stdout.trim()).fresh, false);
+    const out1b = JSON.parse(r1b.stdout.trim());
+    assert.equal(out1b.fresh, false);
+    assert.match(out1b.recovery, /emit-fanout-dispatch\.mjs/);
+    assert.match(out1b.recovery, /--pending --retry-crashed <unit>/);
+    assert.match(out1b.recovery, /emitted unit name/);
+    assert.match(out1b.recovery, /retire-gate-round\.mjs/);
 
     // New commit -> new head -> fresh again, no manual clear step.
     await writeFile(path.join(tmpDir, "a.txt"), "2", "utf8");
@@ -549,13 +558,13 @@ test("head round: a stale pre-round (scope-only) sentinel does NOT block a new h
 // ---------------------------------------------------------------------------
 // Sanctioned same-head PR-body-fix retry: a PR-body/description-only fix does
 // not change the head SHA (the round key), so a same-scope + same-head
-// re-entry would otherwise always trip the contamination guard. --pr-body-fix-retry
+// re-entry would otherwise always trip the contamination guard. --same-head-retry
 // permits ONE narrow exception, gated on the given prefix hash matching the
 // existing sentinel's recorded one exactly (proof the seeded briefing bytes
 // were NOT rebuilt, preserving the round's byte-identity invariant).
 // ---------------------------------------------------------------------------
 
-test("--pr-body-fix-retry overwrites an existing sentinel when the prefix hash matches", async () => {
+test("--same-head-retry overwrites an existing sentinel when the prefix hash matches (PR-body-fix case)", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
@@ -571,21 +580,21 @@ test("--pr-body-fix-retry overwrites an existing sentinel when the prefix hash m
     assert.equal(JSON.parse(collision.stdout.trim()).fresh, false);
 
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", hash, "--pr-body-fix-retry"],
+      ["--scope", "findings-present", "--prefix-hash", hash, "--same-head-retry"],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 0, retry.stderr);
     const retryOutput = JSON.parse(retry.stdout.trim());
     assert.equal(retryOutput.fresh, true);
     assert.equal(retryOutput.sentinelCreated, true);
-    assert.equal(retryOutput.prBodyFixRetry, true);
+    assert.equal(retryOutput.sameHeadRetry, true);
     assert.equal(retryOutput.prefixHash, hash);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
 });
 
-test("--pr-body-fix-retry fails closed when the prefix hash does not match the existing sentinel's recorded hash", async () => {
+test("--same-head-retry fails closed when the prefix hash does not match the existing sentinel's recorded hash", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
@@ -595,7 +604,7 @@ test("--pr-body-fix-retry fails closed when the prefix hash does not match the e
     // A DIFFERENT hash means the context-builder actually rebuilt the briefing —
     // outside this narrow escape hatch's scope; still fail closed.
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "b".repeat(64), "--pr-body-fix-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "b".repeat(64), "--same-head-retry"],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 1, retry.stderr);
@@ -607,20 +616,20 @@ test("--pr-body-fix-retry fails closed when the prefix hash does not match the e
   }
 });
 
-test("--pr-body-fix-retry fails closed when the existing sentinel recorded no prefix hash", async () => {
+test("--same-head-retry fails closed when the existing sentinel recorded no prefix hash", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     // Existing sentinel with no prefixHash at all (predates GATE-EXEC-BRIEFING-PREFIX
     // enforcement). #1618 made a prefix hash mandatory on every CLI run, so a
     // hashless sentinel can no longer be CREATED via the tool — write it
-    // directly to disk to simulate a legacy hashless sentinel (the --pr-body-fix-retry
+    // directly to disk to simulate a legacy hashless sentinel (the --same-head-retry
     // refusal on a hashless sentinel is unchanged: never grandfathered in).
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     await writeFile(path.join(tmpDir, "tmp", "checkpoint-context-sentinel-findings-present.json"), JSON.stringify({ scope: "findings-present", createdAt: "legacy" }), "utf8");
 
     const retry = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--pr-body-fix-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--same-head-retry"],
       { cwd: tmpDir },
     );
     assert.equal(retry.status, 1, retry.stderr);
@@ -632,18 +641,18 @@ test("--pr-body-fix-retry fails closed when the existing sentinel recorded no pr
   }
 });
 
-test("--pr-body-fix-retry requires --prefix-hash or --prefix-file", async () => {
-  const result = runScript(["--scope", "findings-present", "--pr-body-fix-retry"]);
+test("--same-head-retry requires --prefix-hash or --prefix-file", async () => {
+  const result = runScript(["--scope", "findings-present", "--same-head-retry"]);
   assert.equal(result.status, 2, result.stderr);
-  assert.ok(result.stderr.includes("pr-body-fix-retry"), result.stderr);
+  assert.ok(result.stderr.includes("same-head-retry"), result.stderr);
 });
 
-test("--pr-body-fix-retry on a first run (no existing sentinel) behaves like a normal fresh run", async () => {
+test("--same-head-retry on a first run (no existing sentinel) behaves like a normal fresh run", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   try {
     await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
     const result = runScript(
-      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--pr-body-fix-retry"],
+      ["--scope", "findings-present", "--prefix-hash", "a".repeat(64), "--same-head-retry"],
       { cwd: tmpDir },
     );
     assert.equal(result.status, 0, result.stderr);
@@ -651,8 +660,7 @@ test("--pr-body-fix-retry on a first run (no existing sentinel) behaves like a n
     assert.equal(output.fresh, true);
     assert.equal(output.sentinelCreated, true);
     // The flag only changes behavior when a collision actually occurs; a plain
-    // first run is unaffected and does not report prBodyFixRetry.
-    assert.equal("prBodyFixRetry" in output, false);
+    // first run is unaffected.
     assert.equal("sameHeadRetry" in output, false, "the retry marker never leaks into a first-run output");
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
@@ -662,8 +670,7 @@ test("--pr-body-fix-retry on a first run (no existing sentinel) behaves like a n
 // ---------------------------------------------------------------------------
 // Generalized same-head retry (--same-head-retry): the escape hatch covers ANY
 // same-head re-run with unrebuilt briefing bytes — interrupted reviewer,
-// harness crash, or the original PR-body-fix case. --pr-body-fix-retry stays
-// as a deprecated alias with identical semantics.
+// harness crash, or the original PR-body-fix case.
 // ---------------------------------------------------------------------------
 
 test("--same-head-retry re-admits an interrupted reviewer when the prefix hash matches", async () => {
@@ -694,9 +701,42 @@ test("--same-head-retry re-admits an interrupted reviewer when the prefix hash m
     const output = JSON.parse(retry.stdout.trim());
     assert.equal(output.fresh, true);
     assert.equal(output.sameHeadRetry, true);
-    assert.equal(output.prBodyFixRetry, true, "deprecated mirror field kept while callers migrate");
     assert.equal(output.prefixHash, hash);
     assert.match(output.round ?? "", /^[0-9a-f]{40}$/, "the retry happened at the head-keyed round, not the scope-only fallback");
+  } finally {
+    await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+test("a crashed unit's stale sentinel passes with --same-head-retry and leaves a sibling unit's sentinel and artifact untouched; without the flag it still refuses (#3642)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
+  const git = makeGit(tmpDir);
+  try {
+    git(["init", "-q"]);
+    git(["config", "user.email", "t@t.dev"]);
+    git(["config", "user.name", "t"]);
+    await writeFile(path.join(tmpDir, "a.txt"), "1", "utf8");
+    git(["add", "-A"]);
+    git(["commit", "-qm", "c1"]);
+    await mkdir(path.join(tmpDir, "tmp"), { recursive: true });
+    const hash = "e".repeat(64);
+    assert.equal(runScript(["--scope", "crashed-unit", "--prefix-hash", hash], { cwd: tmpDir }).status, 0);
+    assert.equal(runScript(["--scope", "sibling-unit", "--prefix-hash", hash], { cwd: tmpDir }).status, 0);
+    const files = (await readdir(path.join(tmpDir, "tmp"))).filter((name) => name.startsWith("checkpoint-context-sentinel-sibling-unit-"));
+    assert.equal(files.length, 1);
+    const siblingSentinel = path.join(tmpDir, "tmp", files[0]);
+    const siblingArtifact = path.join(tmpDir, "tmp", "sibling-findings.json");
+    await writeFile(siblingArtifact, "{\"verdict\":\"clean\"}\n", "utf8");
+    const before = [await readFile(siblingSentinel, "utf8"), await readFile(siblingArtifact, "utf8")];
+
+    const plain = runScript(["--scope", "crashed-unit", "--prefix-hash", hash], { cwd: tmpDir });
+    assert.equal(plain.status, 1, "a running unit keeps the sentinel refusal");
+    assert.equal(JSON.parse(plain.stdout.trim()).fresh, false);
+
+    const retry = runScript(["--scope", "crashed-unit", "--prefix-hash", hash, "--same-head-retry"], { cwd: tmpDir });
+    assert.equal(retry.status, 0, retry.stderr);
+    assert.equal(JSON.parse(retry.stdout.trim()).sameHeadRetry, true);
+    assert.deepEqual([await readFile(siblingSentinel, "utf8"), await readFile(siblingArtifact, "utf8")], before);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }
@@ -744,10 +784,10 @@ test("--same-head-retry fails closed on hash mismatch and on a hashless sentinel
   }
 });
 
-test("--same-head-retry without a prefix hash is a usage error, and the alias emits the new field", async () => {
+test("--same-head-retry without a prefix hash is a usage error, and the removed --pr-body-fix-retry alias no longer selects the retry", async () => {
   const bare = runScript(["--scope", "findings-present", "--same-head-retry"]);
   assert.equal(bare.status, 2);
-  assert.match(bare.stderr, /--same-head-retry \(alias --pr-body-fix-retry\) requires/);
+  assert.match(bare.stderr, /--same-head-retry requires/);
 
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-verify-fresh-"));
   const git = makeGit(tmpDir);
@@ -767,10 +807,8 @@ test("--same-head-retry without a prefix hash is a usage error, and the alias em
       ["--scope", "alias-angle", "--prefix-hash", hash, "--pr-body-fix-retry"],
       { cwd: tmpDir },
     );
-    assert.equal(viaAlias.status, 0, viaAlias.stderr);
-    const output = JSON.parse(viaAlias.stdout.trim());
-    assert.equal(output.sameHeadRetry, true, "the alias resolves to the same generalized retry");
-    assert.equal(output.prBodyFixRetry, true);
+    assert.equal(viaAlias.status, 2, viaAlias.stderr);
+    assert.match(viaAlias.stderr, /Unknown argument: --pr-body-fix-retry/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true }).catch(() => {});
   }

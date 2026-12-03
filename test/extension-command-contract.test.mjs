@@ -5,7 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { access, mkdir, mkdtemp, readFile, writeFile, symlink, lstat, readdir } from "node:fs/promises";
 
-import registerExtension, { syncPackagedAgents } from "../extension/index.ts";
+import registerExtension from "../extension/index.ts";
 import { renderPiAgent } from "../extension/sync-packaged-agents.ts";
 import { buildWidgetLines } from "../extension/presentation.ts";
 import { SETUP_GUIDANCE } from "../lib/dev-loops-core.mjs";
@@ -129,21 +129,6 @@ test("extension clears stale footer status and syncs packaged agents on session 
       process.env.HOME = previousHome;
     }
   }
-});
-
-test("syncPackagedAgents creates the target directory and only copies .agent.md files", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-agent-sync-"));
-  const sourceRoot = path.join(tempDir, "source");
-  const targetRoot = path.join(tempDir, "target");
-
-  await mkdir(sourceRoot, { recursive: true });
-  await writeFile(path.join(sourceRoot, "developer.agent.md"), "developer\n");
-  await writeFile(path.join(sourceRoot, "ignore.txt"), "ignore\n");
-
-  await syncPackagedAgents({ sourceRoot, targetRoot });
-
-  assert.equal(await readFile(path.join(targetRoot, "developer.agent.md"), "utf8"), "developer\n");
-  await assert.rejects(access(path.join(targetRoot, "ignore.txt")));
 });
 
 test("session_start syncs the project-local .pi/agents (symlink replaced with Pi-valid copies) (#1606)", async () => {

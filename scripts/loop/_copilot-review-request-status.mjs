@@ -33,7 +33,12 @@ export async function fetchCopilotRequested({ repo, pr }, { env = process.env, g
     throw new Error(`gh command failed: ${detail}`);
   }
   const payload = parseJsonText(result.stdout, { label: "gh requested reviewers" });
-  const users = Array.isArray(payload?.users) ? payload.users : [];
+  const users = payload?.users;
+  if (!Array.isArray(users)) {
+    throw Object.assign(new Error("gh requested reviewers payload has no users array"), {
+      recovery: `re-run this command after \`gh api repos/${repo}/pulls/${pr}/requested_reviewers\` returns a \`users\` array`,
+    });
+  }
   return users.some((user) => isSanctionedCopilotReviewerLogin(user?.login));
 }
 
@@ -81,17 +86,13 @@ export async function fetchLatestCopilotReviewRequestAt({ repo, pr }, { env = pr
 // @param {string} params.repo - "owner/name"
 // @param {number} params.pr
 // @param {object} params.reviewSummary - from summarizeCopilotReviews()
-// @param {string} [params.reviewRequestStatusOverride] - explicit override
 // @param {boolean} [params.copilotRequested] - pre-fetched requested_reviewers result (avoids duplicate API call)
 // @param {object} runtime - { env, ghCommand, runChild }
 // @returns {Promise<"none"|"requested"|"already-requested"|"unavailable"|"failed">}
 export async function resolveCopilotReviewRequestStatus(
-  { repo, pr, reviewSummary, reviewRequestStatusOverride, copilotRequested },
+  { repo, pr, reviewSummary, copilotRequested },
   { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {},
 ) {
-  if (reviewRequestStatusOverride !== undefined) {
-    return reviewRequestStatusOverride;
-  }
   // A PENDING review on the current head is genuinely unsettled (Copilot is
   // actively reviewing); do not reconcile it away.
   if (reviewSummary?.hasPendingReviewOnCurrentHead) {

@@ -46,6 +46,7 @@ test("original Simulator views and their shared harness schedule article browser
     "docs/articles/simulator-overview.html",
     "docs/articles/assets/simulator-model.mjs",
     "docs/articles/assets/simulator-overview-model.mjs",
+    "docs/articles/assets/simulator-shared.mjs",
     "test/playwright/harness/simulator-harness.mjs",
     "test/playwright/simulator-article.spec.mjs",
     "test/playwright/simulator-overview-article.spec.mjs",

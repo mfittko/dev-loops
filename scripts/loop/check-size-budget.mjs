@@ -2,13 +2,13 @@
 /**
  * check-size-budget
  *
- * Fail-closed PR size/tier budget — Phase 1: PURE COMPUTATION ONLY. This
- * module has no enforcement wiring (that is a later phase's `readyForReview()`
- * / `pre-pr-ready-gate.mjs` change); it computes `logicLoc`, resolves the
+ * Fail-closed PR size/tier budget. This module computes `logicLoc`, resolves the
  * file→tier mapping from `gates.size` config, and emits an outcome
- * (`pass` | `escalate` | `block`) plus the reasons that produced it.
+ * (`pass` | `escalate` | `block`) plus the reasons that produced it. The
+ * callers (`create-pr.mjs`, `ready-for-review.mjs` and the gate scripts) enforce it.
  *
- * `logicLoc = (code - commentOnly) + testDiscount * test`, summed from the
+ * `logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode - removedComments)
+ * + testDiscount * test`, summed from the
  * existing diff classifier's per-file category
  * (@dev-loops/core/analysis/diff-analyzer): only files that classify as `code`
  * or `test` contribute — a file classifying as `config`/`docs`/`ci`/`asset`/`unknown`
@@ -18,7 +18,7 @@
  * `RUNTIME_PIN_BASENAMES` contributes 0 to source counters and `logicLoc`
  * regardless of category. Likewise a vendored file (`.claude/hooks/_vendor/**`) or a
  * generated hook mirror (an exact `HOOK_BUNDLE_TARGETS` path) contributes 0; the hook
- * mirrors' `packages/core` sources still count. `commentOnly` is the count of a code file's changed lines
+ * mirrors' `packages/core` sources still count. A code file's comment lines are its changed lines
  * the comment-discipline guard's shared `isCommentLine` detector recognizes as
  * comments (the comment analogue of `testDiscount`); fail-closed, an
  * ambiguous/unparseable changed line is never a comment and stays logic.
@@ -45,16 +45,17 @@ import { loadDevLoopConfig, resolveClassifyRules } from "@dev-loops/core/config"
 import { HOOK_BUNDLE_TARGETS } from "../claude/generate-claude-assets.mjs";
 import { isCommentLine } from "./check-comment-discipline.mjs";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue } from "../_cli-primitives.mjs";
-import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
+import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>] [--waived] [--approved-by <name>]
 
-Fail-closed PR size/tier budget: PURE COMPUTATION only (no enforcement —
-this script does not block \`gh pr ready\`; a later phase wires it into
-readyForReview()/pre-pr-ready-gate.mjs). Reads gates.size config, computes
-logicLoc = (code - commentOnly) + testDiscount * test from the existing diff
+Fail-closed PR size/tier budget: this script only computes the outcome; its
+callers (create-pr.mjs, ready-for-review.mjs) enforce it. Reads gates.size config, computes
+logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode -
+removedComments) + testDiscount * test from the existing diff
 classifier (generated/lockfile content excluded via the classifier's own
 category signal; a code file's comment-only changed lines are not counted as
 logic), resolves each changed file's tier from configured path patterns, and
@@ -66,9 +67,8 @@ Required:
 Optional:
   --head <ref>          Git ref for the PR head (default: HEAD)
   --waived              Record that a size-budget waiver was granted for
-                         this computation (the ready-for-review.mjs waiver
-                         CLI surface itself is a later phase; this flag only
-                         feeds the outcome computation)
+                         this computation (this flag only feeds the outcome
+                         computation)
   --approved-by <name>  Named human approver; REQUIRED for a valid T1-slice
                          waiver (a default-tier waiver needs only --waived)
   --help, -h             Show this help
@@ -78,12 +78,14 @@ Output (stdout, JSON):
     "ok": true|false,
     "outcome": "pass"|"escalate"|"block",
     "wholeLogicLoc": 120,
+    "waivable": false,
     "t1SliceLoc": 0,
     "tierLogicLoc": { "default": 120, "t1": 0, "t3": 0 },
-    "thresholds": { "testDiscount": 0.25, "absoluteHardLoc": 2000,
+    "thresholds": { "testDiscount": 0.25, "deletionDiscount": 0.25, "absoluteHardLoc": 2000,
                      "default": { "softLoc": 400, "waiverLoc": 1500 },
                      "t1": null },
     "ambiguous": false,
+    "fullDiffMissing": false,
     "configErrorCount": 0,
     "waiver": { "requested": false, "approvedBy": null, "t1Valid": false, "defaultValid": false },
     "reasons": []
@@ -180,7 +182,7 @@ export function parseNumstatZ(output) {
 // stricter copy that would flag the guard's own comments differently.
 // ---------------------------------------------------------------------------
 
-export function countCommentChangedLinesByFile(diffOutput) {
+export function countCommentChangedLinesByFile(diffOutput, removedCounts = new Map()) {
   const counts = new Map();
   if (typeof diffOutput !== "string" || diffOutput.length === 0) return counts;
   // Track the `--- a/` (removed) and `+++ b/` (added) targets separately so a
@@ -190,8 +192,11 @@ export function countCommentChangedLinesByFile(diffOutput) {
   // are still discounted (a comment-only file deletion is a comment-only diff).
   let removedFile = null;
   let addedFile = null;
-  const bump = (file, text) => {
-    if (file && isCommentLine(text, file)) counts.set(file, (counts.get(file) ?? 0) + 1);
+  // `counts` holds all changed comment lines; `removedCounts` the removed subset.
+  const bump = (file, text, removed) => {
+    if (!file || !isCommentLine(text, file)) return;
+    counts.set(file, (counts.get(file) ?? 0) + 1);
+    if (removed) removedCounts.set(file, (removedCounts.get(file) ?? 0) + 1);
   };
   for (const line of diffOutput.split("\n")) {
     // `+++ ` / `--- ` are file headers only when they resolve to a real diff
@@ -215,7 +220,7 @@ export function countCommentChangedLinesByFile(diffOutput) {
     // A `+`/`-` content line: attribute it to the added/removed file target and
     // count it only when it is a comment line.
     if (line.startsWith("+")) bump(addedFile, line.slice(1));
-    else if (line.startsWith("-")) bump(removedFile, line.slice(1));
+    else if (line.startsWith("-")) bump(removedFile, line.slice(1), true);
   }
   return counts;
 }
@@ -225,6 +230,7 @@ export function countCommentChangedLinesByFile(diffOutput) {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TEST_DISCOUNT = 0.25;
+const DEFAULT_DELETION_DISCOUNT = 0.25;
 const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
 // Exported so a caller that needs the same fallback numbers (e.g. the refiner
 // phase-doc size estimate — see plan-file-refine-contract.mjs) uses the exact
@@ -265,7 +271,7 @@ const UNCLASSIFIED_BLOCK_RATIO = 0.5;
  *   An absent/empty value while nameStatusOutput names a MIXED change is an
  *   unwaivable block: the budget would be computed from incomplete evidence.
  * @param {string} [input.numstatOutput] — `git diff --numstat -z` output
- * @param {{ testDiscount?: number, absoluteHardLoc?: number, tiers?: { default?: object, t1?: object, t3?: object } }} [input.sizeConfig]
+ * @param {{ testDiscount?: number, deletionDiscount?: number, absoluteHardLoc?: number, tiers?: { default?: object, t1?: object, t3?: object } }} [input.sizeConfig]
  * @param {Array<unknown>} [input.configErrors] — `loadDevLoopConfig` errors; non-empty blocks with no waiver
  * @param {boolean} [input.waived] — a size-budget waiver was granted (grant
  *   surface itself is a later phase; this is the computation-facing input)
@@ -284,6 +290,7 @@ export function computeSizeBudget({
   rules = null,
 } = {}) {
   const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : DEFAULT_TEST_DISCOUNT;
+  const deletionDiscount = typeof sizeConfig?.deletionDiscount === "number" ? sizeConfig.deletionDiscount : DEFAULT_DELETION_DISCOUNT;
   const absoluteHardLoc = typeof sizeConfig?.absoluteHardLoc === "number" ? sizeConfig.absoluteHardLoc : DEFAULT_ABSOLUTE_HARD_LOC;
   const tiers = sizeConfig?.tiers ?? {};
   const defaultTier = { ...DEFAULT_TIER_DEFAULTS, ...(tiers.default ?? {}) };
@@ -291,7 +298,8 @@ export function computeSizeBudget({
 
   const diffAnalysis = analyzeDiff({ nameStatusOutput, diffOutput, rules });
   const files = parseNumstatZ(numstatOutput);
-  const commentChangedLines = countCommentChangedLinesByFile(diffOutput);
+  const removedCommentLines = new Map();
+  const commentChangedLines = countCommentChangedLinesByFile(diffOutput, removedCommentLines);
 
   const tierLoc = { default: 0, t1: 0, t3: 0 };
   // Denominator for the unclassified-ratio fail-closed check: source-like
@@ -327,12 +335,15 @@ export function computeSizeBudget({
     let logic = 0;
     if (!excludedFromLogic && category === "code") {
       // Comment-aware: discount changed lines the comment-discipline detector
-      // recognizes as comments, clamped to [0, changedLines] so a diff-body vs
+      // recognizes as comments, clamped per side (added, removed) so a diff-body vs
       // numstat count skew can never produce negative logic or discount more
-      // than the file changed. A file with no detected comment lines keeps its
-      // full count, so a real-code change is scored exactly as before.
-      const commentLines = Math.min(commentChangedLines.get(file.path) ?? 0, changedLines);
-      logic = changedLines - commentLines;
+      // than the file changed. A file with no detected comment lines discounts
+      // nothing for comments, but its removed lines still weigh deletionDiscount
+      // (deleting code is cheap to review).
+      const totalComments = commentChangedLines.get(file.path) ?? 0;
+      const removedComments = Math.min(removedCommentLines.get(file.path) ?? 0, file.deleted);
+      const addedComments = Math.min(totalComments - (removedCommentLines.get(file.path) ?? 0), file.added);
+      logic = (file.added - addedComments) + deletionDiscount * (file.deleted - removedComments);
     } else if (!excludedFromLogic && category === "test") logic = testDiscount * changedLines;
     else {
       if (changedLines > 0 && matchesAnyPattern(file.path, tierPatterns)) tierPatternDroppedToZero = true;
@@ -450,6 +461,7 @@ export function computeSizeBudget({
     tierLogicLoc,
     thresholds: {
       testDiscount,
+      deletionDiscount,
       absoluteHardLoc,
       default: { softLoc: defaultTier.softLoc ?? null, waiverLoc: defaultTier.waiverLoc ?? null },
       t1: t1Tier ? { sliceHardLoc: t1Tier.sliceHardLoc ?? null } : null,
@@ -479,10 +491,12 @@ export function computeSizeBudget({
  * scripts/github/write-gate-context.mjs) so the byte-for-byte diff/LOC counts
  * a run produces don't depend on the operator's local git config.
  */
-function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024 }) {
+function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoRoot = process.cwd(), maxBuffer = 64 * 1024 * 1024, paths = [], twoDot = false }) {
   base = anchorBaseRef(base, { repoRoot });
-  // workingTree diffs `base` against the working tree (committed plus uncommitted).
-  const range = workingTree ? base : `${base}...${head}`;
+  // workingTree diffs `base` against the working tree (committed plus uncommitted); twoDot lets `base` be a tree (no merge base to take).
+  const range = workingTree ? base : `${base}${twoDot ? ".." : "..."}${head}`;
+  // `paths` narrows the diff to those files (the PR-own files of a cap fix budget).
+  const pathspec = paths.length > 0 ? ["--", ...paths] : [];
   // Shared byte-identical flag set (see captureDiffFromBase in
   // scripts/github/write-gate-context.mjs); this path keeps its own runGit stdio
   // and three captured views below.
@@ -491,7 +505,7 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
     cwd: repoRoot,
     encoding: "utf8",
     maxBuffer,
-    env: gitEnvWithoutDirOverrides(),
+    env: gitEnvNoDirOverrides(),
     // Explicit stdio so a git WARNING on stderr (e.g. a deprecated ambient
     // GIT_CONFIG_* override) never leaks onto the calling CLI's own stderr —
     // execFileSync's stderr is only captured into the thrown error's
@@ -503,9 +517,9 @@ function captureSizeBudgetDiff({ base, head = "HEAD", workingTree = false, repoR
   });
   try {
     return {
-      nameStatusOutput: runGit(["diff", "--no-ext-diff", "--name-status", range]),
-      diffOutput: runGit(["diff", "--no-ext-diff", range]),
-      numstatOutput: runGit(["diff", "--no-ext-diff", "--numstat", "-z", range]),
+      nameStatusOutput: runGit(["diff", "--no-ext-diff", "--name-status", range, ...pathspec]),
+      diffOutput: runGit(["diff", "--no-ext-diff", range, ...pathspec]),
+      numstatOutput: runGit(["diff", "--no-ext-diff", "--numstat", "-z", range, ...pathspec]),
     };
   } catch (err) {
     throw new Error(`git diff against --base ${JSON.stringify(base)} failed: ${err?.message ?? err}`);
@@ -526,10 +540,12 @@ export async function evaluatePrSizeBudget({
   repoRoot = process.cwd(),
   waived = false,
   approvedBy = null,
+  paths = [],
+  twoDot = false,
 } = {}) {
   const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
   const sizeConfig = config?.gates?.size ?? {};
-  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot });
+  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot, paths, twoDot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, waived, approvedBy, rules: resolveClassifyRules(config) });
 }
 
@@ -541,12 +557,6 @@ export async function evaluatePrSizeBudget({
 export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process.cwd() }) {
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, workingTree: true, repoRoot });
   return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig: config?.gates?.size ?? {}, rules: resolveClassifyRules(config) });
-}
-
-function assertPlausibleRef(ref, label, onError) {
-  if (ref.length === 0 || ref.startsWith("-") || ref.includes("..")) {
-    throw onError(`${label} must be a plausible git ref (no leading '-', no '..')`);
-  }
 }
 
 export function parseCheckSizeBudgetCliArgs(argv) {
@@ -577,7 +587,7 @@ export function parseCheckSizeBudgetCliArgs(argv) {
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.base) throw parseError("check-size-budget requires --base <ref>");
-  // Same denylist rationale as write-gate-context.mjs's normalizeBaseRef: the
+  // Same denylist rationale as normalizeBaseRef in scripts/lib/git-delta.mjs: the
   // git call runs via execFileSync's argv array (no shell), so this only
   // needs to reject shapes that are unsafe/malformed for OUR "<base>...<head>"
   // construction, not enumerate every valid git revision grammar. --head feeds
@@ -593,24 +603,14 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = process.
     process.stdout.write(`${USAGE}\n`);
     return { ok: true, help: true };
   }
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  const sizeConfig = config?.gates?.size ?? {};
-  const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({
+  const result = await evaluatePrSizeBudget({
     base: options.base,
     head: options.head ?? "HEAD",
     repoRoot,
-  });
-  const result = computeSizeBudget({
-    nameStatusOutput,
-    diffOutput,
-    numstatOutput,
-    sizeConfig,
-    configErrors,
     waived: options.waived,
     approvedBy: options.approvedBy,
-    rules: resolveClassifyRules(config),
   });
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   return result;
 }
 

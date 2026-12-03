@@ -20,7 +20,15 @@
  */
 import { existsSync } from "node:fs";
 import path from "node:path";
-import { SPEC_CHANGED_SINCE_GRILL_REASON, detectSpecChangedSinceGrill, fetchSpecChangeFacts } from "./refinement-grill-state.mjs";
+import { extractSection, stripFencedCode } from "./markdown-sections.mjs";
+import {
+  SPEC_CHANGED_SINCE_GRILL_REASON,
+  detectGrillProvenance,
+  detectSimplicityReview,
+  detectSpecChangedSinceGrill,
+  fetchSpecChangeFacts,
+  normalizeGrillSnapshot,
+} from "./refinement-grill-state.mjs";
 
 /**
  * This module owns:
@@ -36,8 +44,6 @@ import { SPEC_CHANGED_SINCE_GRILL_REASON, detectSpecChangedSinceGrill, fetchSpec
 
 export const REFINEMENT_SOURCE = Object.freeze({
   ISSUE_BODY_MATRIX: "issue-body-matrix",
-  ISSUE_BODY_AC: "issue-body-ac",
-  ISSUE_BODY_DOD: "issue-body-dod",
   LINKED_DOC: "linked-doc",
   MISSING: "missing",
 });
@@ -310,7 +316,7 @@ export function parseMarkdownSections(body) {
  * Only called on an already-recognized AC/DoD section, so counting
  * plain bullets never affects prose sections.
  */
-function parseChecklistItems(sectionBody, { anyMarker = false } = {}) {
+function parseChecklistItems(sectionBody) {
   if (typeof sectionBody !== "string" || sectionBody.length === 0) {
     return [];
   }
@@ -349,9 +355,7 @@ function parseChecklistItems(sectionBody, { anyMarker = false } = {}) {
     }
     // Top-level plain bullet: dash at column 0, space required (so `---`
     // horizontal rules and `-x` do not match; indented sub-bullets do not).
-    // `anyMarker` (the PR body versus issue comparison) also accepts indented
-    // `*`/`+`/numbered items, consistent with the checkbox grammar above.
-    const bulletMatch = (anyMarker ? /^\s*(?:[-*+]|\d+[.)])\s+(.+?)\s*$/u : /^-\s+(.+?)\s*$/u).exec(line);
+    const bulletMatch = /^-\s+(.+?)\s*$/u.exec(line);
     if (bulletMatch) {
       const text = bulletMatch[1].trim();
       if (text.length > 0) {
@@ -371,8 +375,8 @@ function parseChecklistItems(sectionBody, { anyMarker = false } = {}) {
  * that). Thin wrapper over `parseChecklistItems` so the text-only contract
  * stays byte-identical to its original shape.
  */
-export function extractChecklistItems(sectionBody, options) {
-  return parseChecklistItems(sectionBody, options).map((item) => item.text);
+export function extractChecklistItems(sectionBody) {
+  return parseChecklistItems(sectionBody).map((item) => item.text);
 }
 
 /**
@@ -422,13 +426,24 @@ const TABLE_DELIMITER_RE = /^\s*\|?\s*:?-{1,}:?\s*(\|\s*:?-{1,}:?\s*)+\|?\s*$/u;
 
 /** Split one GFM table row into trimmed cell strings (drops leading/trailing pipes). */
 function splitTableRow(line) {
-  let s = line.trim();
-  if (s.startsWith("|")) s = s.slice(1);
-  if (s.endsWith("|")) s = s.slice(0, -1);
-  // ponytail: no escaped-pipe (`\|`) handling — refined-issue matrix cells are
-  // short prose, not pipe-bearing code. Add a split-on-unescaped-pipe pass only
-  // if a real matrix cell ever needs a literal `|`.
-  return s.split("|").map((c) => c.trim());
+  const s = line.trim();
+  const cells = [];
+  let cur = "";
+  for (let i = 0; i < s.length; i += 1) {
+    if (s[i] === "\\" && s[i + 1] === "|") {
+      cur += "|";
+      i += 1;
+    } else if (s[i] === "|") {
+      cells.push(cur);
+      cur = "";
+    } else {
+      cur += s[i];
+    }
+  }
+  // A trailing unescaped pipe leaves `cur` empty; an escaped one leaves it non-empty.
+  if (cur !== "" || !s.endsWith("|")) cells.push(cur);
+  if (s.startsWith("|")) cells.shift();
+  return cells.map((c) => c.trim());
 }
 
 /**
@@ -533,7 +548,7 @@ function parseMarkdownTables(body) {
  * malformed.
  *
  * @param {string} [body]
- * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string }[], reason: string }}
+ * @returns {{ found: boolean, valid: boolean, rowCount: number, rows: { criterion: string, evidence: string, rowNumber: number }[], reason: string }}
  */
 export function detectAcDodMatrix(body = "") {
   const tables = parseMarkdownTables(body);
@@ -554,12 +569,12 @@ export function detectAcDodMatrix(body = "") {
     const { criterionCol, evidenceCol } = table;
     const minCells = Math.max(criterionCol, evidenceCol) + 1;
     const semanticRows = [];
-    for (const cells of table.rows) {
+    for (const [rowIndex, cells] of table.rows.entries()) {
       if (cells.length < minCells) continue;
       const criterion = cells[criterionCol] ?? "";
       const evidence = cells[evidenceCol] ?? "";
       if (rowIsSemantic(criterion, evidence)) {
-        semanticRows.push({ criterion, evidence });
+        semanticRows.push({ criterion, evidence, rowNumber: rowIndex + 1 });
       }
     }
     if (semanticRows.length > 0) {
@@ -716,14 +731,14 @@ export function detectLinkedRefinementDoc(body) {
  * projected from the matrix rows.
  *
  * `resolveLinkedDoc` (optional): a `(path) => boolean` callback verifying that a
- * linked `tmp/refinement/*.md` doc actually resolves (e.g. `existsSync`). When
- * not supplied the predicate stays pure/no-I/O and `linkedDoc` carries no
- * `resolves` field; when supplied and the doc does not resolve, the linked doc
- * does not satisfy the check (other artifact sources still count).
+ * linked `tmp/refinement/*.md` doc actually resolves (e.g. `existsSync`). A
+ * linked doc satisfies the check only when this callback confirms it: when not
+ * supplied the predicate stays pure/no-I/O, `linkedDoc` carries no `resolves`
+ * field and the linked doc does not satisfy the check (other artifact sources
+ * still count).
  *
  * @param {object} input
  * @param {string} [input.body]  Raw issue body Markdown.
- * @param {number} [input.issueNumber]  Issue number, used for linked-doc convention.
  * @param {Function} [input.resolveLinkedDoc]  Optional `(path) => boolean` doc-resolution check.
  * @returns {{
  *   hasACs: boolean,
@@ -739,7 +754,7 @@ export function detectLinkedRefinementDoc(body) {
  *   finding: string|null,
  * }}
  */
-export function detectIssueRefinementArtifact({ body = "", issueNumber = null, resolveLinkedDoc = null } = {}) {
+export function detectIssueRefinementArtifact({ body = "", resolveLinkedDoc = null } = {}) {
   if (typeof body !== "string" || body.length === 0) {
     return {
       hasACs: false,
@@ -783,7 +798,7 @@ export function detectIssueRefinementArtifact({ body = "", issueNumber = null, r
   const dodItems = dodSection ? extractChecklistItems(dodSection.bodyLines.join("\n")) : [];
 
   let linkedDoc = detectLinkedRefinementDoc(body);
-  let linkedDocResolves = linkedDoc.found;
+  let linkedDocResolves = false;
   if (linkedDoc.found && typeof resolveLinkedDoc === "function") {
     linkedDocResolves = resolveLinkedDoc(linkedDoc.path) === true;
     linkedDoc = { ...linkedDoc, resolves: linkedDocResolves };
@@ -956,8 +971,8 @@ export const PR_BODY_SPEC_NARRATIVE_SECTIONS = Object.freeze({
  * `#N` or the cross-repo `owner/repo#N` form. Required linkage on the PR body:
  * five lightweight PRs merged without this and none auto-closed their issue.
  */
-const CLOSING_ISSUE_REFERENCE_PATTERN =
-  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?)\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
+export const CLOSING_ISSUE_REFERENCE_PATTERN =
+  /\b(?:close[sd]?|fix(?:e[sd])?|resolve[sd]?):?\s+(?:[\w.-]+\/[\w.-]+)?#(\d+)/giu;
 
 export function extractClosingIssueNumbers(body) {
   const text = stripFencesAndCodeSpans(body);
@@ -992,6 +1007,19 @@ export function stripFencesAndCodeSpans(body) {
   // Revisit with a real CommonMark span parser only if valid closing refs in
   // backtick-heavy bodies start being over-stripped into false negatives.
   return unfenced.join("\n").replace(/(`+)[\s\S]*?\1/gu, " ");
+}
+
+const SLICE_REF_LINE = /^[ \t]*(Refs|Closes)[ \t]+#(\d+)[ \t]+\[slice:[ \t]*([^\]\s][^\]\n]*?)[ \t]*\]/gimu;
+
+// The single `Refs|Closes #<n> [slice: <id>]` line of a slice PR body, or null
+// when the body has none or more than one. The slice id is not verified here.
+export function extractSliceRef(body) {
+  if (!body || typeof body !== "string") return null;
+  const matches = [...stripFencesAndCodeSpans(body).matchAll(SLICE_REF_LINE)];
+  if (matches.length !== 1) return null;
+  const [, keyword, issue, sliceId] = matches[0];
+  if (!(Number(issue) > 0)) return null;
+  return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
 }
 
 function sectionHasBody(section) {
@@ -1068,12 +1096,11 @@ function scanTopLevelNonCheckboxBulletLines(text) {
  * `findAllSectionsByPatterns` + `flattenSectionDeep` — the same union
  * `extractPrBodyUncheckedChecklistItems` reads) for top-level plain bullets
  * of ANY marker (no checkbox). Shares the section-set read with the
- * completeness block on purpose: a plain bullet invisible to
- * `validatePrBodySpec`'s own single-section read but visible to the
- * completeness block (a duplicate AC/DoD heading, or a bullet nested under a
- * `###` sub-heading) must still reject here, or the two surfaces diverge on
- * the same checkbox-marker fail-open class this module closes for the simple
- * single-section case. Local `scanTopLevelNonCheckboxBulletLines` scan, not
+ * completeness block on purpose: `validatePrBodySpec` and the
+ * completeness block read the same section union (a duplicate AC/DoD heading,
+ * or a bullet nested under a `###` sub-heading), so a plain bullet must reject
+ * here, or the two surfaces diverge on the same checkbox-marker fail-open
+ * class this module closes for the simple single-section case. Local `scanTopLevelNonCheckboxBulletLines` scan, not
  * `parseChecklistItems`'s `checked: null` state, so a non-dash plain bullet
  * (`*`/`+`/ordered) is caught too — `parseChecklistItems` and the shared
  * deterministic pre-approval completeness-block logic it backs (see
@@ -1087,6 +1114,13 @@ function scanPlainBullets(sections, patterns) {
     items.push(...scanTopLevelNonCheckboxBulletLines(flattenSectionDeep(sections, i)));
   }
   return items;
+}
+
+// Parsed checklist items from the same section union `scanPlainBullets` reads,
+// so a checkbox under a `###` sub-heading or a duplicate heading counts.
+function parseChecklistItemsDeep(sections, patterns) {
+  const matched = findAllSectionsByPatterns(sections, patterns);
+  return sections.flatMap((section, i) => (matched.includes(section) ? parseChecklistItems(flattenSectionDeep(sections, i)) : []));
 }
 
 /**
@@ -1124,12 +1158,11 @@ function scanPlainBullets(sections, patterns) {
 // (Acceptance criteria / Definition of done / Non-goals) plus the sanctioned
 // `<!-- loop-grill: ... -->` marker in the durable issue/PR body. The body
 // MUST NOT embed the raw grill transcript/synthesis/Q&A headings
-// (GRILL-SUBLOOP-NO-EMBED-SYNTHESIS). These pure predicates are the only
-// mechanically-enforceable part of that contract; the judgment-bound clauses
+// (GRILL-SUBLOOP-NO-EMBED-SYNTHESIS). The pure predicate
+// `detectGrillEmbedHeading` is the only mechanically-enforceable part of that
+// contract; the judgment-bound clauses
 // ("resolve every gap the grill decided", "stale contradicting prose") stay
 // agent-level.
-
-export const GRILL_MARKER_PATTERN = /<!--\s*loop-grill:\s*.*?-->/iu;
 
 /** Case-insensitive **section heading names** that embed grill material. */
 export const GRILL_EMBED_HEADING_PATTERNS = Object.freeze([
@@ -1139,15 +1172,6 @@ export const GRILL_EMBED_HEADING_PATTERNS = Object.freeze([
   /^grill\s+q&a$/iu,
   /^grill\s+qa$/iu,
 ]);
-
-/**
- * Detect the sanctioned `<!-- loop-grill: ... -->` marker. Pure predicate.
- * @param {string} [body]
- * @returns {boolean} true when the marker is present.
- */
-export function detectGrillMarker(body = "") {
-  return typeof body === "string" && GRILL_MARKER_PATTERN.test(body);
-}
 
 /**
  * Detect a grill transcript/synthesis/Q&A embed heading in the body. Pure
@@ -1199,8 +1223,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   // gating the scan on "items found" would misreport that case as
   // missing_acceptance_criteria/missing_definition_of_done instead of the
   // distinct *_not_checkboxes code.
-  const acSection = findSectionByPatterns(sections, ACCEPTANCE_SECTION_PATTERNS);
-  const acParsed = acSection ? parseChecklistItems(acSection.bodyLines.join("\n")) : [];
+  const acParsed = parseChecklistItemsDeep(sections, ACCEPTANCE_SECTION_PATTERNS);
   const acItems = acParsed.filter((item) => item.checked !== null).map((item) => item.text);
   const acPlainBullets = scanPlainBullets(sections, ACCEPTANCE_SECTION_PATTERNS);
   if (acPlainBullets.length > 0) {
@@ -1215,8 +1238,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
     });
   }
 
-  const dodSection = findSectionByPatterns(sections, DOD_SECTION_PATTERNS);
-  const dodParsed = dodSection ? parseChecklistItems(dodSection.bodyLines.join("\n")) : [];
+  const dodParsed = parseChecklistItemsDeep(sections, DOD_SECTION_PATTERNS);
   const dodItems = dodParsed.filter((item) => item.checked !== null).map((item) => item.text);
   const dodPlainBullets = scanPlainBullets(sections, DOD_SECTION_PATTERNS);
   if (dodPlainBullets.length > 0) {
@@ -1232,6 +1254,9 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   }
 
   const closesIssues = extractClosingIssueNumbers(bodyText);
+  // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body only when no closing keyword is present.
+  const slice = extractSliceRef(bodyText);
+  if (!issueLess && closesIssues.length === 0 && slice?.keyword === "Refs") closesIssues.push(slice.issue);
   if (issueLess) {
     if (closesIssues.length > 0) {
       errors.push({
@@ -1242,7 +1267,7 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
   } else if (closesIssues.length === 0) {
     errors.push({
       code: "missing_closing_issue_reference",
-      message: "Missing a GitHub closing-keyword issue reference (e.g. `Closes #123`).",
+      message: "Missing a GitHub closing-keyword issue reference (e.g. `Closes #123`) or a `Refs #123 [slice: <id>]` slice line.",
     });
   } else if (Number.isInteger(expectedIssue) && !closesIssues.includes(expectedIssue)) {
     errors.push({
@@ -1579,7 +1604,6 @@ export async function runPickupRefinementGate({ issueNumber, repo, env, runChild
   const docAnchor = repoRoot ?? process.cwd();
   const artifact = detectIssueRefinementArtifact({
     body,
-    issueNumber,
     resolveLinkedDoc: (p) => existsSync(path.isAbsolute(p) ? p : path.resolve(docAnchor, p)),
   });
   const specChangedSinceGrill = detectSpecChangedSinceGrill({ comments, bodyLastEditedAt: lastEditedAt, commentsTruncated });
@@ -1591,25 +1615,6 @@ export async function runPickupRefinementGate({ issueNumber, repo, env, runChild
     });
   }
   return decision;
-}
-
-/**
- * Map a draft-gate refinement check to the result surface consumed by
- * `evaluatePrGateCoordination`. The mapping keeps the contract
- * deterministic: the draft gate must not produce a `clean` verdict
- * for the current head when the refinement check is `missing`.
- */
-export function summarizeRefinementGateCheck({ body = "", issueNumber = null } = {}) {
-  const artifact = detectIssueRefinementArtifact({ body, issueNumber });
-  const verdict = artifact.hasACs ? "clean" : "blocked";
-  const finding = artifact.finding;
-  return {
-    artifact,
-    verdict,
-    finding,
-    blocking: !artifact.hasACs,
-    reason: artifact.reason,
-  };
 }
 
 /**
@@ -1708,4 +1713,27 @@ export function diffPrBodyAgainstIssue({ prBody = "", issueBody = "" } = {}) {
   }
   compare("non-goals", readNonGoalItems(prBody), issueList(nonGoalPatterns));
   return hits;
+}
+
+/**
+ * The one reader of grill facts: startup and the grill detector both build
+ * their snapshot here, so both see the same comments and the same open-gap
+ * count (GRILL-SUBLOOP-SIMPLICITY-REVIEW). Pure.
+ *
+ * @param {{body?: string, comments?: Array, bodyLastEditedAt?: string|null, commentsTruncated?: boolean, surface?: string, resolveLinkedDoc?: (path: string) => boolean}} input
+ */
+export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue", resolveLinkedDoc } = {}) {
+  const provenance = detectGrillProvenance(comments);
+  return normalizeGrillSnapshot({
+    loaded: true,
+    detectRan: true,
+    surface,
+    openGapCount: detectIssueRefinementArtifact({ body, resolveLinkedDoc }).finding ? 1 : 0,
+    unresolvedGapCount: 0,
+    provenanceRecorded: provenance.provenanceRecorded,
+    provenanceBypass: provenance.bypass,
+    simplestDesign: Boolean(extractSection(stripFencedCode(body), "Simplest design")),
+    simplicityReview: detectSimplicityReview(comments),
+    specChangedSinceGrill: detectSpecChangedSinceGrill({ comments, bodyLastEditedAt, commentsTruncated }),
+  });
 }

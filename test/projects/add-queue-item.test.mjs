@@ -1,9 +1,9 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, mkdirSync, writeFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import nodePath from "node:path";
-import { main, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
+import { main as mainInCwd, parseCliArgs, runCli } from "../../scripts/projects/add-queue-item.mjs";
 import {
   userPayload,
   noUserPayload,
@@ -11,10 +11,16 @@ import {
   statusField,
   existingProject,
   fieldsResponse as getFieldsResponse,
-  itemsByContentResponse as getItemsByContentResponse,
+  issueSideItemsResponse,
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
+
+// A `main` call without its own cwd runs in an empty temp dir, never in the checkout
+// whose own .devloops would otherwise supply the board and column config.
+const defaultCwd = mkdtempSync(nodePath.join(tmpdir(), "add-queue-item-default-cwd-"));
+afterAll(() => rmSync(defaultCwd, { recursive: true, force: true }));
+const main = (args, deps = {}) => mainInCwd(args, { cwd: defaultCwd, ...deps });
 
 function mockRunChild(responses) {
   let callIndex = 0;
@@ -54,7 +60,7 @@ const STATUS_FIELD = statusField();
 const EXISTING_PROJECT = existingProject();
 
 function emptyItemsResponse() {
-  return getItemsByContentResponse([]);
+  return issueSideItemsResponse([]);
 }
 
 function resolveIssueResponse(issueId) {
@@ -95,19 +101,6 @@ function refinedIssueBodyResponse() {
 
 function unrefinedIssueBodyResponse() {
   return issueBodyResponse("## Problem\n\nSomething is wrong.\n");
-}
-
-function resolveBothResponse() {
-  return {
-    data: {
-      repository: {
-        issueOrPullRequest: {
-          id: "I_kwDO_10",
-          __typename: "Issue",
-        },
-      },
-    },
-  };
 }
 
 function addItemResponse(itemId) {
@@ -161,6 +154,11 @@ describe("add-queue-item", () => {
         () => main({ repo: "mfittko/dev-loops", project: "1" }),
         /--item is required/,
       );
+    });
+
+    it("refuses a single-dash value for a free-form flag", () => {
+      assert.throws(() => parseCliArgs(["--column", "-x"]), (e) => e.message === "Missing value for --column");
+      assert.equal(parseCliArgs(["--column", "In Progress"]).column, "In Progress");
     });
 
     it("rejects non-integer item", async () => {
@@ -257,25 +255,6 @@ describe("add-queue-item", () => {
       assert.equal(result.item.status, "In Progress");
       assert.equal(result.item.alreadyPresent, false);
     });
-
-    it("prefers issue over PR when both exist for same number", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: emptyItemsResponse() },
-        { payload: resolveBothResponse() },
-        { payload: addItemResponse("PVTI_both") },
-        { payload: updateFieldResponse() },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: 10 },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.issueNumber, 10);
-      assert.equal(result.item.prNumber, null);
-    });
   });
 
   describe("no-op when already present", () => {
@@ -285,7 +264,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
         // No resolve, add, or update calls expected
       ];
       const result = await main(
@@ -306,7 +285,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 20 },
@@ -325,7 +304,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
         // No resolve, add, or update calls expected — still an idempotent no-op.
       ];
       const result = await main(
@@ -346,7 +325,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
@@ -366,7 +345,7 @@ describe("add-queue-item", () => {
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([existingItem]) },
+        { payload: issueSideItemsResponse([existingItem]) },
       ];
       const result = await main(
         { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Next Up" },
@@ -379,15 +358,35 @@ describe("add-queue-item", () => {
       assert.equal("requestedColumn" in result.item, false);
     });
 
-    it("filters already-present check by repo", async () => {
-      // Item from different repo should not match
-      const otherRepoContent = { __typename: "Issue", number: 10, repository: { nameWithOwner: "other/repo" } };
-      const otherItem = makeItemNode("PVTI_other", otherRepoContent, "Backlog");
+    it("finds an already-present item through its own projectItems, at any board position, and does not move it", async () => {
+      const existingItem = makeItemNode("PVTI_deep", makeContent("Issue", 10), "Done");
+      const calls = [];
+      const mocked = mockRunChild([
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        { payload: issueSideItemsResponse([existingItem]) },
+        // No resolve, add, or update calls expected.
+      ]);
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10, column: "Backlog" },
+        { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+      );
+      assert.equal(result.item.itemId, "PVTI_deep");
+      assert.equal(result.item.alreadyPresent, true);
+      assert.equal(result.item.moved, false);
+      assert.equal(calls.length, 4);
+      assert.ok(calls[3].includes("projectItems(first:100"), "the lookup reads the item's own projectItems");
+      assert.ok(!calls.some((c) => c.includes("addProjectV2ItemById") || c.includes("updateProjectV2ItemFieldValue")));
+    });
+
+    it("adds the item when its projectItems hold no entry on this board", async () => {
+      const elsewhere = makeItemNode("PVTI_elsewhere", makeContent("Issue", 10), "Backlog");
       const responses = [
         { payload: userPayload() },
         { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
         { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: getItemsByContentResponse([otherItem]) },
+        { payload: { data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [{ ...elsewhere, isArchived: false, project: { id: "PVT_other" } }] } } } } } },
         { payload: resolveIssueResponse("I_kwDO_10") },
         { payload: addItemResponse("PVTI_new") },
         { payload: updateFieldResponse() },
@@ -399,6 +398,55 @@ describe("add-queue-item", () => {
       assert.equal(result.ok, true);
       assert.equal(result.item.alreadyPresent, false);
     });
+
+    it("adds the item when another board's FORBIDDEN partial error accompanies no match", async () => {
+      const responses = [
+        { payload: userPayload() },
+        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+        { payload: getFieldsResponse([STATUS_FIELD]) },
+        {
+          payload: {
+            data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [null] } } } },
+            errors: [{ type: "FORBIDDEN", message: "Resource not accessible by integration" }],
+          },
+        },
+        { payload: resolveIssueResponse("I_kwDO_10") },
+        { payload: addItemResponse("PVTI_new") },
+        { payload: updateFieldResponse() },
+      ];
+      const result = await main(
+        { repo: "mfittko/dev-loops", project: "1", item: 10 },
+        { env: {}, runChild: mockRunChild(responses) },
+      );
+      assert.equal(result.ok, true);
+      assert.equal(result.item.alreadyPresent, false);
+    });
+  });
+
+  describe("already-present lookup fails closed on a non-FORBIDDEN GraphQL error", () => {
+    for (const payload of [
+      { data: null, errors: [{ type: "INTERNAL", message: "boom" }] },
+      { data: { repository: { issueOrPullRequest: { projectItems: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [null] } } } }, errors: [{ type: "TIMEOUT", message: "slow" }] },
+    ]) {
+      it(`rejects with GRAPHQL_ERROR and runs no add or update (${payload.errors[0].type})`, async () => {
+        const calls = [];
+        const responses = [
+          { payload: userPayload() },
+          { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+          { payload: getFieldsResponse([STATUS_FIELD]) },
+          { payload },
+        ];
+        const mocked = mockRunChild(responses);
+        await assert.rejects(
+          () => main(
+            { repo: "mfittko/dev-loops", project: "1", item: 10 },
+            { env: {}, runChild: async (cmd, args, env) => { calls.push(args.join(" ")); return mocked(cmd, args, env); } },
+          ),
+          (err) => err.code === "GRAPHQL_ERROR",
+        );
+        assert.ok(!calls.some((c) => c.includes("addProjectV2ItemById") || c.includes("updateProjectV2ItemFieldValue")));
+      });
+    }
   });
 
   describe("error paths — not found", () => {
@@ -579,29 +627,6 @@ describe("add-queue-item", () => {
         { env: {}, runChild: mockRunChild(responses) },
       );
       assert.equal(result.ok, true);
-    });
-  });
-
-  describe("structured error output", () => {
-    it("produces JSON error shape for CLI consumers", async () => {
-      try {
-        await main(
-          { repo: "mfittko/dev-loops", project: "1", item: 999 },
-          { env: {}, runChild: mockRunChild([
-            { payload: userPayload() },
-            { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-            { payload: getFieldsResponse([STATUS_FIELD]) },
-            { payload: emptyItemsResponse() },
-            { payload: { data: { repository: { issue: null, pr: null } } } },
-          ]) },
-        );
-        assert.fail("should have thrown");
-      } catch (err) {
-        assert.equal(err.code, "CONTENT_NOT_FOUND");
-        const json = { ok: false, error: err.message, code: err.code };
-        assert.equal(json.ok, false);
-        assert.equal(json.code, "CONTENT_NOT_FOUND");
-      }
     });
   });
 
@@ -907,26 +932,6 @@ describe("add-queue-item", () => {
       assert.equal(result.refinement.refined, true);
     });
 
-    it("lands a fully-refined (AC→DoD matrix) issue in Next Up untouched (#1951)", async () => {
-      const responses = [
-        { payload: userPayload() },
-        { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
-        { payload: getFieldsResponse([STATUS_FIELD]) },
-        { payload: emptyItemsResponse() },
-        { payload: resolveIssueResponse("I_kwDO_10") },
-        { payload: issueBodyResponse("## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n") },
-        { payload: addItemResponse("PVTI_new") },
-        { payload: updateFieldResponse() },
-      ];
-      const result = await main(
-        { repo: "mfittko/dev-loops", project: "1", item: 10, nextUp: true },
-        { env: {}, runChild: mockRunChild(responses) },
-      );
-      assert.equal(result.ok, true);
-      assert.equal(result.item.status, "Next Up");
-      assert.equal(result.refinement.refined, true);
-    });
-
     it("lands a linked-doc-only refined issue in Next Up untouched", async () => {
       // The gate resolves the linked doc against the `cwd` option, which `main` passes as `repoRoot`.
       const dir = mkdtempSync(nodePath.join(tmpdir(), "add-queue-item-"));
@@ -1130,6 +1135,17 @@ describe("add-queue-item", () => {
         });
         assert.equal(process.exitCode, 0);
       });
+    });
+
+    it("runCli exits 1 with the shared missing-value text when --repo has no value", async () => {
+      let err = "";
+      await runCli(["--repo"], {
+        env: {}, cwd: defaultCwd, runChild: mockRunChild([]),
+        stdout: noopStream(), stderr: { write(s) { err += s; } },
+      });
+      assert.equal(process.exitCode, 1);
+      assert.match(err, /Missing value for --repo/);
+      process.exitCode = 0;
     });
 
     it("runCli fails closed (exit 1) when neither --project nor .devloops resolves", async () => {

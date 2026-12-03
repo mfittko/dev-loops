@@ -4,6 +4,8 @@
 
 Accepted — 2026-07-29 ([PR 1483](https://github.com/mfittko/dev-loops/pull/1483))
 
+Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the workflow also re-fires on a comment that starts with `approve merge ` and on an edit that removes such a line, and the recovery for a missed re-fire is to re-run the workflow.
+
 ## Context
 
 The server-side `gate-evidence` required check ([0034](./0034-server-side-gate-evidence-required-check.md)) re-fired on push, ready-for-review, submitted reviews, and standalone review comments — the stale-GREEN direction (a newly-appearing unresolved thread). But gate verdicts themselves are posted as PR issue comments, and `issue_comment` was not a trigger, so posting a clean current-head `pre_approval_gate` verdict never re-evaluated the check: the required status stayed at whatever the pre-verdict run computed, and an otherwise-satisfied PR was unmergeable until an unrelated review event fired (the stale-PENDING direction; observed as a live merge deadlock on three consecutive PRs). Separately, review-comment-class triggers run in the base-repo context with `statuses: write`, which makes the choice of checkout ref security-relevant: evaluating the PR head's tree in such a run would let a fork PR substitute the detector (or an `npm ci` lifecycle script) and forge the required check.

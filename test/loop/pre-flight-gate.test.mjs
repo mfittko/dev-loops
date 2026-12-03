@@ -45,7 +45,8 @@ async function runGate(args = [], { cwd, env = {}, gitDir } = {}) {
   // git boundary: the shell git stub at `<gitDir|cwd>/git` is still spawned via
   // execFileSync inside the gate, so the git-command contract stays under test.
   const gitCommand = path.join(gitDir ?? cwd, "git");
-  const fullEnv = { ...process.env, ...env };
+  // Only the caller's env (plus PATH for the shell stub's own commands): the ambient env must not decide the gate.
+  const fullEnv = { PATH: process.env.PATH, ...env };
   let outBuf = "";
   let errBuf = "";
   const collect = (bucket) => ({
@@ -213,10 +214,7 @@ test("gate fails when cwd is main checkout with main-checkout-detected error (un
     assert.equal(result.exitCode, 1);
     const payload = JSON.parse(result.stderr);
     assert.equal(payload.ok, false);
-    assert.ok(
-      payload.error === "not_in_worktree" || payload.error === "main_checkout_detected",
-      `expected not_in_worktree or main_checkout_detected, got ${payload.error}`,
-    );
+    assert.equal(payload.error, "main_checkout_detected");
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
   }

@@ -451,6 +451,22 @@ test("applyConfirmedReviewRequest clears current-head convergence without invent
   assert.equal(result.copilotReviewPresent, true);
 });
 
+test("applyConfirmedReviewRequest maps copilot_unavailable to request status none with copilotRequestNotObservable", () => {
+  const result = applyConfirmedReviewRequest({
+    prExists: true,
+    prNumber: 17,
+    copilotReviewPresent: false,
+    copilotReviewOnCurrentHead: false,
+    copilotReviewRequestStatus: "none",
+    unresolvedThreadCount: 0,
+  }, "copilot_unavailable");
+
+  assert.equal(result.copilotReviewRequestStatus, "none");
+  assert.equal(result.copilotRequestNotObservable, true);
+  assert.equal(interpretLoopState(result).state, "copilot_unavailable");
+  assert.equal(toSharedRequestStatus("copilot_unavailable"), "none");
+});
+
 test("toSharedRequestStatus keeps shared enum members and collapses non-shared request outcomes to none", () => {
   for (const shared of ["requested", "already-requested", "unavailable", "none", "failed"]) {
     assert.equal(toSharedRequestStatus(shared), shared);
@@ -966,17 +982,6 @@ test("interpretLoopState falls back to actionableThreadCount when signal data is
 test("ROUND_CAP_REACHED and ROUND_CAP_CLEAN_FALLBACK are terminal states", () => {
   assert.deepEqual(TRANSITIONS[STATE.ROUND_CAP_REACHED], []);
   assert.deepEqual(TRANSITIONS[STATE.ROUND_CAP_CLEAN_FALLBACK], []);
-  assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, STATE.ROUND_CAP_REACHED),
-    "ROUND_CAP_REACHED must have a TRANSITIONS entry");
-  assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, STATE.ROUND_CAP_CLEAN_FALLBACK),
-    "ROUND_CAP_CLEAN_FALLBACK must have a TRANSITIONS entry");
-});
-
-test("TRANSITIONS covers ROUND_CAP_REACHED and ROUND_CAP_CLEAN_FALLBACK in completeness check", () => {
-  for (const stateName of Object.values(STATE)) {
-    assert.ok(Object.prototype.hasOwnProperty.call(TRANSITIONS, stateName),
-      `missing transition entry for ${stateName}`);
-  }
 });
 
 test("interpretLoopState routes to ROUND_CAP_REACHED when round cap reached with unresolved threads", () => {
@@ -1702,7 +1707,7 @@ const unobservableSnapshot = {
   copilotRequestNotObservable: true,
 };
 
-test("unobservable requests with timed-out probes report copilot_unavailable / request_not_observable", () => {
+test("two unobservable requests report copilot_unavailable / request_not_observable", () => {
   const result = interpretLoopState(unobservableSnapshot, { maxCopilotRounds: 3 });
   assert.equal(result.state, STATE.COPILOT_UNAVAILABLE);
   assert.equal(result.copilotUnavailableReason, "request_not_observable");

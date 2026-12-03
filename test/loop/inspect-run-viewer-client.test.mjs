@@ -8,7 +8,6 @@ import {
   createInspectionViewerAdapter,
   describeRetryAfter,
   isRateLimitError,
-  parseGhJsonOutput,
   readRateLimitResetMs,
 } from "../../scripts/loop/_inspect-run-viewer-adapter.mjs";
 import {
@@ -478,13 +477,6 @@ test("createInspectionViewerAdapter lists assigned open PRs for the current user
   ]);
 });
 
-test("parseGhJsonOutput wraps invalid gh JSON deterministically", () => {
-  assert.throws(
-    () => parseGhJsonOutput("not json\n"),
-    /Invalid JSON from gh: not json/,
-  );
-});
-
 test("createInspectionViewerAdapter listAssignedPullRequests reports invalid gh JSON deterministically", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "inspect-viewer-gh-"));
 
@@ -584,10 +576,6 @@ test("parseInspectRunViewerCliArgs normalizes repo values and rejects malformed 
   assert.ok(malformedTargetError.usage.length > 0);
   assert.match(malformedTargetError.usage, /Usage: inspect-run-viewer\.mjs \[--repo <owner\/name>\]/);
 
-  assert.throws(
-    () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--pr", "55"]),
-    /--pr is no longer supported on the CLI/i,
-  );
   assert.throws(
     () => parseInspectRunViewerCliArgs(["--repo", "owner/repo", "--host", "   "]),
     /--host must not be empty/i,

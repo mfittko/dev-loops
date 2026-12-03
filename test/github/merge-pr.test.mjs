@@ -1,15 +1,19 @@
 import { test, mock } from "bun:test";
 import assert from "node:assert/strict";
-import { recordTimedOutProbe, recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { mergePr, parseMergePrCliArgs, main, defaultReadMergeDiff, defaultIsAncestor, defaultComputePatchId, defaultFetchPrHead, buildDetectEvidenceArgv, defaultPostMergeComment } from "../../scripts/github/merge-pr.mjs";
+import { extractYesApproval, buildApprovalQuestion, writeApprovalRecord, buildApprovalComment } from "@dev-loops/core/github/ask-merge-approval";
 import { runChild } from "../../scripts/_cli-primitives.mjs";
 import { captureStream } from "../_helpers.mjs";
+import { ghJson as defaultGhJson } from "@dev-loops/core/github/gh";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
+// The ask-approval directory is isolated and absent, so no host hook key makes every plain approve-merge comment need a record (MERGE-ASK-APPROVAL).
+const TEST_ENV = { GH_TOKEN: "t", DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `pr-no-approval-key-${process.pid}`) };
 const HEAD = "3f8a1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 const MERGE_COMMIT = "aaaa1c9d2b7e4a6f0c5d8e1b3a7f2c9d5e8b1a4c";
 
@@ -55,9 +59,8 @@ function makeRuntime({
   // reduction the carried-convergence predicate applies. Unset skips it.
   baseRefName = "",
   prOwnFiles = [],
-  // PR files API entries and the base tip docs/decisions listing (names, or an Error).
-  adrPrFiles = [],
-  adrTip = [],
+  // The Gate evidence runs `gh run list` returns for the head.
+  gateRuns = [],
 } = {}) {
   const calls = { ghJson: [], runChild: [], postMerge: [], comments: [] };
   const view = {
@@ -73,17 +76,10 @@ function makeRuntime({
   return {
     calls,
     runtime: {
-      env: { GH_TOKEN: "t" },
+      env: { ...TEST_ENV },
       ghJson: async (args) => {
         calls.ghJson.push(args);
-        if (args.join(" ").includes("/files?")) {
-          if (adrPrFiles instanceof Error) throw adrPrFiles;
-          return adrPrFiles;
-        }
-        if (args.join(" ").includes("/contents/docs/decisions")) {
-          if (adrTip instanceof Error) throw adrTip;
-          return adrTip.map((name) => ({ name }));
-        }
+        if (args[0] === "run" && args[1] === "list") return gateRuns;
         if (args.join(" ").includes("/requested_reviewers")) {
           if (requestedReviewers instanceof Error) throw requestedReviewers;
           return requestedReviewers;
@@ -284,6 +280,12 @@ test("usage text lists secret_scan among the preconditions", async () => {
   assert.match(out.join(""), /adr_tripwire,\s+secret_scan,/);
 });
 
+test("usage text names the orchestrator as the only actor of --check", async () => {
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join(""), /Only the orchestrator runs it\./);
+});
+
 test("the merge fetches the base and PR head once and the tripwire evaluates origin/<base> at the PR head", async () => {
   const { runtime } = makeRuntime({ prView: { baseRefName: "main", body: "b" } });
   const fetched = [];
@@ -355,7 +357,7 @@ test("fully-satisfied standing-authorized drain merge succeeds, stamps the appro
   assert.equal(calls.runChild.length, 1);
   assert.deepEqual(calls.runChild[0].args, ["pr", "merge", "5", "--repo", "mfittko/dev-loops", "--squash", "--match-head-commit", HEAD]);
   // env is passed positionally (a real GH_TOKEN reaches the child), not as { env }.
-  assert.deepEqual(calls.runChild[0].env, { GH_TOKEN: "t" });
+  assert.deepEqual(calls.runChild[0].env, TEST_ENV);
   assert.ok(!calls.runChild.some((c) => c.args.join(" ").match(/release|publish|tag/)));
 });
 
@@ -455,7 +457,6 @@ test("no current-head Copilot review with an unobservable-request record merges 
   const pr = { repo: "mfittko/dev-loops", pr: 5 };
   for (let i = 0; i < 2; i += 1) {
     await recordUnobservableRequest({ ...pr, headSha: HEAD }, { checkpointDir });
-    await recordTimedOutProbe({ ...pr, headSha: HEAD }, { checkpointDir });
   }
   const { runtime } = makeRuntime({ maxCopilotRounds: 3 });
   const result = await mergePr(baseOptions(), { ...runtime, checkpointDir });
@@ -469,7 +470,6 @@ test("an unobservable-request record refuses via copilot_convergence below the t
     const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "merge-unobservable-refuse-"));
     for (let i = 0; i < rounds; i += 1) {
       await recordUnobservableRequest({ ...pr, headSha }, { checkpointDir });
-      await recordTimedOutProbe({ ...pr, headSha }, { checkpointDir });
     }
     return checkpointDir;
   };
@@ -961,7 +961,9 @@ test("a merge blocked by branch protection with a stale gate-evidence context na
   assert.match(threw.message, /gate-evidence/);
   assert.match(threw.message, /failure/i);
   assert.match(threw.message, /COMPLETED Gate-evidence run/);
-  assert.match(threw.message, /re-run|verdict comment/i);
+  assert.ok(threw.message.includes("run `dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo mfittko/dev-loops --pr 5`"));
+  assert.match(threw.message, /no-run-to-refire.*start a new run with a gate-verdict event for the head.*lost-run recovery.*evidence-not-satisfied-fail-closed.*run merge-pr with --check and fix the other failures it lists/);
+  assert.doesNotMatch(threw.message, /gh run rerun|<run-id>/);
 });
 
 test("a base-branch-policy block with a SUCCESS gate-evidence context gets no gate-evidence note (#2262)", async () => {
@@ -1347,101 +1349,6 @@ test("retrospective_checkpoint: a real complete record runs through the shared e
   }
 });
 
-const adrFile = (filename, status = "added", previous_filename) => ({ filename, status, ...(previous_filename ? { previous_filename } : {}) });
-const contentsCalls = (calls) => calls.ghJson.filter((a) => a.join(" ").includes("/contents/docs/decisions"));
-
-test("adr_number_collision: refuses an added record whose number the base tip holds", async () => {
-  const { runtime, calls } = makeRuntime({
-    prView: { baseRefName: "develop" },
-    adrPrFiles: [adrFile("docs/decisions/0095-b.md")],
-    adrTip: ["0000-template.md", "0095-a.md"],
-  });
-  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.equal(threw.mergePrFailure.failures.find((f) => f.precondition === "adr_number_collision").reason,
-    "PR adds docs/decisions/0095-b.md but develop already holds docs/decisions/0095-a.md (ADR-PATH-NUMBERING); rebase onto develop and renumber the record to 0096");
-  assert.equal(mergeCalls(calls).length, 0);
-  assert.deepEqual(contentsCalls(calls), [["api", "repos/mfittko/dev-loops/contents/docs/decisions?ref=develop"]]);
-});
-
-test("adr_number_collision: a non-colliding added record merges", async () => {
-  const { runtime } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0096-b.md")], adrTip: ["0095-a.md"] });
-  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
-});
-
-test("adr_number_collision: a PR adding no decision record makes no contents call", async () => {
-  const { runtime, calls } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0095-a.md", "modified"), adrFile("src/x.mjs")] });
-  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
-  assert.equal(contentsCalls(calls).length, 0);
-});
-
-test("adr_number_collision: a 404 on the tip directory is an empty tip", async () => {
-  const { runtime } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0001-a.md")], adrTip: new Error("gh command failed: gh: Not Found (HTTP 404)") });
-  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
-});
-
-test("adr_number_collision: a blank base branch name refuses before any ADR number read", async () => {
-  for (const baseRefName of ["", "  "]) {
-    const { runtime, calls } = makeRuntime({ prView: { baseRefName }, adrPrFiles: [adrFile("docs/decisions/0001-a.md")] });
-    const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-    // An unreadable base now refuses at the top as base_not_integrated, before any ADR number read.
-    assert.match(threw.mergePrFailure.failures.find((f) => f.precondition === "base_not_integrated").reason, /base branch is unreadable/);
-    assert.equal(contentsCalls(calls).length, 0);
-    assert.equal(mergeCalls(calls).length, 0);
-  }
-});
-
-test("adr_number_collision: a non-404 tip read error whose text contains 404 still refuses", async () => {
-  for (const message of [
-    'Get "https://api.github.com/repos/o/r/contents/docs/decisions?ref=hotfix-404": dial tcp: i/o timeout',
-    "gh: Server Error (HTTP 500) for repos/o/r404/contents/docs/decisions",
-    "gh: Not Found-like text without an HTTP 404 status marker",
-    "gh: Repository not found (HTTP 404)",
-  ]) {
-    const { runtime, calls } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0001-a.md")], adrTip: new Error(message) });
-    const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-    assert.match(threw.mergePrFailure.failures.find((f) => f.precondition === "adr_number_collision").reason, /could not read docs\/decisions/);
-    assert.equal(mergeCalls(calls).length, 0);
-  }
-});
-
-test("adr_number_collision: a base-ref-not-found 404 refuses fail-closed", async () => {
-  const { runtime, calls } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0001-a.md")], adrTip: new Error("gh: No commit found for the ref main (HTTP 404)") });
-  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.match(threw.mergePrFailure.failures.find((f) => f.precondition === "adr_number_collision").reason, /could not read docs\/decisions/);
-  assert.equal(mergeCalls(calls).length, 0);
-});
-
-test("adr_number_collision: any other tip read error refuses fail-closed", async () => {
-  const { runtime, calls } = makeRuntime({ adrPrFiles: [adrFile("docs/decisions/0001-a.md")], adrTip: new Error("gh command failed: HTTP 500") });
-  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.equal(threw.mergePrFailure.failures.find((f) => f.precondition === "adr_number_collision").reason,
-    "could not read docs/decisions on main to check ADR numbers: gh command failed: HTTP 500");
-  assert.equal(mergeCalls(calls).length, 0);
-});
-
-test("adr_number_collision: a failed files-list read refuses fail-closed", async () => {
-  const { runtime, calls } = makeRuntime({ adrPrFiles: new Error("gh command failed: HTTP 500") });
-  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
-  assert.ok(threw.mergePrFailure.failures.some((f) => f.precondition === "adr_number_collision"));
-  assert.equal(mergeCalls(calls).length, 0);
-});
-
-test("adr_number_collision: a removed record is subtracted from the tip", async () => {
-  const { runtime } = makeRuntime({
-    adrPrFiles: [adrFile("docs/decisions/0095-a.md", "removed"), adrFile("docs/decisions/0095-b.md")],
-    adrTip: ["0095-a.md"],
-  });
-  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
-});
-
-test("adr_number_collision: a collision-repair rename merges", async () => {
-  const { runtime } = makeRuntime({
-    adrPrFiles: [adrFile("docs/decisions/0105-b.md", "renamed", "docs/decisions/0095-b.md")],
-    adrTip: ["0095-a.md", "0095-b.md"],
-  });
-  assert.equal((await mergePr(baseOptions(), runtime)).merged, true);
-});
-
 test("base_not_integrated refuses a head that does not contain origin/<base> and merges one that does", async () => {
   const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main" } });
   const asked = [];
@@ -1713,6 +1620,55 @@ test("a patch-id marker for a different patch-id is refused with the stale-appro
   runtime.computePatchId = () => PATCH_ID;
   const threw = await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch((e) => e);
   assert.ok(threw.mergePrFailure.failures.some((f) => f.precondition === "merge_approval" && /no fresh mfittko approval on head/.test(f.reason)));
+});
+
+// mode: "record" (marked comment with its record), "forge" (marked comment, made-up id) or "typed" (hand-typed line while the hook key exists).
+async function askApprovalRuntime({ mode }) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "pr-ask-merge-"));
+  const env = { ...process.env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(dir, "approvals") };
+  const text = buildApprovalQuestion({ repo: "mfittko/dev-loops", pr: 5, headSha: OLD_HEAD, patchId: PATCH_ID });
+  const q = { question: text, options: [{ label: "Yes", description: "Approve this merge" }, { label: "No", description: "Do not merge" }], multiSelect: false };
+  const approval = extractYesApproval({ tool_input: { questions: [q] }, tool_response: { answers: { [text]: "Yes" } } });
+  // Every mode writes one record, so the hook key exists: a made-up id or a typed line is then refused. Without a key a reader passes the comment through.
+  const written = writeApprovalRecord({ approval }, env);
+  const body = mode === "typed" ? `approve merge ${OLD_HEAD} patch-id ${PATCH_ID}` : buildApprovalComment({ id: mode === "forge" ? "f".repeat(64) : written.id, headSha: OLD_HEAD, patchId: PATCH_ID });
+  const { runtime } = makeRuntime({
+    evidence: ESCALATED_EVIDENCE,
+    comments: [{ user: { login: "mfittko" }, body }],
+  });
+  runtime.env = env;
+  runtime.computePatchId = () => PATCH_ID;
+  return runtime;
+}
+
+test("a hook-marked approval comment with its harness record approves an escalated merge (MERGE-ASK-APPROVAL)", async () => {
+  const result = await mergePr(baseOptions({ standingAuthorization: false }), await askApprovalRuntime({ mode: "record" }));
+  assert.equal(result.ok, true);
+  assert.equal(result.approvalMatch, "patch_id");
+});
+
+for (const mode of ["forge", "typed"]) {
+  test(`an approve-merge comment without a harness record fails closed with a recovery (${mode})`, async () => {
+    const threw = await mergePr(baseOptions({ standingAuthorization: false }), await askApprovalRuntime({ mode })).catch((e) => e);
+    for (const precondition of ["merge_approval", "size_budget_human_approval"]) {
+      assert.ok(threw.mergePrFailure.failures.some((f) => f.precondition === precondition && /Recovery: ask the operator the approval question again/.test(f.reason)), precondition);
+    }
+  });
+}
+
+test("the base-moved refusal recovery asks the approval question again (MERGE-ASK-APPROVAL)", async () => {
+  const { runtime } = makeRuntime({
+    evidence: ESCALATED_EVIDENCE,
+    comments: [{ user: { login: "mfittko" }, body: `approve merge ${OLD_HEAD} patch-id ${PATCH_ID}` }],
+  });
+  // The first id authorizes the merge; the refreshed id after the ADR step differs (the base moved).
+  let calls = 0;
+  runtime.computePatchId = () => (++calls === 1 ? PATCH_ID : "e".repeat(40));
+  const threw = await mergePr(baseOptions({ standingAuthorization: false }), runtime).catch((e) => e);
+  const reason = threw.mergePrFailure.failures.find((f) => f.precondition === "base_not_integrated").reason;
+  assert.match(reason, /the base moved/);
+  assert.match(reason, /ask the approval question again with the new head and patch-id/);
+  assert.match(reason, /without the hook key/);
 });
 
 test("a patch-id marker is refused when the base is not contained (no patch-id computed)", async () => {
@@ -1996,6 +1952,11 @@ test("the default merge record comment kills a hung gh child at the timeout boun
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
+  // An external signal death (code null, empty stderr, no timedOut) is not a timeout.
+  await assert.rejects(
+    defaultPostMergeComment({ repo: "mfittko/dev-loops", pr: 5, body: "b", env: process.env, ghCommand: "gh", runChild: async () => ({ code: null, stderr: "" }) }),
+    /gh pr comment returned no result/,
+  );
 });
 
 test("a PR carrying the spike no-merge marker is refused before any merge (ADR 0293)", async () => {
@@ -2018,4 +1979,425 @@ test("main --check on a spike-marked PR exits 0 with the check-shaped spike_pr f
   assert.equal(result.failures.length, 1);
   assert.equal(result.failures[0].precondition, "spike_pr");
   assert.equal(calls.runChild.length, 0);
+});
+
+const RUN = (databaseId, status, conclusion) => ({ databaseId, status, conclusion });
+const runListCalls = (calls) => calls.ghJson.filter((a) => a[0] === "run" && a[1] === "list");
+// Scripts the run-list reads (each entry is a runs array or an Error); the last entry repeats. A fake clock advances with each sleep.
+function withRunReads(reads, { intervalMs = 10, timeoutMs = 1000, ...runtimeOptions } = {}) {
+  const { runtime, calls } = makeRuntime(runtimeOptions);
+  const base = runtime.ghJson;
+  const queue = [...reads];
+  const timeouts = [];
+  runtime.ghJson = async (args, opts) => {
+    if (args[0] === "run" && args[1] === "list") {
+      calls.ghJson.push(args);
+      timeouts.push(opts?.timeoutMs);
+      const next = queue.length > 1 ? queue.shift() : queue[0];
+      if (next instanceof Error) throw next;
+      return next;
+    }
+    return base(args);
+  };
+  let clock = 0;
+  const sleeps = [];
+  runtime.now = () => clock;
+  runtime.sleep = async (ms) => { sleeps.push(ms); clock += ms; };
+  runtime.gateEvidenceWait = { intervalMs, timeoutMs };
+  return { runtime, calls, sleeps, timeouts };
+}
+
+test("gate_evidence_run waits for an in-progress run that then succeeds, one run list per poll", async () => {
+  const { runtime, calls, sleeps } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "queued", null)], [RUN(2, "completed", "success")]]);
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+  assert.equal(runListCalls(calls).length, 3);
+  assert.deepEqual(sleeps, [10, 10]);
+  assert.deepEqual(runListCalls(calls)[0].slice(0, 9), ["run", "list", "--repo", "mfittko/dev-loops", "--workflow", "gate-evidence.yml", "--commit", HEAD, "--limit"]);
+  assert.equal(runListCalls(calls)[0][9], "100");
+});
+
+test("gate_evidence_run reads the PR view again after a wait and takes the wait before the other reads", async () => {
+  const { runtime, calls } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
+  await mergePr(baseOptions(), runtime);
+  const order = calls.ghJson.map((a) => (a[0] === "run" ? "run" : a[0] === "pr" ? "view" : "other"));
+  assert.deepEqual(order.slice(0, 4), ["view", "run", "run", "view"]);
+});
+
+test("gate_evidence_run ignores a cancelled run newer than a success", async () => {
+  const { runtime, calls } = withRunReads([[RUN(9, "completed", "cancelled"), RUN(8, "completed", "success")]]);
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+  assert.equal(runListCalls(calls).length, 1);
+});
+
+test("gate_evidence_run passes when every run is cancelled (branch protection still guards the status at merge)", async () => {
+  const { runtime } = withRunReads([[RUN(9, "completed", "cancelled"), RUN(8, "completed", "cancelled")]]);
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+});
+
+test("gate_evidence_run decides by the highest run id among completed runs", async () => {
+  const { runtime } = withRunReads([[RUN(5, "completed", "success"), RUN(6, "completed", "failure")]]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /gate_evidence_run \(.*run 6 /);
+});
+
+test("gate_evidence_run waits while any run is active, even next to a completed failure", async () => {
+  const { runtime, sleeps } = withRunReads([[RUN(6, "completed", "failure"), RUN(7, "queued", null)], [RUN(6, "completed", "failure"), RUN(7, "completed", "success")]]);
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+  assert.deepEqual(sleeps, [10]);
+
+  // An older run 6 is active while the newer run 7 already failed: the wait still happens, then run 7 refuses.
+  const older = withRunReads([[RUN(6, "in_progress", null), RUN(7, "completed", "failure")], [RUN(6, "completed", "success"), RUN(7, "completed", "failure")]]);
+  await assert.rejects(() => mergePr(baseOptions(), older.runtime), /gate_evidence_run \(.*run 7 /);
+  assert.deepEqual(older.sleeps, [10]);
+});
+
+test("gate_evidence_run treats a repo without the workflow (HTTP 404) as not applicable", async () => {
+  const { runtime } = withRunReads([Object.assign(new Error("gh run list failed: HTTP 404: workflow gate-evidence.yml not found on the default branch"), { code: "GH_API_ERROR" })]);
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+});
+
+test("gate_evidence_run fails closed on a generic HTTP 404", async () => {
+  const { runtime } = withRunReads([Object.assign(new Error("gh run list failed: HTTP 404: Not Found"), { code: "GH_API_ERROR" })]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /HTTP 404: Not Found/);
+});
+
+test("gate_evidence_run passes a failed run when the gate-evidence status is success", async () => {
+  const { runtime } = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [{ status: "COMPLETED", conclusion: "SUCCESS" }, { state: "SUCCESS", context: "gate-evidence" }] } });
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+});
+
+const OK_ROLLUP = { status: "COMPLETED", conclusion: "SUCCESS" };
+const gateStatus = (state) => ({ state, context: "gate-evidence" });
+const RECONCILE_CMD = "dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo mfittko/dev-loops --pr 5";
+const PR_VIEW_FIELDS = "headRefOid";
+const isPrView = (args) => args[0] === "pr" && args[1] === "view" && String(args[args.length - 1]).includes(PR_VIEW_FIELDS);
+// Replaces the Nth (1-based) primary PR view with `patch`, so a test can move the head, the body or the status between reads.
+function withViewPatches(runtime, patches) {
+  const base = runtime.ghJson;
+  let views = 0;
+  runtime.ghJson = async (args) => {
+    const result = await base(args);
+    if (!isPrView(args)) return result;
+    views += 1;
+    return patches[views] ? { ...result, ...patches[views] } : result;
+  };
+}
+// The refusal's reason and its `recovery` field must carry the same recovery text.
+function assertRecovery(error, { reasonPattern, recoveryPattern }) {
+  const failure = error.mergePrFailure;
+  assert.equal(failure.failures[0].precondition, "gate_evidence_run");
+  assert.match(failure.failures[0].reason, reasonPattern);
+  assert.match(failure.recovery, recoveryPattern);
+  assert.ok(failure.failures[0].reason.endsWith(failure.recovery), "the reason ends with the recovery text");
+  return true;
+}
+
+test("gate_evidence_run refuses a failed run when the gate-evidence status is not success", async () => {
+  const { runtime } = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.match(error.message, /gate_evidence_run \(.*run 7 /);
+    return assertRecovery(error, { reasonPattern: /run 7 .*completed as failure/, recoveryPattern: /reconcile-gate-evidence-status\.mjs/ });
+  });
+});
+
+test("gate_evidence_run refuses when the head changed during the wait and writes one stderr line", async () => {
+  const { runtime } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
+  withViewPatches(runtime, { 2: { headRefOid: "f".repeat(40) } });
+  let written = "";
+  runtime.stderr = { write: (chunk) => { written += chunk; } };
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.match(error.message, /gate_evidence_run \(the head changed from .* while waiting/);
+    return assertRecovery(error, { reasonPattern: /the head changed from/, recoveryPattern: /^call merge-pr again to re-gate the new head$/ });
+  });
+  assert.equal(written.split("\n").filter(Boolean).length, 1);
+  assert.match(written, /run 2/);
+});
+
+test("gate_evidence_run fails closed on any other gh error and on a non-array payload", async () => {
+  const boom = withRunReads([Object.assign(new Error("gh run list failed: HTTP 502"), { code: "GH_API_ERROR" })]);
+  await assert.rejects(() => mergePr(baseOptions(), boom.runtime), /HTTP 502/);
+  assert.equal(mergeCalls(boom.calls).length, 0);
+  const odd = withRunReads([{ runs: [] }]);
+  await assert.rejects(() => mergePr(baseOptions(), odd.runtime), /non-array/);
+});
+
+test("gate_evidence_run refuses a failed run with the exact reconcile command and the fail-closed exit", async () => {
+  const { runtime, calls } = withRunReads([[RUN(1, "completed", "success"), RUN(77, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.match(error.message, /gate_evidence_run \(.*run 77.*completed as failure.*reconcile-gate-evidence-status\.mjs --repo mfittko\/dev-loops --pr \d+.*call merge-pr again/);
+    assert.doesNotMatch(error.message, /gh run rerun|edit the/);
+    assert.ok(error.mergePrFailure.recovery.includes(`run \`${RECONCILE_CMD}\``));
+    return assertRecovery(error, { reasonPattern: /run 77/, recoveryPattern: /evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists/ });
+  });
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run names a rerun of a plainly failed run when the head has no gate-evidence status", async () => {
+  const { runtime, calls } = withRunReads([[RUN(77, "completed", "failure")]]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.doesNotMatch(error.message, /reconcile-gate-evidence-status/);
+    return assertRecovery(error, { reasonPattern: /run 77.*failure/, recoveryPattern: /^rerun it with `gh run rerun 77 --repo mfittko\/dev-loops`, then call merge-pr again/ });
+  });
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run names the lost-run recovery, never a rerun, for a startup_failure run without a gate-evidence status", async () => {
+  const { runtime, calls } = withRunReads([[RUN(77, "completed", "startup_failure")]]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.doesNotMatch(error.message, /gh run rerun|reconcile-gate-evidence-status/);
+    return assertRecovery(error, { reasonPattern: /run 77.*startup_failure/, recoveryPattern: /^the run cannot be rerun, so start a new run with a gate-verdict event for the head.*lost-run recovery.*, then call merge-pr again/ });
+  });
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run names the run approval for public-fork runs and the lost-run recovery otherwise for an action_required run", async () => {
+  const { runtime } = withRunReads([[RUN(78, "completed", "action_required")]]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => assertRecovery(error, { reasonPattern: /run 78.*action_required/, recoveryPattern: /^approve a public-fork run with `gh api -X POST repos\/mfittko\/dev-loops\/actions\/runs\/78\/approve`, or otherwise start a new run with a gate-verdict event.*lost-run recovery/ }));
+});
+
+test("gate_evidence_run merges with a newest skipped or neutral run", async () => {
+  for (const conclusion of ["skipped", "neutral"]) {
+    const { runtime } = withRunReads([[RUN(3, "completed", "failure"), RUN(4, "completed", conclusion)]]);
+    assert.equal((await mergePr(baseOptions(), runtime)).merged, true, conclusion);
+  }
+});
+
+test("gate_evidence_run refuses a first-read timeout with no known run and the recovery to call again", async () => {
+  const { runtime, calls } = withRunReads([Object.assign(new Error("gh run list failed: timed out after 5000ms"), { code: "GH_TIMEOUT" })]);
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => assertRecovery(error, { reasonPattern: /the Gate evidence run read for head .* timed out after \d+s; call merge-pr again$/, recoveryPattern: /^call merge-pr again$/ }));
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run stops waiting when the next poll would start after the deadline, even with read latency", async () => {
+  const { runtime, sleeps } = withRunReads([[RUN(9, "in_progress", null)]], { intervalMs: 10, timeoutMs: 35 });
+  // Each read takes 4 ms: polls start at 0, 14 and 28; the poll at 28 ends at 32, and 32 + 10 > 35 refuses without a third sleep.
+  let latency = 0;
+  const now = runtime.now;
+  runtime.now = () => now() + latency;
+  const list = runtime.ghJson;
+  runtime.ghJson = async (args, opts) => {
+    const result = await list(args, opts);
+    if (args[0] === "run" && args[1] === "list") latency += 4;
+    return result;
+  };
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /run 9 .*still in_progress/);
+  assert.deepEqual(sleeps, [10, 10]);
+});
+
+test("gate_evidence_run judges a failed run against a status read after the run list, in both directions", async () => {
+  // A stale success before the list does not clear a run that failed and posted failure after the first view.
+  const stale = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("SUCCESS")] } });
+  withViewPatches(stale.runtime, { 2: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
+  await assert.rejects(() => mergePr(baseOptions(), stale.runtime), /gate_evidence_run \(.*run 7 /);
+  assert.equal(mergeCalls(stale.calls).length, 0);
+  // A reconcile rerun that posted success after the first view clears the refusal.
+  const fresh = withRunReads([[RUN(7, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
+  withViewPatches(fresh.runtime, { 2: { statusCheckRollup: [OK_ROLLUP, gateStatus("SUCCESS")] } });
+  assert.equal((await mergePr(baseOptions(), fresh.runtime)).merged, true);
+});
+
+test("gate_evidence_run keeps a changed-head refusal when a failed run meets a success status", async () => {
+  // Waited: the run fails after the wait, the head moved and the new head's status is success.
+  const waited = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "failure")]]);
+  withViewPatches(waited.runtime, { 2: { headRefOid: "f".repeat(40), statusCheckRollup: [OK_ROLLUP, gateStatus("SUCCESS")] } });
+  await assert.rejects(() => mergePr(baseOptions(), waited.runtime), (error) => assertRecovery(error, { reasonPattern: /the head changed from .* while waiting/, recoveryPattern: /re-gate the new head/ }));
+  assert.equal(mergeCalls(waited.calls).length, 0);
+  // No wait: the failed run alone triggers the re-read, and the moved head still refuses.
+  const direct = withRunReads([[RUN(7, "completed", "failure")]]);
+  withViewPatches(direct.runtime, { 2: { headRefOid: "f".repeat(40), statusCheckRollup: [OK_ROLLUP, gateStatus("SUCCESS")] } });
+  await assert.rejects(() => mergePr(baseOptions(), direct.runtime), (error) => assertRecovery(error, { reasonPattern: /the head changed from .* while reading the Gate evidence run/, recoveryPattern: /re-gate the new head/ }));
+  assert.equal(mergeCalls(direct.calls).length, 0);
+});
+
+test("gate_evidence_run refuses on a wall-clock timeout without suggesting a rerun of the active run", async () => {
+  const { runtime, calls } = withRunReads([[RUN(88, "in_progress", null)]], { intervalMs: 10, timeoutMs: 30 });
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => {
+    assert.match(error.message, /gate_evidence_run \(.*run 88.*still in_progress after 0s?; wait for it to complete, then call merge-pr again/);
+    assert.doesNotMatch(error.message, /gh run rerun/);
+    return assertRecovery(error, { reasonPattern: /run 88 .*in_progress after/, recoveryPattern: /^wait for it to complete, then call merge-pr again$/ });
+  });
+  assert.equal(runListCalls(calls).length, 4);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run waits with the shipped 15 s interval and refuses after the shipped 540 s deadline", async () => {
+  const { runtime, calls, sleeps, timeouts } = withRunReads([[RUN(9, "in_progress", null)]]);
+  runtime.gateEvidenceWait = {};
+  await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => assertRecovery(error, { reasonPattern: /run 9 .*still in_progress after 540s/, recoveryPattern: /wait for it to complete/ }));
+  assert.equal(sleeps.length, 36);
+  assert.ok(sleeps.every((ms) => ms === 15_000));
+  assert.equal(runListCalls(calls).length, 37);
+  // Each read is bounded by the remaining deadline; the last poll starts at the deadline and keeps a usable bound.
+  assert.equal(timeouts[0], 540_000);
+  assert.equal(timeouts[35], 15_000);
+  assert.equal(timeouts[36], 5_000);
+});
+
+test("gate_evidence_run re-checks the spike marker after the PR re-read of a failed run without a wait", async () => {
+  const { runtime, calls } = withRunReads([[RUN(7, "completed", "failure")]]);
+  withViewPatches(runtime, { 2: { body: "spike\n\n<!-- dev-loops:spike-pr no-merge -->\n" } });
+  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.failures[0].precondition, "spike_pr");
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run kills a hung gh run list at the remaining deadline and refuses with the last active run", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "merge-pr-hung-run-list-"));
+  const hungGh = path.join(dir, "gh");
+  await writeFile(hungGh, "#!/bin/sh\nexec sleep 30\n", { mode: 0o755 });
+  try {
+    const { runtime, calls } = makeRuntime();
+    const base = runtime.ghJson;
+    let polls = 0;
+    runtime.ghJson = async (args, opts) => {
+      if (args[0] === "run" && args[1] === "list") {
+        polls += 1;
+        calls.ghJson.push(args);
+        if (polls === 1) return [RUN(66, "in_progress", null)];
+        return defaultGhJson(args, { ...opts, ghCommand: hungGh, runChild: undefined, env: process.env });
+      }
+      return base(args, opts);
+    };
+    runtime.sleep = async () => {};
+    runtime.gateEvidenceWait = { intervalMs: 1, timeoutMs: 400 };
+    const started = Date.now();
+    await assert.rejects(() => mergePr(baseOptions(), runtime), (error) => assertRecovery(error, { reasonPattern: /the Gate evidence run read for head .* timed out after \d+s \(last active run 66\)/, recoveryPattern: /^wait for it to complete/ }));
+    assert.ok(Date.now() - started < 5000, "the hung child was killed at the deadline");
+    assert.equal(mergeCalls(calls).length, 0);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test("gate_evidence_run checks the spike marker again after a wait and never merges", async () => {
+  const { runtime, calls } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
+  withViewPatches(runtime, { 2: { body: "spike\n\n<!-- dev-loops:spike-pr no-merge -->\n" } });
+  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.failures[0].precondition, "spike_pr");
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("gate_evidence_run loads the merge policy again after a wait and refuses a humanMergeOnly set during it", async () => {
+  const { runtime, calls } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
+  const base = runtime.loadConfig;
+  let loads = 0;
+  runtime.loadConfig = async (arg) => {
+    loads += 1;
+    const config = await base(arg);
+    return loads === 1 ? config : { ...config, config: { ...config.config, autonomy: { humanMergeOnly: true } } };
+  };
+  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.humanMergeOnly, true);
+  assert.equal(loads, 2);
+  assert.equal(mergeCalls(calls).length, 0);
+  // A config that becomes invalid during the wait refuses too.
+  const bad = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "success")]]);
+  let badLoads = 0;
+  const badBase = bad.runtime.loadConfig;
+  bad.runtime.loadConfig = async (arg) => { badLoads += 1; return badLoads === 1 ? badBase(arg) : { config: {}, errors: ["broken"] }; };
+  const badThrew = await mergePr(baseOptions(), bad.runtime).catch((e) => e);
+  assert.equal(badThrew.mergePrFailure.configError, true);
+  assert.equal(mergeCalls(bad.calls).length, 0);
+});
+
+test("gate_evidence_run loads the merge policy again after a run read with no wait and refuses a humanMergeOnly set during it", async () => {
+  const { runtime, calls } = withRunReads([[RUN(2, "completed", "success")]]);
+  const base = runtime.loadConfig;
+  let loads = 0;
+  runtime.loadConfig = async (arg) => {
+    loads += 1;
+    const config = await base(arg);
+    return loads === 1 ? config : { ...config, config: { ...config.config, autonomy: { humanMergeOnly: true } } };
+  };
+  const threw = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.humanMergeOnly, true);
+  assert.equal(loads, 2);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("a spike PR refuses at spike_pr before the config checks, under humanMergeOnly and with a config error", async () => {
+  const spike = { body: "spike\n\n<!-- dev-loops:spike-pr no-merge -->\n" };
+  const human = makeRuntime({ humanMergeOnly: true, prView: spike });
+  const threw = await mergePr(baseOptions(), human.runtime).catch((e) => e);
+  assert.equal(threw.mergePrFailure.failures[0].precondition, "spike_pr");
+  assert.equal(threw.mergePrFailure.humanMergeOnly, undefined);
+  const broken = makeRuntime({ prView: spike });
+  broken.runtime.loadConfig = async () => ({ config: {}, errors: ["broken"] });
+  const result = await mergePr(baseOptions({ check: true }), broken.runtime);
+  assert.equal(result.check, true);
+  assert.equal(result.failures[0].precondition, "spike_pr");
+  const real = await mergePr(baseOptions(), broken.runtime).catch((e) => e);
+  assert.equal(real.mergePrFailure.failures[0].precondition, "spike_pr");
+});
+
+test("main writes the gate_evidence_run refusal JSON as the last stderr line after a wait line", async () => {
+  const { runtime } = withRunReads([[RUN(2, "in_progress", null)], [RUN(2, "completed", "failure")]], { prView: { statusCheckRollup: [OK_ROLLUP, gateStatus("FAILURE")] } });
+  const err = captureStream();
+  runtime.stderr = err;
+  const code = await main(["--repo", "mfittko/dev-loops", "--pr", "5", "--human-approved-by", "mfittko", "--standing-authorization"], { ...runtime, stdout: captureStream() });
+  assert.notEqual(code, 0);
+  const lines = err.get().split("\n").filter(Boolean);
+  assert.match(lines[0], /^merge-pr: waiting for Gate evidence run 2/);
+  const refusal = JSON.parse(lines[lines.length - 1]);
+  assert.equal(refusal.failures[0].precondition, "gate_evidence_run");
+  assert.ok(refusal.failures[0].reason.endsWith(refusal.recovery));
+});
+
+test("gate_evidence_run keeps a run with a missing status active until the timeout", async () => {
+  const { runtime } = withRunReads([[{ databaseId: 3, conclusion: null }]], { intervalMs: 10, timeoutMs: 20 });
+  await assert.rejects(() => mergePr(baseOptions(), runtime), /run 3 .*is still an unknown status/);
+});
+
+test("--check reads the runs once, never sleeps, and collects an active run with the other failures", async () => {
+  const { runtime, calls, sleeps } = withRunReads([[RUN(5, "in_progress", null)]]);
+  const result = await mergePr(baseOptions({ check: true, humanApprovedBy: "mfittko" }), runtime);
+  assert.equal(result.check, true);
+  assert.equal(result.ok, false);
+  assert.deepEqual(sleeps, []);
+  assert.equal(runListCalls(calls).length, 1);
+  assert.ok(result.failures.some((f) => f.precondition === "gate_evidence_run" && /run 5 .*in_progress/.test(f.reason)));
+  assert.ok("mergeClass" in result && "approvalPath" in result && "sizeClass" in result);
+});
+
+test("--check collects a failed run as a gate_evidence_run entry", async () => {
+  const { runtime } = withRunReads([[RUN(6, "completed", "failure")]]);
+  const result = await mergePr(baseOptions({ check: true, humanApprovedBy: "mfittko" }), runtime);
+  assert.ok(result.failures.some((f) => f.precondition === "gate_evidence_run" && /run 6 .*failure/.test(f.reason)));
+});
+
+test("--check returns spike_pr alone when the PR re-read of a failed run finds the spike marker", async () => {
+  const { runtime, calls } = withRunReads([[RUN(7, "completed", "failure")]]);
+  withViewPatches(runtime, { 2: { body: "spike\n\n<!-- dev-loops:spike-pr no-merge -->\n" } });
+  const result = await mergePr(baseOptions({ check: true, humanApprovedBy: "mfittko" }), runtime);
+  assert.equal(result.check, true);
+  assert.deepEqual(result.failures.map((f) => f.precondition), ["spike_pr"]);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+// ghJson maps a null exit code to GH_TIMEOUT only when the spawn timer killed the child; any other signal death keeps its stderr in GH_API_ERROR.
+test("ghJson reports GH_TIMEOUT only for the spawn timer's kill, not for other signal deaths or a plain failure", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "ghjson-signal-"));
+  const stub = async (name, body) => {
+    const file = path.join(dir, name);
+    await writeFile(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+    return file;
+  };
+  // Only the hung stub needs the short bound; the self-exiting stubs get a generous one so a slow start cannot trip the timer.
+  const run = (ghCommand, timeoutMs = 10000) => defaultGhJson(["run", "list"], { ghCommand, env: process.env, label: "gh run list", timeoutMs }).catch((e) => e);
+  try {
+    assert.equal((await run(await stub("hung", "exec sleep 30"), 300)).code, "GH_TIMEOUT");
+    const forms = { sigterm: ["kill -TERM $$", "killed-by-term"], sigkill: ["kill -KILL $$", "killed-by-kill"], exit1: ["exit 1", "plain-failure"] };
+    for (const [name, [action, text]] of Object.entries(forms)) {
+      const error = await run(await stub(name, `echo ${text} >&2\n${action}`));
+      assert.equal(error.code, "GH_API_ERROR", name);
+      assert.match(error.message, new RegExp(`gh run list failed: ${text}`), name);
+    }
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

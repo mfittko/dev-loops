@@ -16,7 +16,6 @@ import {
   DEV_LOOP_ROUTE_KIND,
   DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND,
   DEV_LOOP_STATUS,
-  DEV_LOOP_STATUS_REPORT_KIND,
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
@@ -29,32 +28,10 @@ import {
   PUBLIC_DEV_LOOP_GATE_CONTRACT,
   publicContractUrl,
   readFile,
-  resolveAuthoritativeDevLoopStatus,
   resolveAuthoritativeStartupResumeBundle,
   RETROSPECTIVE_CHECKPOINT_STATE,
   test,
 } from "./public-dev-loop-routing-test-helpers.mjs";
-
-test("authoritative status resolution uses the canonically linked PR identity", () => {
-  const report = resolveAuthoritativeDevLoopStatus({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_LINKED_PR,
-    loopState: "unresolved_feedback_present",
-  });
-
-  assert.equal(report.statusKind, DEV_LOOP_STATUS_REPORT_KIND.RESOLVED);
-  assert.equal(report.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
-  assert.equal(report.activeArtifact.kind, DEV_LOOP_TARGET_KIND.PR);
-  assert.equal(report.activeArtifact.issue, 89);
-  assert.equal(report.activeArtifact.pr, 92);
-});
 
 test("authoritative startup/resume bundle resolves routed state with authoritative minimum fields", () => {
   const bundle = resolveAuthoritativeStartupResumeBundle({
@@ -463,39 +440,94 @@ test("absent the ui-review intent, a copilot PR target still routes to copilot f
   assert.equal(routed.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
 });
 
-test("authoritative startup/resume bundle fails closed when issue linkage is missing", () => {
-  const bundle = resolveAuthoritativeStartupResumeBundle({
+// A bundle input that resolves on its own (see the routed-state test above). Each fail-closed
+// test below overrides exactly one field, so the refusal cannot come from an unrelated gap.
+function resolvableBundleInput(overrides = {}) {
+  return {
     currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93 },
+      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
+      nextActor: DEV_LOOP_ACTOR.COPILOT,
       status: DEV_LOOP_STATUS.ACTIVE,
       authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
     },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    loopState: "active",
-  });
+    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_LINKED_PR,
+    loopState: "unresolved_feedback_present",
+    ...overrides,
+  };
+}
+
+test("authoritative startup/resume bundle fails closed when issue linkage is missing", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({ issueLinkageResolution: undefined }));
 
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
-  assert.equal(bundle.loopState, "unknown");
+  assert.equal(bundle.loopState, "unresolved_feedback_present");
   assert.match(bundle.nextAction, /reconcile/i);
 });
 
-test("authoritative startup/resume bundle fails closed on target identity conflicts", () => {
+test("review_pr_ui on a non-PR canonical target reconciles in the startup bundle and selects no write-capable strategy", () => {
   const bundle = resolveAuthoritativeStartupResumeBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.REVIEW_PR_UI,
     currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93, pr: 99 },
+      target: { kind: DEV_LOOP_TARGET_KIND.LOCAL_PHASE, issue: 5, phase: "issue-5" },
+      ownership: DEV_LOOP_ACTOR.LOCAL,
+      nextActor: DEV_LOOP_ACTOR.LOCAL,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+    },
+    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
+    loopState: "local_active",
+  });
+  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
+  assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.NONE);
+  assert.match(bundle.reason, /review_pr_ui/);
+});
+
+test("a startup reconcile reports the requested executionMode and the passed loopState", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT,
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
       ownership: DEV_LOOP_ACTOR.COPILOT,
       nextActor: DEV_LOOP_ACTOR.USER,
       status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
     },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
-    loopState: "active",
+    issueReadiness: "not-a-readiness",
+    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+    loopState: "unresolved_feedback_present",
   });
+  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
+  assert.equal(bundle.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
+  assert.equal(bundle.loopState, "unresolved_feedback_present");
+});
+
+test("an early startup reconcile on an invalid targetPreference reports the passed loopState", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    intent: DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT,
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 1234 },
+      ownership: DEV_LOOP_ACTOR.COPILOT,
+      nextActor: DEV_LOOP_ACTOR.USER,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+    },
+    targetPreference: "bogus",
+    loopState: "unresolved_feedback_present",
+  });
+  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
+  assert.equal(bundle.loopState, "unresolved_feedback_present");
+});
+
+test("authoritative startup/resume bundle fails closed on target identity conflicts", () => {
+  const input = resolvableBundleInput();
+  assert.equal(resolveAuthoritativeStartupResumeBundle(input).bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
+  const bundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92, pr: 99 } },
+  }));
 
   assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.NEEDS_RECONCILE);
@@ -503,31 +535,20 @@ test("authoritative startup/resume bundle fails closed on target identity confli
 });
 
 test("authoritative startup/resume bundle fails closed on malformed conflicting target identity fields", () => {
-  const issueBundle = resolveAuthoritativeStartupResumeBundle({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93, pr: "99" },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
-    loopState: "active",
-  });
+  const input = resolvableBundleInput();
+  const issueBundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 89, linkedPr: 92, pr: "99" } },
+  }));
 
-  const prBundle = resolveAuthoritativeStartupResumeBundle({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 93, pr: 99, linkedPr: "101" },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.USER,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+  const prInput = {
+    currentState: { ...input.currentState, target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 89, pr: 92 } },
     issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "active",
-  });
+  };
+  assert.equal(resolveAuthoritativeStartupResumeBundle(resolvableBundleInput(prInput)).bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
+  const prBundle = resolveAuthoritativeStartupResumeBundle(resolvableBundleInput({
+    ...prInput,
+    currentState: { ...prInput.currentState, target: { kind: DEV_LOOP_TARGET_KIND.PR, issue: 89, pr: 92, linkedPr: "101" } },
+  }));
 
   assert.equal(issueBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(prBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
@@ -612,13 +633,36 @@ test("authoritative startup/resume bundle fails closed when loop state is missin
     },
     artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
     issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "unknown",
+    loopState: "UnKnOwN",
   });
 
   assert.equal(missingBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(unknownBundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
   assert.equal(missingBundle.loopState, "unknown");
   assert.equal(unknownBundle.loopState, "unknown");
+});
+
+test("authoritative startup/resume bundle assigns now when an authorized issue is ready but unassigned", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 93 },
+      ownership: DEV_LOOP_ACTOR.COPILOT,
+      nextActor: DEV_LOOP_ACTOR.USER,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+    },
+    artifactState: DEV_LOOP_ARTIFACT_STATE.NOT_APPLICABLE,
+    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_NO_OPEN_PR,
+    issueReadiness: DEV_LOOP_ISSUE_READINESS.READY,
+    issueAssignmentState: DEV_LOOP_ISSUE_ASSIGNMENT_STATE.UNASSIGNED,
+    loopState: "active",
+  });
+
+  assert.equal(bundle.issueAssignmentSeam, DEV_LOOP_ISSUE_ASSIGNMENT_SEAM.READY_ASSIGN_NOW);
+  assert.equal(
+    bundle.nextAction,
+    "Issue #93 is ready and still unassigned; assign copilot-swe-agent now before PR/bootstrap/watch follow-up.",
+  );
 });
 
 test("authoritative startup/resume bundle fails closed when routing cannot resolve a strategy", () => {
@@ -726,6 +770,12 @@ test("authoritative startup/resume bundle reroutes stale bootstrap wait state wh
   assert.equal(readyBundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.PR);
   assert.equal(readyBundle.activeArtifact.issue, 176);
   assert.equal(readyBundle.activeArtifact.pr, 178);
+  assert.equal(readyBundle.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
+  assert.equal(readyBundle.waitSemantics, DEV_LOOP_WAIT_SEMANTICS.DEFAULT);
+  assert.equal(readyBundle.asyncRun?.runId, "run-178");
+  assert.equal(readyBundle.canonicalState.target.kind, DEV_LOOP_TARGET_KIND.PR);
+  assert.equal(readyBundle.canonicalState.status, DEV_LOOP_STATUS.ACTIVE);
+  assert.equal(readyBundle.loopState, "linked_pr_ready_for_followup");
   assert.match(readyBundle.nextAction, /Copilot PR follow-up strategy/i);
 });
 
@@ -799,38 +849,6 @@ test("authoritative startup/resume bundle preserves inspect routing in durable_a
   assert.deepEqual(bundle.waitTimeoutPolicy, EXTERNAL_HEALTHY_WAIT_TIMEOUT_POLICY);
   assert.equal(bundle.asyncRun?.runId, "run-180");
   assert.match(bundle.nextAction, /Describe the canonical state/i);
-});
-
-test("authoritative startup/resume bundle reroutes stale bootstrap wait states when linked PR becomes ready for followup", () => {
-  const bundle = resolveAuthoritativeStartupResumeBundle({
-    intent: DEV_LOOP_PUBLIC_INTENT.AUTO_CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.ISSUE, issue: 177, linkedPr: 179 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.WAITING,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.RESOLVED_LINKED_PR,
-    loopState: "linked_pr_ready_for_followup",
-    asyncRun: buildVisibleAsyncRun("run-181"),
-  });
-
-  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.RESOLVED);
-  assert.equal(bundle.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
-  assert.equal(bundle.routeKind, DEV_LOOP_ROUTE_KIND.ROUTE);
-  assert.equal(bundle.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
-  assert.equal(bundle.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(bundle.waitSemantics, DEV_LOOP_WAIT_SEMANTICS.DEFAULT);
-  assert.equal(bundle.asyncRun?.runId, "run-181");
-  assert.equal(bundle.activeArtifact.kind, DEV_LOOP_TARGET_KIND.PR);
-  assert.equal(bundle.activeArtifact.issue, 177);
-  assert.equal(bundle.activeArtifact.pr, 179);
-  assert.equal(bundle.canonicalState.target.kind, DEV_LOOP_TARGET_KIND.PR);
-  assert.equal(bundle.canonicalState.status, DEV_LOOP_STATUS.ACTIVE);
-  assert.equal(bundle.loopState, "linked_pr_ready_for_followup");
-  assert.match(bundle.nextAction, /Copilot PR follow-up/i);
 });
 
 test("authoritative startup/resume bundle fails closed when durable auto has no visible async run", () => {

@@ -80,6 +80,10 @@ const REFINE_HELPERS_REFERENCE_RE = /_refine-helpers\.mjs/;
 // or vague reason defeats the point of an explicit allowlist.
 const EXCLUDED = new Map([
   [
+    "loop/gate-runbook.mjs",
+    "Prints the runbook text the gate coordinator reads, not a JSON result; only the refusal envelope is JSON, so a --jq filter has no success payload to apply to.",
+  ],
+  [
     "github/pull-work-order.mjs",
     "Reviewer-facing pull: success prints the raw work-order text the reviewer executes, not a JSON result; only the refusal envelope is JSON, so a --jq filter has no success payload to apply to.",
   ],
@@ -114,10 +118,6 @@ const EXCLUDED = new Map([
   [
     "generate-config-schema.mjs",
     "Derived-artifact checker (npm run schema:check): runs the generator with --check, which reads schemas/dev-loop-config.schema.json and compares it to the rendered content, exiting non-zero when stale; stdout is a one-line human status, never a JSON tool-result to filter with --jq — same class as claude/generate-claude-assets.mjs.",
-  ],
-  [
-    "loop/check-fix-push-authority.mjs",
-    "Git pre-push hook helper: its contract is the exit code (1 refuses the push) with a one-line stderr reason; stdout carries nothing, and JSON.stringify appears only inside a thrown error message, so --jq/--silent have no payload to apply to.",
   ],
   [
     "loop/check-refusal-recovery.mjs",
@@ -228,6 +228,63 @@ test("every EXCLUDED entry is still a real, currently-discovered file (no stale 
   assert.deepEqual(stale, [], `stale EXCLUDED entries (no longer discovered as JSON-emitting direct-CLI scripts): ${stale.join(", ")}`);
 });
 
+// --fields is part of the base guarantee: a script that accepts it through
+// JQ_OUTPUT_PARSE_OPTIONS or matchJqOutputToken must pass it to every emitResult
+// call, or the flag is parsed and then ignored (full JSON prints instead).
+const FIELDS_FILE_RE = /JQ_OUTPUT_PARSE_OPTIONS|matchJqOutputToken/;
+
+// Returns the argument text of each `emitResult(` call, by balanced-paren scan.
+function emitResultCallTexts(source) {
+  const calls = [];
+  const callRe = /\bemitResult\(/g;
+  let match;
+  while ((match = callRe.exec(source)) !== null) {
+    const lineStart = source.lastIndexOf("\n", match.index) + 1;
+    if (/^\s*(\/\/|\*)/.test(source.slice(lineStart, match.index)) || /import\b/.test(source.slice(lineStart, match.index))) continue;
+    let depth = 1;
+    let i = match.index + match[0].length;
+    let quote = null;
+    for (; i < source.length && depth > 0; i += 1) {
+      const ch = source[i];
+      if (quote) {
+        if (ch === "\\") i += 1;
+        else if (ch === quote) quote = null;
+      } else if (ch === "'" || ch === '"') quote = ch;
+      else if (ch === "(") depth += 1;
+      else if (ch === ")") depth -= 1;
+    }
+    calls.push(source.slice(match.index, i));
+  }
+  return calls;
+}
+
+test("every emitResult call in a --fields-accepting script passes fields (or the file is a reasoned exclusion)", async () => {
+  const files = (await walk(scriptsRoot)).filter((f) => path.relative(scriptsRoot, f) !== "lib/jq-output.mjs");
+  const missing = [];
+  let checkedCalls = 0;
+  for (const absPath of files) {
+    const relPath = path.relative(scriptsRoot, absPath);
+    const source = await readFile(absPath, "utf8");
+    if (!FIELDS_FILE_RE.test(source)) continue;
+    for (const call of emitResultCallTexts(source)) {
+      checkedCalls += 1;
+      if (/\bfields\b/.test(call)) continue;
+      // An options object held in a variable counts when that variable carries fields.
+      const ident = /,\s*(\w+)\s*\)$/.exec(call)?.[1];
+      if (ident && new RegExp(`\\b${ident}\\s*=\\s*\\{[^}]*\\bfields\\b`).test(source)) continue;
+      missing.push(`${relPath}: ${call.replace(/\s+/g, " ").slice(0, 100)}`);
+    }
+  }
+  assert.ok(checkedCalls > 100, `expected over 100 discovered emitResult calls, got ${checkedCalls}`);
+  assert.deepEqual(missing, [], `emitResult call(s) drop options.fields; add fields: options.fields:\n  ${missing.join("\n  ")}`);
+});
+
+test("runReadCommandCli passes fields", async () => {
+  const shell = await readFile(path.join(scriptsRoot, "lib/jq-output.mjs"), "utf8");
+  const readShellCall = emitResultCallTexts(shell).find((call) => call.includes("jqRoot, strictPaths"));
+  assert.match(readShellCall ?? "", /fields: options\.fields/);
+});
+
 // --- Behavioral spot-check: real subprocess invocations, no gh/network needed ---
 
 describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/invalid-filter map to the documented exit codes", () => {
@@ -286,6 +343,60 @@ describe("sync-item-status.mjs (the originally observed gap): --jq/--silent/inva
     });
   });
 });
+
+// --fields reaches the output for a read shell, a loop script and a projects script.
+test("github/view-issue.mjs: --fields number prints only the number", async () => {
+  const { runCli } = await import("../../scripts/github/view-issue.mjs");
+  const { makeJsonGhStub } = await import("../_helpers.mjs");
+  const { run } = makeJsonGhStub({ number: 1354, title: "t", body: "b", state: "OPEN" });
+  const out = [];
+  const code = await runCli(["--repo", "o/n", "--issue", "1354", "--fields", "number"], { run, stdout: { write: (s) => out.push(s) } });
+  assert.equal(code, 0);
+  assert.equal(out.join(""), "1354\n");
+});
+
+test("loop/checkpoint-contract.mjs and projects/sync-item-status.mjs: --fields prints only the requested field", async () => {
+  await withTempDir(async (fixtureDir) => {
+    const loop = await runNode(path.join(scriptsRoot, "loop/checkpoint-contract.mjs"), ["--state", "none", "--fields", "ok"], { cwd: fixtureDir });
+    assert.equal(loop.code, 0, loop.stderr);
+    assert.equal(loop.stdout, "true\n");
+    const projects = await runNode(
+      path.join(scriptsRoot, "projects/sync-item-status.mjs"),
+      ["--repo", "owner/repo", "--item", "5", "--to-column", "Done", "--fields", "ok"],
+      { cwd: fixtureDir },
+    );
+    assert.equal(projects.code, 0, projects.stderr);
+    assert.equal(projects.stdout, "true\n");
+  });
+});
+
+// A mutation wrapper must reject a bad --jq or --fields before its first gh call,
+// so a late output error cannot make a caller retry a post that already happened.
+const MUTATION_WRAPPERS = [
+  ["github/create-issue.mjs", () => ["--repo", "o/n", "--title", "t", "--body", "b"]],
+  ["github/comment-issue.mjs", () => ["--repo", "o/n", "--issue", "1", "--body", "b"]],
+  ["github/reply-resolve-review-thread.mjs", (dir) => ["--repo", "o/n", "--pr", "1", "--comment-id", "1", "--thread-id", "T", "--body-file", path.join(dir, "body.md"), "--disposition", "rejected"]],
+  ["github/reply-resolve-review-threads.mjs", () => ["--repo", "o/n", "--pr", "1", "--message", "m", "--disposition", "rejected"]],
+  ["github/post-gate-findings.mjs", () => ["--repo", "o/n", "--pr", "1", "--gate", "draft_gate", "--head-sha", "abc1234", "--findings", "[]"]],
+  ["github/close-gate-findings.mjs", (dir) => ["--ledger", path.join(dir, "ledger.json")]],
+];
+
+for (const [relPath, buildArgs] of MUTATION_WRAPPERS) {
+  for (const [label, extra] of [["an invalid --jq", ["--jq", "bogus!!"]], ["--fields a.b", ["--fields", "a.b"]]]) {
+    test(`${relPath}: ${label} exits 2 before any gh call`, async () => {
+      await withTempDir(async (fixtureDir) => {
+        const marker = path.join(fixtureDir, "gh-called");
+        await writeFile(path.join(fixtureDir, "gh"), '#!/bin/sh\n: > "$DEVLOOPS_GH_CALL_MARKER"\nexit 97\n', { mode: 0o755 });
+        await writeFile(path.join(fixtureDir, "body.md"), "body\n");
+        await writeFile(path.join(fixtureDir, "ledger.json"), "{}\n");
+        const env = { ...process.env, PATH: `${fixtureDir}${path.delimiter}${process.env.PATH ?? ""}`, DEVLOOPS_GH_CALL_MARKER: marker };
+        const { code, stderr } = await runNode(path.join(scriptsRoot, relPath), [...buildArgs(fixtureDir), ...extra], { cwd: fixtureDir, env });
+        assert.equal(code, 2, stderr);
+        assert.equal(existsSync(marker), false, "the preflight must run before the first gh call");
+      });
+    });
+  }
+}
 
 // A broader (but shallower) spot-check: --help documents the shared flags for
 // a handful of scripts spanning different subsystems and argv styles

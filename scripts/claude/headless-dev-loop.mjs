@@ -23,6 +23,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { requireTokenValue } from "../_cli-primitives.mjs";
 import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { ensureRunId } from "@dev-loops/core/loop/run-context";
 import {
@@ -32,16 +33,10 @@ import {
 } from "@dev-loops/core/claude/headless-entry";
 import { releaseRunClaimsOnExit } from "../loop/_pr-runner-coordination.mjs";
 
+const USAGE = "node scripts/claude/headless-dev-loop.mjs [--issue <n> | --pr <n>] [--prompt <text>] [--claude-bin <path>] [--dry-run]";
+
 function parseCliArgs(argv) {
   const opts = { dryRun: false, claudeBin: DEFAULT_CLAUDE_BIN };
-  const requireValue = (name, token) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("--")) {
-      throw new Error(`${name} requires a value`);
-    }
-    return v;
-  };
-
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
@@ -71,16 +66,16 @@ function parseCliArgs(argv) {
         opts.dryRun = true;
         break;
       case "issue":
-        opts.issue = requireValue("--issue", token);
+        opts.issue = requireTokenValue(token);
         break;
       case "pr":
-        opts.pr = requireValue("--pr", token);
+        opts.pr = requireTokenValue(token);
         break;
       case "claude-bin":
-        opts.claudeBin = requireValue("--claude-bin", token);
+        opts.claudeBin = requireTokenValue(token);
         break;
       case "prompt":
-        opts.prompt = requireValue("--prompt", token);
+        opts.prompt = requireTokenValue(token);
         break;
       default:
         throw new Error(`unknown argument: ${token.rawName}`);
@@ -98,7 +93,7 @@ async function main(argv) {
   try {
     opts = parseCliArgs(argv);
   } catch (error) {
-    process.stderr.write(JSON.stringify({ ok: false, error: error.message }) + "\n");
+    process.stderr.write(JSON.stringify({ ok: false, error: error.message, hint: `Usage: ${USAGE}` }) + "\n");
     return 1;
   }
   const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -136,38 +131,37 @@ async function main(argv) {
   // timed out, or crashed) — deterministically release every coordination claim
   // this run still owns so a dead run never leaves a leaky lock. Best-effort
   // and non-fatal; the driver's exit status is never altered by a failed sweep.
-  if (!opts.dryRun) {
-    try {
-      const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot });
-      // Surface a failed or partially-failed exit-claim sweep on
-      // stderr so leaked claims stay diagnosable, while keeping the sweep
-      // non-fatal — the driver's exit status is never altered by sweep failure.
-      if (sweep?.status === "scan_failed" || (sweep?.failed?.length ?? 0) > 0) {
-        process.stderr.write(
-          JSON.stringify({
-            ok: false,
-            warning: "exit-claim sweep encountered failures",
-            status: sweep.status,
-            failed: sweep.failed,
-          }) + "\n",
-        );
-      }
-    } catch (error) {
-      // swallow; never let a failed sweep change the driver exit status
+  try {
+    const sweep = await releaseRunClaimsOnExit({ runId, root: repoRoot });
+    // Surface a failed or partially-failed exit-claim sweep on
+    // stderr so leaked claims stay diagnosable, while keeping the sweep
+    // non-fatal — the driver's exit status is never altered by sweep failure.
+    if (sweep?.status === "scan_failed" || (sweep?.failed?.length ?? 0) > 0) {
       process.stderr.write(
         JSON.stringify({
           ok: false,
-          warning: "exit-claim sweep failed",
-          error: error instanceof Error ? error.message : String(error),
+          warning: "exit-claim sweep encountered failures",
+          status: sweep.status,
+          failed: sweep.failed,
         }) + "\n",
       );
     }
+  } catch (error) {
+    // swallow; never let a failed sweep change the driver exit status
+    process.stderr.write(
+      JSON.stringify({
+        ok: false,
+        warning: "exit-claim sweep failed",
+        error: error instanceof Error ? error.message : String(error),
+      }) + "\n",
+    );
   }
   return res.status ?? 1;
 }
 
 main(process.argv.slice(2)).then((code) => {
   process.exit(code ?? 1);
-}).catch(() => {
+}).catch((error) => {
+  process.stderr.write(`${error instanceof Error ? error.message : String(error)}\n`);
   process.exit(1);
 });

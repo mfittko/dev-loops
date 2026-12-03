@@ -6,7 +6,7 @@ import { parsePrNumber, requireTokenValue, runChild as defaultRunChild } from ".
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { ghJson, isRateLimitError } from "@dev-loops/core/github/gh";
 import { WAIT_CAP_MS, capWait, parseBaselineSha, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
-import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
+import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import {
   normalizeHeadScopedCiContract,
   LOOP_DERIVED_CI_CHECK_NAMES,
@@ -31,8 +31,6 @@ Required:
                                  exclusive with --pr.
 Optional:
   --timeout <seconds>           Total watch budget (default 1800; 0 = single check, no wait)
-  --timeout-ms <n>              Deprecated alias for --timeout (milliseconds); warns on stderr.
-                                Passing both flags fails closed.
   --poll-interval-ms <n>        Delay between polls (default 60000)
 One call waits at most ${WAIT_CAP_MS / 1000} seconds (GATE-EXEC-BOUNDED-WAIT-CAP); a longer --timeout returns
 "timeout" with outcome "pending" and a "reissue" command (carrying the internal
@@ -43,6 +41,10 @@ Output (stdout, JSON):
     "settled": bool, "ciStatus": "success"|"failure"|"pending"|"none",
     "failedChecks": [{ "name": "...", "conclusion"?: "..." }], "headSha": "...", "attempts": N,
     "excludedFailureDetails": ["gate-evidence", ...] }
+  Optional PR field: "checkStateMismatches": [{ "name": "...", "status": "in_progress",
+    "conclusion": "success", "completed_at": "...", "reason": "..." }].
+  Present only for visible, non-loop-derived mixed check states. Diagnostic only:
+  GitHub still reports in_progress, so the check remains pending.
   Commit-scoped (--commit): the COMBINED GitHub Actions workflow-run state for
   that commit (e.g. the post-merge "main jobs green" check) — any run failure
   is "failure", any run still queued/in_progress is "pending", otherwise "success".
@@ -79,7 +81,7 @@ No-checks rule (grace, race-safe):
   settles immediately.)
 Diagnostic output (stderr):
   { "ok": true, "type": "watch_heartbeat", "elapsedMs": N, "totalBudgetMs": N, "poll": N, "maxPolls": N }
-  { "ok": false, "error": "...", "usage"?: "..." }
+  ${JQ_OUTPUT_ERROR_ENVELOPE}
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -96,7 +98,6 @@ export function parseCiWatchCliArgs(argv) {
       pr: { type: "string" },
       commit: { type: "string" },
       timeout: { type: "string" },
-      "timeout-ms": { type: "string" },
       "poll-interval-ms": { type: "string" },
       "baseline-sha": { type: "string" },
       "stall-started-at-ms": { type: "string" },
@@ -142,8 +143,8 @@ export function parseCiWatchCliArgs(argv) {
       options.commit = commit;
       continue;
     }
-    if (token.name === "timeout" || token.name === "timeout-ms") {
-      rawTimeout[token.name === "timeout" ? "timeout" : "timeoutMs"] = requireTokenValue(token, parseError);
+    if (token.name === "timeout") {
+      rawTimeout.timeout = requireTokenValue(token, parseError);
       continue;
     }
     if (token.name === "poll-interval-ms") {
@@ -232,7 +233,7 @@ async function fetchPrHeadSha({ repo, pr }, { env, ghCommand, runChild }) {
  * fabricate green. On fetchError, ciStatus is forced to "pending" so the watch
  * keeps polling (and a persistent error settles as "timeout", never success).
  *
- * @returns {{ ciStatus: "success"|"failure"|"pending"|"none", noChecks: boolean, fetchError: boolean, failedChecks: Array<{ name: string, conclusion?: string }>, excludedFailureDetails: Array<string> }}
+ * @returns {{ ciStatus: "success"|"failure"|"pending"|"none", noChecks: boolean, fetchError: boolean, failedChecks: Array<{ name: string, conclusion?: string }>, excludedFailureDetails: Array<string>, checkStateMismatches: Array<object> }}
  */
 async function fetchHeadCiState(
   { repo, headSha, prVisibleCheckNames },
@@ -322,7 +323,10 @@ async function fetchHeadCiState(
     checkRunsCount > 0 &&
     checkRunsSignal?.allQueued === true &&
     commitStatus !== "pending";
-  return { ciStatus, noChecks, fetchError, failedChecks, excludedFailureDetails, allCheckRunsQueued };
+  return {
+    ciStatus, noChecks, fetchError, failedChecks, excludedFailureDetails, allCheckRunsQueued,
+    checkStateMismatches: checkRuns.checkStateMismatches,
+  };
 }
 
 function buildAttemptBudget(timeoutMs, pollIntervalMs) {
@@ -352,6 +356,7 @@ function settledResult(state, { settled, status }) {
     ciStatus: state.ciStatus,
     failedChecks: state.failedChecks,
     excludedFailureDetails: state.excludedFailureDetails ?? [],
+    ...(state.checkStateMismatches?.length > 0 ? { checkStateMismatches: state.checkStateMismatches } : {}),
     headSha: state.headSha,
     attempts: state.attempts,
   };
@@ -410,7 +415,7 @@ export async function watchCiStatus(
   onBaseline?.(baselineSha);
   const attemptBudget = buildAttemptBudget(options.timeoutMs, options.pollIntervalMs);
   const watchStartedAtMs = now();
-  // timeout-ms 0 is a single live check with no waiting budget: there is no
+  // timeout 0 is a single live check with no waiting budget: there is no
   // grace window to await a late first check, so a clean no-checks head settles
   // immediately (preserves single-check semantics). A real watch awaits the grace.
   const graceFloor = options.timeoutMs === 0 ? 1 : NO_CHECKS_GRACE_POLLS;
@@ -423,6 +428,8 @@ export async function watchCiStatus(
   const stallBailMs = options.stallBailMs ?? ZERO_ALLOCATION_STALL_BAIL_MS;
   // options.stallStartedAtMs resumes the stall clock of a capped call (the cap is under the bail budget).
   let stallStartedAtMs = options.stallStartedAtMs ?? null;
+  // Attempt 1 always polls, so the budget-exhausted return below always has a last poll.
+  let lastPoll = null;
   for (let attempt = 1; attempt <= attemptBudget; attempt += 1) {
     // Attempt 1 polls at t=0 (CI may already be terminal); sleep only between
     // subsequent polls so the watcher never burns a full interval before its
@@ -484,6 +491,7 @@ export async function watchCiStatus(
       { repo: options.repo, headSha: currentSha, prVisibleCheckNames: currentNames },
       { env, ghCommand, runChild },
     );
+    lastPoll = { ...state, headSha: currentSha };
     consecutiveNoChecks = state.noChecks ? consecutiveNoChecks + 1 : 0;
     const terminal = terminalStatusFor(state, consecutiveNoChecks, graceFloor);
     if (terminal !== null) {
@@ -505,31 +513,9 @@ export async function watchCiStatus(
     }
     onStall?.(stallStartedAtMs);
   }
-  // Budget exhausted while still pending. Re-resolve the head before the final
-  // fetch: the head may have advanced during the last delay (short-circuit to
-  // "changed" so the caller re-baselines), and the rollup may have populated
-  // expected checks for the same SHA (use the current names, not baseline).
-  // A zero-timeout single check reports the live "pending" state; a real watch
-  // budget reports "timeout".
-  const { headSha: finalSha, prVisibleCheckNames: finalNames } = await fetchPrHeadSha(
-    { repo: options.repo, pr: options.pr },
-    { env, ghCommand, runChild },
-  );
-  if (finalSha !== baselineSha) {
-    const changedState = await fetchHeadCiState(
-      { repo: options.repo, headSha: finalSha, prVisibleCheckNames: finalNames },
-      { env, ghCommand, runChild },
-    );
-    return settledResult({ ...changedState, headSha: finalSha, attempts: attemptBudget }, {
-      settled: false,
-      status: "changed",
-    });
-  }
-  const finalState = await fetchHeadCiState(
-    { repo: options.repo, headSha: finalSha, prVisibleCheckNames: finalNames },
-    { env, ghCommand, runChild },
-  );
-  return settledResult({ ...finalState, headSha: finalSha, attempts: attemptBudget }, {
+  // Budget exhausted while still pending: report the last poll. A zero-timeout
+  // single check reports the live "pending" state; a real watch budget reports "timeout".
+  return settledResult({ ...lastPoll, attempts: attemptBudget }, {
     settled: false,
     status: options.timeoutMs === 0 ? "pending" : "timeout",
   });
@@ -680,7 +666,7 @@ export async function runCli(
     // The re-issue deducts actual elapsed time, not the cap: a default-poll slice ends before the cap.
     result = { ...result, ...pendingFields({ remainingMs: leftMs, command: scriptCommand(import.meta.url), argv, carry: options.commit !== undefined ? {} : carry }) };
   }
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
 }
 
 if (isDirectCliRun(import.meta.url)) {

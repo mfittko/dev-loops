@@ -84,7 +84,7 @@ test("copilot review gates keep phase-specific angle ownership in one canonical 
   const devLoopDraftGate = extractGate(devLoopStep7, "draft_gate");
   const devLoopPreApproval = extractGate(devLoopStep7, "pre_approval_gate");
   assert.match(copilotPrFollowupSkill, /^name: copilot-pr-followup$/m);
-  assertRuleOwned("GATE-COMMENT-SCOPE-ONLY", "skills/docs/gate-review-comment-contract.md");
+  assert.match(await readRepo("skills/docs/gate-review-comment-contract.md"), /owns the visible checkpoint verdict evidence contract only/);
   const expectedDevLoopShape = [/Gate name:/i, /Trigger \/ boundary:/i, /Review angles:/i, /Pass criteria:/i, /Next step after passing:/i];
   for (const [label, section] of [
     ["copilot-pr-followup draft gate", devLoopDraftGate],
@@ -341,16 +341,14 @@ test("new See Also markdown links resolve from docs files", async () => {
 test("docs index separates active docs and presentations", async () => {
   const content = await readRepo("docs/index.md");
   assert.match(content, /Start here/i);
-  assert.match(content, /phases\/phase-8\.md/i);
   assert.doesNotMatch(content, /archive\/phases\/phase-0\.md/i);
   assert.doesNotMatch(content, /archive\/workflow-remediation-prep\.md/i);
-  assert.match(content, /presentations\/applied-dev-loops-presentation\.md/i);
+  assert.match(content, /presentations\/state-graph-surface-presentation\.md/i);
   assert.match(content, /presentations\/style\.css/i);
 });
 test("checkpoint verdict comment contract owns its comment-field rules by ID (single owner)", () => {
   const ownerPath = "skills/docs/gate-review-comment-contract.md";
   for (const id of [
-    "GATE-COMMENT-SCOPE-ONLY",
     "GATE-COMMENT-REQUIRED-FIELDS",
     "GATE-COMMENT-VERDICT-VALUES",
     "GATE-COMMENT-RERUN-RULES",

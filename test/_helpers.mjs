@@ -9,6 +9,9 @@ import { ASYNC_CONTEXT_ENV_MARKERS, CLAUDE_HARNESS_MARKER, ensureLaneRunContext 
 import { writePrePrReviewRecord } from "../scripts/loop/_pre-pr-review-record.mjs";
 import { dispatchPromptLayoutRecordPath } from "../scripts/github/record-dispatch-prompt-layout.mjs";
 
+// Env overrides that point the ask-approval directory at an absent path, so a host hook key never makes a plain approve-merge comment need a record (MERGE-ASK-APPROVAL). Spread into an injected env object, never process.env.
+export const NO_APPROVAL_KEY_ENV = { DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: path.join(os.tmpdir(), `dev-loops-no-approval-key-${process.pid}`) };
+
 export function ensureWritableNpmCacheEnv(env, { run = execFileSync, fs = cacheFs } = {}) {
   if (Object.hasOwn(env, "npm_config_cache")) return env;
   let defaultCache = "unresolved default";
@@ -338,11 +341,12 @@ const GIT_FIXTURE_ENV = {
   GIT_AUTHOR_EMAIL: "test@example.com",
   GIT_COMMITTER_NAME: "Test",
   GIT_COMMITTER_EMAIL: "test@example.com",
-  // Mirror the isolation captureSizeBudgetDiff's gitEnvWithoutDirOverrides
+  // Mirror the isolation captureSizeBudgetDiff's gitEnvNoDirOverrides
   // applies in production: an ambient GIT_DIR/GIT_WORK_TREE would redirect
   // this fixture's init/add/commit calls into a different repo entirely.
   GIT_DIR: undefined,
   GIT_WORK_TREE: undefined,
+  GIT_INDEX_FILE: undefined,
   // Ignore the machine global/system git config and global excludes so a
   // fixture repo sees only its own .gitignore.
   GIT_CONFIG_GLOBAL: "/dev/null",

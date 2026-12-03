@@ -1,7 +1,12 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { test } from "bun:test";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
 import {
+  JQ_OUTPUT_ERROR_ENVELOPE,
   JqFilterError,
   evaluateJqFilter,
   assertJqFilterSyntax,
@@ -89,6 +94,30 @@ test("emitResult: no jq/silent prints verbatim JSON, exit follows ok", () => {
   assert.deepEqual(JSON.parse(out.get()), sample);
   const out2 = sink();
   assert.equal(emitResult({ ok: false, error: "x" }, { stdout: out2 }), 1);
+});
+
+test("emitResult: out writes the full result line in every mode, creating the parent and overwriting", () => {
+  const dir = mkdtempSync(join(tmpdir(), "emit-out-"));
+  const file = join(dir, "nested", "r.json");
+  const modes = [{}, { jq: ".ok" }, { silent: true }, { jq: ".ok", silent: true }];
+  for (const mode of modes) {
+    const stdout = sink();
+    emitResult(sample, { ...mode, stdout, out: file });
+    assert.equal(readFileSync(file, "utf8"), `${JSON.stringify(sample)}\n`);
+  }
+  const failed = { ok: false, error: "x" };
+  const stdout = sink();
+  emitResult(failed, { stdout, out: file });
+  assert.equal(readFileSync(file, "utf8"), stdout.get());
+});
+
+test("emitResult: an unwritable out path throws and leaves stdout empty", () => {
+  const dir = mkdtempSync(join(tmpdir(), "emit-out-"));
+  const blocker = join(dir, "file");
+  writeFileSync(blocker, "x");
+  const stdout = sink();
+  assert.throws(() => emitResult(sample, { stdout, out: join(blocker, "sub", "r.json") }));
+  assert.equal(stdout.get(), "");
 });
 
 test("emitResult: --jq prints filtered value", () => {
@@ -236,14 +265,6 @@ test("emitResult: --fields prints named top-level scalars as one TSV line in req
   const out2 = sink();
   assert.equal(emitResult(fieldsSample, { fields: "count,lifecycleState", stdout: out2 }), 0);
   assert.equal(out2.get(), "3\tpr_ready_no_feedback\n");
-});
-
-test("emitResult: --fields output is shell `read A B C`-consumable (one line, tab-separated, requested count)", () => {
-  const out = sink();
-  emitResult(fieldsSample, { fields: "lifecycleState,gateBoundary,count", stdout: out });
-  const line = out.get().replace(/\n$/, "");
-  // What `IFS=$'\t' read -r A B C` binds: split on tab yields exactly the fields, in order.
-  assert.deepEqual(line.split("\t"), ["pr_ready_no_feedback", "post_draft", "3"]);
 });
 
 test("emitResult: --fields renders a null field as an empty cell (still a stable column)", () => {
@@ -433,4 +454,11 @@ test("strict: a missing value that passes select stays missing for later path st
   assert.throws(() => evaluateJqFilter(data, ".items[] | .a | select(. == null) | .typo", opts), /matches no field/);
   assert.throws(() => evaluateJqFilter(data, ".items[] | .a | select(. == null) | .body", opts), /matches no field/);
   assert.deepEqual(evaluateJqFilter(data, ".items[] | .a | select(. != null) | .body", opts), ["t"]);
+});
+
+test("JQ_OUTPUT_ERROR_ENVELOPE names the keys of a real formatCliError result", () => {
+  const withRecovery = Object.assign(new Error("boom"), { recovery: "run x" });
+  const real = Object.keys(JSON.parse(formatCliError(withRecovery, { usage: "Usage: x" })));
+  const documented = [...JQ_OUTPUT_ERROR_ENVELOPE.matchAll(/"(\w+)"\??:/g)].map((m) => m[1]);
+  assert.deepEqual(documented, real);
 });

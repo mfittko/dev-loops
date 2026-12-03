@@ -7,6 +7,8 @@ import { fileURLToPath } from "node:url";
 import { classifyDecisionRecorderCommand } from "../src/loop/bash-command-classify.mjs";
 import {
   BASH_GATE_RULES,
+  POLICY_HOOK_COMPLIANT_FORMS,
+  withHookMarker,
   decideBashGateDeny,
   decideMergePrOwnerDeny,
   decideUnresolveOwnerDeny,
@@ -28,6 +30,7 @@ const TARGET = "mfittko/dev-loops";
 // stay fragment-pinned, because each must name the fact it rejected, which an exact literal would not
 // add. Reordering two checks, rewording a pinned reason or dropping a rule fails here — which is what
 // makes a later edit to the shared set (or a second adapter that consumes it) safe to review.
+const SHELL_WRITE = Object.freeze({ path: "src/a.mjs", op: "write", unresolvable: false, repoMutation: true, existingFile: true });
 const BASE = Object.freeze({
   role: null,
   repoSlug: TARGET,
@@ -64,6 +67,11 @@ const RULE_FIXTURES = [
     id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
     facts: { ...BASE, command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 &" },
     reason: "COPILOT-FOLLOWUP-WAIT-TOOLS: wait only through a bounded FOREGROUND probe (scripts/github/probe-copilot-review.mjs or scripts/github/wait-pr-checks.mjs with an explicit --timeout <seconds>; scripts/loop/detect-copilot-loop-state.mjs one-shot; dev-loops-run cli/index.mjs loop watch-cycle; gh run watch) — nohup/disown/tmux/screen detach, while-sleep-poll loops, and bare-`&` backgrounding of a probe/wait script are barred for the coordinator and every subagent (a backgrounded wait orphans under Claude Code, which has no async wake to join it).",
+  },
+  {
+    id: "OPS-NO-TIMEOUT-WRAPPER",
+    facts: { ...BASE, command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation" },
+    reason: "OPS-NO-TIMEOUT-WRAPPER: do not wrap sanctioned dev-loops commands in `timeout N`: it is blocked because the wrapper hides the `dev-loops-run` head from operator allow rules. Run the command bare. Wait/probe tools bound themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout.",
   },
   {
     id: "OPERATOR-DECISION-RECORDER",
@@ -169,22 +177,36 @@ const RULE_FIXTURES = [
       " (pre-merge gate evidence check also failed: draft-gate guard unavailable)" +
       " This command also writes gate evidence, but hooks evaluate before the command runs — never chain an evidence write with the merge.",
   },
+  {
+    // OPS-EDITOR-TOOL-WRITES (issue 2683): the worker variant. The coordinator variant is an inline deny below.
+    id: "OPS-EDITOR-TOOL-WRITES",
+    facts: { ...BASE, role: "developer", command: "echo x > src/a.mjs", shellWrites: [SHELL_WRITE] },
+    reason: "OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command writes \"src/a.mjs\" from the shell. Write the file with the Edit or Write tool.",
+  },
+  {
+    id: "OPS-EDITOR-TOOL-WRITES",
+    facts: { ...BASE, role: "fixer", command: "echo x > $out", shellWrites: [{ path: "$out", op: "write", unresolvable: true }] },
+    reason: "OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command writes \"$out\" from the shell. The target is not a literal path, so rerun with a literal path. Write the file with the Edit or Write tool.",
+  },
 ];
 
 /** The inline denies: real denials that carry no registered rule ID, so they stay out of the list. */
 const INLINE_FIXTURES = [
   {
     name: "unresolve owner allowlist",
+    denyId: "UNRESOLVE_OWNER",
     facts: { ...BASE, role: "fixer", command: "dev-loops-run scripts/github/unresolve-review-thread.mjs --repo mfittko/dev-loops --pr 5 --thread-id T1" },
     reason: "The fixer agent may not unresolve review threads: scripts/github/unresolve-review-thread.mjs is owned by the orchestrator (main agent) and the dev-loop coordinator. Report the wrongly resolved thread in your hand-back and let the owner run it.",
   },
   {
-    name: "timeout-wrapped sanctioned command",
-    facts: { ...BASE, command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation" },
-    reason: "Do not wrap sanctioned dev-loops commands in `timeout N`: the wrapper hides the `dev-loops-run` head from operator allow rules. Run the command bare. Wait/probe tools bound themselves with `--timeout <seconds>`; other commands rely on the harness tool-call timeout.",
+    name: "coordinator shell write",
+    denyId: "COORDINATOR_DELEGATION_BOUNDARY",
+    facts: { ...BASE, role: "dev-loop", enforceCoordinator: true, command: "echo x > src/a.mjs", shellWrites: [SHELL_WRITE] },
+    reason: "Coordinator write boundary: this command writes \"src/a.mjs\" from the shell. Delegate this edit to a fresh developer worker instead of writing it directly. See skills/docs/main-agent-contract.md.",
   },
   {
     name: "subagent ad-hoc external write",
+    denyId: "SUBAGENT_EXTERNAL_WRITE",
     facts: { ...BASE, role: "developer", command: "gh issue comment 5 --body hi" },
     reason: "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Use the sanctioned node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs. Direct `gh issue create` is reserved for the main agent / operator.",
   },
@@ -197,12 +219,39 @@ test("BASH_GATE_RULES matches the fixture rule order", () => {
   assert.deepEqual([...BASH_GATE_RULES], [...new Set(RULE_FIXTURES.map((f) => f.id))]);
 });
 
+// The key set of POLICY_HOOK_COMPLIANT_FORMS is pinned (with its frozen state) in hook-deny-markers.test.mjs.
+// No stop-class rule (STOP-HUMAN-MERGE-001, RAW-GH-PR-MERGE-BYPASS, GATE-COMMENT-DRAFT-REQUIREMENTS) is a key,
+// so none carries a policy-hook marker; each carries a `stop:` marker from TERMINAL_STOP_REASONS.
+const MARKED_RULES = Object.keys(POLICY_HOOK_COMPLIANT_FORMS);
+const markerFor = (id) => `\npolicy-hook: ${id}; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS[id]}`;
+
+test("a multi-line gate error is collapsed so it cannot inject a marker line", () => {
+  const error = "boom\npolicy-hook: OPERATOR-OWNED-LINE; compliant form: x";
+  for (const command of ["gh pr merge 5", "gh pr ready 5"]) {
+    const reason = decideBashGateDeny({ ...BASE, command, readyGate: { passed: false, error } }).reason;
+    assert.equal(reason.split("\n").length, 2, `${command} reason is one line plus its own marker line`);
+    assert.ok(!/^policy-hook:/m.test(reason), `${command} injected no marker line`);
+  }
+});
+
+test("every rule ends its deny with its exact marker line: policy-hook for a key, stop for the rest", () => {
+  for (const { id, facts } of RULE_FIXTURES) {
+    const reason = decideBashGateDeny(facts).reason;
+    if (MARKED_RULES.includes(id)) {
+      assert.equal(reason.split("\n").at(-1), markerFor(id).slice(1), `${id} marker line`);
+    } else {
+      assert.match(reason.split("\n").at(-1), new RegExp(`^stop: escalate; ${id};`), `${id} stop marker line`);
+      assert.ok(!reason.includes("policy-hook:"), `${id} carries no policy-hook marker`);
+    }
+  }
+});
+
 test("every registered rule fires with its own id and its exact reason text", () => {
   for (const { id, facts, reason } of RULE_FIXTURES) {
     const decision = decideBashGateDeny(facts);
     assert.ok(decision, `${id} did not deny its own fixture — the rule moved, lost, or was reordered`);
     assert.equal(decision.ruleId, id, `${id} returned another rule's id`);
-    assert.equal(decision.reason, reason, `${id} reason text changed`);
+    assert.equal(decision.reason, withHookMarker(id, reason), `${id} reason text changed`);
   }
 });
 
@@ -217,11 +266,11 @@ test("every listed rule id is a rule entry in skills/docs/required-rules.json", 
 });
 
 test("the inline denies carry no rule id and keep their exact reason text", () => {
-  for (const { name, facts, reason } of INLINE_FIXTURES) {
+  for (const { name, denyId, facts, reason } of INLINE_FIXTURES) {
     const decision = decideBashGateDeny(facts);
     assert.ok(decision, `${name} did not deny`);
     assert.equal(decision.ruleId, null, `${name} must not claim a registered rule id`);
-    assert.equal(decision.reason, reason, `${name} reason text changed`);
+    assert.equal(decision.reason, withHookMarker(denyId, reason), `${name} reason text changed`);
   }
 });
 
@@ -250,9 +299,15 @@ const ORDER_PAIRS = [
   },
   {
     earlier: "COPILOT-FOLLOWUP-WAIT-TOOLS",
+    later: "OPS-NO-TIMEOUT-WRAPPER",
+    command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 & timeout 30 dev-loops-run cli/index.mjs gate resolve-validation",
+    laterOnly: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation",
+  },
+  {
+    earlier: "OPS-NO-TIMEOUT-WRAPPER",
     later: "OPERATOR-DECISION-RECORDER",
     facts: { ...BASE, role: "developer" },
-    command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 & dev-loops-run cli/index.mjs decision record --kind accept",
+    command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation && dev-loops-run cli/index.mjs decision record --kind accept",
     laterOnly: "dev-loops-run cli/index.mjs decision record --kind accept",
   },
   {
@@ -312,12 +367,18 @@ const ORDER_PAIRS = [
     command: "gh pr merge 5 && gh pr ready 5",
     laterOnly: "gh pr ready 5",
   },
+  {
+    earlier: "GATE-COMMENT-DRAFT-REQUIREMENTS",
+    later: "OPS-EDITOR-TOOL-WRITES",
+    facts: { ...BASE, role: "developer", shellWrites: [SHELL_WRITE] },
+    command: "gh pr ready 5",
+    laterOnly: "echo x > src/a.mjs",
+  },
 ];
 
 /**
- * The two INLINE denies (no registered rule id) sit INSIDE the same ordered body: the `timeout`-wrapped
- * sanctioned-command deny between COPILOT-FOLLOWUP-WAIT-TOOLS and OPERATOR-DECISION-RECORDER, and the
- * subagent ad-hoc external-write deny between WORKTREE-NO-STASH and STOP-HUMAN-MERGE-001. The pair
+ * The one INLINE deny (no registered rule id) sits INSIDE the same ordered body: the subagent ad-hoc
+ * external-write deny between WORKTREE-NO-STASH and STOP-HUMAN-MERGE-001. The pair
  * table above is asserted to cover exactly the registered consecutive pairs, so an inline deny cannot
  * ride in it; each entry here pins its deny's PLACE with two commands: one that also trips the
  * registered rule ABOVE it (that rule must still win) and one that also trips the registered rule BELOW
@@ -325,18 +386,6 @@ const ORDER_PAIRS = [
  * inline body still matches, so the pairs above are real order tests).
  */
 const INLINE_ORDER_PAIRS = [
-  {
-    name: "timeout-wrapped sanctioned command",
-    facts: BASE,
-    above: {
-      id: "COPILOT-FOLLOWUP-WAIT-TOOLS",
-      command: "nohup node scripts/github/probe-copilot-review.mjs --pr 5 > /tmp/x.log 2>&1 & timeout 30 dev-loops-run cli/index.mjs gate resolve-validation",
-    },
-    below: {
-      id: "OPERATOR-DECISION-RECORDER",
-      command: "timeout 30 dev-loops-run cli/index.mjs gate resolve-validation && node cli/index.mjs decision record --kind accept",
-    },
-  },
   {
     name: "subagent ad-hoc external write",
     facts: { ...BASE, role: "developer", humanMergeOnly: true },
@@ -393,7 +442,8 @@ test("rule order is the evaluation order, not just the list order", () => {
 test("the inline denies keep their place inside the ordered body", () => {
   for (const { name, facts, above, below } of INLINE_ORDER_PAIRS) {
     const entryFacts = { ...BASE, ...facts };
-    const inlineReason = INLINE_FIXTURES.find((fixture) => fixture.name === name)?.reason;
+    const inlineFixture = INLINE_FIXTURES.find((fixture) => fixture.name === name);
+    const inlineReason = inlineFixture && withHookMarker(inlineFixture.denyId, inlineFixture.reason);
     assert.ok(inlineReason, `${name} needs an INLINE_FIXTURES entry so its reason text has one home`);
     assert.equal(
       decideBashGateDeny({ ...entryFacts, command: above.command }).ruleId,
@@ -445,7 +495,7 @@ test("an unparsable lifecycle verb is attributed to the verb's own rule", () => 
   // from the verb alone — the attribution no PR-number branch owns.
   const decision = decideBashGateDeny({ ...BASE, command: "gh pr merge" });
   assert.equal(decision.ruleId, "RAW-GH-PR-MERGE-BYPASS");
-  assert.equal(decision.reason, "gh pr merge blocked: could not determine the PR number from the command. Include the PR number explicitly.");
+  assert.equal(decision.reason, withHookMarker("RAW-GH-PR-MERGE-BYPASS", "gh pr merge blocked: could not determine the PR number from the command. Include the PR number explicitly."));
 });
 
 test("an allowed command returns no decision", () => {
@@ -505,7 +555,7 @@ const READY_PROBE = { ...BASE, command: "gh pr ready 5" };
 test("readyGate accepts null, its 'not probed' value", () => {
   const decision = decideBashGateDeny({ ...READY_PROBE, readyGate: null });
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5.");
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
 });
 
 test("readyGate accepts an absent key, its other 'not probed' value", () => {
@@ -513,7 +563,7 @@ test("readyGate accepts an absent key, its other 'not probed' value", () => {
   delete noReadyGate.readyGate;
   const decision = decideBashGateDeny(noReadyGate);
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5.");
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: no visible clean draft_gate checkpoint verdict comment found for PR #5."));
 });
 
 test("readyGate accepts a well-formed passing probe", () => {
@@ -523,7 +573,7 @@ test("readyGate accepts a well-formed passing probe", () => {
 test("readyGate accepts a well-formed failing probe", () => {
   const decision = decideBashGateDeny({ ...READY_PROBE, readyGate: { passed: false, error: "draft-gate verdict missing" } });
   assert.equal(decision.ruleId, "GATE-COMMENT-DRAFT-REQUIREMENTS");
-  assert.equal(decision.reason, "gh pr ready blocked: draft-gate evidence check failed (draft-gate verdict missing).");
+  assert.equal(decision.reason, withHookMarker("GATE-COMMENT-DRAFT-REQUIREMENTS", "gh pr ready blocked: draft-gate evidence check failed (draft-gate verdict missing)."));
 });
 
 test("a readyGate bag with no boolean `passed` is refused naming readyGate", () => {
@@ -619,7 +669,20 @@ test("every non-canonical recorder spelling is denied, with and without a subage
   }
 });
 
-// Issue 2500: a subagent Bash command whose raw text contains `merge-pr` is denied, `--check` included.
+test("a redirection beside the literal recorder words keeps the recorder deny", () => {
+  for (const command of [
+    "dev-loops-run cli/index.mjs 2>&1 decision record",
+    "dev-loops-run --repo-root /w cli/index.mjs decision record 2>&1",
+  ]) {
+    for (const role of [null, "developer"]) {
+      const decision = decideBashGateDeny({ ...BASE, role, command });
+      assert.ok(decision, `${command} (role ${role})`);
+      assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
+    }
+  }
+});
+
+// Issue 2500: a subagent Bash command that runs the merge script is denied, `--check` included (the match is the run position, ADR 0331).
 const MERGE_DENY_FORMS = [
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --check",
@@ -638,7 +701,7 @@ const MERGE_DENY_FORMS = [
   'node scripts/github/merge-$""pr.mjs --pr 5',
 ];
 
-test("any subagent role is denied a command naming merge-pr, --check included (issue 2500)", () => {
+test("any subagent role is denied a command that runs the merge script, --check included (issue 2500)", () => {
   for (const role of ["dev-loop", "dev-loops:dev-loop", "gate-coordinator", "fixer"]) {
     for (const command of MERGE_DENY_FORMS) {
       const d = decideBashGateDeny({ ...BASE, role, command });
@@ -650,78 +713,158 @@ test("any subagent role is denied a command naming merge-pr, --check included (i
   }
 });
 
+// Issue 3605 (ADR 0331): the deny matches the run position.
+const MERGE_SCRIPT = ["merge", "pr.mjs"].join("-");
+const MERGE_PATH = `scripts/github/${MERGE_SCRIPT}`;
+const MERGE_RUN_FORMS = [
+  `node ${MERGE_PATH} --pr 5`,
+  `bun ${MERGE_PATH} --pr 5`,
+  `dev-loops-run ${MERGE_PATH} --pr 5`,
+  `dev-loops-run --repo-root /w ${MERGE_PATH} --pr 5`,
+  `${MERGE_PATH} --pr 5`,
+  `./${MERGE_PATH} --pr 5`,
+  ...[";", "&&", "||", "|", "(", "`"].map((sep) => `echo x ${sep} node ${MERGE_PATH} --pr 5`),
+  ...[";", "&&", "||", "|", "(", "`"].map((sep) => `echo x ${sep} ${MERGE_PATH} --pr 5`),
+  `node ${MERGE_PATH} --check --pr 5`,
+  `dev-loops-run ${MERGE_PATH} --pr 5 --check`,
+  `${MERGE_PATH} --check`,
+  `echo x && dev-loops-run --repo-root /w ${MERGE_PATH} --check`,
+  `bun ${MERGE_PATH.replace(".mjs", "")} --pr 5`,
+  `dev-loops-run ${MERGE_PATH.replace(".mjs", "")} --pr 5`,
+  `${MERGE_PATH.replace(".mjs", "")} --pr 5`,
+  `bun "${MERGE_PATH}" --pr 5`,
+  `bun ${MERGE_SCRIPT.replace("-", `-""`)} --pr 5`,
+  `bun ${MERGE_SCRIPT.replace("-", "\\-")} --pr 5`,
+  // A launcher word after a separator inside quotes stays denied.
+  `echo "$(node ${MERGE_PATH} --pr 5)"`,
+  `bash -c "echo x; node ${MERGE_PATH}"`,
+  // Every quote and backslash is stripped, so no escaped-quote shape can flip quote pairing.
+  `echo "a\\"b"; ${MERGE_PATH} --check; echo "c"`,
+  `echo it\\'s; ${MERGE_PATH} --check; echo x\\'`,
+  `echo "a\\\\"; ${MERGE_PATH} --check; echo "b"`,
+  `echo 'a\\'; ${MERGE_PATH} --check; echo 'b'`,
+  `echo $'a\\'b'; ${MERGE_PATH} --check; echo 'c'`,
+  `'node' ${MERGE_PATH} --check`,
+  `bun test ${MERGE_SCRIPT.replace(".mjs", "")}`,
+  // Run forms across a newline (ADR 0331).
+  `node\n${MERGE_PATH}`,
+  `node \\\n  ${MERGE_PATH}`,
+  // Backtick, subshell, process-substitution, keyword, locale-quote and wrapper forms (issue 3727).
+  `echo \`node ${MERGE_PATH}\``,
+  `echo "\`node ${MERGE_PATH}\`"`,
+  `echo \`${MERGE_PATH}\``,
+  `(node ${MERGE_PATH})`,
+  `(${MERGE_PATH})`,
+  `(cd /w && node ${MERGE_PATH} --check)`,
+  `cat <(node ${MERGE_PATH})`,
+  `if true; then node ${MERGE_PATH}; fi`,
+  `for i in 1; do node ${MERGE_PATH}; done`,
+  `! node ${MERGE_PATH}`,
+  `node $"${MERGE_PATH}"`,
+  `timeout 600 node ${MERGE_PATH} --check`,
+  `timeout 60 node ${MERGE_PATH} --pr 5`,
+  `nohup node ${MERGE_PATH}`,
+  `sudo node ${MERGE_PATH}`,
+  `xargs node ${MERGE_PATH}`,
+  `time node ${MERGE_PATH}`,
+  `nice node ${MERGE_PATH}`,
+  // A wrapper value flag: its value is not the command word.
+  `env -u X node ${MERGE_PATH}`,
+  `sudo -u root node ${MERGE_PATH}`,
+  `timeout -s KILL 5 node ${MERGE_PATH}`,
+  `timeout -k 5s 10 node ${MERGE_PATH}`,
+  `stdbuf -o L node ${MERGE_PATH}`,
+  `exec -a foo node ${MERGE_PATH}`,
+  `bash -c "timeout 5 node ${MERGE_PATH}"`,
+  // Long value flags, positional durations and env -S payloads: any non-read-only command naming the script is denied.
+  `timeout --signal KILL 5 node ${MERGE_PATH}`,
+  `timeout 5s node ${MERGE_PATH}`,
+  `timeout 1m ${MERGE_PATH}`,
+  `gtimeout 5s node ${MERGE_PATH}`,
+  `sudo --user root node ${MERGE_PATH}`,
+  `stdbuf --output L node ${MERGE_PATH}`,
+  `time -o out node ${MERGE_PATH}`,
+  `env -S "node ${MERGE_PATH}"`,
+  `env -S 'node ${MERGE_PATH}'`,
+  `env --split-string "node ${MERGE_PATH}"`,
+  `env --split-string="node ${MERGE_PATH}"`,
+  // The read-only allowlist: a tool outside it (sed, echo) that names the script is denied.
+  `sed -n 1,20p ${MERGE_PATH}`,
+  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
+  `sed -n 1,20p "${MERGE_PATH}"`,
+  `echo ${MERGE_PATH}`,
+  // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
+  `git -C /w add ${MERGE_PATH}`,
+  `git add ${MERGE_PATH}`,
+  `git -c core.pager=node show HEAD:${MERGE_PATH}`,
+  // A name inside an env-assignment word or after an attached flag `=` never hides a run.
+  `NODE_OPTIONS=--import=${MERGE_PATH} node x.mjs`,
+  `node --import=${MERGE_SCRIPT} x.mjs`,
+  `FOO=${MERGE_SCRIPT} node x.mjs`,
+  `NODE_OPTIONS="--import=${MERGE_PATH} --no-warnings" node x.mjs`,
+  `NODE_OPTIONS="--require ${MERGE_PATH} --enable-source-maps" node x.mjs`,
+];
+const MERGE_READ_ONLY_FORMS = [
+  // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
+  `rg "foo|${MERGE_SCRIPT}" cli/`,
+  `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
+  `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
+  `node scripts/x.mjs\ngrep -n ${MERGE_SCRIPT} cli/`,
+  `bun test foo.test.mjs\nrg ${MERGE_SCRIPT.replace(".mjs", "")} cli/`,
+  `cat \\\n  ${MERGE_PATH}`,
+  `grep -n foo \\\n  ${MERGE_PATH}`,
+  `git grep -n ${MERGE_SCRIPT} cli/`,
+  `git grep ${MERGE_SCRIPT.replace(".mjs", "")} -- cli/`,
+  `git show origin/main:docs/decisions/0297-subagent-may-run-merge-test-files.md`,
+  `git show origin/main:docs/decisions/0249-subagent-${MERGE_SCRIPT.replace(".mjs", "")}-deny.md`,
+  `git show origin/main:${MERGE_PATH}`,
+  `git diff origin/main -- ${MERGE_PATH}`,
+  // Git global options before the subcommand (`-C dir` is the reviewer form).
+  `git -C /w show HEAD:${MERGE_PATH}`,
+  `git -C /w diff origin/main -- ${MERGE_PATH}`,
+  `git --no-pager log -- ${MERGE_PATH}`,
+  `git -P log -- ${MERGE_PATH}`,
+  `wc -l ${MERGE_PATH}`,
+  `grep -n x ${MERGE_PATH}`,
+  `rg ${MERGE_SCRIPT} cli/`,
+  // A launcher name as a search term or argument is not the command word.
+  `grep -n node ${MERGE_PATH}`,
+  `grep -n "node" ${MERGE_PATH}`,
+  `rg -n bun ${MERGE_PATH}`,
+  `git log --author node -- ${MERGE_PATH}`,
+  `grep -n dev-loops-run ${MERGE_PATH}`,
+  // A quoted or escaped backtick is text, and a quoted `(` opens no command head.
+  `echo '\`${MERGE_SCRIPT}\`'`,
+  `echo \\\`${MERGE_SCRIPT}\\\``,
+  `grep -nE "(${MERGE_SCRIPT})" cli/`,
+  `cat ${MERGE_PATH}`,
+  `head -20 ${MERGE_PATH}`,
+  `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
+  `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
+];
+
+test("every run form of the merge script is denied for a subagent (issue 3605)", () => {
+  for (const command of MERGE_RUN_FORMS) {
+    const d = decideMergePrOwnerDeny({ command, role: "developer" });
+    assert.ok(d, command);
+    assert.match(d.reason, /MERGE_PR_OWNER/);
+  }
+});
+
+test("a read-only mention of the merge script and its test files are allowed for a subagent (issue 3605)", () => {
+  for (const command of MERGE_READ_ONLY_FORMS) {
+    assert.equal(decideMergePrOwnerDeny({ command, role: "developer" }), null, command);
+  }
+});
+
+test("the main agent keeps every run form of the merge script (issue 3605)", () => {
+  for (const command of MERGE_RUN_FORMS) assert.equal(decideMergePrOwnerDeny({ command, role: null }), null, command);
+});
+
 test("the canonical spelling passes for the main agent and is denied for a subagent", () => {
   const command = `dev-loops-run cli/index.mjs ${RECORDER_TAIL}`;
   assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null);
   assert.match(decideBashGateDeny({ ...BASE, role: "developer", command }).reason, /^OPERATOR-DECISION-RECORDER/);
-});
-
-const SHELL_BUILT_RECORDER_SPELLINGS = [
-  `dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `dev-loops-run cli/index.mjs $'decision' record --repo o/n`,
-  `dev-loops-run cli/index.mjs \${x:-decision} record --repo o/n`,
-  `dev-loops-run cli/index.mjs {decision,} record --repo o/n`,
-  `dev-loops-run cli/index.mjs $(echo decision) record --repo o/n`,
-  `dev-loops-run scripts/github/record-operator-decision.m?s --repo o/n`,
-  `dev-loops-run scripts/github/record-operator-*.mjs --repo o/n`,
-  ...["node", "bun"].flatMap((runner) => [
-    `${runner} cli/index.mjs decision$IFS record --repo o/n`,
-    `${runner} cli/index.mjs decision $'record' --repo o/n`,
-    `${runner} scripts/github/record-operator-*.mjs --repo o/n`,
-  ]),
-  `env dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `command dev-loops-run scripts/github/record-operator-*.mjs --repo o/n`,
-  `exec node cli/index.mjs decision $'record' --repo o/n`,
-  `X="a b" dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `node --no-warnings cli/index.mjs decision$IFS record --repo o/n`,
-  `bun run cli/index.mjs decision $'record' --repo o/n`,
-  `node --env-file=.env scripts/github/record-operator-*.mjs --repo o/n`,
-  `node --env-file .env scripts/github/record-operator-*.mjs --repo o/n`,
-  `env -u NAME dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `env -C /w dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `/usr/bin/env dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `command -p dev-loops-run cli/index.mjs decision$IFS record --repo o/n`,
-  `node --loader ./l.mjs cli/index.mjs decision$IFS record --repo o/n`,
-  `node --experimental-loader x cli/index.mjs decision$IFS record --repo o/n`,
-  `dev-loops decision$IFS record --repo o/n`,
-  `dev-loops {decision,} record --repo o/n`,
-  `dev-loops decision $'record' --repo o/n`,
-  `dev-loops-run --repo-root "/Users/me/My Projects/repo" cli/index.mjs decision $'record' --repo o/n`,
-  `dev-loops-run --repo-root "/Users/x/My Projects/repo" scripts/github/record-operator-*.mjs --repo o/n`,
-  `dev-loops-run --repo-root "/a b"/r scripts/github/record-operator-*.mjs --repo o/n`,
-  `bun scripts/github/record-operator-decision.m?s --repo o/n`,
-  `time dev-loops-run cli/index.mjs decision$IFS record --repo o/n --target pr 5 --kind accept`,
-  `nice dev-loops-run cli/index.mjs decision$IFS record --repo o/n --target pr 5 --kind accept`,
-  `node cli/ind*.mjs decision record --repo o/n --target pr 5 --kind accept`,
-  `node cli/index.mj? decision record --repo o/n`,
-  `node cli/*.mjs decision record --repo o/n`,
-  `node $X cli/ind*.mjs decision record --repo o/n`,
-  `node $X scripts/github/record-operator-*.mjs --repo o/n`,
-  `bun cli/i*x.mjs decision record --repo o/n`,
-  `dev-loops-run cli/ind*.mjs decision record --repo o/n`,
-  `node ./cli/ind*.mjs decision record --repo o/n`,
-  `node ./cli/*.mjs decision record --repo o/n`,
-  `node /abs/repo/cli/*.mjs decision record --repo o/n`,
-  `dev-loops-run ./cli/*.mjs decision record --repo o/n`,
-  `node /Users/x/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node tmp/worktrees/w/cli/i*x.mjs decision record --repo o/n`,
-  `node /abs/scripts/github/record-operator-*.mjs --repo o/n`,
-  `node ~/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node $HOME/repo/cli/ind*.mjs decision record --repo o/n`,
-  `node $E decision record --repo o/n`,
-  `bun ${'$'}{E} decision record --repo o/n`,
-  `node ~/repo/scripts/github/record-operator-*.mjs --repo o/n`,
-  `dev-loops-run ./scripts/github/record-operator-*.mjs --repo o/n`,
-  `node $D/record-operator-*.mjs --repo o/n`,
-  `node scripts/github/record-operator-$S.mjs --repo o/n`,
-];
-
-test("a many-wildcard launcher word is denied in linear time", () => {
-  const command = "dev-loops-run *?*?*?*?*?*?*?*?*?*?*?*?*Z; gh pr view 5";
-  const started = Date.now();
-  const decision = decideBashGateDeny({ ...BASE, role: null, command });
-  assert.ok(Date.now() - started < 1000);
-  assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
 });
 
 test("quoted prose that mentions dev-loops-run and plain runner commands are not denied", () => {
@@ -784,20 +927,21 @@ test("plain file commands that quote the recorder cli are not denied; runner, la
   }
 });
 
+test("a read-only grep that quotes launcher words passes for every actor", () => {
+  const command = `grep -n "dev-loops-run\\|node scripts\\|cli/index.mjs" skills/docs/x.md`;
+  for (const role of [null, "developer"]) assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, role ?? "main");
+});
+
 test("an inline-code runner command is not classified as the recorder", () => {
   for (const command of [`node -e "console.log(1)"`, `bun -e 'console.log(1)'`, `node -p "1+1"`, `node --eval "x"`]) {
     assert.equal(classifyDecisionRecorderCommand(command), null, command);
   }
 });
 
-test("a shell-built or globbed recorder word is denied, with and without a subagent role", () => {
-  for (const command of SHELL_BUILT_RECORDER_SPELLINGS) {
-    for (const role of [null, "developer"]) {
-      const decision = decideBashGateDeny({ ...BASE, role, command });
-      assert.ok(decision, `${command} (role ${role})`);
-      assert.match(decision.reason, /^OPERATOR-DECISION-RECORDER/);
-    }
-  }
+test("the canonical recorder with a trailing redirection is a prompt for the main agent and a deny for a subagent", () => {
+  const command = `dev-loops-run cli/index.mjs decision record 2>&1`;
+  assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null);
+  assert.match(decideBashGateDeny({ ...BASE, role: "developer", command }).reason, /^OPERATOR-DECISION-RECORDER/);
 });
 
 test("scripts that only have `decision` in their name are not affected", () => {
@@ -834,10 +978,3 @@ test("merge-pr stays open to the top-level session and an unrelated command stay
   assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command: "dev-loops-run scripts/github/wait-pr-checks.mjs --repo mfittko/dev-loops --pr 5" }), null);
 });
 
-// The cap-round exit (`clean_cap_verdict_unposted`) names one command; the Bash gate allows it for the actors that post the verdict.
-test("the sealed cap-round post command shape passes the Bash gate for the top-level session and dev-loop", () => {
-  const command = "dev-loops-run --repo-root /work/tmp/worktrees/dev-loops/issue-1 cli/index.mjs gate upsert-verdict --repo mfittko/dev-loops --pr 7 --gate draft_gate --post-sealed-cap-round";
-  for (const role of [null, "dev-loop"]) {
-    assert.equal(decideBashGateDeny({ ...BASE, role, enforceCoordinator: true, command }), null, String(role));
-  }
-});

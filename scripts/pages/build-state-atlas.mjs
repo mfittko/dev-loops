@@ -2,10 +2,10 @@
 // state machine rendered as a mermaid diagram, emitted DETERMINISTICALLY from
 // the code's own exported tables so the page can never drift from the code.
 //
-// Five diagrams come straight from packages/core/src/loop tables (copilot loop,
-// reviewer loop, outer conductor routing, the public dev-loop gate hub, and the
-// PR lifecycle contract); one more (the release pipeline workflow) is authored
-// from a documented, table-less source.
+// Most diagrams come straight from packages/core/src/loop tables (copilot loop,
+// reviewer loop, refinement grill, fix loop, outer conductor routing, the public
+// dev-loop gate hub, and the PR lifecycle contract); the release pipeline
+// workflow is authored from a documented, table-less source.
 //
 // The page reuses the article design system (docs/articles/introducing-dev-loops.html):
 // the same :root tokens, body gradient, and typography. It intentionally defines
@@ -117,12 +117,10 @@ const outerDiagram = renderStateDiagram(
 const gateDiagram = renderGateFlowchart(PUBLIC_DEV_LOOP_GATE_CONTRACT);
 
 // PR lifecycle: the 13-state vocabulary + required transitions exported by
-// packages/core/src/loop/pr-lifecycle.mjs, re-exported here so
-// this module's public surface is unchanged. The L2/L3 state-machine
+// packages/core/src/loop/pr-lifecycle.mjs. The L2/L3 state-machine
 // conformance harness (scripts/docs/validate-state-machine-conformance.mjs)
 // imports the same core module directly rather than through this one, so it
 // never pulls in this page generator's diagram-rendering work at load time.
-export { PR_LIFECYCLE_STATES, PR_LIFECYCLE_TRANSITIONS };
 const prLifecycleDiagram = renderStateDiagram(PR_LIFECYCLE_TRANSITIONS, PR_LIFECYCLE_STATES);
 
 // --- Statically-authored diagram (documented, table-less source) ---
@@ -169,7 +167,7 @@ const releaseDiagram = [
 
 const INTRO_PROSE = [
   'dev-loops drives every pull request through closed, deterministic state machines. Workflow control lives in the graph; agent judgment enters only as bounded, explicit inputs, never as hidden orchestration. Exactly one state applies at a time, and each state exposes the legal transitions out of it.',
-  "Every diagram on this page is generated at site-build time from the code's own exported tables — the copilot loop's <code>STATE</code>/<code>TRANSITIONS</code>, the reviewer loop's <code>REVIEWER_STATE</code>/<code>REVIEWER_TRANSITIONS</code>, the outer loop's <code>OUTER_STATE</code>/<code>OUTER_TRANSITIONS</code>, the public router's <code>PUBLIC_DEV_LOOP_GATE_CONTRACT</code>, and the PR lifecycle's <code>PR_LIFECYCLE_STATES</code>/<code>PR_LIFECYCLE_TRANSITIONS</code>. They cannot drift from the code: change a transition table and this page changes with it. One diagram (the release pipeline) is authored from a documented contract that has no single code table.",
+  "Every diagram on this page except one is generated at site-build time from the code's own exported tables. They cannot drift from the code: change a transition table and this page changes with it. One diagram (the release pipeline) is authored from a documented contract that has no single code table.",
   'The state names are not labels for a picture — they are the literal contract identifiers that appear in logs, handoff envelopes, and gate artifacts. Nodes are coloured by role: <strong>active / in-progress</strong> steps the loop advances itself, <strong>waiting-on-external</strong> states that block on something outside the loop (CI, Copilot, a human), <strong>blocked / fail-closed</strong> states that stop or reconcile rather than guess, and <strong>terminal</strong> states where the slice is complete.',
 ];
 
@@ -179,7 +177,7 @@ const SECTIONS = [
     title: 'Public dev-loop gate hub',
     source: 'packages/core/src/loop/public-dev-loop-routing-contract.mjs — PUBLIC_DEV_LOOP_GATE_CONTRACT',
     prose: [
-      'The single public entrypoint, <code>dev-loop</code>, resolves the canonical current state to exactly one of eleven gates. Each gate carries a closed route-kind — <code>route</code> to an internal strategy, <code>stop</code> for a human decision or terminal work, or <code>wait</code> on an external signal — and the internal strategy it selects.',
+      `The single public entrypoint, <code>dev-loop</code>, resolves the canonical current state to exactly one of ${PUBLIC_DEV_LOOP_GATE_CONTRACT.length} gates. Each gate carries a closed route-kind — <code>route</code> to an internal strategy, <code>stop</code> for a human decision or terminal work, or <code>wait</code> on an external signal — and the internal strategy it selects.`,
       'This is the table the startup resolver walks on every invocation: it is not a one-time setup step but the routing decision re-made each time. Ambiguous, conflicting, or unsupported state does not get a guessed route — it fails closed to <code>fail_closed_reconcile</code>. Edge labels below are the route-kind; each node names the gate and the strategy it selects.',
     ],
     diagram: gateDiagram,
@@ -239,7 +237,7 @@ const SECTIONS = [
     title: 'Gate fix loop',
     source: 'packages/core/src/loop/fix-loop-state.mjs — FIX_LOOP_STATE + FIX_LOOP_TRANSITIONS',
     prose: [
-      'One fix sequence for a PR head is one state machine: the fixer commits a candidate unpushed, a delta review clears the push, CI settles on the pushed candidate, and a tool-built disposition closes the sequence. Every fail-closed state has a sanctioned exit, and a foreign commit (developer, CI fix, base merge) enters the <code>head_moved</code> state, which exits to a full gate round.',
+      'One fix sequence for a PR head is one state machine: the fixer commits and pushes a candidate in the full phase, CI settles on the pushed candidate, and a fixer-written handoff, verified at the candidate or carried to a descendant, closes the sequence. Every fail-closed state has a sanctioned exit, and a foreign commit (developer, CI fix, base merge) enters the <code>head_moved</code> state, which exits to a full gate round.',
       'A full gate round on the live head is the fallback authority and always terminal. Transitions that later slices of issue 2787 implement are tracked as known gaps in the conformance harness.',
     ],
     diagram: fixLoopDiagram,
@@ -311,7 +309,7 @@ ${items}
  * @returns {string}
  */
 export function buildStateAtlasHtml() {
-  const intro = INTRO_PROSE.map((p) => `      <p class="lede">${p}</p>`).join('\n');
+  const intro = [`This page holds ${SECTIONS.length} diagrams.`, ...INTRO_PROSE].map((p) => `      <p class="lede">${p}</p>`).join('\n');
   const sections = SECTIONS.map(sectionMarkup).join('\n');
   return `<!DOCTYPE html>
 <html lang="en">

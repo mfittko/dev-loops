@@ -8,13 +8,13 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { zeroSeverityCounts } from "@dev-loops/core/loop/gate-fanin";
 import { detectCheckpointEvidence } from "./detect-checkpoint-evidence.mjs";
 import { upsertCheckpointVerdict } from "./upsert-checkpoint-verdict.mjs";
-import { checkBaseFreshness as defaultCheckBaseFreshness, staleBaseReason } from "../loop/pre-write-remote-freshness-guard.mjs";
 // convertPrToDraft/markPrReady live in their own module (no dependency on this
 // file or upsert-checkpoint-verdict.mjs) so both callers can import them
 // statically without a circular reference back to upsert-checkpoint-verdict.mjs
 // — see _draft-transition.mjs's header comment for the deadlock that reference
 // caused (#1455).
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
+import { normalizeCheckBucket } from "./ready-for-review.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { cliError } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: reconcile-draft-gate.mjs --repo <owner/name> --pr <number>
@@ -109,29 +109,6 @@ export function parseReconcileDraftGateCliArgs(argv) {
   }
   return options;
 }
-function normalizeCheckBucket(check = {}) {
-  const bucket = typeof check.bucket === "string" ? check.bucket.trim().toLowerCase() : "";
-  if (bucket) {
-    return bucket;
-  }
-  const state = typeof check.state === "string" ? check.state.trim().toLowerCase() : "";
-  if (["success", "passed", "pass"].includes(state)) {
-    return "pass";
-  }
-  if (["skipped", "skipping"].includes(state)) {
-    return "skipping";
-  }
-  if (["pending", "queued", "in_progress", "waiting", "requested", "expected", "action_required"].includes(state)) {
-    return "pending";
-  }
-  if (["failure", "failed", "fail", "error", "timed_out", "startup_failure"].includes(state)) {
-    return "fail";
-  }
-  if (["cancel", "cancelled", "canceled"].includes(state)) {
-    return "cancel";
-  }
-  return state || "unknown";
-}
 function summarizeBlockingChecks(blockingChecks) {
   if (!Array.isArray(blockingChecks) || blockingChecks.length === 0) {
     return "unknown blocking CI state";
@@ -209,7 +186,7 @@ function withFanoutRefusalGuidance(error, { repo, pr, headSha, env } = {}) {
     { env },
   );
 }
-export async function reconcileDraftGate(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild, checkBaseFreshness } = {}) {
+export async function reconcileDraftGate(options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
   const { config } = await loadDevLoopConfigStrict({ repoRoot });
   const draftGateConfig = resolveGateConfig(config, "draft");
   const initialEvidence = await detectCheckpointEvidence(
@@ -245,21 +222,6 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
       );
     }
   }
-  // GATE-EXEC-BASE-REFRESH (issue 2885): refuse a stale base before any draft conversion, so a refusal never flips a ready PR to draft.
-  // An injected runChild test double skips the fetch unless the test injects the checker too.
-  const checkFreshness = checkBaseFreshness ?? (runChild === defaultRunChild ? defaultCheckBaseFreshness : null);
-  if (checkFreshness) {
-    const view = await runChild(ghCommand, ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "baseRefName"], env);
-    let baseRefName = "";
-    if (view.code === 0) {
-      // A malformed payload skips the check like a nonzero exit (a lookup failure proceeds).
-      try { baseRefName = (JSON.parse(view.stdout.trim() || "{}")?.baseRefName ?? "").trim(); } catch { baseRefName = ""; }
-    }
-    if (baseRefName) {
-      const stale = await staleBaseReason({ base: baseRefName, head: headSha, cwd: repoRoot, env, check: checkFreshness });
-      if (stale) throw new Error(`${stale} A clean draft_gate verdict is not recorded at a stale base.`);
-    }
-  }
   const draftConversion = await convertPrToDraft({ repo: options.repo, pr: options.pr }, { env, ghCommand, runChild, repoRoot });
   let gateResult;
   try {
@@ -286,7 +248,7 @@ export async function reconcileDraftGate(options, { env = process.env, ghCommand
         ? "Reconciled non-draft PR — draft gate auto-reconciled (CI green)."
         : "Reconciled non-draft PR — draft gate auto-reconciled (CI optional by config).",
       nextAction: "mark ready for review",
-    }, { env, ghCommand, repoRoot, runChild, checkBaseFreshness });
+    }, { env, ghCommand, repoRoot, runChild });
   } catch (error) {
     if (draftConversion.alreadyDraft !== true) {
       try {
@@ -323,7 +285,7 @@ async function main() {
   }
   try {
     const result = await reconcileDraftGate(options);
-    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent });
+    process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   } catch (error) {
     process.stderr.write(`${formatCliError(error)}\n`);
     process.exitCode = 1;

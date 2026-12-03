@@ -125,7 +125,7 @@ test("reconcile: the REAL default detectEvidence reads evidenceState from stderr
   });
   const runChild = async (command, args) => {
     // Default detectEvidence spawns `node detect-checkpoint-evidence.mjs ...`.
-    if (String(command).length > 0 && Array.isArray(args) && args.some((a) => String(a).includes("detect-checkpoint-evidence.mjs"))) {
+    if (args.some((a) => String(a).includes("detect-checkpoint-evidence.mjs"))) {
       return { code: 1, stdout: "", stderr: `${detectorStderrPayload}\n` };
     }
     if (command === "git" && args[0] === "fetch") {

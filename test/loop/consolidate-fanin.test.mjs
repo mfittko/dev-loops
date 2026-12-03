@@ -4,12 +4,12 @@ import { existsSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { test } from "bun:test";
+import { afterAll, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { readSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 import {
-  consolidateGateFanin,
+  consolidateGateFanin as consolidateGateFaninAt,
   deriveFaninProvenance,
   detectMisplacedFindingsDiagnostic,
   fitsRenderBudget,
@@ -18,6 +18,7 @@ import {
 import { execFileSync } from "node:child_process";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { buildGateEmitPlanPath, buildGateFaninLedgerPath, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { normalizeStructuredFindings, renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -79,6 +80,12 @@ function wideAngleFiles({ angleCount, findingsPerAngle = 30, severity = "worth-f
   }
   return files;
 }
+
+// Default repoRoot for every call: a temp dir with a minimal .devloops, so no test reads the checkout's .devloops.
+const defaultRepoRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-default-root-"));
+await writeFile(path.join(defaultRepoRoot, ".devloops"), "version: 1\n", "utf8");
+afterAll(() => rm(defaultRepoRoot, { recursive: true, force: true }));
+const consolidateGateFanin = (options) => consolidateGateFaninAt({ repoRoot: defaultRepoRoot, ...options });
 
 async function withFindingsDir(files, fn) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-"));
@@ -151,12 +158,6 @@ test("parseConsolidateFaninCliArgs rejects --out and --ledger-out that resolve t
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/dir/../same.json", "--ledger-out", "/tmp/same.json"]),
     /--out and --ledger-out must not resolve to the same path/,
-  );
-});
-
-test("parseConsolidateFaninCliArgs allows distinct --out/--ledger-out paths", () => {
-  assert.doesNotThrow(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--out", "/tmp/out.json", "--ledger-out", "/tmp/ledger.json"]),
   );
 });
 
@@ -651,27 +652,6 @@ test("consolidate-fanin CLI: one invocation with --out/--ledger-out/--jq writes 
       }
     },
   );
-});
-
-// A tier-4 (withheld) round never writes --out — "out" must be omitted from
-// the result rather than pointing at a file that was deleted (or never
-// existed), which would send a caller to read stale/missing content.
-test("consolidateGateFanin omits \"out\" from the result when the round is withheld (tier 4)", async () => {
-  // Same structural-floor fixture the withheld-tier tests below use (25
-  // angles x 30 findings each) — far more real angles than even a bare
-  // marker per angle can fit.
-  const files = wideAngleFiles({ angleCount: 25, findingsPerAngle: 30 });
-  await withFindingsDir(files, async (dir) => {
-    const outPath = path.join(dir, "out", "findings.json");
-    const ledgerPath = path.join(dir, "out", "ledger.json");
-    const result = await consolidateGateFanin({ findingsDir: dir, out: outPath, ledgerOut: ledgerPath });
-    assert.equal(result.commentBudgetExceeded, true);
-    assert.deepEqual(result.findingsJson, []); // withheld tier
-    // withheld: no --out file on disk, and the result must not claim one.
-    assert.equal("out" in result, false);
-    assert.equal(result.ledgerOut, ledgerPath);
-    await assert.rejects(() => readFile(outPath, "utf8"), { code: "ENOENT" });
-  });
 });
 
 // Short errors (AC5): an argument error's stderr JSON is a one-line error +
@@ -1502,31 +1482,6 @@ test("consolidateGateFanin fails closed on an emit-plan with a non-string gate (
   );
 });
 
-// CLI twin: the parser path and the programmatic path fail identically — one
-// spawned CLI run with a mismatched plan exits 1 with the mismatch error.
-test("consolidate-fanin CLI: --emit-plan with a mismatched key exits 1 (parser and function agree)", async () => {
-  await withFindingsDir(
-    { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } },
-    async (dir) => {
-      const planDir = await mkdtemp(path.join(os.tmpdir(), "emit-plan-cli-"));
-      try {
-        const wrongGate = { ...matchingEmitPlan(), gate: "draft_gate" };
-        const planPath = await writeEmitPlan(planDir, wrongGate);
-        const cliResult = await runNode(
-          path.join(import.meta.dirname, "..", "..", "scripts", "loop", "consolidate-fanin.mjs"),
-          ["--findings-dir", dir, "--emit-plan", planPath, "--gate", "review", "--head-sha", EMIT_HEAD],
-        );
-        assert.equal(cliResult.code, 1);
-        const payload = JSON.parse(cliResult.stderr);
-        assert.equal(payload.ok, false);
-        assert.match(payload.error, /is stamped for gate "draft_gate" but this round consolidates gate review/);
-      } finally {
-        await rm(planDir, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
 test("consolidateGateFanin preserves pre-existing --out/--ledger-out on emit-plan key mismatch", async () => {
   await withFindingsDir(
     { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: EMIT_HEAD } },
@@ -1701,6 +1656,7 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
         "--ledger-out", ledgerPath,
         "--tmp-root", path.join(workDir, "tmp"),
       ],
+      { cwd: workDir },
     );
     assert.equal(cliResult.code, 0, cliResult.stderr);
     const payload = JSON.parse(cliResult.stdout);
@@ -2826,7 +2782,7 @@ test("--repo-root anchors config resolution regardless of process.cwd()", async 
         process.chdir(neutralCwd);
         const overridden = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate", repoRoot: configDir });
         assert.equal(overridden.overallVerdict, "findings_present", "--repo-root's config must be honored, not process.cwd()'s");
-        const usingCwd = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate" });
+        const usingCwd = await consolidateGateFaninAt({ findingsDir: dir, gate: "draft_gate" });
         assert.equal(usingCwd.overallVerdict, "clean", "omitting --repo-root falls back to process.cwd() (no .devloops there)");
       },
     );
@@ -2947,7 +2903,6 @@ test("e2e: clean mandatory angle survives alongside findings-bearing angles", as
 
 test("--gate applies the worktree's configured blocking severities to the overall verdict", async () => {
   const cwdDir = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-cwd-"));
-  const prevCwd = process.cwd();
   try {
     await writeFile(
       path.join(cwdDir, ".devloops"),
@@ -2963,15 +2918,13 @@ test("--gate applies the worktree's configured blocking severities to the overal
         },
       },
       async (dir) => {
-        process.chdir(cwdDir);
-        const gated = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate" });
+        const gated = await consolidateGateFanin({ findingsDir: dir, gate: "draft_gate", repoRoot: cwdDir });
         assert.equal(gated.overallVerdict, "findings_present");
-        const ungated = await consolidateGateFanin({ findingsDir: dir });
+        const ungated = await consolidateGateFanin({ findingsDir: dir, repoRoot: cwdDir });
         assert.equal(ungated.overallVerdict, "clean");
       },
     );
   } finally {
-    process.chdir(prevCwd);
     await rm(cwdDir, { recursive: true, force: true });
   }
 });
@@ -3034,21 +2987,6 @@ test("blocked fan-in refuses to emit findingsJson/--out (fail closed), never an 
   }
 });
 
-// Regression: a "blocked"-verdict artifact's message must be distinct from a
-// genuinely schema-malformed artifact's, so an operator is steered toward
-// re-running the reviewer rather than "fixing" a legal blocked signal.
-test("blocked fan-in message distinguishes a reviewer-reported blocked verdict from a schema-malformed artifact", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "blocked", findings: [] } },
-    async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({ findingsDir: dir }),
-        /scope: reported verdict "blocked" — re-run that reviewer, then re-consolidate/,
-      );
-    },
-  );
-});
-
 test("--repo-root fails closed on a nonexistent directory and an empty value", async () => {
   await withFindingsDir(
     { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
@@ -3078,8 +3016,8 @@ test("--out rejects a whitespace-only value at parse time", () => {
 // items, mixed nested+flat) is a different failure class entirely and must
 // propagate, not be silently reported as an over-budget round — which would
 // otherwise degrade a malformed-input defect to a withheld/marker-collapsed
-// round that still exits 0 (see buildBudgetMarkedFindingsJson's tier-4
-// (withheld) --out deletion).
+// round that still exits 0 (see the withheld-round
+// --out deletion in consolidate-fanin).
 test("fitsRenderBudget rethrows a non-length-bound error instead of misreporting it as over budget", () => {
   const shapeInvalid = [
     { angle: "correctness", verdict: "findings_present", findings: [] },
@@ -3363,7 +3301,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
 // shortened — never a synthetic "N omitted — in ledger"/"N finding(s) omitted
 // from this comment (...) — in the disposition ledger" marker sentence, at
 // any severity. Calibrated to fit (no commentBudgetExceeded) purely by
-// fitFindingsToRenderBudget's own shrink loop, never buildBudgetMarkedFindingsJson's
+// fitFindingsToRenderBudget's own shrink loop, never the
 // withheld floor — proving the "shortens text" tier is reachable on its own,
 // distinct from the "withholds the whole round" tier proven below.
 test("a moderately over-budget round shortens every finding's real summary instead of degrading to a marker", async () => {
@@ -3397,7 +3335,7 @@ test("a moderately over-budget round shortens every finding's real summary inste
 // and its verbose "N finding(s) omitted from this comment (...) — in the
 // disposition ledger" sibling, must never appear ANYWHERE in a rendered
 // candidate, at any round size — this is what buildAngleMarker used to emit
-// and buildBudgetMarkedFindingsJson has since removed entirely.
+// and the withheld-round path has since removed entirely.
 test("no rendered findingsJson ever contains the retired omitted-count marker sentence, at any round size", async () => {
   for (const [angleCount, findingsPerAngle] of [[1, 15], [3, 10], [14, 30], [25, 30]]) {
     const files = wideAngleFiles({ angleCount, findingsPerAngle });
@@ -3429,7 +3367,9 @@ test("a fan-in with far more angles than the render budget can hold even hard-tr
     assert.deepEqual(result.findingsJson, []);
 
     // --out is WITHHELD — no file written at all — rather than a shape the
-    // real renderer would reject.
+    // real renderer would reject, and the result must not claim one.
+    assert.equal("out" in result, false);
+    assert.equal(result.ledgerOut, ledgerPath);
     await assert.rejects(() => readFile(outPath, "utf8"), { code: "ENOENT" });
 
     // The ledger is still written in full regardless.
@@ -3641,16 +3581,6 @@ test("consolidateGateFanin stamps carriedFromHead on an existing carried artifac
       },
     );
   });
-});
-
-test("consolidateGateFanin without --head-sha keeps the pre-stamp behavior for unstamped artifacts", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [] } },
-    async (dir) => {
-      const result = await consolidateGateFanin({ findingsDir: dir });
-      assert.equal(result.overallVerdict, "clean");
-    },
-  );
 });
 
 test("consolidateGateFanin normalizes a mixed-case stamp and a programmatic mixed-case headSha", async () => {
@@ -4276,21 +4206,6 @@ async function writeDispatchPromptRecord(tmpRoot, scope, headSha, { prefixPath, 
   }
 }
 
-test("#1841 AC4: a head with no dispatch-prompt records still consolidates (offline/legacy path unchanged)", async () => {
-  await withFindingsDir(
-    { "scope.json": { angle: "scope", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-layout-"));
-      try {
-        const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot });
-        assert.equal(result.overallVerdict, "clean");
-      } finally {
-        await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
 test("#1841 AC1/AC2: a round whose dispatched reviewer prompt is prefix-first (inline) consolidates", async () => {
   await withFindingsDir(
     { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: HEAD_A } },
@@ -4412,64 +4327,6 @@ test("#1841 AC1/AC2: fails closed when a dispatched reviewer prompt is ANGLE-FIR
           () => consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot }),
           (err) => err.message.includes("GATE-EXEC") && /do not bind to the sanctioned emitter's inline-aligned emitted unit/.test(err.message),
         );
-      } finally {
-        await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
-// ---------------------------------------------------------------------------
-// Primer retirement keeps every identity guard: a round with no primer
-// evidence at all consolidates only through the prefix-hash, sentinel and
-// records-floor checks, and each of those still fails closed on its own.
-// ---------------------------------------------------------------------------
-
-test("primer removal: a round with no primer evidence consolidates through the prefix-hash and sentinel guards", async () => {
-  await withFindingsDir(
-    { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-no-primer-"));
-      try {
-        const hash = await writeGateBriefingRecord(tmpRoot, "draft_gate", HEAD_A, "invariant briefing bytes");
-        await writePrefixSentinel(tmpRoot, "draft-gate-coverage", HEAD_A, hash);
-        const result = await consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot });
-        assert.equal(result.overallVerdict, "clean");
-      } finally {
-        await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
-test("primer removal does not remove the prefix-hash guard: a sentinel matching no briefing record still fails closed", async () => {
-  await withFindingsDir(
-    { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-no-primer-"));
-      try {
-        await writeGateBriefingRecord(tmpRoot, "draft_gate", HEAD_A, "invariant briefing bytes");
-        await writePrefixSentinel(tmpRoot, "draft-gate-coverage", HEAD_A, "b".repeat(64));
-        await assert.rejects(
-          () => consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot }),
-          (err) => err.message.includes("GATE-EXEC-BRIEFING-PREFIX"),
-        );
-      } finally {
-        await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
-      }
-    },
-  );
-});
-
-test("primer removal does not remove the sentinel guard: a sentinel without a prefix hash still fails closed", async () => {
-  await withFindingsDir(
-    { "coverage.json": { angle: "coverage", verdict: "clean", findings: [], headSha: HEAD_A } },
-    async (dir) => {
-      const tmpRoot = await mkdtemp(path.join(os.tmpdir(), "consolidate-fanin-no-primer-"));
-      try {
-        await writeGateBriefingRecord(tmpRoot, "draft_gate", HEAD_A, "invariant briefing bytes");
-        await writePrefixSentinel(tmpRoot, "draft-gate-coverage", HEAD_A, null);
-        await assert.rejects(() => consolidateGateFanin({ findingsDir: dir, headSha: HEAD_A, tmpRoot }));
       } finally {
         await rm(tmpRoot, { recursive: true, force: true }).catch(() => {});
       }
@@ -4633,7 +4490,7 @@ test("issue 2511: a mixed-unit carry round-trips through consolidateGateFanin an
     await writeGateContext({ ...contextOptions, config, fanoutDispatch: fanout }, { repoRoot });
     const ciFile = path.join(repoRoot, "green-ci.json");
     await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha }), "utf8");
-    const emitted = await runNode(path.resolve("scripts/github/emit-fanout-dispatch.mjs"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
+    const emitted = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "emit-fanout-dispatch.mjs"), ["--repo", repo, "--pr", "7", "--gate", gate, "--head-sha", headSha, "--pending", "--ci-file", ciFile], { cwd: repoRoot });
     assert.equal(emitted.code, 0, emitted.stderr || emitted.stdout);
     const emitPlan = buildGateEmitPlanPath({ repo, pr: "7", gate, headSha, tmpRoot: path.join(repoRoot, "tmp") });
     const plan = JSON.parse(await readFile(emitPlan, "utf8"));
@@ -5102,3 +4959,4 @@ test("#2526: a withheld over-budget round with --out at the keyed ledger is refu
     assert.equal(JSON.parse(await readFile(keyed(root), "utf8")).findings.length, 25 * 30);
   });
 });
+

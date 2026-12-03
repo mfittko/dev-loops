@@ -105,9 +105,12 @@ test("the work order states the judge's allowed search commands and the Read off
     const plan = await emitJudgeWorkOrder({ ...(await seed(root)), harness: "codex" });
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /Search with read-only `grep -n`, `rg -n`, `git show` and `git diff`/);
-    assert.match(text, /`git diff` only as a range such as `origin\/main\.\.\.HEAD` or two revisions/);
+    assert.match(text, /`git diff` only as a range such as `origin\/main\.\.\.<headSha>` or two revisions/);
     assert.match(text, /glob characters only inside single quotes/);
     assert.match(text, /Read accepts offset and limit/);
+    assert.ok(text.includes("`git show <headSha>:<path>`"));
+    assert.match(text, /absolute paths under the `worktree:` line of the evidence read/);
+    assert.ok(!text.includes("the work order's worktree root"));
     assert.match(text, /On Claude Code and Pi, Bash otherwise runs only the work-order pull and `check-judge-decision\.mjs`\. The Codex after-pull setup governs Codex\./);
     assert.doesNotMatch(text, /Grep|Glob/);
   });
@@ -126,15 +129,15 @@ test("cited rule IDs reach the judge with their text and owning doc (issue 3092)
     await mkdir(path.join(root, "judge-fixture"), { recursive: true });
     const findingsFile = "judge-fixture/ledger.json";
     await writeFile(path.join(root, findingsFile), JSON.stringify({ overallVerdict: "findings_present", findings: [
-      { severity: "low", summary: "violates STYLE-SINGLE-OWNER and GATE-EXEC-LOW-FIX-UNTIL-CAP and NOT-A-REGISTERED-RULE-ID and GATE-EXEC-LOW-FIX-UNTIL-CAP again" }] }));
+      { severity: "low", summary: "violates STYLE-SINGLE-OWNER and GATE-EXEC-LOW-ROUND-FLOOR and NOT-A-REGISTERED-RULE-ID and GATE-EXEC-LOW-ROUND-FLOOR again" }] }));
     const plan = await emitJudgeWorkOrder(await seed(root, { findingsFile }));
-    assert.deepEqual(plan.workOrder.citedRules.map((rule) => rule.id).sort(), ["GATE-EXEC-LOW-FIX-UNTIL-CAP", "STYLE-SINGLE-OWNER"]);
-    const rule = plan.workOrder.citedRules.find((r) => r.id === "GATE-EXEC-LOW-FIX-UNTIL-CAP");
+    assert.deepEqual(plan.workOrder.citedRules.map((rule) => rule.id).sort(), ["GATE-EXEC-LOW-ROUND-FLOOR", "STYLE-SINGLE-OWNER"]);
+    const rule = plan.workOrder.citedRules.find((r) => r.id === "GATE-EXEC-LOW-ROUND-FLOOR");
     assert.equal(rule.doc, "skills/docs/gate-review-sub-loop-contract.md");
-    assert.match(rule.text, /The fixer fixes a `low` at the `draft_gate` in every round/);
+    assert.match(rule.text, /A `low` cluster is fixed in `draft_gate` round 1/);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Cited rules/);
-    assert.match(text, /\| `GATE-EXEC-LOW-FIX-UNTIL-CAP` \| skills\/docs\/gate-review-sub-loop-contract\.md \| .*The fixer fixes a `low`/);
+    assert.match(text, /\| `GATE-EXEC-LOW-ROUND-FLOOR` \| skills\/docs\/gate-review-sub-loop-contract\.md \| .*A `low` cluster is fixed in `draft_gate` round 1/);
     const row = text.split("\n").find((line) => line.startsWith("| `STYLE-SINGLE-OWNER`"));
     assert.equal(row.split(/(?<!\\)\|/).length - 2, 3);
     assert.doesNotMatch(row, /\\\|\s*\|$/);
@@ -475,7 +478,9 @@ test("the work order carries the round and the medium fix window as judge inputs
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /Dispose each cluster once/);
     assert.match(text, /No rule defers a finding from severity or round alone/);
-    assert.match(text, /a cluster that contains a `high` or a `question`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
+    assert.match(text, /a cluster that contains a `high`, and an all-`nit` cluster, is never deferred/);
+    assert.match(text, /the question coercion \(ADR 0345: an `act` on an all-`question` cluster stands as `defer`/);
     assert.match(text, /`title`.*`detail`.*`fix`.*`reason`/s);
     assert.match(text, /no em dashes and no arrows/);
     assert.equal((await emitJudgeWorkOrder(sources)).workOrder.round, 1);
@@ -603,6 +608,20 @@ test("a closure round's gate context (scope.closureRound) adds closureRound: tru
   });
 });
 
+test("a pre_approval_gate scoped final round carries closureRound: true and the prior act items from its gate context (GATE-EXEC-CAP-BRAKES)", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root, { gate: "pre_approval_gate" });
+    assert.equal("closureRound" in (await emitJudgeWorkOrder(sources)).workOrder, false);
+    const contextPath = path.join(root, buildGateContextPath({ repo: "o/r", pr: 7, gate: "pre_approval_gate", headSha: HEAD }));
+    const context = JSON.parse(await readFile(contextPath, "utf8"));
+    const items = [{ fingerprint: "abcd", file: "a.mjs", line: 3, title: "t" }];
+    await writeFile(contextPath, JSON.stringify({ ...context, scope: { closureRound: { fromHead: "c".repeat(40), priorActItems: items } } }));
+    const scoped = (await emitJudgeWorkOrder(sources)).workOrder;
+    assert.equal(scoped.closureRound, true);
+    assert.deepEqual(scoped.priorActItems, items);
+  });
+});
+
 test("operator focus: the round renders before the required reads and is pinned; absent focus leaves the order unchanged (GATE-EXEC-OPERATOR-FOCUS)", async () => {
   await withDir(async (root) => {
     const sources = await seed(root);
@@ -620,8 +639,32 @@ test("operator focus: the round renders before the required reads and is pinned;
     assert.match(text, /Round: Round 8: no churn on docs lows/);
     // The two emits use different roundIds, so a digest inequality is vacuous; assert the pinned content.
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: no churn on docs lows" });
+    // Items are validated and not used (issue 3590): the work order keeps only `round`.
+    await writeFile(focusFile, JSON.stringify({ round: "r", items: [{ fingerprint: "f", decision: "d" }] }));
+    const withRound = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000002-cccccccc" });
+    assert.deepEqual(withRound.workOrder.operatorFocus, { round: "r" });
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d" }] }));
-    await assert.rejects(() => emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000002-cccccccc" }), /fixer only/);
+    const itemsOnly = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000003-dddddddd" });
+    assert.equal("operatorFocus" in itemsOnly.workOrder, false);
+  });
+});
+
+test("3577: the work order lists the operator-deferred and operator-rejected fingerprints, sorted, and adds no key when empty (GATE-EXEC-OPERATOR-FOCUS)", async () => {
+  await withDir(async (root) => {
+    const sources = await seed(root);
+    const focusFile = path.join(root, "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [
+      { fingerprint: "bb", decision: "defer" }, { fingerprint: "aa", decision: "defer" },
+      { fingerprint: "cc", decision: "reject: keep Closes" }, { fingerprint: "dd", decision: "pick B" },
+    ] }));
+    const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000010-aaaaaaaa" });
+    assert.deepEqual(plan.workOrder.operatorDeferred, ["aa", "bb"]);
+    assert.deepEqual(plan.workOrder.operatorRejected, ["cc"]);
+    assert.match(await readFile(plan.promptPath, "utf8"), /or the same defect in other words\), set `resurfaces`/);
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "dd", decision: "d" }] }));
+    const noDecision = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000011-bbbbbbbb" });
+    const noFocus = await emitJudgeWorkOrder({ ...sources, roundId: "j1790000000012-cccccccc" });
+    for (const order of [noDecision.workOrder, noFocus.workOrder]) assert.deepEqual(["operatorDeferred" in order, "operatorRejected" in order], [false, false]);
   });
 });
 
@@ -653,11 +696,11 @@ test("operator focus CLI: an empty --operator-focus-file is a usage error (exit 
   });
 });
 
-test("operator focus CLI: a refusing focus file (items on the judge) exits 1 with a GATE-EXEC-OPERATOR-FOCUS error", async () => {
+test("operator focus CLI: a malformed focus file exits 1 with a GATE-EXEC-OPERATOR-FOCUS error", async () => {
   await withDir(async (root) => {
     const sources = await seed(root);
     const focusFile = path.join(root, "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d" }] }));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d", extra: 1 }] }));
     const { code, stdout } = await runJudgeMain(root, sources, ["--operator-focus-file", focusFile]);
     const body = JSON.parse(stdout);
     assert.equal(code, 1);
@@ -690,7 +733,7 @@ test("a PR body Non-goals reopen line puts the slice-linkage sentence and issue 
     const sliceBody = "Closes #2883\n\n## Non-goals\n\n- Reopen #2883 on merge: slices 2+ remain.\n";
     await bindEvidenceToPrBody(root, sources, sliceBody);
     const plan = await emitJudgeWorkOrder(sources);
-    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR keeps its closing reference/);
+    assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR that closes its issue keeps its closing reference/);
     assert.deepEqual(plan.workOrder.sliceLinkageIssues, [2883]);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Slice linkage\n\nThe `sliceLinkage` and `sliceLinkageIssues` fields in the work order JSON below state the rule\./);

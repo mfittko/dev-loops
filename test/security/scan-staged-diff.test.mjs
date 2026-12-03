@@ -6,6 +6,7 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { parseScanStagedDiffCliArgs, runCli } from "../../scripts/security/scan-staged-diff.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { runNode } from "../_helpers.mjs";
 
 const scriptPath = path.resolve("scripts/security/scan-staged-diff.mjs");
@@ -18,7 +19,7 @@ function join(...parts) {
   return parts.join("");
 }
 
-const BASE_GIT_ENV = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
+const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null" };
 
 function git(cwd, args) {
   return execFileSync("git", args, { cwd, encoding: "utf8", env: BASE_GIT_ENV });
@@ -50,7 +51,7 @@ test("runCli: a clean staged diff exits 0 with no hits", async () => {
     git(dir, ["add", "clean.txt"]);
     const out = { write: () => {} };
     const err = { write: () => {} };
-    const result = await runCli([], { stdout: out, stderr: err, cwd: dir });
+    const result = await runCli([], { stdout: out, stderr: err, cwd: dir, env: BASE_GIT_ENV });
     assert.equal(result.ok, true);
     assert.deepEqual(result.hits, []);
   } finally {
@@ -89,7 +90,7 @@ test("runCli: an internal scanner error (not a git repo) rejects", async () => {
   try {
     const out = { write: () => {} };
     const err = { write: () => {} };
-    await assert.rejects(() => runCli([], { stdout: out, stderr: err, cwd: nonRepoDir }));
+    await assert.rejects(() => runCli([], { stdout: out, stderr: err, cwd: nonRepoDir, env: { ...BASE_GIT_ENV, LC_ALL: "C" } }), /usage: git diff --no-index|not a git repository/);
   } finally {
     await rm(nonRepoDir, { recursive: true, force: true });
   }
@@ -101,7 +102,7 @@ test("runCli: a non-bare or unmatched ERR_MODULE_NOT_FOUND rethrows the original
     for (const message of ["Cannot find module '/x/secret-scan.mjs'", "Cannot find module './secret-scan.mjs'", "Cannot find module 'file:///x/secret-scan.mjs'"]) {
       const original = Object.assign(new Error(message), { code: "ERR_MODULE_NOT_FOUND" });
       await assert.rejects(
-        runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, scanDiff: () => { throw original; } }),
+        runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, env: BASE_GIT_ENV, scanDiff: () => { throw original; } }),
         (error) => error === original && !error.message.includes("bun install"),
       );
     }
@@ -115,7 +116,7 @@ test("runCli: a scanner ERR_MODULE_NOT_FOUND names the missing package and the i
   try {
     const missing = Object.assign(new Error("Cannot find package '@secretlint/core' imported from /x/secret-scan.mjs"), { code: "ERR_MODULE_NOT_FOUND" });
     await assert.rejects(
-      runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, scanDiff: () => { throw missing; } }),
+      runCli([], { stdout: { write: () => {} }, stderr: { write: () => {} }, cwd: dir, env: BASE_GIT_ENV, scanDiff: () => { throw missing; } }),
       (error) => error.message.includes("@secretlint/core") && error.message.includes("bun install --frozen-lockfile") && error.message.includes(dir),
     );
   } finally {

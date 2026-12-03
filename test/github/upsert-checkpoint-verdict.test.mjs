@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
-import { DEFAULT_TEST_PR_BODY, makeGhMock as makeGhMockRaw, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -12,6 +12,7 @@ import {
   buildCoordinationEvaluatorInput,
   buildInlineExecutionWarning,
   collectPreApprovalGateBlockers,
+  composeBlockedBy,
   composeCheckpointVerdict,
   parseUpsertCheckpointVerdictCliArgs,
   normalizeStructuredFindings,
@@ -23,6 +24,8 @@ import {
   summarizeExistingComment,
   upsertCheckpointVerdict as upsertWithCap,
 } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
+import { recordUnobservableRequest } from "../../scripts/loop/_unobservable-review-request-record.mjs";
 import { claimRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 import { detectStaleRunner } from "../../scripts/loop/_stale-runner-detection.mjs";
 import { writeRunContext } from "@dev-loops/core/loop/run-context";
@@ -62,7 +65,7 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
 import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, FINDING_MARKER_RE, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mjs");
 
@@ -91,7 +94,7 @@ before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-upsert-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
   // symbolic-ref answers the default-branch lookup of the trust-config load; ls-tree prints nothing, so the built-in trust defaults apply.
-  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\n[ \"$1\" = symbolic-ref ] && { echo origin/main; exit 0; }\nexit 0\n", "utf8");
+  await writeFile(gitStubPath, "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\n[ \"$1\" = symbolic-ref ] && { echo refs/remotes/origin/main; exit 0; }\nexit 0\n", "utf8");
   await chmod(gitStubPath, 0o755);
   originalPath = process.env.PATH;
   process.env.PATH = [gitStubDir, process.env.PATH ?? ""].filter(Boolean).join(path.delimiter);
@@ -201,6 +204,7 @@ const runNode = async (args = [], options = {}) => {
       // derived fields without a real git diff.
       ...(options.evaluatePrSizeBudget ? { evaluatePrSizeBudget: options.evaluatePrSizeBudget } : {}),
       ...(options.coordinationSnapshotRoot ? { coordinationSnapshotRoot: options.coordinationSnapshotRoot } : {}),
+      ...(options.checkpointDir ? { checkpointDir: options.checkpointDir } : {}),
     });
     process.stderr.write = originalWrite;
     const inlineWarning = buildInlineExecutionWarning(options_.executionMode, options_.inlineReason);
@@ -213,7 +217,7 @@ const runNode = async (args = [], options = {}) => {
     return {
       code: 1,
       stdout: "",
-      stderr: `${stderrChunks.join("")}${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`,
+      stderr: `${stderrChunks.join("")}${formatCliError(error)}\n`,
       ghCallCount,
       calls,
     };
@@ -2330,6 +2334,105 @@ test("upsert-checkpoint-verdict appends the round-cap fallback note to pre-appro
   }, { prefix: "dev-loops-upsert-gate-review-round-cap-" });
 });
 
+// Issue 3615: the post path feeds copilotRequestNotObservable to the evaluator, so a clean pre_approval_gate verdict posts when Copilot is unavailable.
+test("upsert-checkpoint-verdict posts a clean pre_approval_gate verdict with the request_not_observable note when Copilot is unavailable (issue 3615)", async () => {
+  const headSha = "abc1234000000000000000000000000000000000";
+  const key = { repo: "owner/repo", pr: 17, headSha };
+  // An isolated checkpointDir keeps the record off the shared main-checkout path that sibling tests read.
+  const checkpointDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-upsert-gate-unobservable-"));
+  try {
+    for (let i = 0; i < 2; i += 1) {
+      await recordUnobservableRequest(key, { checkpointDir });
+    }
+    await withTempDir(async (tempDir) => {
+      const env = await writeGhStub(tempDir, [
+        ...buildGateCoordinationEntries({
+          isDraft: false,
+          statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+          issueComments: [[{
+            id: 91,
+            body: ["### Gate review: `draft_gate`", "", `**Reviewed head SHA:** \`${headSha}\``, "**Verdict:** clean", "", "**Findings summary:** no issues found", "", "**Next action:** mark ready for review"].join("\n"),
+            html_url: "https://github.com/owner/repo/pull/17#issuecomment-91",
+            updated_at: "2026-05-31T19:55:00Z",
+          }]],
+        }).map((entry) => ({ ...entry, matchByClaims: true })),
+        {
+          assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"],
+          stdout: '{"baseRefOid":"0000000000000000000000000000000000000000","labels":[]}\n',
+        },
+        {
+          assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+          assertStdinIncludes: ["### Gate review: `pre_approval_gate`", "**Gate evidence note:** Copilot was unavailable (request_not_observable)"],
+          stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
+        },
+      ]);
+      const result = await runNode([
+        "--repo", "owner/repo",
+        "--pr", "17",
+        "--gate", "pre_approval_gate",
+        "--head-sha", headSha,
+        "--verdict", "clean",
+        "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
+        "--findings-summary", "no issues found",
+        "--next-action", "await final human approval",
+      ], { env, checkpointDir });
+      assert.equal(result.code, 0, result.stderr);
+      assert.equal(JSON.parse(result.stdout).action, "created");
+    }, { prefix: "dev-loops-upsert-gate-review-copilot-unavailable-" });
+  } finally {
+    await rm(checkpointDir, { recursive: true, force: true });
+  }
+});
+
+test("buildCoordinationEvaluatorInput threads copilotRequestNotObservable and defaults it to false (issue 3615)", () => {
+  const coordinationContext = {
+    repo: "owner/repo",
+    pr: 17,
+    currentHeadSha: "abc1234",
+    prData: { isDraft: false, state: "OPEN" },
+    interpretation: { state: "copilot_unavailable", sameHeadCleanConverged: false },
+    disposition: { loopDisposition: "continue" },
+    snapshot: { ciStatus: "success", copilotReviewRequestStatus: "none", copilotRequestNotObservable: true },
+    gateEvidence: { draftGate: { visible: false }, draftGateMarker: { visible: false }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } },
+    refinementArtifact: null,
+  };
+  const build = (context) => buildCoordinationEvaluatorInput({
+    coordinationContext: context,
+    maxCopilotRounds: 2,
+    draftGateConfig: { requireCi: true },
+    preApprovalGateConfig: { requireCi: true },
+    reviewMode: null,
+  });
+  assert.equal(build(coordinationContext).copilotRequestNotObservable, true);
+  const { copilotRequestNotObservable: _omit, ...snapshot } = coordinationContext.snapshot;
+  assert.equal(build({ ...coordinationContext, snapshot }).copilotRequestNotObservable, false);
+});
+
+test("a gate-entry refusal carries a recovery naming gate-coordination and the refused nextAction (issue 3615)", async () => {
+  await withTempDir(async (tempDir) => {
+    const env = await writeGhStub(tempDir, buildGateCoordinationEntries({
+      isDraft: false,
+      statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+    }));
+    const result = await runNode([
+      "--repo", "owner/repo",
+      "--pr", "17",
+      "--gate", "pre_approval_gate",
+      "--head-sha", "abc1234000000000000000000000000000000000",
+      "--verdict", "clean",
+      "--findings-severity-counts", '{"must-fix":0,"worth-fixing-now":0,"nice-to-have":0}',
+      "--findings-summary", "no issues found",
+      "--next-action", "await final human approval",
+    ], { env });
+    assert.equal(result.code, 1);
+    const payload = JSON.parse(result.stderr);
+    assert.match(payload.error, /Cannot enter pre_approval_gate on owner\/repo#17/);
+    assert.match(payload.recovery, /loop gate-coordination --repo owner\/repo --pr 17/);
+    assert.match(payload.recovery, /the refused coordination nextAction is reconcile_draft_gate\./);
+    assert.doesNotMatch(payload.recovery, /undefined/);
+  }, { prefix: "dev-loops-upsert-gate-review-refusal-recovery-" });
+});
+
 test("upsert-checkpoint-verdict truncates verbose findings summary before comment creation", async () => {
   await withTempDir(async (tempDir) => {
     const env = await writeGhStub(tempDir, [
@@ -3560,6 +3663,8 @@ test("upsert-checkpoint-verdict allows a clean verdict whose --findings-json is 
         { angle: "correctness", verdict: "clean", findings: [] },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -3597,6 +3702,8 @@ test("upsert-checkpoint-verdict allows a clean verdict whose --findings-json car
         { angle: "correctness", verdict: "clean", findings: [] },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [{ severity: "nice-to-have", summary: "evidence only note", judgeDisposition: "act", remedyKind: "evidence_only" }] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -3638,6 +3745,8 @@ test("upsert-checkpoint-verdict allows a clean verdict whose --findings-json car
         { angle: "correctness", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "nice-to-have cleanup" }] },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -3686,6 +3795,8 @@ test("upsert-checkpoint-verdict allows a clean verdict whose only blocking-sever
         },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -4311,6 +4422,8 @@ test("upsert-checkpoint-verdict allows a clean verdict whose --findings-json car
         },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -6638,6 +6751,8 @@ test("upsert-checkpoint-verdict accepts the fan-in synthetic pr-checklist angle 
       JSON.stringify([
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
         { angle: "scope", verdict: "clean", findings: [] },
         { angle: "pr-checklist", verdict: "clean", findings: [] },
       ]),
@@ -6958,6 +7073,8 @@ test("upsert-checkpoint-verdict --findings-json renders structured per-angle fin
         // a fanout_fanin verdict's structured per-angle results must cover them.
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -6969,8 +7086,8 @@ test("upsert-checkpoint-verdict --findings-json renders structured per-angle fin
           "**Execution mode:** fanout_fanin",
           "Body-only findings — no anchorable changed line, so carried in full here (plain list, angle in brackets, `file:line` linked to the blob when known):",
           "- 🔴 high — broken edge case _`a.mjs:7`_ _(correctness)_", // "must-fix" input normalizes to canonical "high"
-          "**Clean (3):** coverage, pr-description, holistic",
-          "**Findings summary:** 4 angles reviewed; 1 finding (see per-angle breakdown below).",
+          "**Clean (5):** coverage, pr-description, holistic, kiss, yagni",
+          "**Findings summary:** 6 angles reviewed; 1 finding (see per-angle breakdown below).",
         ],
         stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n',
       },
@@ -7254,6 +7371,8 @@ test("upsert-checkpoint-verdict's noop short-circuit stays coupled to the posted
       // fanout_fanin verdict's angle-coverage check to pass.
       { angle: "pr-description", verdict: "clean", findings: [] },
       { angle: "holistic", verdict: "clean", findings: [] },
+      { angle: "kiss", verdict: "clean", findings: [] },
+      { angle: "yagni", verdict: "clean", findings: [] },
     ];
     const findingsPath = path.join(tempDir, "findings.json");
     await writeFile(findingsPath, JSON.stringify(structuredFindings), "utf8");
@@ -7306,6 +7425,8 @@ test("upsert-checkpoint-verdict re-posts instead of noop for a no-ledger evidenc
       { angle: "correctness", verdict: "clean", findings: [] },
       { angle: "pr-description", verdict: "clean", findings: [] },
       { angle: "holistic", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "evidence only note", judgeDisposition: "act" }] },
+      { angle: "kiss", verdict: "clean", findings: [] },
+      { angle: "yagni", verdict: "clean", findings: [] },
     ];
     const findingsPath = path.join(tempDir, "findings.json");
     // The posted comment predates remedyKind; the rerun adds it without changing verdict, counts or next action.
@@ -7386,6 +7507,8 @@ test("upsert-checkpoint-verdict records executionMode and warns on inline, stays
     await writeFile(findingsPath, JSON.stringify([
       { angle: "pr-description", verdict: "clean", findings: [] },
       { angle: "holistic", verdict: "clean", findings: [] },
+      { angle: "kiss", verdict: "clean", findings: [] },
+      { angle: "yagni", verdict: "clean", findings: [] },
     ]), "utf8");
     const fanout = await runNode([
       "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate", "--head-sha", "abc1234000000000000000000000000000000000",
@@ -8291,47 +8414,6 @@ test("upsert-checkpoint-verdict --findings-ledger accepts a pr_body act finding,
   }
 });
 
-// #3309: the ledger-label merge copies pr_body onto a locatable ledger finding only when every same-fingerprint act match is pr_body.
-// Observable seam: --converged-json compares the ledger's PR-body items (isDeltaBodyItem) with its actList, so a wrong label shows as a PR-body disagreement.
-test("upsert-checkpoint-verdict --findings-ledger labels a ledger finding pr_body only when every act match is pr_body (#3309)", async () => {
-  const locatable = { ...BODY_FILED_FINDING, files: ["src/a.mjs"] };
-  const cases = [
-    // All pr_body: the ledger finding gains pr_body, so it is a PR-body item and matches the pr_body actList item.
-    { name: "all", ledger: [locatable], remedies: ["pr_body"], actRemedyKind: "pr_body", reached: /no unclaimed gh fixture matched: pr view 17 --repo owner\/repo --json body/ },
-    // Mixed: no label, so both locatable ledger findings stay code items and match an actList with no remedyKind.
-    { name: "mixed", ledger: [locatable, { ...locatable }], remedies: ["pr_body", "evidence_only"], actRemedyKind: undefined, reached: /converged\.fixerCommit must be a full sha different from the reviewed head/ },
-  ];
-  for (const { name, ledger, remedies, actRemedyKind, reached } of cases) {
-    await withTempDir(async (tempDir) => {
-      const ledgerPath = await writeSingleSurfaceLedger(tempDir, ledger);
-      const findingsPath = path.join(tempDir, "findings.json");
-      const base = { severity: "worth-fixing-now", summary: BODY_FILED_FINDING.summary, files: ["src/a.mjs"], judgeDisposition: "act" };
-      await writeFile(findingsPath, JSON.stringify([
-        { angle: "coverage", verdict: "findings_present", findings: remedies.map((remedyKind) => ({ ...base, remedyKind })) },
-      ]), "utf8");
-      const convergedPath = path.join(tempDir, "converged.json");
-      const item = { severity: base.severity, summary: base.summary, files: base.files, ...(actRemedyKind ? { remedyKind: actRemedyKind } : {}) };
-      await writeFile(convergedPath, JSON.stringify({ fixerCommit: SINGLE_SURFACE_HEAD, actList: ledger.map(() => item) }), "utf8");
-      const { runChild } = makeGhMock(singleSurfaceLeadingEntries());
-      const err = await upsertCheckpointVerdict({
-        repo: "owner/repo",
-        pr: 17,
-        gate: "draft_gate",
-        headSha: SINGLE_SURFACE_HEAD,
-        verdict: "clean",
-        findingsJson: findingsPath,
-        findingsLedger: ledgerPath,
-        convergedJson: convergedPath,
-        nextAction: "stay draft and fix",
-        executionMode: "fanout_fanin",
-      }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }).then(() => null, (e) => e);
-      assert.doesNotMatch(String(err?.message ?? ""), /disagree on which items are PR-body items/, name);
-      // The refusal that follows the PR-body comparison proves the label merge ran first.
-      assert.match(String(err?.message ?? ""), reached, name);
-    }, { prefix: `dev-loops-upsert-pr-body-label-${name}-` });
-  }
-});
-
 // ---------------------------------------------------------------------------
 // #2263: inlineSeverityFloor — locatable low/nit findings fold into the
 // verdict body's collapsed <details> block instead of posting inline, at the
@@ -8900,6 +8982,33 @@ test("upsert-checkpoint-verdict --findings-ledger suppresses a finding an OWN-au
     assert.match(posted.body, /duplicated validation logic/);
     assert.equal(calls.filter((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).length, 1);
   }, { prefix: "dev-loops-upsert-single-surface-suppress-" });
+});
+
+// 3577: a coerced non-act repeat whose `resurfaces` names a posted fingerprint opens no new thread; a non-act finding without it still posts.
+test("upsert-checkpoint-verdict --findings-ledger suppresses a non-act repeat bound to a posted fingerprint through resurfaces (3577)", async () => {
+  await withTempDir(async (tempDir) => {
+    const reworded = { severity: "worth-fixing-now", angle: "dry", summary: "the query builder concatenates input into SQL again", files: ["src/utils.mjs"], judgeDisposition: "reject", resurfaces: fingerprintFinding(LOCATABLE_FINDING) };
+    const unbound = { severity: "worth-fixing-now", angle: "dry", summary: "duplicated validation logic", files: ["src/utils.mjs"], judgeDisposition: "reject" };
+    const rewordedDefer = { ...reworded, summary: "query builder interpolates user text into SQL again", judgeDisposition: "defer" };
+    // An act repeat stays visible: only a non-act disposition suppresses (ng:5).
+    const actRepeat = { ...reworded, summary: "the SQL builder still trusts raw input", judgeDisposition: "act" };
+    const ledgerPath = await writeSingleSurfaceLedger(tempDir, [reworded, rewordedDefer, actRepeat, unbound]);
+    const posted = { id: "THREAD_gate-bot", isResolved: true, isOutdated: false, path: LOCATABLE_FINDING.files[0], line: LOCATABLE_FINDING.line ?? null, comments: { nodes: [{ id: "gid-1", databaseId: 601, body: buildFindingMarker({ fp: fingerprintFinding(LOCATABLE_FINDING), severity: LOCATABLE_FINDING.severity, angle: LOCATABLE_FINDING.angle, round: 1 }), authorAssociation: "OWNER", author: { login: "gate-bot", __typename: "User" } }] } };
+    const { runChild, calls } = makeGhMock([
+      ...singleSurfaceLeadingEntries({ threads: [posted] }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":703,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-703"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "2 findings",
+      findingsLedger: ledgerPath, nextAction: "stay draft and fix", executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.suppressed, 2);
+    const body = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText).body;
+    assert.doesNotMatch(body, /concatenates input into SQL/);
+    assert.doesNotMatch(body, /interpolates user text into SQL/);
+    assert.match(body, /still trusts raw input/);
+    assert.match(body, /duplicated validation logic/);
+  }, { prefix: "dev-loops-upsert-resurfaces-suppress-" });
 });
 
 // AC4: a same-head rerun corrects the existing REVIEW in place. GitHub exposes
@@ -9746,6 +9855,30 @@ for (const { submit, expectedEvent, needsConfirm } of [
   });
 }
 
+// AC3: the review gate resolves its own pending review before the create, so a create 422 rethrows with no events submit and no further reviews read.
+test("--gate review rethrows a one-pending-review create 422 without a reviews read or an events submit", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+    const entries = [
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], exitCode: 1, stderr: "gh: Unprocessable Entity (HTTP 422)\n", stdout: ONE_PENDING_REVIEW_BODY },
+    ];
+    const { runChild, calls } = makeGhMock(entries);
+    await assert.rejects(
+      upsertCheckpointVerdict({
+        repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+        nextAction: "none — informational review, no re-gate required",
+        findingsLedger: ledgerPath, judgeSpecSource: "none", executionMode: "fanout_fanin",
+      }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }),
+      /Unprocessable Entity/,
+    );
+    const createIndex = calls.findIndex(isWriteCall);
+    assert.ok(createIndex >= 0);
+    assert.equal(calls.slice(createIndex + 1).length, 0);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  }, { prefix: "dev-loops-upsert-review-gate-422-rethrow-" });
+});
+
 // #1848 — interactive /loop-review Submit leaves NO dangling pending draft. The
 // interactive Phase 4 Submit-as choice re-runs `--gate review --submit <mode>`
 // against the SAME head as the Phase 3 `--submit pending` draft, so it must
@@ -10259,7 +10392,7 @@ async function runVerdictEnforcement(args, { repoRoot, headSha }) {
 
 // Valid draft_gate provenance, so the ledger-coverage refusal (which runs
 // before verdict enforcement) passes and the contradiction refusal is reached.
-const DRAFT_GATE_PROVENANCE = { distinctReviewers: 2, perAngle: [{ angle: "pr-description", reviewer: "reviewer-a" }, { angle: "holistic", reviewer: "reviewer-b" }] };
+const DRAFT_GATE_PROVENANCE = { distinctReviewers: 4, perAngle: [{ angle: "pr-description", reviewer: "reviewer-a" }, { angle: "holistic", reviewer: "reviewer-b" }, { angle: "kiss", reviewer: "reviewer-c" }, { angle: "yagni", reviewer: "reviewer-d" }] };
 
 test("#1616: upsert refuses a --verdict that contradicts the ledger's overallVerdict (findings_present posted for a clean round)", async () => {
   await withTempDir(async (tempDir) => {
@@ -11452,6 +11585,17 @@ test("#2389: collectPreApprovalGateBlockers yields no blockers outside pre_appro
   assert.equal(collectPreApprovalGateBlockers("pre_approval_gate", artifact).length, 3);
 });
 
+test("AC8: a posted blocked verdict names size_budget when --size-budget-json escalates without a waiver", async () => {
+  await withTempDir(async (tempDir) => {
+    const sizeBudgetPath = path.join(tempDir, "size-budget.json");
+    await writeFile(sizeBudgetPath, JSON.stringify({ ok: false, outcome: "escalate", wholeLogicLoc: 620, t1SliceLoc: 0, waiver: { requested: false, t1Valid: false, defaultValid: false } }), "utf8");
+    await withCompositionRound({ overallVerdict: "clean", prBody: COMPOSITION_UNCHECKED_DOD_PR_BODY }, async ({ post, postedBody }) => {
+      await post({ sizeBudgetJson: sizeBudgetPath });
+      assert.match(postedBody(), /\*\*Blocked by:\*\* unticked_checkboxes, size_budget\n/);
+    });
+  }, { prefix: "dev-loops-upsert-size-budget-blocked-by-" });
+});
+
 test("#2389 regression: a clean ledger plus an unchecked PR-body DoD item posts blocked at the current head with no --verdict, before any fix", async () => {
   await withCompositionRound({ overallVerdict: "clean", prBody: COMPOSITION_UNCHECKED_DOD_PR_BODY }, async ({ post, postedBody, calls }) => {
     const result = await post();
@@ -11465,7 +11609,9 @@ test("#2389 regression: a clean ledger plus an unchecked PR-body DoD item posts 
     assert.match(body, /\*\*Gate blockers:\*\* 1 unchecked PR-body Definition of done\n/);
     assert.match(body, /\*\*Remaining gate blocker items \(1\)\*\*\n\n- unchecked PR-body Definition of done: `post-merge smoke run recorded`/);
     assert.doesNotMatch(body, /<details>/);
-    assert.match(body, /\*\*Next action:\*\* rerun gate/);
+    // GATE-COMMENT-BLOCKED-BY: only unticked boxes block, so the next action is the operator step, not a fix round.
+    assert.match(body, /\*\*Blocked by:\*\* unticked_checkboxes\n/);
+    assert.match(body, /\*\*Next action:\*\* operator step: tick the verified PR-body checkboxes/);
     assert.equal(result.reviewVerdict, "clean");
     assert.deepEqual(result.gateBlockers, [{ kind: "unchecked PR-body Definition of done", item: "post-merge smoke run recorded" }]);
     // Posted before any fixer mutation: no PR-body edit ran in this call.
@@ -12097,6 +12243,8 @@ test("upsert-checkpoint-verdict posts a --findings-json finding whose summary ca
         { angle: "correctness", verdict: "findings_present", findings: [{ severity: "nice-to-have", summary: "rename the [id] route segment to [slug]" }] },
         { angle: "pr-description", verdict: "clean", findings: [] },
         { angle: "holistic", verdict: "clean", findings: [] },
+        { angle: "kiss", verdict: "clean", findings: [] },
+        { angle: "yagni", verdict: "clean", findings: [] },
       ]),
       "utf8",
     );
@@ -12527,10 +12675,10 @@ test("#2257: a new draft_gate verdict folds prior same-gate verdict reviews as O
       claim({
         assertArgContains: ["reviews(first:100)"],
         stdout: JSON.stringify({ data: { repository: { pullRequest: { reviews: { nodes: [
-          { id: "PRR_super", isMinimized: false, body: reviewBody("draft_gate", PRIOR) },
-          { id: "PRR_cur", isMinimized: false, body: reviewBody("draft_gate", CUR) },
-          { id: "PRR_pre", isMinimized: false, body: reviewBody("pre_approval_gate", PRIOR) },
-          { id: "PRR_min", isMinimized: true, body: reviewBody("draft_gate", "9".repeat(40)) },
+          { id: "PRR_super", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", PRIOR) },
+          { id: "PRR_cur", isMinimized: false, viewerDidAuthor: true, body: reviewBody("draft_gate", CUR) },
+          { id: "PRR_pre", isMinimized: false, viewerDidAuthor: true, body: reviewBody("pre_approval_gate", PRIOR) },
+          { id: "PRR_min", isMinimized: true, viewerDidAuthor: true, body: reviewBody("draft_gate", "9".repeat(40)) },
         ] } } } } }) + "\n",
       }),
       // The minimize mutation for the one superseded draft_gate review.
@@ -12977,36 +13125,31 @@ test("deriveEffectiveNextAction derives from the act list on review, draft_gate 
   assert.equal(deriveEffectiveNextAction("clean", "pre_approval_gate", []), null);
 });
 
-// ADR 0208: a ready PR whose cap round is proven fixed enters pre_approval_gate without a clean draft_gate comment.
-test("buildCoordinationEvaluatorInput threads draftCapRoundFixed so pre_approval_gate entry is allowed only with the proof", () => {
+// GATE-EXEC-THREAD-DISPOSITION: the poster's gate-entry check reads the detector's stale-gate-thread flag, so the round the coordinator routes is not refused as unresolved feedback.
+test("buildCoordinationEvaluatorInput threads staleGateRoundThreadsOnly so a ready PR with only stale judge-act gate threads may post a pre_approval_gate verdict", () => {
   const coordinationContext = {
     repo: "owner/repo",
-    pr: 2979,
+    pr: 2937,
     currentHeadSha: "29aa40b7deadbeef",
     prData: { isDraft: false, state: "OPEN" },
-    interpretation: { state: "pr_ready_no_feedback", sameHeadCleanConverged: true },
+    interpretation: { state: "unresolved_feedback_present", sameHeadCleanConverged: true },
     disposition: { loopDisposition: "action_required" },
-    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 0, copilotReviewOnCurrentHead: true, copilotReviewRequestStatus: "none" },
-    gateEvidence: {
-      draftGate: { visible: false },
-      draftGateMarker: { visible: false },
-      preApprovalGate: { visible: false },
-      preApprovalGateMarker: { visible: false },
-    },
+    snapshot: { ciStatus: "success", copilotReviewRoundCount: 1, unresolvedThreadCount: 1, copilotReviewOnCurrentHead: true, copilotReviewRequestStatus: "none" },
+    gateEvidence: { draftGate: { visible: true, headSha: "29aa40b", verdict: "clean" }, draftGateMarker: { visible: true, headSha: "29aa40b", verdict: "clean", contractComplete: true }, preApprovalGate: { visible: false }, preApprovalGateMarker: { visible: false } },
     refinementArtifact: null,
     copilotBodyConvergence: { ok: true },
+    unresolvedGateThreadCount: 1,
   };
-  const evaluate = (draftCapRoundFixed) => evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
-    coordinationContext,
+  const evaluate = (staleGateRoundThreadsOnly) => evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
+    coordinationContext: { ...coordinationContext, ...(staleGateRoundThreadsOnly === undefined ? {} : { staleGateRoundThreadsOnly }) },
     maxCopilotRounds: 2,
     draftGateConfig: { requireCi: true },
     preApprovalGateConfig: { requireCi: true },
     reviewMode: "internal_only",
-    ...(draftCapRoundFixed === undefined ? {} : { draftCapRoundFixed }),
   }));
-  assert.ok(evaluate(true).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "cap-round-fixed proof: entry allowed");
-  assert.ok(!evaluate(false).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "no proof: entry refused");
-  assert.ok(!evaluate(undefined).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "an unresolved proof (resolver threw) fails closed");
+  assert.ok(evaluate(true).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "only stale judge-act gate threads open: the round is allowed");
+  assert.ok(!evaluate(false).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "other open threads: refused");
+  assert.ok(!evaluate(undefined).allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE), "an absent flag fails closed");
 });
 
 test("tick (#2898): the dry-run artifact keeps a label a reload-only issue carries unticked even when another issue's row is flipped", async () => {
@@ -13298,30 +13441,6 @@ test("normalizeStructuredFindings refuses a remedyKind outside evidence_only and
   assert.throws(() => normalizeStructuredFindings([finding("bogus")]), /remedyKind must be "evidence_only" or "pr_body"/);
 });
 
-// Recovery for a clean cap round whose verdict was never posted: the one command shape the cap-round exit names.
-test("--post-sealed-cap-round parses with only --repo, --pr and --gate draft_gate, and requires the draft gate", () => {
-  const options = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"]);
-  assert.equal(options.postSealedCapRound, true);
-  assert.equal(options.executionMode, "fanout_fanin");
-  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--post-sealed-cap-round"]), /requires --gate draft_gate/);
-  assert.throws(() => parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "pre_approval_gate", "--post-sealed-cap-round"]), /requires --gate draft_gate/);
-});
-
-test("--post-sealed-cap-round refuses when no sealed clean cap round exists", async () => {
-  await withTempDir(async (dir) => {
-    const options = parseUpsertCheckpointVerdictCliArgs(["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"]);
-    const runChild = async () => ({ code: 0, stdout: JSON.stringify({ headRefOid: "ab".repeat(20) }), stderr: "" });
-    await assert.rejects(() => upsertCheckpointVerdict(options, { repoRoot: dir, runChild }), /no sealed clean draft_gate cap round/);
-  });
-});
-
-test("--post-sealed-cap-round refuses every flag the sealed ledger supplies at parse time", () => {
-  const base = ["--repo", "o/r", "--pr", "7", "--gate", "draft_gate", "--post-sealed-cap-round"];
-  for (const extra of [["--head-sha", "ab".repeat(20)], ["--verdict", "clean"], ["--findings-summary", "x"], ["--next-action", "y"], ["--findings-severity-counts", "{}"], ["--findings-ledger", "l.json"], ["--findings-json", "[]"], ["--findings-file", "f.json"], ["--execution-mode", "inline_single_agent"], ["--inline-reason", "r"], ["--converged-json", "c.json"]]) {
-    assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, ...extra]), /derives head, verdict, findings, next action and execution mode from the sealed ledger/, extra[0]);
-  }
-});
-
 test("upsert-checkpoint-verdict makes one baseRefOid,labels read when the evidence scan, the fan-out enforcement and the size budget all need it", async () => {
   await withTempDir(async (tempDir) => {
     await writeFile(path.join(tempDir, ".devloops"), [
@@ -13361,3 +13480,490 @@ test("upsert-checkpoint-verdict makes one baseRefOid,labels read when the eviden
     assert.equal(reads.length, 1);
   }, { prefix: "dev-loops-upsert-prview-memo-" });
 });
+
+// ---------------------------------------------------------------------------
+// #3347: --findings-ledger alone suffices on every gate
+// ---------------------------------------------------------------------------
+
+async function postLedgerOnly(tempDir, ledgerOverrides, { findings = [], gate = "draft_gate", extra = {}, requireFanout = false, readyPr = false } = {}) {
+  // No mandatory angles, so the ledger needs no provenance.
+  await writeFile(path.join(tempDir, ".devloops"), ["version: 1", "refinement:", "  maxCopilotRounds: 0", "gates:", `  requireFanoutEvidence: ${requireFanout}`, ...["draft", "preApproval"].flatMap((g) => [`  ${g}:`, "    angles:", "      - name: pr-description", "        enabled: false", "      - name: holistic", "        enabled: false", "      - name: pr-checklist", "        enabled: false"]), ""].join("\n"), "utf8");
+  const ledgerPath = await writeSingleSurfaceLedger(tempDir, findings, { gate, overallVerdict: "clean", executionMode: "fanout_fanin", ...ledgerOverrides });
+  const cleanDraft = { id: 707, submitted_at: "2026-08-03T10:00:00Z", html_url: "https://github.com/owner/repo/pull/17#pullrequestreview-707", body: renderGateReviewCommentBody({ gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, verdict: "clean", findingsSummary: "none", nextAction: "mark ready for review", executionMode: "fanout_fanin", round: 1, nonLocatableFindings: [] }) };
+  const { runChild, calls } = makeGhMock([
+    ...singleSurfaceLeadingEntries({ isDraft: gate === "draft_gate" && !readyPr, reviews: gate === "draft_gate" ? [] : [cleanDraft] }),
+    { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":731,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-731"}\n' },
+  ]);
+  const run = () => upsertCheckpointVerdict({ repo: "owner/repo", pr: 17, gate, headSha: SINGLE_SURFACE_HEAD, findingsLedger: ledgerPath, ...extra }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+  const posted = () => calls.filter((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST"));
+  const draftConversions = () => calls.filter((c) => c.args.some((arg) => /convertPullRequestToDraft|markPullRequestReadyForReview/.test(arg)));
+  return { run, posted, draftConversions };
+}
+
+test("upsert-checkpoint-verdict: a ledger-only draft_gate post carries verdict, summary digest and next action from the ledger (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, {});
+    await run();
+    const body = JSON.parse(posted()[0].stdinText).body;
+    assert.match(body, /\*\*Verdict:\*\* clean/);
+    assert.match(body, /\*\*Findings summary:\*\* 0 findings from the findings ledger\./);
+    assert.match(body, /\*\*Next action:\*\* mark ready for review/);
+  }, { prefix: "dev-loops-upsert-ledger-only-draft-" });
+});
+
+test("upsert-checkpoint-verdict: a ledger-only pre_approval_gate clean round renders 'await final human approval' (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, {}, { gate: "pre_approval_gate" });
+    await run();
+    assert.match(JSON.parse(posted()[0].stdinText).body, /\*\*Next action:\*\* await final human approval/);
+  }, { prefix: "dev-loops-upsert-ledger-only-preapproval-" });
+});
+
+test("upsert-checkpoint-verdict: a ledger-only post whose ledger records inline mode is refused without --inline-reason (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" });
+    await assert.rejects(run, /--inline-reason is required for executionMode inline_single_agent/);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-inline-" });
+});
+
+test("upsert-checkpoint-verdict: an explicit --findings-summary wins over the ledger digest (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, {}, { extra: { findingsSummary: "explicit summary passed" } });
+    await run();
+    assert.match(JSON.parse(posted()[0].stdinText).body, /\*\*Findings summary:\*\* explicit summary passed/);
+  }, { prefix: "dev-loops-upsert-ledger-only-explicit-" });
+});
+
+test("parseUpsertCheckpointVerdictCliArgs: --findings-ledger alone suffices on every gate, and --help says so (#3347)", async () => {
+  for (const gate of ["draft_gate", "pre_approval_gate", "review"]) {
+    assert.doesNotThrow(() => parseUpsertCheckpointVerdictCliArgs(["--repo", "owner/repo", "--pr", "7", "--gate", gate, "--head-sha", "a".repeat(40), "--findings-ledger", "x.json"]));
+  }
+  const result = await runNode(["--help"]);
+  assert.match(result.stdout, /on every gate, --findings-ledger alone suffices/);
+  assert.match(result.stdout, /Required unless --findings-ledger is given/);
+  assert.match(result.stdout, /unless a clean --findings-ledger supplies them/);
+  assert.match(result.stdout, /the ledger's executionMode decides/);
+});
+
+test("upsert-checkpoint-verdict: an identity-less ledger is refused with the durable findings-log path shape (#3347, 3379)", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = path.join(tempDir, "enriched.json");
+    await writeFile(ledgerPath, JSON.stringify({ findings: [], overallVerdict: "clean" }), "utf8");
+    const { runChild, calls } = makeGhMock(singleSurfaceLeadingEntries(), { repeatLastOnOverflow: true });
+    await assert.rejects(
+      () => upsertCheckpointVerdict({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: SINGLE_SURFACE_HEAD, findingsLedger: ledgerPath }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir }),
+      /"repo" must be an owner\/name slug \(the expected file is the durable findings log at tmp\/gate-findings\/<owner-name>\/pr-<N>\/<gate>-<headSha>\.json/,
+    );
+    assert.equal(calls.filter((c) => c.args.includes("POST")).length, 0);
+  }, { prefix: "dev-loops-upsert-identityless-ledger-" });
+});
+
+test("upsert-checkpoint-verdict: the unjudged-ledger refusal names the enriched file as the write input and the durable log as --findings-ledger (#3347, 3379)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, {}, { findings: [BODY_FILED_FINDING] });
+    await assert.rejects(run, /its input is the enriched judge-pass --ledger-out file; the durable output path of that write is the --findings-ledger value/);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-unjudged-" });
+});
+
+test("upsert-checkpoint-verdict: a ledger-only inline post under requireFanoutEvidence gets the inline-reason refusal before any post (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" }, { requireFanout: true });
+    await assert.rejects(run, /--inline-reason is required for executionMode inline_single_agent/);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-inline-req-" });
+});
+
+for (const [gate, verdict, nextAction] of [["draft_gate", "findings_present", "stay draft and fix"], ["draft_gate", "blocked", "stay draft and fix"], ["pre_approval_gate", "findings_present", "rerun gate"], ["pre_approval_gate", "blocked", "rerun gate"]]) {
+  test(`upsert-checkpoint-verdict: a ledger-only ${gate} ${verdict} post derives next action "${nextAction}" (#3347)`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, posted } = await postLedgerOnly(tempDir, { overallVerdict: verdict }, { gate, findings: [{ ...BODY_FILED_FINDING, judgeDisposition: "act" }] });
+      await run();
+      assert.match(JSON.parse(posted()[0].stdinText).body, new RegExp(`\\*\\*Next action:\\*\\* ${nextAction}`));
+    }, { prefix: "dev-loops-upsert-ledger-only-table-" });
+  });
+}
+
+test("upsert-checkpoint-verdict: an inline ledger-only draft_gate post on a ready PR is refused before any draft conversion (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted, draftConversions } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" }, { readyPr: true });
+    await assert.rejects(run, /--inline-reason is required for executionMode inline_single_agent/);
+    assert.equal(draftConversions().length, 0);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-ready-inline-" });
+});
+
+test("upsert-checkpoint-verdict: explicit --next-action and --findings-severity-counts win over the ledger-derived values (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    // The ledger holds an unjudged high finding, so derived counts would block the clean floor; the explicit zero counts alone let the post through.
+    const { run, posted } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" }, { gate: "pre_approval_gate", findings: [{ ...BODY_FILED_FINDING, severity: "must-fix" }], extra: { inlineReason: "test", nextAction: "await the maintainer", findingsSeverityCounts: { high: 0, medium: 0, low: 0, question: 0, nit: 0 } } });
+    await run();
+    assert.match(JSON.parse(posted()[0].stdinText).body, /\*\*Next action:\*\* await the maintainer/);
+  }, { prefix: "dev-loops-upsert-ledger-only-explicit-wins-" });
+});
+
+test("upsert-checkpoint-verdict: a partly judged clean ledger keeps its unjudged high finding in the derived counts (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [{ ...BODY_FILED_FINDING, severity: "must-fix" }, { ...BODY_FILED_FINDING, summary: "judged away", judgeDisposition: "reject", judgeReason: "n/a" }];
+    const { run, posted } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" }, { findings, extra: { inlineReason: "test" } });
+    await assert.rejects(run, /Cannot set verdict "clean" for draft_gate: unresolved findings remain at blocking severities/);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-floor-" });
+});
+
+test("upsert-checkpoint-verdict: a ledger-only review post whose ledger records inline mode is refused without --inline-reason (#3347)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, posted } = await postLedgerOnly(tempDir, { executionMode: "inline_single_agent" }, { gate: "review" });
+    await assert.rejects(run, /--inline-reason is required for executionMode inline_single_agent/);
+    assert.equal(posted().length, 0);
+  }, { prefix: "dev-loops-upsert-ledger-only-review-inline-" });
+});
+
+// GATE-COMMENT-BLOCKED-BY: a blocked verdict names its causes; without a findings cause the next action is the operator step.
+test("renderGateReviewCommentBody renders the Blocked by line only on a blocked verdict with causes, and the parser ignores it", () => {
+  const base = {
+    gate: "pre_approval_gate", headSha: "a".repeat(40), repo: "owner/repo", pr: 1, verdict: "blocked",
+    findingsSummary: "none", nextAction: "rerun gate", executionMode: "inline_single_agent", inlineReason: "blocked-by test",
+  };
+  const withCauses = renderGateReviewCommentBody({ ...base, blockedBy: ["unticked_checkboxes", "size_budget"] });
+  assert.match(withCauses, /^\*\*Blocked by:\*\* unticked_checkboxes, size_budget$/m);
+  assert.doesNotMatch(renderGateReviewCommentBody({ ...base, blockedBy: [] }), /Blocked by/);
+  assert.doesNotMatch(renderGateReviewCommentBody({ ...base, verdict: "clean", blockedBy: ["ci"] }), /Blocked by/);
+  assert.equal(parseGateReviewCommentBody(withCauses).verdict, "blocked");
+});
+
+test("deriveEffectiveNextAction names the operator step when no blockedBy cause is findings", () => {
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["unticked_checkboxes"]), "operator step: tick the verified PR-body checkboxes");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "operator step: grant a size waiver or split the PR; wait for CI");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "operator step: grant a size waiver or split the PR");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["ci"]), "operator step: wait for CI");
+});
+
+// AC9/AC10: composeBlockedBy keeps `findings` in a mixed block, or the emitter refuses a legitimate fix round with blocked_without_findings.
+test("composeBlockedBy derives the blocked-by causes for each branch", () => {
+  const unticked = { kind: "unticked spec-of-record Acceptance criteria", item: "AC1" };
+  const cases = [
+    { name: "unticked only", input: { verdict: "blocked", blockers: [unticked] }, expected: ["unticked_checkboxes"] },
+    { name: "act items plus unticked", input: { verdict: "blocked", blockers: [unticked], hasActItems: true }, expected: ["findings", "unticked_checkboxes"] },
+    { name: "a non-checkbox blocker plus unticked", input: { verdict: "blocked", blockers: [unticked, { kind: "round_cap_reached", item: "x" }] }, expected: ["findings", "unticked_checkboxes"] },
+    { name: "a non-checkbox blocker only", input: { verdict: "blocked", blockers: [{ kind: "round_cap_reached", item: "x" }] }, expected: ["findings"] },
+    { name: "no blockers at all falls back to findings", input: { verdict: "blocked" }, expected: ["findings"] },
+    { name: "a non-blocked verdict", input: { verdict: "findings_present", blockers: [unticked], hasActItems: true }, expected: [] },
+    { name: "an escalated size outcome without a waiver", input: { verdict: "blocked", sizeOutcome: "escalate" }, expected: ["size_budget"] },
+    { name: "a block size outcome without a waiver", input: { verdict: "blocked", sizeOutcome: "block" }, expected: ["size_budget"] },
+    { name: "an escalated size outcome with a valid waiver", input: { verdict: "blocked", sizeOutcome: "escalate", sizeWaiverGranted: true }, expected: ["findings"] },
+    { name: "a passing size outcome", input: { verdict: "blocked", sizeOutcome: "pass" }, expected: ["findings"] },
+    { name: "failing CI", input: { verdict: "blocked", ciStatus: "failure" }, expected: ["ci"] },
+    { name: "pending CI", input: { verdict: "blocked", ciStatus: "pending" }, expected: ["ci"] },
+    { name: "green CI", input: { verdict: "blocked", ciStatus: "success" }, expected: ["findings"] },
+    { name: "act items, unticked boxes, size and CI together", input: { verdict: "blocked", blockers: [unticked], hasActItems: true, sizeOutcome: "block", ciStatus: "failure" }, expected: ["findings", "unticked_checkboxes", "size_budget", "ci"] },
+    { name: "size and CI causes on a non-blocked verdict", input: { verdict: "clean", sizeOutcome: "block", ciStatus: "failure" }, expected: [] },
+  ];
+  for (const { name, input, expected } of cases) assert.deepEqual(composeBlockedBy(input), expected, name);
+});
+
+// ---------------------------------------------------------------------------
+// Human-style review: --human-opener-file wraps the same-head pending draft in
+// a collapsed details block under a visible opener and submits it in place.
+// ---------------------------------------------------------------------------
+
+const HUMAN_PENDING_BODY = "### Gate review: `review`\n\n**Next action:** read the findings, none was judged\n\n<!-- dev-loops:finding 0123456789abcdef severity=high angle=correctness round=1 -->\n- a finding";
+const HUMAN_PENDING_REVIEW = { ...OWN_PENDING_REVIEW, body: HUMAN_PENDING_BODY };
+const HUMAN_OPENER = "Thanks, this looks good. One small note on the query builder.";
+
+async function runHumanStyle(tempDir, { submit = "approve", opener = HUMAN_OPENER, extra = {}, pending = [HUMAN_PENDING_REVIEW], findings = [], ledger = { verdict: "clean", overallVerdict: "clean" }, openerIsDir = false, gate = "review" } = {}) {
+  const ledgerPath = await writeReviewGateLedger(tempDir, findings, ledger);
+  const openerPath = path.join(tempDir, "opener.md");
+  if (openerIsDir) await mkdir(openerPath);
+  else if (opener !== null) await writeFile(openerPath, opener, "utf8");
+  const { runChild, calls } = makeGhMock([
+    { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(pending) + "\n" },
+    { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews/8001/events", "--input", "-"], stdout: '{"id":8001,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8001"}\n' },
+  ]);
+  const run = () => upsertCheckpointVerdict({
+    repo: "owner/repo", pr: 17, gate, headSha: SINGLE_SURFACE_HEAD,
+    nextAction: "none — informational review, no re-gate required",
+    findingsLedger: ledgerPath, executionMode: "fanout_fanin",
+    submit, humanOpenerFile: openerPath, interactiveConfirm: true, ...extra,
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+  return { run, calls };
+}
+
+for (const [submit, event] of [["approve", "APPROVE"], ["comment", "COMMENT"]]) {
+  test(`human-style ${submit}: submits the same-head pending draft in place with the opener visible and the report collapsed`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, calls } = await runHumanStyle(tempDir, { submit });
+      const result = await run();
+      assert.equal(result.action, "submitted");
+      assert.equal(result.commentId, 8001);
+      const eventsCalls = calls.filter((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/8001/events"));
+      assert.equal(eventsCalls.length, 1);
+      const payload = JSON.parse(eventsCalls[0].stdinText);
+      assert.equal(payload.event, event);
+      assert.equal(payload.body, `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`);
+      assert.equal(payload.body.slice(0, payload.body.indexOf("<details>")).trim(), HUMAN_OPENER);
+      assert.match(payload.body.slice(payload.body.indexOf("<details>")), FINDING_MARKER_RE);
+      assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
+      assert.equal(calls.some((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")), false);
+    }, { prefix: "dev-loops-upsert-human-style-" });
+  });
+}
+
+// Matrix rows 2 and 3: a judged ledger with findings and an inlineReason round both submit the same review id once, wrapped.
+const HUMAN_LEDGER_ROUNDS = [
+  {
+    name: "a judged ledger with findings",
+    findings: [
+      { severity: "must-fix", angle: "correctness", summary: "act finding text", files: ["src/db.mjs"], line: 2, judgeDisposition: "act" },
+      { severity: "low", angle: "correctness", summary: "defer finding text", files: ["src/db.mjs"], line: 3, judgeDisposition: "defer" },
+    ],
+    ledger: { overallVerdict: "findings_present" },
+    extra: { judgeSpecSource: "issue" },
+  },
+  {
+    name: "an inlineReason round with no judge dispositions",
+    findings: [{ severity: "must-fix", angle: "correctness", summary: "unjudged finding text", files: ["src/db.mjs"], line: 2 }],
+    ledger: { overallVerdict: "findings_present" },
+    extra: { executionMode: "inline_single_agent", inlineReason: "single-agent inline review (test)", judgeSpecSource: "none" },
+  },
+];
+for (const { name, ...round } of HUMAN_LEDGER_ROUNDS) {
+  test(`human-style approve over ${name} submits the same review once, wrapped`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, calls } = await runHumanStyle(tempDir, round);
+      const result = await run();
+      assert.equal(result.action, "submitted");
+      assert.equal(result.commentId, 8001);
+      const eventsCalls = calls.filter((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/8001/events"));
+      assert.equal(eventsCalls.length, 1);
+      const payload = JSON.parse(eventsCalls[0].stdinText);
+      assert.equal(payload.event, "APPROVE");
+      assert.equal(payload.body, `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`);
+    }, { prefix: "dev-loops-upsert-human-style-ledger-" });
+  });
+}
+
+test("human-style keeps the opener's leading indentation and drops only trailing whitespace", async () => {
+  await withTempDir(async (tempDir) => {
+    const { run, calls } = await runHumanStyle(tempDir, { opener: "    indented opener\n\n" });
+    await run();
+    const payload = JSON.parse(calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews/8001/events")).stdinText);
+    assert.ok(payload.body.startsWith("    indented opener\n\n<details>"));
+  }, { prefix: "dev-loops-upsert-human-style-indent-" });
+});
+
+test("parseUpsertCheckpointVerdictCliArgs refuses --human-opener-file combinations with a recovery before the generic guards", () => {
+  const base = ["--repo", "owner/repo", "--pr", "7", "--head-sha", "a".repeat(40), "--gate", "review", "--verdict", "clean", "--findings-summary", "none", "--inline-reason", "test", "--human-opener-file", "f"];
+  for (const extra of [["--auto", "--submit", "approve"], ["--interactive-confirm"], ["--submit", "approve"], ["--interactive-confirm", "--submit", "discard"], ["--interactive-confirm", "--submit", "pending"]]) {
+    let error;
+    try { parseUpsertCheckpointVerdictCliArgs([...base, ...extra]); } catch (e) { error = e; }
+    assert.ok(error, extra.join(" "));
+    assert.match(error.message, /--human-opener-file refused/);
+    assert.match(error.recovery, /interactive submit choice/);
+  }
+});
+
+const HUMAN_REFUSALS = [
+  { name: "no --interactive-confirm", extra: { interactiveConfirm: false }, text: /interactive/i, recovery: /interactive submit choice/ },
+  { name: "--auto", extra: { auto: true }, text: /--auto/, recovery: /interactive submit choice/ },
+  { name: "no --submit", submit: null, text: /--submit/, recovery: /interactive submit choice/ },
+  { name: "--submit pending", submit: "pending", text: /--submit/, recovery: /interactive submit choice/ },
+  { name: "--submit request-changes", submit: "request-changes", text: /--submit/, recovery: /interactive submit choice/ },
+  { name: "--submit discard", submit: "discard", text: /--submit/, recovery: /interactive submit choice/ },
+  { name: "an empty opener file", opener: "  \n", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "a missing opener file", opener: null, text: /ENOENT/, recovery: /edit the opener file/ },
+  { name: "no own same-head pending draft", pending: [], text: /pending/i, recovery: /--submit pending first/ },
+  { name: "a stale-head pending draft", pending: [{ ...HUMAN_PENDING_REVIEW, commit_id: "f".repeat(40) }], text: /pending/i, recovery: /--submit pending first/ },
+  { name: "an opener the issue/PR-id guard refuses", opener: "Fixes #123 for real.", text: /opener|issue/i, recovery: /edit the opener file.*--allowed-refs/ },
+  { name: "an opener path that is a directory", openerIsDir: true, text: /EISDIR/, recovery: /edit the opener file/ },
+  { name: "an opener with an HTML comment", opener: "Hi <!-- hidden -->", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with a details tag", opener: "Hi </details> there", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with a summary tag", opener: "<summary>x</summary>", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed pre block", opener: "<pre>\nfoo", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed script block", opener: "<script>\nx", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed style block", opener: "<style>\nx", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed textarea block", opener: "<textarea>\nx", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with a processing instruction", opener: "<?php\nx", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with a declaration", opener: "<!DOCTYPE x\ny", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with a CDATA section", opener: "<![CDATA[\nx", text: /opener/i, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed backtick fence", opener: "Looks good. Nit:\n```js\nfoo()", text: /fence/, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed tilde fence", opener: "Note:\n~~~\nbar", text: /fence/, recovery: /edit the opener file/ },
+  { name: "an opener with an unclosed indented fence", opener: "  ```\nindented open fence", text: /fence/, recovery: /edit the opener file/ },
+  { name: "a backtick fence closed by a tilde line", opener: "Use this:\n```sh\necho ok\n~~~", text: /fence/, recovery: /edit the opener file/ },
+  { name: "a long fence closed by a shorter fence", opener: "Nit:\n````\nfoo\n```", text: /fence/, recovery: /edit the opener file/ },
+  { name: "an opener line with an operator-owned phrase", opener: "approve merge once CI is green", text: /OPERATOR-OWNED-LINE/, recovery: /edit the opener file to remove the operator-owned line/ },
+  { name: "an opener with a gate line", opener: "Gate: pre_approval_gate", text: /gate/i, recovery: /edit the opener file/ },
+  { name: "an opener with a bold gate line", opener: "**Gate:** draft_gate", text: /gate/i, recovery: /edit the opener file/ },
+  { name: "an opener with a bulleted gate review line", opener: "- Gate review: pre_approval_gate", text: /gate/i, recovery: /edit the opener file/ },
+  { name: "an opener with head SHA and verdict lines", opener: "Head SHA: abcdef1\nVerdict: clean", text: /gate/i, recovery: /edit the opener file/ },
+  { name: "a non-review gate", gate: "draft_gate", text: /--gate review/, recovery: /pass --gate review/ },
+];
+for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~~\nbar\n~~~", "Run:\n````\na\n```\nb\n````", "```npm test``` passes", "Use a < b here.", "Thanks, this looks good to me.", "The gate logic reads well."]) {
+  test(`human-style accepts the balanced-fence opener ${JSON.stringify(opener)}`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run } = await runHumanStyle(tempDir, { opener });
+      assert.equal((await run()).action, "submitted");
+    }, { prefix: "dev-loops-upsert-human-style-fence-ok-" });
+  });
+}
+for (const { name, text, recovery, ...rest } of HUMAN_REFUSALS) {
+  test(`human-style refuses ${name} before any GitHub write, naming its recovery`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { run, calls } = await runHumanStyle(tempDir, rest);
+      let error;
+      try { await run(); } catch (e) { error = e; }
+      assert.ok(error, "expected a refusal");
+      assert.match(error.message, text);
+      assert.match(error.recovery, recovery);
+      assert.match(error.message, recovery);
+      assert.equal(calls.some((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m))), false);
+    }, { prefix: "dev-loops-upsert-human-style-refuse-" });
+  });
+}
+
+test("review gate: an unjudged round puts every locatable finding inline", async () => {
+  await withTempDir(async (tempDir) => {
+    const at = (summary, line) => ({ severity: "must-fix", angle: "correctness", summary, files: ["src/db.mjs"], line });
+    const ledgerPath = await writeReviewGateLedger(tempDir, [at("first finding text", 2), at("second finding text", 3)], { overallVerdict: "findings_present" });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }] }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":906,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-906"}\n' },
+    ]);
+    await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+      nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, judgeSpecSource: "none", executionMode: "fanout_fanin",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.equal(posted.comments.length, 2);
+  }, { prefix: "dev-loops-upsert-review-unjudged-inline-" });
+});
+
+test("review gate: a judged defer or reject finding is never inline; an act finding is", async () => {
+  await withTempDir(async (tempDir) => {
+    const at = (summary, line, judgeDisposition, severity = "must-fix") => ({ severity, angle: "correctness", summary, files: ["src/db.mjs"], line, judgeDisposition });
+    const findings = [at("act finding text", 2, "act"), at("defer finding text", 3, "defer"), at("reject finding text", 3, "reject"), at("trivial deferred wording", 3, "defer", "low")];
+    const ledgerPath = await writeReviewGateLedger(tempDir, findings, { overallVerdict: "findings_present" });
+    const entries = [
+      ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }] }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":905,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-905"}\n' },
+    ];
+    const { runChild, calls } = makeGhMock(entries);
+    await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+      nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, judgeSpecSource: "issue", executionMode: "fanout_fanin",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.equal(posted.comments.length, 1);
+    assert.match(posted.comments[0].body, /act finding text/);
+    assert.doesNotMatch(posted.comments.map((c) => c.body).join("\n"), /defer finding text|reject finding text/);
+    assert.match(posted.body, /trivial deferred wording/);
+    assert.match(posted.body, /defer finding text/);
+    assert.match(posted.body, /reject finding text/);
+  }, { prefix: "dev-loops-upsert-review-act-inline-" });
+});
+
+// An own PENDING review makes the gate verdict create 422, so draft_gate and pre_approval_gate resolve it first.
+const DRAFT_GATE_HEAD = "abc1234000000000000000000000000000000000";
+// The body gh api writes to stdout for the real GitHub 422; stderr carries only the top-level message.
+const ONE_PENDING_REVIEW_BODY = JSON.stringify({ message: "Unprocessable Entity", errors: ["User can only have one pending review per pull request"] }) + "\n";
+const runDraftGateVerdict = async (gate, reviews, { force422 = false, createStderr = "gh: Unprocessable Entity (HTTP 422)\n", createStdout = ONE_PENDING_REVIEW_BODY } = {}) => {
+  const preApproval = gate === "pre_approval_gate";
+  const entries = [
+    ...buildGateCoordinationEntries({
+      isDraft: !preApproval,
+      statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
+      ...(preApproval ? { issueComments: [buildGateComment({ headSha: DRAFT_GATE_HEAD })], reviews: PRE_APPROVAL_READY_REVIEWS } : {}),
+    }),
+    ...(preApproval ? [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefOid,labels"], stdout: '{"baseRefOid":"0000000000000000000000000000000000000000","labels":[]}\n' }] : []),
+    // GitHub 422s the first create while the caller has a pending review.
+    ...(force422 || reviews.some((review) => review.state === "PENDING")
+      ? [{ assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], exitCode: 1, stderr: createStderr, stdout: createStdout }]
+      : []),
+    // The round's own reviews read comes first; the pending-review lookup after the 422 is the second read.
+    { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(reviews) + "\n" },
+    { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(reviews) + "\n" },
+    { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews/8101/events", "--input", "-"], stdout: '{"id":8101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8101"}\n' },
+    { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n' },
+  ];
+  const { runChild, calls } = makeGhMock(entries.map((entry) => ({ ...entry, matchByClaims: true })), { repeatLastOnOverflow: true });
+  const settled = await upsertCheckpointVerdict({
+    repo: "owner/repo",
+    pr: 17,
+    gate,
+    headSha: DRAFT_GATE_HEAD,
+    verdict: "clean",
+    findingsSeverityCounts: { "must-fix": 0, "worth-fixing-now": 0 },
+    findingsSummary: "all good",
+    nextAction: "next",
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: fanoutDisabledRepoRoot, evaluatePrSizeBudget: async () => ({ outcome: "pass", t1SliceLoc: 0, waiver: { t1Valid: false, defaultValid: false } }) })
+    .then((result) => ({ result }), (error) => ({ error }));
+  return { ...settled, calls };
+};
+const isWriteCall = (call) => call.args.includes("POST") || call.args.includes("DELETE") || call.args.includes("PATCH");
+
+for (const gate of ["draft_gate", "pre_approval_gate"]) {
+  test(`${gate} verdict submits an own PENDING tool draft with event COMMENT before it posts`, async () => {
+    const { result, error, calls } = await runDraftGateVerdict(gate, [{ id: 8101, state: "PENDING", commit_id: DRAFT_GATE_HEAD, body: "Reviewer-loop draft verdict: COMMENT\n\nfindings" }]);
+    assert.equal(error, undefined);
+    assert.equal(result.action, "created");
+    const writes = calls.filter(isWriteCall);
+    // The rejected create, the one events submit, then the create that lands.
+    assert.equal(writes.length, 3);
+    assert.ok(writes[1].args.includes("repos/owner/repo/pulls/17/reviews/8101/events"));
+    assert.equal(JSON.parse(writes[1].stdinText).event, "COMMENT");
+    assert.ok(writes[2].args.includes("repos/owner/repo/pulls/17/reviews"));
+  });
+
+  test(`${gate} verdict refuses without a submit or delete when an own PENDING human draft exists`, async () => {
+    const { result, error, calls } = await runDraftGateVerdict(gate, [{ id: 8101, state: "PENDING", commit_id: DRAFT_GATE_HEAD, body: "my half-written review" }]);
+    assert.equal(result, undefined);
+    assert.equal(error.reason, "own_pending_review_blocks_post");
+    assert.equal(error.reviewId, 8101);
+    assert.match(error.recovery, /8101/);
+    // The CLI prints only error and recovery, so the reason and id must be in the printed error text.
+    const printed = JSON.parse(formatCliError(error));
+    assert.match(printed.error, /own_pending_review_blocks_post/);
+    assert.match(printed.error, /8101/);
+    assert.ok(printed.recovery);
+    // No events call and no second create.
+    assert.equal(calls.filter(isWriteCall).length, 1);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  });
+
+  test(`${gate} verdict rethrows the original 422 when no own PENDING review exists`, async () => {
+    const { result, error, calls } = await runDraftGateVerdict(gate, [{ id: 8101, state: "COMMENTED", commit_id: DRAFT_GATE_HEAD, body: "Reviewer-loop draft verdict: COMMENT\n\nfindings" }], { force422: true });
+    assert.equal(result, undefined);
+    assert.match(error.message, /Unprocessable Entity/);
+    assert.equal(calls.filter(isWriteCall).length, 1);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  });
+
+  test(`${gate} verdict rethrows a create failure that is not the one-pending-review 422 without a reviews read or submit`, async () => {
+    const { result, error, calls } = await runDraftGateVerdict(gate, [{ id: 8101, state: "PENDING", commit_id: DRAFT_GATE_HEAD, body: "Reviewer-loop draft verdict: COMMENT\n\nfindings" }], { force422: true, createStderr: "gh: Validation Failed (HTTP 422)\n", createStdout: JSON.stringify({ message: "Validation Failed", errors: [{ resource: "PullRequestReview", code: "custom" }] }) + "\n" });
+    assert.equal(result, undefined);
+    assert.match(error.message, /Validation Failed/);
+    assert.equal(calls.filter(isWriteCall).length, 1);
+    // No reviews-list read follows the failed create, and nothing is submitted.
+    const createIndex = calls.findIndex(isWriteCall);
+    assert.equal(calls.slice(createIndex + 1).some((call) => call.args.some((arg) => String(arg).includes("pulls/17/reviews"))), false);
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  });
+
+  test(`${gate} verdict also submits the tool draft when the one-pending-review text is only in stderr`, async () => {
+    const { result, error } = await runDraftGateVerdict(gate, [{ id: 8101, state: "PENDING", commit_id: DRAFT_GATE_HEAD, body: "Reviewer-loop draft verdict: COMMENT\n\nfindings" }], { createStderr: "gh: User can only have one pending review per pull request (HTTP 422)\n", createStdout: "" });
+    assert.equal(error, undefined);
+    assert.equal(result.action, "created");
+  });
+
+  test(`${gate} verdict posts without an events call when the tool draft is already submitted`, async () => {
+    const { result, error, calls } = await runDraftGateVerdict(gate, [{ id: 8101, state: "COMMENTED", commit_id: DRAFT_GATE_HEAD, body: "Reviewer-loop draft verdict: COMMENT\n\nfindings" }]);
+    assert.equal(error, undefined);
+    assert.equal(result.action, "created");
+    assert.equal(calls.some((call) => call.args.some((arg) => String(arg).endsWith("/events"))), false);
+  });
+}

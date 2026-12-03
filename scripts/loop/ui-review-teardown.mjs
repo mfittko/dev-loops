@@ -15,16 +15,14 @@
  * (packages/core/src/loop/ui-review-teardown.mjs), reading the prior-stage
  * result JSON from disk.
  */
-import { readFileSync, statSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { requireTokenValue, runChild, shellQuote } from "../_cli-primitives.mjs";
 import { loadDevLoopConfig, resolveUiReviewRunRecipe } from "@dev-loops/core/config";
 import { teardown } from "@dev-loops/core/loop/ui-review-teardown";
 import { cleanupWorktree } from "./cleanup-worktree.mjs";
+import { readResultJson } from "./ui-review-diagnose.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-
-const MAX_RESULT_BYTES = 16 * 1024 * 1024;
 
 const USAGE = `Usage:
   ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app]
@@ -41,6 +39,7 @@ Optional:
   --row-manifest <p>       Path to a JSON array of rows to drop (only used with --confirm).
   --confirm                Authorize the destructive steps (row drop + worktree removal + gist deletion).
   --no-stop-app            Do NOT stop the app process (clean shutdown otherwise runs regardless of --confirm).
+  --out <p>                Also write the result JSON to <p> (pass it to the next stage; no shell redirect).
   -h, --help               Show this help.
 Output (stdout, JSON):
   { "ok": bool, "confirmed": bool, "errors": [...], "logs": [...],
@@ -66,6 +65,7 @@ export function parseUiReviewTeardownCliArgs(argv) {
       "row-manifest": { type: "string" },
       confirm: { type: "boolean" },
       "no-stop-app": { type: "boolean" },
+      out: { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -88,30 +88,13 @@ export function parseUiReviewTeardownCliArgs(argv) {
       continue;
     }
     if (token.name === "no-stop-app") { options.stopApp = false; continue; }
+    if (token.name === "out") { options.out = requireTokenValue(token, parseError); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
-  if (options.help) return options;
   if (!options.repoRoot) throw parseError("Missing required --repo-root");
   if (!options.provisionResult) throw parseError("Missing required --provision-result");
   return options;
-}
-
-/** Read + parse a prior-stage result JSON, bounded. Returns null ONLY for a
- * genuinely OMITTED path (`file === undefined`); a SUPPLIED path that can't be
- * stat/read/parsed FAILS CLOSED (throws). A supplied-but-unreadable path silently
- * nulled would let teardown proceed on an incomplete ledger, misreporting rows as
- * none/may-remain off missing input even though a path was explicitly provided. */
-function readResultJson(file) {
-  if (file === undefined) return null;
-  let size;
-  try {
-    size = statSync(file).size;
-  } catch (err) {
-    throw parseError(`cannot read ${file}: ${(err.message ?? err).toString()}`);
-  }
-  if (size > MAX_RESULT_BYTES) throw parseError(`${file} is too large (${size} bytes > ${MAX_RESULT_BYTES} cap)`);
-  return JSON.parse(readFileSync(file, "utf8"));
 }
 
 /** Read + validate an explicit `--row-manifest`. Absent (`undefined`) is the
@@ -122,7 +105,7 @@ function readResultJson(file) {
  * a manifest file was provided. */
 function readRowManifest(file) {
   if (file === undefined) return null;
-  const manifestJson = readResultJson(file); // present but unreadable/unparseable throws
+  const manifestJson = readResultJson(file, parseError); // present but unreadable/unparseable throws
   if (Array.isArray(manifestJson)) return manifestJson;
   if (Array.isArray(manifestJson?.rows)) return manifestJson.rows;
   throw parseError(`--row-manifest ${file} is malformed: expected a JSON array or { "rows": [...] }`);
@@ -272,8 +255,7 @@ async function dropRows({ rows }, { deleteCommand, cwd, run = runChild }) {
   // POSIX single-quote the cwd — it is interpolated into a shell `cd`, and a
   // git-branch-derived worktree path may carry `$()`/backtick command-
   // substitution chars that would otherwise execute during a confirmed teardown.
-  const quotedCwd = `'${cwd.replace(/'/g, "'\\''")}'`;
-  const res = await run("sh", ["-c", `cd ${quotedCwd} && ${deleteCommand}`], env);
+  const res = await run("sh", ["-c", `cd ${shellQuote(cwd)} && ${deleteCommand}`], env);
   if (res.code === 0) {
     // `dropped` is the number of manifested mutating steps requested for deletion,
     // not a confirmed DB-row count — the by-session deleteCommand returns none.
@@ -294,9 +276,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const options = parseUiReviewTeardownCliArgs(argv);
   if (options.help) { stdout.write(`${USAGE}\n`); return; }
 
-  const provisionResult = readResultJson(options.provisionResult);
-  const driveResult = readResultJson(options.driveResult);
-  const reportResult = readResultJson(options.reportResult);
+  const provisionResult = readResultJson(options.provisionResult, parseError);
+  const driveResult = readResultJson(options.driveResult, parseError);
+  const reportResult = readResultJson(options.reportResult, parseError);
   const rowManifest = readRowManifest(options.rowManifest);
 
   // The row-delete command lives in the branch's (worktree) config and runs in the
@@ -330,7 +312,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       log: (msg) => stderr.write(`[ui-review-teardown] ${msg}\n`),
     },
   );
-  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, stdout, stderr, ok: result.ok });
+  process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr, ok: result.ok, out: options.out });
 }
 
 if (isDirectCliRun(import.meta.url)) {

@@ -2,7 +2,9 @@
 
 ## Status
 
-Accepted — 2026-11-02 ([issue 2999](https://github.com/mfittko/dev-loops/issues/2999)).
+Superseded by [0337](0337-gate-fix-pass-pushes-in-the-full-phase-no-delta-review.md) — 2026-11-29 ([issue 2937](https://github.com/mfittko/dev-loops/issues/2937))
+
+Accepted — 2026-11-02 ([issue 2999](https://github.com/mfittko/dev-loops/issues/2999)). Slice D3 of issue 2937 deleted the sequence close and its admission lock.
 
 Amends [0219](0219-sanctioned-close-of-an-abandoned-gate-fix-sequence.md) in three places: the command spelling (decision 8), the grace period, which is the runner TTL `resolveStaleRunnerMaxAgeMs` (decision 7), and the liveness rule, which is activity-based (decision 6). Accepted records remain unchanged.
 

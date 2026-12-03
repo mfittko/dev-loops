@@ -41,7 +41,7 @@ test("refiner agent defines the approved phase-refinement contract", async () =>
     /include every explicit acceptance criterion, definition-of-done item, and non-goal/i,
     /Proposed DoD/i,
     /explicit non-goals/i,
-    /explicit risks, watchpoints, and unresolved questions/i,
+    /explicit risks and unresolved questions, each resolved before the refinement is ready: an AC row, a non-goal or a named follow-up issue/i,
     /validation steps and tests to write first/i,
     /parallel fresh-context fan-out\/fan-in/i,
     /variant-a.+variant-b|variant-b.+variant-a/is,
@@ -210,18 +210,10 @@ test("lightweight non-durable check accepts a valid fixture and fails each broke
 });
 
 test("local workflow docs define tracker-backed local canonicality and no-dup rules", async () => {
-  const [workflowDoc, localImplSkill, scriptsReadme] = await Promise.all([
-    readRepo("docs/IMPLEMENTATION_WORKFLOW.md"),
+  const [localImplSkill, scriptsReadme] = await Promise.all([
     readRepo("skills/local-implementation/SKILL.md"),
     readRepo("scripts/README.md"),
   ]);
-
-  assertMatchesAll(workflowDoc, [
-    /Tracker-backed local issue spec/i,
-    /tracker issue is the durable canonical spec/i,
-    /resolve-tracker-local-spec\.mjs/i,
-    /do \*\*not\*\* also maintain.*Phase Plan.*for that same tracker-backed session/i,
-  ], "docs/IMPLEMENTATION_WORKFLOW.md");
 
   assertMatchesAll(localImplSkill, [
     /Local implementation supports these spec-of-record inputs/i,
@@ -274,44 +266,18 @@ test("worktree guidance docs define the canonical checkout-isolation contract", 
   });
 
 
-test("phase-truth docs agree that Phase 8 is active and Phase 7 is deferred", async () => {
-  const [plan, docsIndex, implementationState, phase7, phase8, agents] = await Promise.all([
-    readRepo("PLAN.md"),
-    readRepo("docs/index.md"),
-    readRepo("docs/IMPLEMENTATION_STATE.md"),
-    readRepo("docs/phases/phase-7.md"),
-    readRepo("docs/phases/phase-8.md"),
-    readRepo("AGENTS.md"),
-  ]);
-
-  assert.match(plan, /Current active phase[\s\S]*Phase 8/i);
-  assert.match(plan, /Phase 7[\s\S]*deferred/i);
-
-  assert.match(docsIndex, /Active local phase doc[\s\S]*phase-8\.md/i);
+test("AGENTS keeps the one-phase-at-a-time rule and points to no deleted phase-flow doc", async () => {
+  const agents = await readRepo("AGENTS.md");
 
   assert.match(agents, /Implement one phase at a time/i);
-  assert.match(agents, /reprioritization exception/i);
-  assert.match(agents, /Implementation State\]\(docs\/IMPLEMENTATION_STATE\.md\)/i);
+  assert.doesNotMatch(agents, /IMPLEMENTATION_STATE|IMPLEMENTATION_WORKFLOW|PLAN\.md|docs\/phases/);
+});
 
-  assert.match(implementationState, /Phase 7 second-repo pilot is deferred, not completed/i);
-  assert.match(implementationState, /Phase 8 is the active durable phase/i);
-  assert.match(implementationState, /explicit deviation from the repo's normal one-phase-at-a-time guidance/i);
-  assert.match(implementationState, /Active phase: `phase-8`/i);
-  assert.match(implementationState, /Status: `active \(slice-1-implemented; additional Phase 8 closure work pending\)`/i);
-  assert.doesNotMatch(implementationState, /Active phase: `phase-7`/i);
+test("local-implementation links the consumer bootstrap templates", async () => {
+  const skill = await readRepo("skills/local-implementation/SKILL.md");
 
-  assert.match(phase7, /## Status[\s\S]*deferred/i);
-  assert.match(phase7, /Phase 8 was pulled forward ahead of this pilot/i);
-
-  assert.match(phase8, /## Status[\s\S]*active \(slice-1-implemented; additional Phase 8 closure work pending\)/i);
-  assert.match(phase8, /Phase 8 was pulled forward ahead of the deferred Phase 7 pilot/i);
-  assert.match(phase8, /\.pi\/dev-loop\/defaults\.yaml/i);
-  assert.match(phase8, /\.pi\/dev-loop\/settings\.yaml/i);
-  assert.match(phase8, /settings\.\*`?[^\n]*overrides\.\*`?[^\n]*defaults\.\*`?[^\n]*built-in defaults/i);
-  assert.match(phase8, /shipped-defaults vs repo-local-settings ownership/i);
-  assert.doesNotMatch(phase8, /durable-vs-session split/i);
-  assert.doesNotMatch(phase8, /session \(gitignored\) config/i);
-  assert.doesNotMatch(phase8, /defaults\.json|overrides\.json/i);
+  assert.match(skill, /\(\.\.\/dev-loop\/templates\/bootstrap-implementation-state\.md\)/);
+  assert.match(skill, /\(\.\.\/dev-loop\/templates\/bootstrap-implementation-workflow\.md\)/);
 });
 
 test("AGENTS stays compact and resolver-first", async () => {
@@ -345,9 +311,11 @@ test("refinement docs and prompts wire the optional audit handoff into the refin
     /scope\/AC/i,
     /DoD/i,
     /explicit non-goal \/ defer|non-goal\/defer/i,
-    /risk\/watchpoint/i,
+    /explicit non-goal \/ defer, or risk(?!\/)/i,
     /not.+rewrite or broaden/i,
   ], "agents/refiner.agent.md");
+  assert.doesNotMatch(refinerAgent, /watchpoint/i);
+  assertMatchesAll(await readRepo("skills/loop-grill/SKILL.md"), [/names no open watchpoint, unconfirmed claim or open question/], "skills/loop-grill/SKILL.md");
   assertRuleOwned("REFINER-NO-INVENT-AUDIT-FINDINGS", "agents/refiner.agent.md");
   // Owned-text check — marker survival alone must not mask dropping the no-invent clause.
   assert.match(extractOwnedText(refinerAgent, "REFINER-NO-INVENT-AUDIT-FINDINGS"), /invent audit findings/i);
@@ -377,6 +345,11 @@ test("coordinator.agent.md does NOT exist as a file", async () => {
   );
 });
 
+test("ARTIFACT-TRACKER-ISSUE-REFINEMENT-FLOOR: merge conditions go on a prose line, not in a matrix row (#3708)", async () => {
+  assert.match(await readRepo("skills/docs/artifact-authority-contract.md"), /Merge conditions, outside the checklist:/);
+  assert.match(await readRepo("skills/loop-grill/SKILL.md"), /merge_condition_row/);
+});
+
 test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judge and the developer checklist apply it (#3425)", async () => {
   assertRuleOwned("REFINE-STATE-RECOVERY-ROWS", "agents/refiner.agent.md");
   const owned = extractOwnedText(await readRepo("agents/refiner.agent.md"), "REFINE-STATE-RECOVERY-ROWS");
@@ -386,4 +359,10 @@ test("REFINE-STATE-RECOVERY-ROWS: refiner owns the rule; grill, docs-grill, judg
   assert.match(await readRepo("skills/docs/docs-grill-step.md"), /REFINE-STATE-RECOVERY-ROWS/);
   assert.match(await readRepo("agents/judge.agent.md"), /REFINE-STATE-RECOVERY-ROWS[^]*Never classify it as scope drift/);
   assert.match(await readRepo("packages/core/src/config/extension-defaults.yaml"), /"C4: [^"]*REFINE-STATE-RECOVERY-ROWS/);
+});
+
+test("GRILL-SUBLOOP-HONEST-HANDOFF: an open watchpoint, unconfirmed claim or open question blocks grill-clean (#3530)", async () => {
+  const owned = extractOwnedText(await readRepo("docs/refinement-grill-state-graph.md"), "GRILL-SUBLOOP-HONEST-HANDOFF");
+  assert.match(owned, /open watchpoint.+unconfirmed claim.+open question/is);
+  assert.match(owned, /N unresolved items/);
 });

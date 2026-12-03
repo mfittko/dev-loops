@@ -16,7 +16,6 @@ import {
   DEV_LOOP_ROUTE_KIND,
   DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND,
   DEV_LOOP_STATUS,
-  DEV_LOOP_STATUS_REPORT_KIND,
   DEV_LOOP_TARGET_KIND,
   DEV_LOOP_TARGET_PREFERENCE,
   DEV_LOOP_VARIATION_PARAMETER_CONTRACT,
@@ -29,7 +28,6 @@ import {
   PUBLIC_DEV_LOOP_GATE_CONTRACT,
   publicContractUrl,
   readFile,
-  resolveAuthoritativeDevLoopStatus,
   resolveAuthoritativeStartupResumeBundle,
   RETROSPECTIVE_CHECKPOINT_STATE,
   test,
@@ -113,7 +111,9 @@ test("mode=durable_auto on inspect_state preserves inspect routing with authorit
 });
 
 test("mode=durable_auto explicit parameter beats the default bounded_handoff mode", () => {
-  const withDefault = evaluatePublicDevLoopRouting({
+  // targetPreference keeps both calls on the routed path, so the gate and strategy checks compare
+  // real routes and not two fail-closed reconcile results.
+  const base = {
     intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
     currentState: {
       target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
@@ -122,24 +122,18 @@ test("mode=durable_auto explicit parameter beats the default bounded_handoff mod
       status: DEV_LOOP_STATUS.ACTIVE,
       authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
     },
-  });
-
-  const withExplicitMode = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-  });
+    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
+  };
+  const withDefault = evaluatePublicDevLoopRouting(base);
+  const withExplicitMode = evaluatePublicDevLoopRouting({ ...base, mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO });
 
   assert.equal(withDefault.executionMode, DEV_LOOP_EXECUTION_MODE.BOUNDED_HANDOFF);
   assert.equal(withExplicitMode.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(withDefault.selectedGate, withExplicitMode.selectedGate);
-  assert.equal(withDefault.selectedStrategy, withExplicitMode.selectedStrategy);
+  assert.equal(withExplicitMode.publicEntrypoint, PUBLIC_DEV_LOOP_ENTRYPOINT); // "auto dev loop" translation
+  for (const result of [withDefault, withExplicitMode]) {
+    assert.equal(result.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
+    assert.equal(result.selectedStrategy, INTERNAL_DEV_LOOP_STRATEGY.COPILOT_PR_FOLLOWUP);
+  }
 });
 
 test("mode=durable_auto for waiting states sets auto_healthy_wait semantics", () => {
@@ -404,26 +398,6 @@ test("unrecognized targetPreference value fails closed", () => {
 });
 
 // Representative translation: formerly name-shaped intent → parameterized dev-loop form
-test("representative translation: 'auto dev loop' → mode=durable_auto with continue_current", () => {
-  // "auto dev loop" → dev-loop --mode durable_auto
-  const result = evaluatePublicDevLoopRouting({
-    intent: DEV_LOOP_PUBLIC_INTENT.CONTINUE_CURRENT,
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    mode: DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO,
-    targetPreference: DEV_LOOP_TARGET_PREFERENCE.PREFER_GITHUB_FIRST,
-  });
-
-  assert.equal(result.publicEntrypoint, PUBLIC_DEV_LOOP_ENTRYPOINT);
-  assert.equal(result.executionMode, DEV_LOOP_EXECUTION_MODE.DURABLE_AUTO);
-  assert.equal(result.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
-});
-
 test("representative translation: 'auto dev loop on issue 112' → auto_continue_current on issue with durable_auto", () => {
   // "auto dev loop on issue 112" → dev-loop --intent auto_continue_current (issue-scoped authoritative state)
   const result = evaluatePublicDevLoopRouting({
@@ -673,6 +647,26 @@ test("authoritative startup/resume bundle routes normally when checkpoint is mis
   assert.doesNotMatch(bundle.nextAction, /Complete or explicitly skip/i);
 });
 
+test("authoritative startup/resume bundle fails closed when retrospective checkpoint input is invalid", () => {
+  const bundle = resolveAuthoritativeStartupResumeBundle({
+    currentState: {
+      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
+      ownership: DEV_LOOP_ACTOR.COPILOT,
+      nextActor: DEV_LOOP_ACTOR.COPILOT,
+      status: DEV_LOOP_STATUS.ACTIVE,
+      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
+    },
+    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
+    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
+    loopState: "copilot_followup_active",
+    retrospectiveCheckpointState: "bogus",
+  });
+
+  assert.equal(bundle.bundleKind, DEV_LOOP_STARTUP_RESUME_BUNDLE_KIND.NEEDS_RECONCILE);
+  assert.equal(bundle.selectedGate, DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE);
+  assert.match(bundle.reason, /retrospective checkpoint-state/i);
+});
+
 test("authoritative startup/resume bundle preserves inspect semantics despite missing retrospective checkpoint", () => {
   const bundle = resolveAuthoritativeStartupResumeBundle({
     intent: DEV_LOOP_PUBLIC_INTENT.INSPECT_STATE,
@@ -694,27 +688,6 @@ test("authoritative startup/resume bundle preserves inspect semantics despite mi
   assert.equal(bundle.selectedGate, DEV_LOOP_GATE.COPILOT_PR_FOLLOWUP);
 });
 
-test("authoritative status fails closed when retrospective checkpoint input is invalid", () => {
-  const report = resolveAuthoritativeDevLoopStatus({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "copilot_followup_active",
-    retrospectiveCheckpointState: "bogus",
-  });
-
-  assert.equal(report.statusKind, DEV_LOOP_STATUS_REPORT_KIND.NEEDS_RECONCILE);
-  assert.equal(report.selectedGate, DEV_LOOP_GATE.FAIL_CLOSED_RECONCILE);
-  assert.match(report.reason, /retrospective checkpoint-state/i);
-});
-
-
 test("authoritative startup/resume bundle keeps the routed nextAction on a missing retrospective checkpoint", () => {
   const bundle = resolveAuthoritativeStartupResumeBundle({
     currentState: {
@@ -735,28 +708,6 @@ test("authoritative startup/resume bundle keeps the routed nextAction on a missi
   assert.equal(bundle.contractTrace.stateRefresh.loopState, "copilot_followup_active");
   assert.equal(bundle.contractTrace.stateRefresh.artifactState, DEV_LOOP_ARTIFACT_STATE.OPEN);
   assert.equal(bundle.contractTrace.stateRefresh.issueLinkageResolution, DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE);
-});
-
-test("authoritative status keeps the routed nextAction on a missing retrospective checkpoint", () => {
-  const report = resolveAuthoritativeDevLoopStatus({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "copilot_followup_active",
-    retrospectiveCheckpointState: RETROSPECTIVE_CHECKPOINT_STATE.MISSING,
-  });
-
-  assert.equal(report.statusKind, DEV_LOOP_STATUS_REPORT_KIND.RESOLVED);
-  assert.doesNotMatch(report.nextAction, /Complete or explicitly skip/i);
-  assert.equal(report.contractTrace.stateRefresh.loopState, "copilot_followup_active");
-  assert.equal(report.contractTrace.stateRefresh.artifactState, DEV_LOOP_ARTIFACT_STATE.OPEN);
-  assert.equal(report.contractTrace.stateRefresh.issueLinkageResolution, DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE);
 });
 
 test("missing retrospective checkpoint leaves the contract trace classification unchanged", () => {
@@ -799,45 +750,4 @@ test("authoritative startup/resume bundle carries refreshed wait-state trace con
   assert.equal(bundle.contractTrace.stateRefresh.boundaryKind, "startup_resume_refresh");
   assert.equal(bundle.contractTrace.stateRefresh.loopState, "waiting_for_copilot_review");
   assert.equal(bundle.contractTrace.stateRefresh.artifactState, DEV_LOOP_ARTIFACT_STATE.OPEN);
-});
-
-test("authoritative status carries resolved wait-state trace context", () => {
-  const report = resolveAuthoritativeDevLoopStatus({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.WAITING,
-      authorization: DEV_LOOP_AUTHORIZATION.NEEDS_CONFIRMATION,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "waiting_for_copilot_review",
-  });
-
-  assert.equal(report.statusKind, DEV_LOOP_STATUS_REPORT_KIND.RESOLVED);
-  assert.equal(report.contractTrace.decision.contractClassification, DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION.HEALTHY_WAIT);
-  assert.equal(report.contractTrace.stateRefresh.boundaryKind, "authoritative_status_refresh");
-  assert.equal(report.contractTrace.stateRefresh.loopState, "waiting_for_copilot_review");
-  assert.equal(report.contractTrace.stateRefresh.artifactState, DEV_LOOP_ARTIFACT_STATE.OPEN);
-});
-
-test("authoritative status carries contract trace classification on a missing retrospective checkpoint", () => {
-  const report = resolveAuthoritativeDevLoopStatus({
-    currentState: {
-      target: { kind: DEV_LOOP_TARGET_KIND.PR, pr: 88 },
-      ownership: DEV_LOOP_ACTOR.COPILOT,
-      nextActor: DEV_LOOP_ACTOR.COPILOT,
-      status: DEV_LOOP_STATUS.ACTIVE,
-      authorization: DEV_LOOP_AUTHORIZATION.AUTHORIZED,
-    },
-    artifactState: DEV_LOOP_ARTIFACT_STATE.OPEN,
-    issueLinkageResolution: DEV_LOOP_ISSUE_LINKAGE_RESOLUTION.NOT_APPLICABLE,
-    loopState: "copilot_followup_active",
-    retrospectiveCheckpointState: RETROSPECTIVE_CHECKPOINT_STATE.MISSING,
-  });
-
-  assert.equal(report.statusKind, DEV_LOOP_STATUS_REPORT_KIND.RESOLVED);
-  assert.notEqual(report.contractTrace.stopReason.classification, DEV_LOOP_CONTRACT_TRACE_CLASSIFICATION.RECONCILE);
-  assert.equal(report.contractTrace.stateRefresh.boundaryKind, "authoritative_status_refresh");
 });

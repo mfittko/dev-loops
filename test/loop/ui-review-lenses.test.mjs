@@ -1,7 +1,11 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 
 import {
+  runCli,
   UI_REVIEW_LENS_NAMES,
   UI_REVIEW_OUTCOMES,
   convergeUiReviewLenses,
@@ -403,9 +407,11 @@ test('a merged defect is credited to its primary (winning) criterion; the loser 
 
 test('coverage audit reports per-AC covered/uncovered and which findings map to each', () => {
   const twoAc = ['first criterion', 'second criterion'];
-  const { coverage } = convergeUiReviewLenses(lensSet({
+  const { outcome, coverage } = convergeUiReviewLenses(lensSet({
     a11y: [F({ acceptanceCriterionRef: 'AC1', severity: 'low' })],
   }), opts({ acceptanceCriteria: twoAc }));
+  // A coverage gap (an AC covered by neither a finding nor a check) continues rather than satisfies.
+  assert.equal(outcome, UI_REVIEW_OUTCOMES.CONTINUE);
   assert.deepEqual(coverage.covered, ['AC1']);
   assert.deepEqual(coverage.uncovered, ['AC2']);
   assert.equal(coverage.satisfiedBarMet, false);
@@ -425,15 +431,6 @@ test('coverage-met by findings over every AC (no must-fix) ⇒ satisfied', () =>
   }), opts({ acceptanceCriteria: twoAc }));
   assert.equal(coverage.satisfiedBarMet, true);
   assert.equal(outcome, UI_REVIEW_OUTCOMES.SATISFIED);
-});
-
-test('coverage-gap (an AC covered by neither a finding nor a check) ⇒ NOT satisfied (continue)', () => {
-  const twoAc = ['first criterion', 'second criterion'];
-  const { outcome, coverage } = convergeUiReviewLenses(lensSet({
-    a11y: [F({ acceptanceCriterionRef: 'AC1', severity: 'low' })],
-  }), opts({ acceptanceCriteria: twoAc }));
-  assert.equal(outcome, UI_REVIEW_OUTCOMES.CONTINUE);
-  assert.deepEqual(coverage.uncovered, ['AC2']);
 });
 
 test('coverage by a PASS: findings on some ACs + affirmative checks on the rest ⇒ satisfied', () => {
@@ -476,4 +473,35 @@ test('converge fails closed on a malformed checked-criteria mark rather than sil
 test('converge fails closed when the acceptance-criteria list is missing', () => {
   assert.throws(() => convergeUiReviewLenses(lensSet({ a11y: [F()] })), /refusing to converge/);
   assert.throws(() => convergeUiReviewRouteFindings([{ lens: 'a11y', ...F() }]), /refusing to converge/);
+});
+
+test('runCli names the --input file when it is malformed JSON or not a plain object', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-bad-'));
+  try {
+    const bad = join(dir, 'bad.json');
+    await writeFile(bad, '{ not json', 'utf8');
+    assert.throws(() => runCli(['--input', bad], { stdout: { write() {} } }), (error) => error.message.includes(`Cannot read --input ${bad}`));
+    const list = join(dir, 'list.json');
+    await writeFile(list, '[]', 'utf8');
+    assert.throws(() => runCli(['--input', list], { stdout: { write() {} } }), (error) => error.message.includes(`--input ${list} must hold a JSON object`));
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
+
+test('runCli converges a fixture file and prints the same JSON as the seam', async () => {
+  const dir = await mkdtemp(join(tmpdir(), 'ui-review-converge-'));
+  try {
+    const input = { findings: [{ lens: 'a11y', ...F() }], acceptanceCriteria: AC };
+    const file = join(dir, 'input.json');
+    await writeFile(file, JSON.stringify(input), 'utf8');
+    let out = '';
+    assert.equal(runCli(['--input', file], { stdout: { write: (chunk) => { out += chunk; } } }), 0);
+    const { findings, ...options } = input;
+    assert.deepEqual(JSON.parse(out), convergeUiReviewRouteFindings(findings, options));
+    assert.equal(JSON.parse(out).outcome, UI_REVIEW_OUTCOMES.SATISFIED);
+    assert.throws(() => runCli([], { stdout: { write() {} } }), /Missing required --input/);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });

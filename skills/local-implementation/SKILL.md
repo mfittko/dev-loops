@@ -17,14 +17,14 @@ Canonical owner for the internal `local_implementation` route behind the public 
 
 Use it only after the public dispatcher has already resolved `selectedStrategy: local_implementation`. This skill owns the local phase procedure and artifact discipline for that route; it does not redefine the shipped runtime semantics of helper CLIs, shared loop logic, or extension commands.
 
-Read the authoritative public routing contract at [Public Dev Loop Contract](../docs/public-dev-loop-contract.md) and keep any repository-specific decisions grounded in [Project Plan](../../PLAN.md), durable phase docs, source, tests, config, and actual validation commands.
+Read the authoritative public routing contract at [Public Dev Loop Contract](../docs/public-dev-loop-contract.md) and keep any repository-specific decisions grounded in Project Plan (`PLAN.md`), durable phase docs, source, tests, config, and actual validation commands.
 For UI validation under `dev-loop`, see [UI Validation Contract](../docs/ui-validation-contract.md), [UI Smoke Harness](../docs/ui-smoke-harness.md), [UI Artifact Contract](../docs/ui-artifact-contract.md), and [UI Designer Review Loop](../docs/ui-designer-review-loop.md) (designer + `uiReviewMode: vision`).
 
 ## Minimal required project inputs
 
 For a new project, the only required inputs are:
 
-1. [Project Plan](../../PLAN.md)
+1. Project Plan (`PLAN.md`)
 2. [this skill file](./SKILL.md)
 
 Everything else is optional and may be bootstrapped by this skill.
@@ -36,7 +36,7 @@ Read the canonical entrypoint briefing first: [Entrypoint Strategies](../docs/en
 - [Agent Instructions](../../AGENTS.md) (repo constitution)
 - [Public Dev Loop Contract](../docs/public-dev-loop-contract.md)
 - [Retrospective Checkpoint Contract](../docs/retrospective-checkpoint-contract.md) (when async state applies)
-- [Project Plan](../../PLAN.md) and phase/tracker docs when relevant
+- Project Plan (`PLAN.md`) and phase/tracker docs when relevant
 - Relevant issue/PR, validation surface, and task files
 
 Treat missing optional files as normal bootstrap conditions, not errors.
@@ -115,10 +115,10 @@ Follow [Anti-patterns](../docs/anti-patterns.md) for the general tooling-interna
 - <!-- rule: LOCAL-TEST-FIRST-COVERAGE --> You MUST work **test-first** for all non-trivial logic; coverage thresholds are owned by [VALIDATE-COVERAGE-THRESHOLD](../docs/validation-policy.md).
 - Log detailed iteration artifacts under `tmp/` using the required structure below.
 - Spec-of-record split (phase-doc-backed vs. tracker-backed vs. lightweight): see [Tracker-backed local implementation](#tracker-backed-local-implementation) above.
-- When a phase changes durable product truth in ways `PLAN.md` should express (for example command surface, accepted product decisions, resolved open questions, or scope changes), update [Project Plan](../../PLAN.md) before closing the phase.
+- When a phase changes durable product truth in ways `PLAN.md` should express (for example command surface, accepted product decisions, resolved open questions, or scope changes), update Project Plan (`PLAN.md`) before closing the phase.
 - Branch, commit, pre-approval-gate, and finalization mechanics: see [Branch / review / merge policy](#branch--review--merge-policy), [Commit policy](#commit-policy), and [Implementation loop for the phase](#implementation-loop-for-the-phase) below.
 - When subagents are used, log what each subagent was asked to do and what it concluded.
-- If [Project Plan](../../PLAN.md) is too rough or ambiguous to safely start the current phase, do not guess: run a clarification/interview step with the user first.
+- If Project Plan (`PLAN.md`) is too rough or ambiguous to safely start the current phase, do not guess: run a clarification/interview step with the user first.
 
 ## Structural quality
 
@@ -140,7 +140,7 @@ node scripts/loop/detect-change-scope.mjs
 ## Deterministic logging structure
 
 Treat the workflow as three layers:
-- [Project Plan](../../PLAN.md) = strategic product and architecture truth
+- Project Plan (`PLAN.md`) = strategic product and architecture truth
 - [Phase Plan](../../docs/phases/phase-x.md) or the canonical tracker issue = durable per-phase plan and acceptance criteria for the active local session
 - `tmp/` = temporary local execution audit trail and machine-friendly continuation state
 
@@ -177,17 +177,17 @@ Use deterministic helper scripts from `../dev-loop/scripts/` (the sibling `skill
 If these files are missing, create them from the `../dev-loop/templates/` directory before continuing:
 
 - missing [Agent Instructions](../../AGENTS.md) -> create from [Bootstrap Agents Template](../dev-loop/templates/bootstrap-agents.md)
-- missing [Implementation State](../../docs/IMPLEMENTATION_STATE.md) -> create from [Bootstrap Implementation State Template](../dev-loop/templates/bootstrap-implementation-state.md)
-- missing [Implementation Workflow](../../docs/IMPLEMENTATION_WORKFLOW.md) -> create from [Bootstrap Implementation Workflow Template](../dev-loop/templates/bootstrap-implementation-workflow.md)
+- missing Implementation State (`docs/IMPLEMENTATION_STATE.md`) -> create from [Bootstrap Implementation State Template](../dev-loop/templates/bootstrap-implementation-state.md)
+- missing Implementation Workflow (`docs/IMPLEMENTATION_WORKFLOW.md`) -> create from [Bootstrap Implementation Workflow Template](../dev-loop/templates/bootstrap-implementation-workflow.md)
 - missing [Phase Plan](../../docs/phases/phase-x.md) for the active phase -> create from [Phase Doc Template](../dev-loop/templates/phase-doc.md)
 - missing `tmp/phases/index.json` -> create or reinitialize it
 
-The bootstrap files are support infrastructure; the layers in [Deterministic logging structure](#deterministic-logging-structure) stay authoritative. For tracker-backed sessions, do not bootstrap a duplicate local phase doc.
+The bootstrap files are support infrastructure; the layers in [Deterministic logging structure](#deterministic-logging-structure) stay authoritative. For tracker-backed sessions, do not bootstrap a duplicate local phase doc. A tracker-backed session in this source repository does not recreate the files that ADR 0340 deletes (`PLAN.md`, `docs/IMPLEMENTATION_STATE.md`, `docs/IMPLEMENTATION_WORKFLOW.md`, `docs/phases/`).
 
 For bootstrap/setup phases, do not mark the phase `completed` or `awaiting-finalization` until the expected durable support files for the chosen workflow contract actually exist in the repository. Temporary `tmp/` execution artifacts do not need to be committed.
 ## Plan sufficiency check
 
-Before phase planning, check whether [Project Plan](../../PLAN.md) contains enough information to proceed safely.
+Before phase planning, check whether Project Plan (`PLAN.md`) contains enough information to proceed safely.
 
 At minimum, the current phase needs enough information to infer:
 - the goal of the phase
@@ -206,8 +206,8 @@ When the plan is insufficient, use one of these modes:
 - prefer a short interview or wizard-style sequence over one giant question dump
 - record the answers in `Clarification Log` (`tmp/phases/phase-x/clarification.md`)
 - update [Phase Plan](../../docs/phases/phase-x.md) with clarified durable phase intent, scope, or acceptance criteria
-- update [Project Plan](../../PLAN.md) only if the clarified information is durable product/project truth beyond the current phase
-- update [Implementation State](../../docs/IMPLEMENTATION_STATE.md) if the clarification changes the next phase boundary
+- update Project Plan (`PLAN.md`) only if the clarified information is durable product/project truth beyond the current phase
+- update Implementation State (`docs/IMPLEMENTATION_STATE.md`) if the clarification changes the next phase boundary
 
 ### Mode B — auto clarification
 Use this when the user explicitly asks for an auto option, says to just proceed, or is clearly optimizing for speed over discussion.
@@ -225,7 +225,7 @@ Do not begin fan-out planning until the current phase is sufficiently specified,
 
 ## Determine where to resume
 
-Read [Implementation State](../../docs/IMPLEMENTATION_STATE.md) and identify the next unfinished phase.
+Read Implementation State (`docs/IMPLEMENTATION_STATE.md`) and identify the next unfinished phase.
 Read [Phase Plan](../../docs/phases/phase-x.md) for that phase if it exists.
 
 If `tmp/phases/index.json` exists locally, use it as a fast index for prior artifacts.
@@ -235,7 +235,7 @@ If the state file is ambiguous, resolve ambiguity conservatively:
 - prefer the earliest clearly unfinished phase
 - do not skip ahead
 - note the ambiguity in the phase plan audit log under `tmp/`
-- if this is a first-run bootstrap, start from the earliest phase implied by [Project Plan](../../PLAN.md)
+- if this is a first-run bootstrap, start from the earliest phase implied by Project Plan (`PLAN.md`)
 
 ## Phase planning loop
 
@@ -406,7 +406,7 @@ Implementation tasks MUST be dispatched to dedicated specialist agents per this 
 | Review-comment follow-up, PR fix commits | `fixer` |
 
 For each delegated task:
-- a `fixer` dispatch is never a prose brief: emit its work order with `scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase commit_only (--threads-file <capture-review-threads.mjs --repo <owner/name> --pr <n> --unresolved --bodies output; list-review-threads.mjs --unresolved-only output is also accepted> | --act-list-file <judge-pass --out> --gate <gate>) [--delta-result <path>] --harness <claude|pi|codex>` and dispatch the printed `dispatchPayload` unchanged (ADR 0106, 0107); on Claude Code join the fixer with `node <dev-loops-package-root>/cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]` on the work order's `joinRef` (the single-child join in [gate sub-loop contract](../docs/gate-review-sub-loop-contract.md)); the later `--phase full` emission follows [delta mode](../docs/pre-pr-review-contract.md#delta-mode); the rules below apply to the other roles
+- a `fixer` dispatch is never a prose brief: emit its work order with `scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase full (--threads-file <capture-review-threads.mjs --repo <owner/name> --pr <n> --unresolved --bodies --output <path>> | --act-list-file <judge-pass --out> --gate <gate>) --harness <claude|pi|codex>` and dispatch the printed `dispatchPayload` unchanged (ADR 0106, 0107); on Claude Code join the fixer with `node <dev-loops-package-root>/cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]` on the work order's `joinRef` (the single-child join in [gate sub-loop contract](../docs/gate-review-sub-loop-contract.md)); the fix pass pushes in the full phase (ADR 0337); the rules below apply to the other roles
 - give the subagent one focused task with exact success criteria
 - include only the minimum relevant files, plans, and repo context
 - tell the subagent whether it should implement, verify, or review
@@ -503,11 +503,11 @@ After the phase plan passes review:
    - The developer self-check artifact and any local review notes are NOT lifecycle-gate evidence. Gate evidence is only the visible gate comment and disposition ledger on the current pull request head, defined by [Gate Review Comment Contract](../docs/gate-review-comment-contract.md).
    - Fail closed on completeness: any review — this developer self-check or a later pull-request gate pass — with a reviewer that did not complete MUST NOT be summarized as clean; an unfinished reviewer yields a non-clean result.
 5. Update [Phase Plan](../../docs/phases/phase-x.md) so it reflects the phase as actually implemented, including any accepted scope or validation changes.
-6. Update [Project Plan](../../PLAN.md) when the phase changed durable product truth, resolved an open question, or made the shipped command/behavior surface more concrete.
+6. Update Project Plan (`PLAN.md`) when the phase changed durable product truth, resolved an open question, or made the shipped command/behavior surface more concrete.
 7. Write `Phase Summary` (`tmp/phases/phase-x/summary.md`) using [Phase Summary Template](../dev-loop/templates/phase-summary.md).
 8. <!-- rule: LOCAL-RETRO-FRESH-CONTEXT-DISPATCH --> Write `Retrospective` (`tmp/phases/phase-x/retrospective.md`) — but the retrospective MUST be produced by a **fresh-context, independent subagent dispatch** (like a gate reviewer), never written inline by this working session: dispatch a fresh-context pass seeded with the cycle's full agent/subagent tool-call/action/result record (the existing session transcript/journal artifacts — reuse them, do not build a new transcript store) plus the phase docs and the issue's acceptance criteria / definition of done / non-goals, and have it evaluate neutrally against those contracts. Save the record path used and record the checkpoint with provenance via `checkpoint-contract.mjs --state complete ... --retro-context fresh --record-source <record-path>` (see [Retrospective Checkpoint Contract](../docs/retrospective-checkpoint-contract.md)); an inline self-authored retro fails the checkpoint (fail-closed, test-pinned). Use [Retrospective Template](../dev-loop/templates/retrospective.md).
 9. Update `tmp/phases/phase-x/manifest.json` and `tmp/phases/index.json`.
-10. Update [Implementation State](../../docs/IMPLEMENTATION_STATE.md).
+10. Update Implementation State (`docs/IMPLEMENTATION_STATE.md`).
 11. <!-- rule: LOCAL-COMMIT-BEFORE-EXIT --> **Exit validation gate — no uncommitted changes.** Run `git status --porcelain` before exiting. Revert unintended/speculative deltas; validate intended changes with the narrowest justified check, then commit. For a session that pushes and opens a PR (the scope step 11b defines) the first push is deferred to the pre-PR review step (11b); phase-doc-backed sessions eligible for local merge do not push. Recheck that status is empty before declaring phase completion. Dirty exit is a workflow defect, never clean completion. The `SubagentStop` hook (`.claude/hooks/subagent-stop-uncommitted-guard.mjs`) refuses dirty exits under `tmp/worktrees/`, naming the rule and paths. The read-only roles listed in `READONLY_SUBAGENT_ROLES` (`packages/core/src/claude/hook-decisions.mjs`) are exempt: their foreign tracked edits produce an advisory naming the orchestrator as responsible. Enforcement remains for the orchestrator and every editing role (`developer`, `fixer`, `docs`, `quality`).
 11b. <!-- rule: LOCAL-PRE-PR-REVIEW-BEFORE-PUSH --> **Pre-PR review pass (before the first push).** For any session that pushes and opens a PR — tracker-backed, issue-less `--lightweight` (PR-body-as-spec), or a phase-doc-backed session requiring full validation; only a phase-doc-backed session eligible for local merge is exempt — after the step-11 commit and before the branch's first push and PR creation, run the pre-PR review phase per [Pre-push review contract](../docs/pre-pr-review-contract.md): hand a mandatory developer-authored review brief to ONE fresh-context general-purpose reviewer, paired with the adversarial-enumeration checklist and the stale-surface scan per `PRE-PR-STALE-SURFACE-SWEEP`. Resolve the reviewer model via `resolveRoleModel(config, { role: "pre-push-reviewer", harness })` and pass it only when non-null; on Claude dispatch the built-in `general-purpose` subagent with the brief as its prompt, on Pi dispatch one fresh subagent with the brief as its task (a general-purpose reviewer; the PR-bound `review` gate procedure does not apply). The reviewer returns findings only and MUST NOT edit the tree; the implementer applies the fixes. Apply findings in-tree, rerun the narrowest justified validation on the fixes (re-check after the final round), then commit them (follow-up commit or amend) so `git status --porcelain` is empty, and only THEN push once. After the final commit, write the review record as `PRE-PR-BEFORE-FIRST-PUSH` specifies; `pr create` (lightweight included) refuses without it. The pass is bounded to one reviewer per round and at most two rounds, is ephemeral (no PR/comment/thread/Copilot), and is NOT lifecycle-gate evidence. The full fan-out `draft_gate`/`pre_approval_gate` still runs afterward as the authority.
 12. For tracker-backed sessions, create the PR from the working branch against the resolved base branch — `.devloops` `workflow.baseBranch` when configured, else the repo's auto-detected default branch (`resolveBaseBranch(config, { cwd })` from `@dev-loops/core/config`; bare name, e.g. `main`) — never a hardcoded `--base main`: `node <dev-loops-package-root>/cli/index.mjs pr create --assignee @me --repo <owner/name> --base <resolved-base> --head <branch> --title "..." --body-file <body-file>` (fallback when the CLI helper is unavailable: `node <resolved-skill-scripts>/github/create-pr.mjs --repo <owner/name> --assignee @me --base <resolved-base> --head <branch> --title "..." --body-file <body-file>`); never raw `gh pr create`. Draft/assignment/`Closes #N` policy: [LOCAL-PR-CREATE-CANONICAL](#tracker-backed-local-implementation) above. For a phase-doc-backed session requiring full validation, use [plan-file promotion](../docs/local-planning.md#4-promote-to-a-single-draft-pr) instead so the committed phase doc remains the spec-of-record. At the PR gate, request any required local full-repository validation only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation` on the clean, committed current HEAD and record its result.
@@ -545,7 +545,6 @@ Dev mode is still phase-bounded: it improves the loop around the completed phase
 
 ## tmp/ logging requirements
 
-<!-- rule: LOCAL-TMP-EPHEMERAL-STATE -->
 The required durable-doc + `tmp/` artifact set for a phase is defined once in [Deterministic logging structure](#deterministic-logging-structure); this section MUST NOT duplicate that list. Those artifacts are normally temporary and do not need to be checked into git; do not force-add them unless the user explicitly wants checked-in examples or fixtures. Also log validation output summaries and notable decisions if they help evaluate the local dev loop later.
 
 Additionally, append every bash call that exits with code `1` to `tmp/phases/phase-x/bash-exit-1.jsonl` using the deterministic helper `../dev-loop/scripts/log-bash-exit-1.mjs`. Each line is one JSON object with at least `timestamp`, `phase`, `cwd`, `command`, `exitCode`, `purpose`, `summary` (optionally truncated `stdout`/`stderr` or a path to a larger saved artifact). This log improves the local dev loop itself, so do not skip it just because the command was exploratory.
@@ -561,15 +560,13 @@ See [Stop Conditions](../docs/stop-conditions.md). Local-specific stops: phase c
 - Before finalizing, complete the single developer self-check (implementation loop step 4, `LOCAL-DEV-SELF-CHECK-NO-FANOUT`). Rerun validation after any review-driven fixes on the branch.
 - A phase is not operationally closed until its branch state is captured in commit history and the reviewed branch has been finalized according to session type (merged into local `main` for phase-doc-backed sessions that need no full-repository validation; merged via GitHub PR for tracker-backed or promoted plan-file sessions); when authorization for that finalization is still pending, record the phase as `awaiting-finalization` and describe the exact missing step.
 - For tracker-backed sessions, follow the handoff path and `LOCAL-TRACKER-NO-DIRECT-MERGE` in [Tracker-backed local implementation](#tracker-backed-local-implementation). A new PR must exist in draft before `gh pr ready` is eligible.
-- For phase-doc-backed sessions, merge the fully reviewed, locally validated branch back into local `main` when authorized only if no full-repository validation is required; otherwise promote the persisted plan to a draft PR and complete the gates before finalization.
-- Behind-branch integration before merge (for example a sibling PR merged first and both touch shared files): prefer a merge commit (`git merge origin/main`) over rebase + force-push. Dev-loop PRs are squash-merged, so a merge commit lands the same result on `main` without a non-fast-forward push. Force-push (`--force-with-lease` only, never bare `--force`) is acceptable only for a branch the loop solely owns and where no integration alternative exists; document that carve-out. After any integration that changes the head SHA, re-verify gate evidence at the new head ([Merge Preconditions](../docs/merge-preconditions.md#required-before-merge)).
+- When the base moved ahead of the branch, follow `WORKTREE-STALE-BASE-REMEDY` in [worktree-guidance.md](../docs/worktree-guidance.md) and `GATE-EXEC-BASE-REFRESH` in the [gate contract](../docs/gate-review-sub-loop-contract.md): merge the base, never rebase or force-push, and re-verify gate evidence at the new head ([Merge Preconditions](../docs/merge-preconditions.md#required-before-merge)).
 
 ## Commit policy
 
 - Do not commit speculative work or before the relevant validation for that slice passes.
 - Immediately before every `git add && git commit` sequence, assert branch identity with `git branch --show-current`; stop on a mismatch. Read and apply `WORKTREE-DEFAULT-USE` in [worktree-guidance.md](../docs/worktree-guidance.md#default-rule-use-a-worktree-for-mutating-local-work), including explicit `git -C <absolute-worktree-path> …` for mutations.
 - Commit only when the coordination/main agent has decided the slice or phase is ready. **Exception:** in non-interactive subagent sessions, commit authorization is implicit: the subagent was dispatched to implement and must commit before exiting, enforced by [LOCAL-COMMIT-BEFORE-EXIT](#implementation-loop-for-the-phase) (implementation loop step 11).
-- If commit, PR-creation or merge authorization has not yet been given, do not call the phase `completed`; call it `awaiting-finalization` (implementation loop step 14).
 
 ## Anti-patterns
 

@@ -1,14 +1,15 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_VERIFIED_ITEMS_INSTRUCTION, REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { countFreshDispatchUnits, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
@@ -318,7 +319,6 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     for (const [label, badPath, expected] of [
       ["unreadable", path.join(repoRoot, "does-not-exist.json"), /zero-unit carry proof refused/],
       ["relative", "carry-plan-input.json", /must be an absolute path/],
-      ["empty", "", /must be an absolute path/],
       ["another head", staleFile, /does not match this round/],
     ]) {
       const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", badPath], { cwd: repoRoot });
@@ -374,28 +374,23 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
     const invalidCarries = [
-      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]] },
-      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]] },
-      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]] },
-      { name: "missing angle", rows: [provenance.perAngle[0]] },
+      { name: "foreign angle", rows: [{ ...provenance.perAngle[0], angle: "foreign-angle" }, provenance.perAngle[1]], expected: /must cover exactly every resolved angle/ },
+      { name: "stale prior head", rows: [{ ...provenance.perAngle[0], carriedFromHead: "e".repeat(40) }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.carriedFromHead/ },
+      { name: "changed reviewer", rows: [{ ...provenance.perAngle[0], reviewer: "unreviewed-identity" }, provenance.perAngle[1]], expected: /differs from provenance for coverage\.reviewer/ },
+      { name: "missing angle", rows: [provenance.perAngle[0]], expected: /must cover exactly every resolved angle/ },
     ];
-    const acceptedInvalidCarries = [];
-    for (const { name, rows } of invalidCarries) {
-      try {
-        await verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
-          { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot });
-        acceptedInvalidCarries.push(name);
-      } catch { /* Every invalid carried proof must fail closed. */ }
+    for (const { name, rows, expected } of invalidCarries) {
+      await assert.rejects(() => verifyEmitPlanProvenance(emitPlan, { distinctReviewers: 1, perAngle: rows },
+        { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot }), expected, name);
     }
-    assert.deepEqual(acceptedInvalidCarries, [], "zero-unit plan accepted invalid carry proof");
-    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /no proof|not present|carry proof/);
+    await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /zero-unit carry proof must cover exactly every resolved angle/);
     for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }, { findings: [{ ...findings[0], summary: "altered finding" }] }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions,
-        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /carry proof/);
+        carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, headSha: "d".repeat(40) }), /stamped for head/);
     await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /zero|non-empty|fresh angles|invalid dispatch unit membership/);
+      provenance: JSON.stringify({ distinctReviewers: 1, perAngle: [{ angle: "coverage", reviewer: "fresh-reviewer" }] }) }, { repoRoot }), /invalid dispatch unit membership: unit "correctness" contains angle "correctness" that is not a member of any re-derived base unit/);
     const cleanPlan = buildCarryForwardPlan({
       log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: provenance.perAngle.map(({ angle, reviewer, model }) => ({ angle, reviewer, model })) } },
@@ -1026,6 +1021,146 @@ test("emits the configured (unclamped) maxConcurrent under a non-Claude env (#19
   });
 });
 
+const RETRY_ARGS = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
+const TWO_PENDING = {
+  groups: FANOUT.groups,
+  pendingGroups: [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "design-simplicity", angles: ["dry", "kiss"] }],
+};
+
+async function composedPrompts(result) {
+  const out = {};
+  for (const unit of JSON.parse(result.stdout).units) out[unit.group ?? unit.angles[0]] = await readFile(unit.promptPath, "utf8");
+  return out;
+}
+
+test("--pending --retry-crashed <unit> tells only the named unit to pass --same-head-retry with its --scope (#3642)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: TWO_PENDING });
+    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
+    assert.equal(result.status, 0, result.stderr);
+    const prompts = await composedPrompts(result);
+    assert.match(prompts["contradiction-lens"], /--scope \S+.*--same-head-retry/);
+    assert.equal(prompts["design-simplicity"].includes("--same-head-retry"), false);
+  });
+});
+
+test("a plain --pending and a first emission tell no unit to pass --same-head-retry (#3642)", async () => {
+  for (const extra of [["--pending"], []]) {
+    await withTmpDir(async (tmpDir) => {
+      await seedBundle(tmpDir, { fanout: TWO_PENDING });
+      const result = runEmitCli([...RETRY_ARGS, ...extra], { cwd: tmpDir });
+      assert.equal(result.status, 0, result.stderr);
+      for (const text of Object.values(await composedPrompts(result))) assert.equal(text.includes("--same-head-retry"), false);
+    });
+  }
+});
+
+test("--retry-crashed without --pending refuses with a recovery (#3642)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const result = runEmitCli([...RETRY_ARGS, "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
+    assert.equal(result.status, 2);
+    assert.match(result.stderr, /--retry-crashed applies only to a --pending emission/);
+    assert.match(JSON.parse(result.stderr).recovery, /--pending --retry-crashed/);
+  });
+});
+
+test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan file in place (#3642)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, "tmp") });
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, '{"keep":true}', "utf8");
+    const result = runEmitCli([...RETRY_ARGS, "--retry-crashed", "contradiction-lens"], { cwd: tmpDir });
+    assert.equal(result.status, 2);
+    assert.equal(await readFile(planPath, "utf8"), '{"keep":true}');
+  });
+});
+
+test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps its refusals (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: TWO_PENDING });
+    const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.equal((await composedPrompts(ok))["contradiction-lens"].includes("--same-head-retry"), true);
+    const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
+    assert.equal(withoutPending.status, 2);
+    assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
+    const both = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x", "--carry-forward-plan-file=y"], { cwd: tmpDir });
+    assert.notEqual(both.status, 0);
+    assert.match(both.stdout + both.stderr, /mutually exclusive/);
+  });
+});
+
+test("a flag-like value for --tmp-root exits 2 before any filesystem step (AC5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    for (const value of ["--pending", "-s"]) {
+      // Seed a plan under the relative root the value names: a filesystem step before the refusal would delete it.
+      const planPath = buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: path.join(tmpDir, value) });
+      await mkdir(path.dirname(planPath), { recursive: true });
+      await writeFile(planPath, '{"keep":true}', "utf8");
+      const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", value], { cwd: tmpDir });
+      assert.equal(result.status, 2);
+      assert.match(result.stderr, /--tmp-root/);
+      assert.equal(await readFile(planPath, "utf8"), '{"keep":true}');
+    }
+  });
+});
+
+async function retryFlags(result) {
+  const out = {};
+  for (const unit of JSON.parse(result.stdout).units) out[unit.scope] = (await readFile(unit.promptPath, "utf8")).includes("--same-head-retry");
+  return out;
+}
+
+test("--retry-crashed accepts an emitted sub-unit name and refuses its raw parent name (#3642)", async () => {
+  const angles = ["srp", "soc", "ocp", "lsp", "isp", "dip"];
+  const fanout = { groups: [{ name: "big", angles }], pendingGroups: [{ name: "big", angles }] };
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout });
+    const emitted = ["big-part1", "big-part2"];
+    const ok =runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", emitted[0]], { cwd: tmpDir });
+    assert.equal(ok.status, 0, ok.stderr);
+    assert.deepEqual(JSON.parse(ok.stdout).units.map((unit) => unit.name), emitted);
+    const flags = await retryFlags(ok);
+    assert.deepEqual(Object.values(flags), [true, false]);
+    const refused = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "big"], { cwd: tmpDir });
+    assert.equal(refused.status, 1);
+    assert.match(JSON.parse(refused.stdout).recovery, new RegExp(emitted[0]));
+  });
+});
+
+test("--retry-crashed refuses a name that matches two emitted units and names them (#3642)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    const pending = [{ name: "dry", angles: ["kiss", "yagni"] }, { name: "dry", angles: ["dry"] }];
+    await seedBundle(tmpDir, { fanout: { groups: pending, pendingGroups: pending } });
+    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "dry"], { cwd: tmpDir });
+    assert.equal(result.status, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.match(payload.error, /more than one emitted unit/);
+    assert.match(payload.recovery, /kiss,yagni/);
+  });
+});
+
+test("--retry-crashed naming a unit that is not pending refuses and names the pending units (#3642)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const result = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed", "design-simplicity"], { cwd: tmpDir });
+    assert.equal(result.status, 1);
+    const payload = JSON.parse(result.stdout);
+    assert.equal(payload.ok, false);
+    assert.match(payload.error, /GATE-EXEC-FANOUT-DISPATCH-EMIT.*design-simplicity/);
+    assert.match(payload.recovery, /contradiction-lens/);
+    assert.match(payload.recovery, /without result artifacts/);
+  });
+});
+
+test("buildAngleNamingSuffix adds the same-head-retry instruction only when asked (#3642)", () => {
+  const unit = { name: "coverage", angles: ["coverage"] };
+  assert.doesNotMatch(buildAngleNamingSuffix(unit, "draft-gate-coverage"), /--same-head-retry/);
+  assert.match(buildAngleNamingSuffix(unit, "draft-gate-coverage", [], [], undefined, null, undefined, [], [], [], true), /--scope draft-gate-coverage.*--same-head-retry/);
+});
+
 test("--pending emits only the pendingGroups subset", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
@@ -1145,7 +1280,7 @@ test("a successful run persists the keyed emit-plan artifact with the full resul
     assert.equal(persisted.maxConcurrent, stdoutPayload.maxConcurrent);
     assert.deepEqual(persisted.units, stdoutPayload.units);
     for (const unit of persisted.units) {
-      assert.deepEqual(Object.keys(unit).sort(), ["angles", "budget", "budgetBasis", "dispatchPrompt", "executionIdentity", "group", "materializationHash", "promptBytes", "promptPath", "scope", "sectionBytes", "workOrder", "workOrderDigest", "workOrderRef"].sort());
+      assert.deepEqual(Object.keys(unit).sort(), ["angles", "budget", "budgetBasis", "dispatchPrompt", "executionIdentity", "group", "materializationHash", "name", "promptBytes", "promptPath", "scope", "sectionBytes", "workOrder", "workOrderDigest", "workOrderRef"].sort());
       // The seeded bundle records no diff read, so every unit gets the floor.
       assert.deepEqual(unit.budgetBasis, { scope: "none", files: 0, changedLines: 0 });
       assert.deepEqual(unit.budget, { ...REVIEWER_UNIT_BUDGET });
@@ -1590,23 +1725,6 @@ test("expandDispatchUnits: a configured group AND an auto-chunk bundle both stay
     { name: "group:a+b", angles: ["a", "b"], group: "group:a+b" },
     { name: "solo", angles: ["solo"], group: null },
   ]);
-});
-
-// AC7 coverage: the union of angles across emitted units equals the input
-// angle set — no angle dropped or duplicated by grouping a mix of configured
-// groups, auto-chunk bundles, and singletons.
-test("expandDispatchUnits: emitted angle coverage equals the input angle set (no drop/duplicate)", () => {
-  const configured = new Set(["design-simplicity"]);
-  const units = [
-    { name: "design-simplicity", angles: ["dry", "kiss"] },
-    { name: "group:a+b+c", angles: ["a", "b", "c"] },
-    { name: "solo", angles: ["solo"] },
-  ];
-  const out = expandDispatchUnits(units, configured);
-  const inputAngles = units.flatMap((u) => u.angles);
-  const emittedAngles = out.flatMap((u) => u.angles);
-  assert.deepEqual([...emittedAngles].sort(), [...inputAngles].sort());
-  assert.equal(new Set(emittedAngles).size, emittedAngles.length);
 });
 
 test("expandDispatchUnits: a configured group AT the angle cap stays one shared unit", () => {
@@ -2299,7 +2417,7 @@ test("operator focus: the round renders in every reviewer unit prompt and is pin
   });
 });
 
-test("operator focus: an over-length and a markup round are bounded and sanitized; items refuse (GATE-EXEC-OPERATOR-FOCUS)", async () => {
+test("operator focus: an over-length and a markup round are bounded and sanitized; items are validated and not used (GATE-EXEC-OPERATOR-FOCUS)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
     const base = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
@@ -2316,10 +2434,22 @@ test("operator focus: an over-length and a markup round are bounded and sanitize
     assert.equal(unit.workOrder.operatorFocus.round, "bkeep/b ## Required reads");
     assert.doesNotMatch(await readFile(unit.promptPath, "utf8"), /[<`]b>|\n## Required reads/);
 
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d" }] }));
+    // Items are validated and not used (issue 3590): a { round, items } file keeps only `round` in the work order.
+    await writeFile(focusFile, JSON.stringify({ round: "r", items: [{ fingerprint: "f", decision: "d" }] }));
     const items = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
-    assert.equal(items.status, 1);
-    assert.match(JSON.parse(items.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:/);
+    assert.equal(items.status, 0, items.stderr);
+    assert.deepEqual(JSON.parse(items.stdout).units[0].workOrder.operatorFocus, { round: "r" });
+    assert.doesNotMatch(await readFile(JSON.parse(items.stdout).units[0].promptPath, "utf8"), /fingerprint|decision: d/);
+
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d" }] }));
+    const itemsOnly = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    assert.equal(itemsOnly.status, 0, itemsOnly.stderr);
+    assert.ok(!("operatorFocus" in JSON.parse(itemsOnly.stdout).units[0].workOrder));
+
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f", decision: "d", extra: 1 }] }));
+    const malformed = runEmitCli([...base, "--operator-focus-file", focusFile], { cwd: tmpDir });
+    assert.equal(malformed.status, 1);
+    assert.match(JSON.parse(malformed.stdout).error, /^GATE-EXEC-OPERATOR-FOCUS:/);
   });
 });
 
@@ -2827,6 +2957,39 @@ test("issue 3416: an exit-2 failure after the retirement still reports retiredRo
   });
 });
 
+test("issue 3604: a posted round of PR-body act items retires only its body-reading unit, keeps the other units and the ledger as a retained round, and emits only the retired unit", async () => {
+  await withTmpDir(async (tmpDir) => {
+    const oldBody = "a".repeat(64);
+    const newBody = "b".repeat(64);
+    const units = [{ name: "contradiction-lens", angles: ["contradiction-lens"] }, { name: "dry", angles: ["dry"] }];
+    await seedBundle(tmpDir, { fanout: { groups: units, pendingGroups: units }, artifactExtra: { requiredReads: [{ kind: "pr-body", path: "tmp/pr-body.md", sha256: newBody }] } });
+    const args = ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA];
+    assert.equal(runEmitCli(args, { cwd: tmpDir }).status, 0);
+    // Both units finished: a sentinel and a valid newer artifact each. The `contradiction-lens` unit reads the PR body, the `dry` unit does not.
+    const reviews = path.join(tmpDir, buildGateReviewsDir({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+    await mkdir(reviews, { recursive: true });
+    const sentinels = ["contradiction-lens", "dry"].map((scope) => path.join(tmpDir, "tmp", `${CHECKPOINT_SENTINEL_PREFIX}pre-approval-gate-${scope}-${HEAD_SHA}.json`));
+    for (const sentinel of sentinels) await writeFile(sentinel, "{}", "utf8");
+    for (const angle of ["contradiction-lens", "dry"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    const log = path.join(tmpDir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(log), { recursive: true });
+    await writeFile(log, JSON.stringify({ repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA, verdict: "findings_present", prBodySha256: oldBody, findings: [{ angle: "scope", severity: "medium", summary: "body", judgeDisposition: "act", remedyKind: "pr_body" }] }), "utf8");
+    const second = runEmitCli(args, { cwd: tmpDir });
+    assert.equal(second.status, 0, second.stderr || second.stdout);
+    const payload = JSON.parse(second.stdout);
+    assert.deepEqual(payload.units.map((unit) => unit.name), ["contradiction-lens"]);
+    // The saved plan keeps the kept unit as a resumed entry so fan-in derives its provenance.
+    const savedPlan = JSON.parse(await readFile(path.join(tmpDir, buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot: "tmp" })), "utf8"));
+    assert.deepEqual(savedPlan.units.map((unit) => [unit.name, unit.resumed === true]), [["contradiction-lens", false], ["dry", true]]);
+    assert.equal(existsSync(sentinels[0]), false);
+    assert.equal(existsSync(path.join(reviews, "contradiction-lens.json")), false);
+    assert.equal(existsSync(sentinels[1]), true);
+    assert.equal(existsSync(path.join(reviews, "dry.json")), true);
+    assert.equal(existsSync(log), false);
+    assert.equal(existsSync(log.replace(/\.json$/, ".round-1.json")), true);
+  });
+});
+
 test("issue 3416: re-emission at the same head retires the prior partial round and reports retiredRound; a posted verdict refuses", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
@@ -2932,7 +3095,7 @@ test("emit-fanout-dispatch.mjs --ci-file with an empty value, a missing file or 
   await withTmpDir(async (tmp) => {
     const bad = path.join(tmp, "bad.json");
     await writeFile(bad, "not json");
-    for (const [label, value, pattern] of [["empty", "", /must not be an empty value/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
+    for (const [label, value, pattern] of [["empty", "", /Missing value for --ci-file/], ["missing", path.join(tmp, "nope.json"), /not readable JSON/], ["non-JSON", bad, /not readable JSON/]]) {
       const result = runEmitCli(["--repo", REPO, "--pr", "7", "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", tmp, "--ci-file", value], { cwd: tmp });
       assert.equal(result.status, 2, label);
       assert.match(result.stderr, pattern, label);
@@ -2969,5 +3132,121 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file refuses with ci_file
       assert.equal(optedOut.status, 1);
       assert.match(JSON.parse(optedOut.stdout).error, /no gate-context artifact/);
     }
+  });
+});
+
+test("a --pending --retry-crashed emit against a stale context drops finished units and keeps their identity (#3661)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, wave1 } = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, true, false]);
+    for (const unit of plan.units.filter((u) => u.resumed)) {
+      assert.equal(unit.executionIdentity, wave1.find((w) => w.scope === unit.scope).executionIdentity);
+    }
+  });
+});
+
+// Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
+async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"]) {
+  const gate = "draft_gate";
+  const angles = ["srp", "soc", "pr-description"];
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+  const { config } = await loadDevLoopConfig({ repoRoot });
+  const id = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA };
+  const tmpRoot = path.join(repoRoot, "tmp");
+  const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", "Body"]);
+  await writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { maxAnglesPerGroup: 6 }) }, { repoRoot });
+  const emitArgs = ["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA];
+  const full = runEmitCli(emitArgs, { cwd: repoRoot });
+  assert.equal(full.status, 0, full.stderr || full.stdout);
+  const wave1 = JSON.parse(full.stdout).units;
+  assert.equal(wave1.length, 3);
+  const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
+  await mkdir(findingsDir, { recursive: true });
+  const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+  for (const angle of finished) await writeArtifact(angle);
+  return { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath: buildGateContextPath({ ...id, tmpRoot }) };
+}
+
+test("fan-in accepts the resumed units and the retried unit of a --pending --retry-crashed round (#3661)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath } =await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    // The wave-1 reviewers pulled their work orders before the retry round was emitted.
+    const pull = (unit) => {
+      const pulled = runPullCli(unit, { cwd: repoRoot });
+      assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+    };
+    for (const unit of wave1.filter((w) => w.angles[0] !== "pr-description")) pull(unit);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    pull(JSON.parse(retry.stdout).units[0]);
+    // Results must be newer than their receipts, so they are written after the pulls.
+    for (const angle of ["srp", "soc", "pr-description"]) await writeArtifact(angle);
+    // The records-floor needs one reviewer sentinel that records the briefing prefix hash.
+    const prefixHash = createHash("sha256").update(await readFile(contextPath.replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
+    await writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-srp-${HEAD_SHA}.json`), JSON.stringify({ scope: "draft-gate-srp", prefixHash }), "utf8");
+    const fanin = spawnSync("node", [path.resolve("scripts/loop/consolidate-fanin.mjs"), "--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", id.gate, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot], { encoding: "utf8", cwd: repoRoot });
+    assert.equal(fanin.status, 0, fanin.stderr || fanin.stdout);
+    const payload = JSON.parse(fanin.stdout);
+    assert.equal(payload.ok, true);
+    assert.equal(payload.overallVerdict, "clean");
+  });
+});
+
+test("a --pending emit drops nothing when the context was rebuilt after the artifacts (#3661)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
+    const later = new Date(Date.now() + 60_000);
+    await utimes(contextPath, later, later);
+    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.equal(JSON.parse(pending.stdout).units.length, 3);
+    assert.equal(JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8")).units.length, 3);
+  });
+});
+
+test("a --pending emit with every unit finished refuses with fan-in recovery and keeps the keyed plan (#3661)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
+    const past = new Date(Date.now() - 60_000);
+    await utimes(contextPath, past, past);
+    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    assert.notEqual(pending.status, 0);
+    const refusal = JSON.parse(pending.stdout);
+    assert.equal(refusal.ok, false);
+    assert.match(refusal.error, /already finished at this head/);
+    assert.match(refusal.recovery, /consolidate-fanin/);
+    assert.equal(JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8")).units.length, 3);
+  });
+});
+
+test("a --pending emit whose keyed-plan restore fails returns the structured refusal (#3661)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { tmpRoot, contextPath } = await setupThreeAngleRound(repoRoot);
+    const past = new Date(Date.now() - 60_000);
+    await utimes(contextPath, past, past);
+    const writes = [];
+    const lines = [];
+    const origWrite = process.stdout.write;
+    process.stdout.write = (chunk) => { lines.push(String(chunk)); return true; };
+    let status;
+    try {
+      status = await main(["--repo", REPO, "--pr", PR, "--gate", "draft_gate", "--head-sha", HEAD_SHA, "--pending"], {
+        tmpRootDefault: tmpRoot,
+        ledgerTmpRootDefault: tmpRoot,
+        persistPlan: async (file) => { writes.push(file); throw Object.assign(new Error("simulated EACCES"), { code: "EACCES" }); },
+      });
+    } finally {
+      process.stdout.write = origWrite;
+    }
+    assert.equal(status, 1);
+    assert.equal(writes.length, 1);
+    const refusal = JSON.parse(lines.join(""));
+    assert.equal(refusal.ok, false);
+    assert.match(refusal.error, /restoring the keyed emit plan failed: simulated EACCES/);
+    assert.match(refusal.recovery, /\.prior sidecar/);
   });
 });

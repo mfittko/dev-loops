@@ -1,11 +1,15 @@
 import { access, readdir, readFile, stat } from "node:fs/promises";
 import path from "node:path";
-import { validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { shellQuote } from "@dev-loops/core/cli/primitives";
+import { listOpenActItems, validateAngleResult } from "@dev-loops/core/loop/gate-fanin";
+import { isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
+import { claimRetainedRound, nextRetainedPath, readSealed } from "./_gate-artifact-seal.mjs";
 import { retireGateRound } from "./retire-gate-round.mjs";
 import { CHECKPOINT_SENTINEL_PREFIX } from "./verify-fresh-review-context.mjs";
 import { gateScopePrefix } from "./_gate-names.mjs";
 import { sanitizeScopeSegment } from "./_dispatch-units.mjs";
-import { buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
+import { HUMAN_SPEC_DECISION_OUTCOME } from "@dev-loops/core/loop/spec-authority";
+import { buildGateArtifactPath, buildGateEmitPlanPath,buildGateReviewsDir, buildLogPath } from "./_gate-artifact-paths.mjs";
 
 // Only a missing path is absent. Any other error (EACCES, ENOTDIR, EIO) could hide a verdict or a live round, so it propagates and the caller fails closed.
 const exists = (file) => access(file).then(() => true, (err) => {
@@ -33,12 +37,12 @@ export async function isFinishedArtifact({ file, sentinelFile, wantHead, sameAng
   }
 }
 
-// POSIX single quotes keep $, backticks and ! literal; an embedded single quote closes, escapes and reopens the quoting.
-const shellQuote = (value) => `'${String(value).replaceAll("'", `'\\''`)}'`;
+// The first 12 hex chars of a `sha256:<hex>` digest.
+const shortDigest = (digest) => String(digest).replace(/^sha256:/, "").slice(0, 12);
 
 /**
  * The runnable retire-gate-round command for one round: the launcher, the full head, a fixed reason and every path
- * single-quoted for a POSIX shell (a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
+ * shell-quoted (safe-charset paths stay bare; a checkout path with a space or a `$` stays one literal argument). `findingsDir` null names the round by --repo and --pr.
  */
 export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null, repo, pr, reason }) {
   return `dev-loops-run scripts/github/retire-gate-round.mjs --gate ${gate} --head-sha ${headSha} --reason ${shellQuote(reason)} --tmp-root ${shellQuote(tmpRoot)} ${findingsDir ? `--findings-dir ${shellQuote(findingsDir)}` : `--repo ${repo} --pr ${pr}`}`;
@@ -46,24 +50,62 @@ export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null,
 
 /**
  * Retire the undispatched or finished round of one gate at one head, through retire-gate-round's logic, so a rebuilt
- * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a fan-in
- * ledger or a findings log at that head) is never retired: the result is a refusal with a `recovery` field. So is a round
+ * context or a re-emission mints a fresh round (GATE-EXEC-ROUND-RETIREMENT). A round with a posted verdict (a findings
+ * log at that head) is never retired, except a round whose open act items are all `remedyKind: pr_body` and whose PR body digest changed (issue 3604): it retires through the scoped body-reading retirement when the caller passes a non-empty `bodyReadingUnits` list and `currentPrBodySha256`. Any other posted round gets a refusal with a `recovery` field. So does a round
  * with a live sentinel (no valid artifact for its unit newer than it): its reviewer may still be running. An error other
  * than ENOENT while probing the round throws, so the guards fail closed.
  *
  * `tmpRoot` holds the sentinels, dispatch records and the round's artifacts; `verdictRoots` lists the roots whose
- * fan-in ledger or findings log mark a posted verdict (the ledger may live under the main worktree's tmp).
+ * findings log marks a posted verdict (they may live under the main worktree's tmp).
  * `findingsTmpRoot` (default `tmpRoot`) is the root the round's findings directory and emit plan live under;
  * `recordsTmpRoot` (default `tmpRoot`) is the root the emitter wrote the dispatch records under (--tmp-root). `liveOnly` counts a
  * round as live only when it has sentinels or dispatch records, so a findings directory alone is left in place.
+ * `currentSpecDigest` is the digest of the spec the builder just loaded (null when no single spec source exists): with it, a
+ * round that stopped for a human spec decision (see findSpecDecisionStop) retires. The stop also needs the
+ * judge plan newer than every sentinel and dispatch record of the round, and the pinned digest to differ from the issue body and
+ * the PR body digest (`currentSpecDigest` and `otherSpecDigests`); the retirement reason names every candidate as the new digest. `specDecisionOnly`
+ * returns `{ retiredRound: null }` for every other round, so an unchanged rebuild never refuses on an ordinary posted verdict.
  * Returns `{ retiredRound }` (null when nothing was live) or `{ refusal: { error, recovery } }`.
  */
-export async function retireStaleRound({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false }) {
+export async function retireStaleRound(args) {
+  // A probe error proves nothing for a specDecisionOnly caller (an unchanged-byte rebuild never needed the scan), so it means no retirement.
+  // Once the stop is known every error propagates, so a failed move surfaces and the next rebuild finishes it.
+  const state = { stopped: false };
+  try {
+    return await retireStaleRoundProbed(args, state);
+  } catch (err) {
+    if (args.specDecisionOnly && !state.stopped) return { retiredRound: null };
+    throw err;
+  }
+}
+
+/**
+ * The body digest a posted ledger read when the round is superseded by a PR-body edit (issue 3604): the ledger has at least one open act item,
+ * every one a PR-body item, and its `prBodySha256` is a digest that differs from `currentPrBodySha256`. Null otherwise, and for an unreadable ledger, so every other case keeps the refusal.
+ */
+async function readBodyOnlySupersededDigest(ledgerPath, currentPrBodySha256) {
+  try {
+    return bodyOnlySupersededDigest(JSON.parse(await readSealed(ledgerPath)), currentPrBodySha256);
+  } catch {
+    return null;
+  }
+}
+
+/** {@link readBodyOnlySupersededDigest} over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
+export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
+  if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
+  const open = listOpenActItems(log.findings);
+  // `remedyKind: "pr_body"` is required: isDeltaBodyItem also accepts a fileless code finding, which a body edit cannot fix.
+  return open.length > 0 && open.every((item) => isDeltaBodyItem(item) && item.remedyKind === "pr_body") ? log.prBodySha256 : null;
+}
+
+// `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, wholeRound = false }, state) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
   const hasFindings = await exists(findingsDir);
-  // A verdict marker alone is not a live round: a manual retirement leaves the ledger and log in place.
+  // A verdict marker alone is not a live round: a manual retirement leaves the log in place.
   const names = await readdir(tmpRoot).catch((err) => {
     if (err?.code === "ENOENT") return [];
     throw err;
@@ -77,18 +119,39 @@ export async function retireStaleRound({ repo, pr, gate, headSha, tmpRoot, verdi
   });
   const hasRecords = names.some((n) => n.endsWith(suffix) && n.startsWith(sentinelPrefix))
     || recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
-  if (!hasRecords && (liveOnly || !hasFindings)) return { retiredRound: null };
+  if (!hasRecords && (liveOnly || !hasFindings)) {
+    return { retiredRound: null };
+  }
+  const roundFiles = [
+    ...names.filter((n) => n.endsWith(suffix) && n.startsWith(sentinelPrefix)).map((n) => path.join(tmpRoot, n)),
+    ...recordNames.filter((n) => n.endsWith(suffix) && n.startsWith(recordPrefix)).map((n) => path.join(recordsTmpRoot, n)),
+  ];
+  const stopped = currentSpecDigest ? await findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests: [currentSpecDigest, ...otherSpecDigests], roundFiles }) : null;
+  if (specDecisionOnly && !stopped) return { retiredRound: null };
+  state.stopped = stopped !== null;
+  const supersededBodies = [];
+  const seenMarkers = new Set();
   for (const root of verdictRoots) {
     const key = { repo, pr, gate, headSha: head, tmpRoot: root };
-    for (const marker of [buildGateFaninLedgerPath(key), buildLogPath(key)]) {
-      if (await exists(marker)) {
-        return {
-          refusal: {
-            error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the ${gate} round at head ${head}: a verdict is already recorded at ${marker}. A posted verdict is never retired automatically.`,
-            recovery: `operator: confirm the verdict at ${marker} is superseded, then run \`${buildRetireCommand({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr, reason: `operator confirmed the verdict at ${head} is superseded` })}\``,
-          },
-        };
+    // Only the findings log marks a posted verdict: the verdict comment renders only from it (ADR 0336).
+    const marker = buildLogPath(key);
+    // One directory named as a relative and an absolute root is one ledger: claim it once.
+    if (seenMarkers.has(path.resolve(marker))) continue;
+    seenMarkers.add(path.resolve(marker));
+    if (await exists(marker)) {
+      // GATE-EXEC-ROUND-RETIREMENT: a round whose open act items are all PR-body items and whose body digest is stale retires; the ledger stays as a retained round.
+      // The scoped rerun needs at least one body-reading unit; a caller that names none (or an empty list) keeps the refusal, since retiring would rerun nothing (issue 3667). `wholeRound` reruns every unit, so it needs no list.
+      const priorBody = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySupersededDigest(marker, currentPrBodySha256) : null;
+      if (priorBody !== null) {
+        supersededBodies.push({ marker, priorBody });
+        continue;
       }
+      return {
+        refusal: {
+          error: `GATE-EXEC-ROUND-RETIREMENT: refusing to retire the ${gate} round at head ${head}: a verdict is already recorded at ${marker}. A posted verdict is never retired automatically.`,
+          recovery: `operator: confirm the verdict at ${marker} is superseded, then run \`${buildRetireCommand({ gate, headSha: head, tmpRoot, findingsDir: hasFindings ? findingsDir : null, repo, pr, reason: `operator confirmed the verdict at ${head} is superseded` })}\``,
+        },
+      };
     }
   }
   // A sentinel is live when no valid artifact for its unit is newer than it: that reviewer is still running, and moving
@@ -102,24 +165,69 @@ export async function retireStaleRound({ repo, pr, gate, headSha, tmpRoot, verdi
       },
     };
   }
-  const reason = "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";
+  // The ledger moves first: a crash after it leaves a round with no live ledger, which the next rebuild retires as an ordinary stale round that reruns every unit (GATE-EXEC-BODY-ONLY-RERUN).
+  for (const { marker } of supersededBodies) await claimRetainedRound(marker, await nextRetainedPath(marker));
+  const reason = supersededBodies.length > 0
+    ? `automatic: GATE-EXEC-BODY-ONLY-RERUN, every open act item is a PR-body item and the PR body changed (prBodySha256 ${shortDigest(supersededBodies[0].priorBody)} to ${shortDigest(currentPrBodySha256)}); the ledger is kept as a retained round`
+    : stopped
+    ? `automatic: SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT stopped the round and the spec changed (specDigest ${shortDigest(stopped.pinnedDigest)} to ${[currentSpecDigest, ...otherSpecDigests].map(shortDigest).join(" or ")}); no verdict was posted`
+    : "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";
   const distinctRecords = recordsTmpRoot !== tmpRoot && recordNames.some((n) => n.endsWith(suffix) && n.startsWith(recordPrefix));
-  const findingsOpt = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
+  // A body-only round retires only the units that hold a body-reading angle (GATE-EXEC-BODY-ONLY-RERUN): their sentinels, dispatch records and artifacts move; every other unit keeps its own.
+  // `wholeRound` (the writer's prefix change reruns every unit) skips the scoping: every sentinel, record and the findings dir move under an unscoped record.
+  const bodyOnlyScopes = supersededBodies.length > 0 && !wholeRound ? bodyReadingUnits.map((unit) => unit.scope) : null;
+  let findingsOpt = hasFindings ? { findingsDir } : { noFindingsArtifacts: true };
+  let scopedOpt = {};
+  if (bodyOnlyScopes) {
+    const artifacts = bodyReadingUnits.flatMap((unit) => unit.angles).map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`));
+    const findingsFiles = [];
+    for (const file of artifacts) if (await exists(file)) findingsFiles.push(file);
+    findingsOpt = { noFindingsArtifacts: true, findingsFiles };
+    scopedOpt = { scopes: bodyOnlyScopes };
+  }
   let result = { noop: true };
   let recordsResult = null;
   if (await exists(tmpRoot)) {
     result = await retireGateRound({ // the findings dir may live under another root than the sentinels
-      gate, headSha: head, tmpRoot, repo, pr, reason, ...findingsOpt,
+      gate, headSha: head, tmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt,
     });
     // The dispatch records follow --tmp-root, so a distinct records root retires them in a second audited move.
-    if (distinctRecords) recordsResult = await retireGateRound({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true });
+    if (distinctRecords) recordsResult = await retireGateRound({ gate, headSha: head, tmpRoot: recordsTmpRoot, reason, noFindingsArtifacts: true, ...scopedOpt });
   } else if (distinctRecords || hasFindings) {
     // The sentinel root is missing, so it holds no sentinels and retireGateRound would refuse it; retire the records and findings through the roots that hold them.
-    result = await retireGateRound({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt });
+    result = await retireGateRound({ gate, headSha: head, tmpRoot: distinctRecords ? recordsTmpRoot : findingsTmpRoot, repo, pr, reason, ...findingsOpt, ...scopedOpt });
   }
-  if (result.noop && !recordsResult) return { retiredRound: null };
+  if (result.noop && !recordsResult) return { retiredRound: null, bodyOnlyScopes };
   const base = result.noop ? recordsResult : result;
-  return { retiredRound: { retirementDir: path.resolve(base.retirementDir), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords, ...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
+  return { bodyOnlyScopes, retiredRound: { retirementDir: path.resolve(base.retirementDir), retired: result.retired, sentinels: result.sentinels, dispatchPromptRecords: [...result.dispatchPromptRecords, ...(recordsResult?.dispatchPromptRecords ?? [])], findingsDirRetired: result.findingsDirRetired } };
+}
+
+/**
+ * The round stopped at the human-spec-decision state and the spec has changed since: no findings log in any verdict root
+ * (the verdict comment renders only from it), a judge plan whose spec-authority verdict holds a `spec_cannot_decide`
+ * decision, and a plan-pinned spec digest that differs from `currentSpecDigest`. The plan must be newer than every sentinel and
+ * dispatch record in `roundFiles`: a newer fan-out that has not replaced the plan yet leaves the stopped round's plan stale. Returns `{ pinnedDigest }` or null; any
+ * missing or unreadable file is null, so the check never fails open.
+ */
+async function findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests, roundFiles }) {
+  for (const root of verdictRoots) {
+    if (await exists(buildLogPath({ repo, pr, gate, headSha: head, tmpRoot: root }))) return null;
+  }
+  for (const root of verdictRoots) {
+    try {
+      const dir = buildGateArtifactPath({ repo, pr, gate, headSha: head, tmpRoot: root, dir: "gate-judge" });
+      const planFile = path.join(dir, "judge-emit-plan.json");
+      const plan = JSON.parse(await readFile(planFile, "utf8"));
+      const planTime = (await stat(planFile)).mtimeMs;
+      for (const file of roundFiles) if ((await stat(file)).mtimeMs >= planTime) return null;
+      const pinnedDigest = plan?.workOrder?.authority?.specDigest;
+      const outputRef = plan?.workOrder?.outputRefs?.find((ref) => path.basename(String(ref)) === "spec-authority-verdict.json");
+      if (typeof pinnedDigest !== "string" || specDigests.includes(pinnedDigest) || typeof outputRef !== "string") continue;
+      const verdict = JSON.parse(await readFile(outputRef, "utf8"));
+      if (verdict.decisions.some((d) => d?.outcome === HUMAN_SPEC_DECISION_OUTCOME)) return { pinnedDigest };
+    } catch { /* a missing or unreadable plan or verdict in this root proves nothing */ }
+  }
+  return null;
 }
 
 // The persisted emit plan, or the sidecar that survives its removal at the start of an emission; null when neither parses.
@@ -133,9 +241,9 @@ async function readEmitPlan(key) {
   return null;
 }
 
-/** The recovery for a round whose reviewers may still run: wait, rebuild the context and resume, and name `operator` before the retire command so no coordinator runs it unattended. */
+/** The recovery for a round whose reviewers may still run: wait for their findings, re-emit the pending units (a crashed unit with --retry-crashed), and name `operator` before the retire command so no coordinator runs it unattended. */
 export function buildLiveRoundRecovery({ gate, headSha, tmpRoot, findingsDir = null, repo, pr }) {
-  return `wait for the running reviewers to write their findings, re-run write-gate-context.mjs at the same head so pendingGroups drops the completed units, then run emit-fanout-dispatch.mjs --pending; if they crashed, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
+  return `wait for the running reviewers to write their findings, then run emit-fanout-dispatch.mjs --pending (it drops the units whose artifacts are newer than the context); for a crashed unit, run emit-fanout-dispatch.mjs --pending with --retry-crashed and the unit name; for a rebuilt briefing, operator: run \`${buildRetireCommand({ gate, headSha, tmpRoot, findingsDir, repo, pr, reason: `operator confirmed the reviewers of ${headSha} are no longer running` })}\``;
 }
 
 /**

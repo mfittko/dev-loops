@@ -5,7 +5,7 @@ import { execFileSync } from "node:child_process";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, runNode as runNodeHelper } from "../_helpers.mjs";
+import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, runNode as runNodeHelper, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 // A stub evaluatePrSizeBudget that always passes — for tests exercising
 // OTHER readyForReview() logic (board sync, etc.) via direct function calls,
@@ -22,8 +22,8 @@ function passingCommentDiscipline() {
   return { ok: true, outcome: "pass", findings: [], reasons: [] };
 }
 
-import { describeUnresolvedGateThreadReasons, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
-import { resolveCapRoundFixed as realResolveCapRoundFixed } from "../../scripts/github/write-gate-context.mjs";
+import { describeUnresolvedGateThreadReasons, fetchCiStatus, normalizeCheckBucket, parseReadyForReviewCliArgs, readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { syncBoardStatus as realSyncBoardStatus } from "@dev-loops/core/loop/queue-board-sync";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
@@ -43,7 +43,7 @@ const runNode = async (args = [], options = {}) => {
       ghCommand: "gh",
       repoRoot: options.cwd ?? process.cwd(),
       runChild: runner,
-      syncBoardStatus: async () => ({ ok: true, skipped: true, reason: "test seam" }),
+      syncBoardStatus: options.syncBoardStatus ?? (async () => ({ ok: true, skipped: true, reason: "test seam" })),
       coordinationSnapshotRoot: options.coordinationSnapshotRoot,
     });
     return { code: 0, stdout: `${JSON.stringify(result)}\n`, stderr: "" };
@@ -53,7 +53,7 @@ const runNode = async (args = [], options = {}) => {
 };
 
 async function writeGhStub(tempDir, entries, options = {}) {
-  const { runChild, calls } = makeGhMock(trustGhEntries(entries), { repeatLastOnOverflow: true, ...options });
+  const { runChild, calls } = makeGhMock(trustGhEntries(entries), options);
   ghCallsByRoot.set(tempDir, calls);
   return { env: { DEVLOOPS_RUN_ID: "", [GH_RUNNER]: runChild }, ghLogPath: tempDir };
 }
@@ -194,6 +194,7 @@ test("fails when draft_gate evidence is missing (fail-closed)", async () => {
         }),
       },
       { stdout: "[]" }, // no PR comments = no gate evidence
+      { stdout: "[]" }, // the comments are read a second time on the fail-closed path
     ]);
 
     const result = await runNode(
@@ -427,7 +428,8 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
       { stdout: "" }, // gh pr ready
     ]);
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    // The real syncBoardStatus runs here, not the runNode test seam.
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir, syncBoardStatus: realSyncBoardStatus });
 
     assert.equal(result.code, 0, `Expected exit 0, got ${result.code}. Stderr: ${result.stderr}`);
     const output = JSON.parse(result.stdout);
@@ -436,7 +438,7 @@ test("built-in In-Progress board sync runs after gh pr ready and is NON-FATAL (#
     // Board sync tail ran and, with no board configured, reported a skip.
     assert.ok(Array.isArray(output.boardSync), "boardSync should be present");
     assert.ok(output.boardSync.length >= 1);
-    assert.ok(output.boardSync.every((r) => r.ok === true && r.skipped === true));
+    assert.ok(output.boardSync.every((r) => r.ok === true && r.skipped === true && r.reason !== "test seam"), JSON.stringify(output.boardSync));
 
     // The closingIssuesReferences selection is issued as part of the PR view query.
     const calls = await readGhCalls(ghLogPath);
@@ -631,7 +633,7 @@ test("#2381: the refusal text for an open defect (non-question) thread names the
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /1 open defect thread\(s\).*fixer fix-close.*rerun close-gate-findings once the judge has deferred/i);
+    assert.match(result.stderr, /1 open defect thread\(s\).*rerun close-gate-findings at the next gate round once the judge has deferred.*fixed-act close/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -650,10 +652,9 @@ function nitThreadNode({ commentId = 9003, fp = "7".repeat(16) } = {}) {
   };
 }
 
-// Copilot review (PR 2402): a nit is never a fixer target — the refusal
-// text must name close-gate-findings' unconditional resolve-with-rationale
-// remedy, never the fixer fix-close/defer-close text (that only applies to
-// high/medium/low and cannot clear a nit).
+// Copilot review (PR 2402): the refusal text for a nit names close-gate-findings'
+// resolve-with-rationale remedy and the fixed-act close for a fixed act nit,
+// never the defect text (that applies to high/medium/low).
 test("#2381: the refusal text for an open nit thread names the close-gate-findings unconditional-resolve remedy, distinct from the defect and question remedies", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-2381-nit-reason-"));
   try {
@@ -669,6 +670,7 @@ test("#2381: the refusal text for an open nit thread names the close-gate-findin
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 1);
     assert.match(result.stderr, /1 open nit thread\(s\): rerun close-gate-findings.*once the judge has rejected or deferred it/i);
+    assert.match(result.stderr, /a fixed act nit closes through the fixed-act close at the next gate round/);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
   } finally {
@@ -702,7 +704,7 @@ test("#2381: the refusal text for a question thread names the answer-reply/rejec
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /1 question thread\(s\).*post a resolving answer reply.*rerun close-gate-findings.*reject-closes/i);
+    assert.match(result.stderr, /1 question thread\(s\).*rerun close-gate-findings.*reject-closes/i);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -715,10 +717,10 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.match(all, /4 open nit thread\(s\): rerun close-gate-findings.*once the judge has rejected or deferred it/);
   assert.match(all, /2 open defect thread\(s\)/);
   assert.match(all, /whose judge disposition is ambiguous or unrecorded needs an operator decision/);
-  assert.doesNotMatch(all, /question the judge deferred/);
-  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied, is closed by a close-gate-findings rerun, and any other judge-disposed act question is resolved by the fixer's own answer-and-resolve path/);
-  assert.match(all, /an unjudged or act nit needs the fixer or a judge rerun, except a pr_body act thread, which close-gate-findings closes after the PR-body edit once the live body digest differs/);
-  assert.match(all, /an unjudged or act thread needs the fixer or a judge rerun, except a pr_body act thread/);
+  assert.match(all, /a question the judge deferred \(ADR 0345\) is closed by a close-gate-findings rerun/);
+  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next settled gate round does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
+  assert.match(all, /a fixed act nit closes through the fixed-act close at the next gate round; an unjudged nit needs a judge rerun, except a pr_body act thread, which close-gate-findings closes after the PR-body edit once the live body digest differs/);
+  assert.match(all, /an unjudged thread needs a judge rerun, except a pr_body act thread/);
   assert.doesNotMatch(all, /left undisposed/);
   const fallback = describeUnresolvedGateThreadReasons({ question: 0, nit: 0, other: 0 }, 5);
   assert.match(fallback, /5 unresolved gate-authored review thread\(s\)/);
@@ -860,7 +862,7 @@ function sizeBudgetGhStubEntries({ headSha, baseBranch, extraEntries = [], body 
   ];
 }
 
-async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false }) {
+async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false, stubOptions = {} }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-waiver-"));
   try {
     const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, {
@@ -868,7 +870,7 @@ async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false
       headFiles: [{ path: file, content: repeatedLinesContent(10) }],
     });
     const { env, ghLogPath } = await writeGhStub(tempDir, sizeBudgetGhStubEntries({
-      headSha, baseBranch, extraEntries: allow ? [{ stdout: "" }, { stdout: "" }] : [],
+      headSha, baseBranch, extraEntries: allow ? [{ stdout: "" }, { stdout: "" }] : [], ...stubOptions,
     }));
     const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--waive-size-budget", ...args], { env, cwd: tempDir });
     const calls = await readGhCalls(ghLogPath);
@@ -890,6 +892,43 @@ test("default size waiver succeeds and emits an injection-safe record", async ()
   assert.ok(lines.some((line) => line.startsWith("- **approved by:** n/a (default-tier waiver)")));
   assert.ok(!lines.some((line) => line.startsWith("- **approved by:** attacker")));
   assert.ok(lines.some((line) => line.startsWith("- **justification:** looks fine ## Size-budget waiver granted")));
+});
+
+test("a waived PR whose body fails the PR-description check refuses and posts no waiver comment (issue 3471)", async () => {
+  const { result, calls } = await runWaiverCase({
+    config: DEFAULT_WAIVER,
+    args: ["--reason", "override"],
+    stubOptions: { body: "no spec here", closingIssueNodes: [{ number: 55 }] },
+  });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /PR-description contract/);
+  assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
+});
+
+test("a check in state expected counts as pending and blocks (issue 3471)", async () => {
+  assert.equal(normalizeCheckBucket({ state: "expected" }), "pending");
+  const runChild = async () => ({ code: 8, stdout: JSON.stringify([{ name: "ci", state: "expected" }]), stderr: "" });
+  const ci = await fetchCiStatus({ repo: "owner/repo", pr: 17 }, { env: {}, ghCommand: "gh", runChild });
+  assert.equal(ci.status, "blocked");
+});
+
+test("a gate refusal prints no usage hint; a parse error still does (issue 3471)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-hint-"));
+  try {
+    const gh = path.join(tempDir, "gh");
+    await writeFile(gh, `#!/usr/bin/env sh\nprintf '%s' '${JSON.stringify({ data: { repository: { pullRequest: { id: "PR_x", isDraft: false, headRefOid: "abc123def456", state: "OPEN", closingIssuesReferences: { nodes: [] } } } } })}'\n`, { mode: 0o755 });
+    const env = { ...process.env, PATH: `${tempDir}${path.delimiter}${process.env.PATH}` };
+    const refusal = await runNodeHelper(scriptPath, ["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
+    assert.equal(refusal.code, 1);
+    const refused = JSON.parse(refusal.stderr.trim());
+    assert.equal(refused.ok, false);
+    assert.match(refused.error, /not in draft state/);
+    assert.equal(refused.hint, undefined);
+    const parseFailure = await runNodeHelper(scriptPath, ["--bogus"], { env, cwd: tempDir });
+    assert.ok(JSON.parse(parseFailure.stderr.trim()).hint);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
 });
 
 test("absolute and unapproved T1 size limits remain unwaivable", async () => {
@@ -958,7 +997,7 @@ async function readyWithPolicyChange(comments) {
         evaluatePrSizeBudget: passingSizeBudget,
         evaluateAdrTripwire: policyChangeTripwire,
         evaluateCommentDiscipline: passingCommentDiscipline,
-        verifyPolicyChangeApproval: (a, rt) => realVerifyPolicyChangeApproval(a, { ...rt, runChild: approvalReadsRunChild(comments) }),
+        verifyPolicyChangeApproval: (a, rt) => realVerifyPolicyChangeApproval(a, { ...rt, env: { ...rt.env, ...NO_APPROVAL_KEY_ENV }, runChild: approvalReadsRunChild(comments) }),
       },
     );
   } finally {
@@ -988,7 +1027,7 @@ test("a differently cased --repo owner resolves the canonical owner login for th
     };
     const approval = await realVerifyPolicyChangeApproval(
       { repo: "OWNER/repo", pr: 17, headSha: "abc123def4561234567890abcdef1234567890ab", adrTripwire: policyChangeTripwire() },
-      { env, runChild },
+      { env: { ...env, ...NO_APPROVAL_KEY_ENV }, runChild },
     );
     assert.equal(approval.satisfied, true);
     assert.equal(approval.approvedBy, "owner");
@@ -1007,64 +1046,16 @@ function capRoundGhStub(tempDir, { bucket, withCi = true, head = "abc123def456",
     { stdout: "" },
   ]);
 }
-const capRoundRuntime = (env, tempDir, capRoundFixed, resolverCalls = []) => ({ env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: async () => ({ ok: true, skipped: true }), evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline, resolveCapRoundFixed: async (...args) => { resolverCalls.push(args); return capRoundFixed ? { log: {}, residue: [] } : null; } });
+const draftRuntime = (env, tempDir) => ({ env, repoRoot: tempDir, runChild: env[GH_RUNNER], syncBoardStatus: async () => ({ ok: true, skipped: true }), evaluatePrSizeBudget: passingSizeBudget, evaluateAdrTripwire: passingAdrTripwire, evaluateCommentDiscipline: passingCommentDiscipline });
 
-test("a cap round fixed state stands in for a clean current-head verdict, and red CI still refuses (ADR 0208)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-cap-fixed-"));
+// ADR 0324 (AC3): a draft PR goes ready only on clean current-head draft_gate evidence; the draft_gate review at the stubbed head is findings_present, so no cap-round proof flips it.
+test("ready-for-review refuses a draft PR with no clean current-head draft_gate verdict and never flips it", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-no-clean-"));
   try {
-    const green = await capRoundGhStub(tempDir, { bucket: "pass" });
-    const resolverCalls = [];
-    const ready = await readyForReview({ repo: "owner/repo", pr: 17 }, capRoundRuntime(green.env, tempDir, true, resolverCalls));
-    assert.equal(ready.action, "marked_ready");
-    assert.equal(ready.capRoundFixed, true);
-    // The resolver runs once for the current head with no anyHead: a draft PR keeps the exact candidate-head check.
-    assert.equal(resolverCalls.length, 1);
-    assert.deepEqual(resolverCalls[0][0], { repo: "owner/repo", pr: 17, headSha: "abc123def456", baseRefName: "main" });
-    assert.equal(resolverCalls[0][0].anyHead, undefined);
-    const ghCalls = await readGhCalls(green.ghLogPath);
-    assert.equal(ghCalls.filter((c) => c[0] === "pr" && c[1] === "ready").length, 1, `gh pr ready runs once: ${JSON.stringify(ghCalls)}`);
-    const red = await capRoundGhStub(tempDir, { bucket: "fail" });
-    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, capRoundRuntime(red.env, tempDir, true)), /blocking CI/);
-    const unfixed = await capRoundGhStub(tempDir, { bucket: "pass" });
-    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, capRoundRuntime(unfixed.env, tempDir, false)), /draft_gate marker does not match|No visible clean draft_gate/);
-  } finally { await rm(tempDir, { recursive: true, force: true }); }
-});
-
-test("the restore path never accepts the cap round fixed proof and its refusal names ready-for-review on green CI (ADR 0208)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-restore-cap-fixed-"));
-  try {
-    for (const bucket of ["pass", "fail"]) {
-      const stub = await capRoundGhStub(tempDir, { bucket, withCi: false });
-      const calls = [];
-      await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, { ...capRoundRuntime(stub.env, tempDir, true, calls), skipCiPrecondition: true }), /ready-for-review\.mjs once CI is green/);
-      assert.equal(calls.length, 0, "the resolver is never consulted under skipCiPrecondition");
-    }
-  } finally { await rm(tempDir, { recursive: true, force: true }); }
-});
-
-// ADR 0218: the real cap-round resolver, called with the head M of a base-only merge since the chain's last clearing candidate B.
-test("ready-for-review accepts a base-only merge M of the chain's last clearing candidate through the real resolver, and refuses a merge that is not base-only (ADR 0218)", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-chain-"));
-  try {
-    const [A, B, M] = ["a", "b", "c"].map((c) => c.repeat(40));
-    execFileSync("git", ["init", "-q", tempDir]);
-    await writeFile(path.join(tempDir, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    const ledgers = path.join(tempDir, "tmp", "gate-findings", "owner-repo", "pr-17");
-    await mkdir(ledgers, { recursive: true });
-    for (const [i, head] of ["1".repeat(40), "2".repeat(40), A].entries()) {
-      await writeFile(path.join(ledgers, `draft_gate-${head}.json`), JSON.stringify({ repo: "owner/repo", pr: 17, gate: "draft_gate", headSha: head, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: [] }));
-    }
-    const deltaDir = path.join(tempDir, "tmp", "gate-delta");
-    await mkdir(deltaDir, { recursive: true });
-    const text = JSON.stringify({ reviewBaselineHead: A, candidateHead: B, nextStep: "push_to_gate", outcome: "locally_clear", items: [] });
-    await writeFile(path.join(deltaDir, `${A}.json`), text);
-    await writeFile(path.join(deltaDir, `${A}.json.seal`), `${createHash("sha256").update(text).digest("hex")}\n`);
-    const runtime = (stub, merged) => ({ ...capRoundRuntime(stub.env, tempDir, true), resolveCapRoundFixed: (options, deps) => realResolveCapRoundFixed(options, { ...deps, baseOnlyMerge: async ({ fromHead, head }) => merged && fromHead === B && head === M }) });
-    const ready = await readyForReview({ repo: "owner/repo", pr: 17 }, runtime(await capRoundGhStub(tempDir, { bucket: "pass", head: M }), true));
-    assert.equal(ready.action, "marked_ready");
-    assert.equal(ready.capRoundFixed, true);
-    const refusedStub = await capRoundGhStub(tempDir, { bucket: "pass", head: M });
-    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, runtime(refusedStub, false)), /draft_gate marker does not match|No visible clean draft_gate/);
+    const stub = await capRoundGhStub(tempDir, { bucket: "pass" });
+    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, draftRuntime(stub.env, tempDir)), /draft_gate marker does not match|No visible clean draft_gate/);
+    const ghCalls = await readGhCalls(stub.ghLogPath);
+    assert.equal(ghCalls.filter((c) => c[0] === "pr" && c[1] === "ready").length, 0, `gh pr ready never runs: ${JSON.stringify(ghCalls)}`);
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 });
 
@@ -1089,29 +1080,4 @@ test("refuses a PR carrying the spike no-merge marker (ADR 0293)", async () => {
   }
 });
 
-// PR 3281 shape: the cap round is clean in a local ledger and no draft_gate review of it is posted.
-test("ready-for-review refuses a clean cap round whose verdict is not posted, and never flips the PR", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-cap-unposted-"));
-  try {
-    const stub = await capRoundGhStub(tempDir, { bucket: "pass" });
-    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, cleanCapRuntime(stub, tempDir)), /clean but its draft_gate verdict is not posted.*--post-sealed-cap-round/);
-    const ghCalls = await readGhCalls(stub.ghLogPath);
-    assert.equal(ghCalls.filter((c) => c[0] === "pr" && c[1] === "ready").length, 0);
-  } finally { await rm(tempDir, { recursive: true, force: true }); }
-});
 
-// The stubbed cap round carries round 4, so only a posted header at that head and round proves it.
-const cleanCapRuntime = (stub, tempDir) => ({ ...capRoundRuntime(stub.env, tempDir, true), resolveCapRoundFixed: async () => ({ log: { verdict: "clean", headSha: "abc123def456".padEnd(40, "0"), findings: [] }, residue: [], round: 4 }) });
-const postedHeader = (round) => `<!-- dev-loops:gate-findings-review draft_gate abc123d round=${round} -->\nGate review: draft_gate`;
-
-test("ready-for-review flips the PR once a trusted posted draft_gate review carries the clean cap round, and not for another round", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-cap-posted-"));
-  try {
-    const trusted = { user: { login: "owner", type: "User" }, author_association: "OWNER" };
-    const posted = await capRoundGhStub(tempDir, { bucket: "pass", comment: { ...trusted, body: postedHeader(4) } });
-    const ready = await readyForReview({ repo: "owner/repo", pr: 17 }, cleanCapRuntime(posted, tempDir));
-    assert.equal(ready.action, "marked_ready");
-    const wrongRound = await capRoundGhStub(tempDir, { bucket: "pass", comment: { ...trusted, body: postedHeader(3) } });
-    await assert.rejects(() => readyForReview({ repo: "owner/repo", pr: 17 }, cleanCapRuntime(wrongRound, tempDir)), /clean but its draft_gate verdict is not posted/);
-  } finally { await rm(tempDir, { recursive: true, force: true }); }
-});

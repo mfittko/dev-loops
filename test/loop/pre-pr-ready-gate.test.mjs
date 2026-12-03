@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { onTestFinished, test } from "bun:test";
-import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv } from "../_helpers.mjs";
+import { initSizeBudgetFixtureRepo, makeGhMock, trustGhEntries, repeatedLinesContent, runIdFreeEnv, NO_APPROVAL_KEY_ENV } from "../_helpers.mjs";
 
 import { parsePrePrReadyGateCliArgs, prePrReadyGate } from "../../scripts/loop/pre-pr-ready-gate.mjs";
 import { verifyPolicyChangeApproval as realVerifyPolicyChangeApproval } from "../../scripts/github/_policy-change-approval.mjs";
@@ -191,7 +191,8 @@ test("gate passes off a legacy issue-comment verdict when the reviews fetch fail
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
     { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
-    { stdout: "", code: 1, stderr: "HTTP 500" }, // reviews fetch fails
+    // reviews fetch fails; assertArgs pins this entry to the reviews endpoint so the failure cannot land on another read
+    { assertArgs: ["api", "repos/owner/repo/pulls/42/reviews?per_page=100"], stdout: "", exitCode: 1, stderr: "HTTP 500" },
     ...gateThreadLoginStubs(),
   ], { repeatLastOnOverflow: false });
 
@@ -282,7 +283,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { env } = await writeGhStub(tmpDir, [
-    { stdout: "", code: 1, stderr: "GraphQL API error" },
+    { stdout: "", exitCode: 1, stderr: "GraphQL API error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -292,6 +293,7 @@ test("gate handles GraphQL API errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.match(stderrParsed.error, /^gh command failed: GraphQL API error/);
 });
 
 test("gate handles comment fetch errors gracefully", async () => {
@@ -300,7 +302,7 @@ test("gate handles comment fetch errors gracefully", async () => {
 
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true })) },
-    { stdout: "", code: 1, stderr: "comments fetch error" },
+    { stdout: "", exitCode: 1, stderr: "comments fetch error" },
   ]);
 
   const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
@@ -309,6 +311,7 @@ test("gate handles comment fetch errors gracefully", async () => {
   assert.ok(result.stderr.trim().length > 0, "stderr should have content");
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
+  assert.match(stderrParsed.error, /^gh command failed: comments fetch error/);
 });
 
 // ---------------------------------------------------------------------------
@@ -363,18 +366,18 @@ test("#1584 reproduction: a draft_gate with a clean verdict + an unresolved nice
   assert.match(stderrParsed.error, /unresolved gate-authored review thread/i);
   assert.match(stderrParsed.error, /close-gate-findings/);
   // dod:5 (raw `gh pr ready` path): a DEFECT (non-question) thread must be
-  // named by the fixer fix-close/defer-close remedy, never the question
+  // named by the next-round fixed-act close remedy, never the question
   // remedy text — the old assertion above (matching only /close-gate-findings/)
   // could not tell the two apart, since the question remedy text also
   // contains that substring.
-  assert.match(stderrParsed.error, /1 open defect thread\(s\).*fixer fix-close.*rerun close-gate-findings once the judge has deferred/i);
+  assert.match(stderrParsed.error, /1 open defect thread\(s\).*rerun close-gate-findings at the next gate round once the judge has deferred.*fixed-act close/i);
   assert.doesNotMatch(stderrParsed.error, /question thread\(s\)/i);
 });
 
 // A question finding thread authored by the gate's own login, unresolved,
 // answered by no one — the raw `gh pr ready` path must name the SAME
 // question-specific remedy ready-for-review.mjs's own refusal names (ADR
-// 0088), never the generic defect (fixer fix-close/defer-close) text, which
+// 0088), never the generic defect (fixed-act close) text, which
 // cannot clear a question thread at all.
 function questionThreadNode({ fp = "9".repeat(16), commentId = 9002, id = "THREAD_Q" } = {}) {
   return {
@@ -409,7 +412,7 @@ test("#2381: the raw `gh pr ready` path names the question-specific remedy for a
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
   assert.equal(stderrParsed.unresolvedGateThreadCount, 1);
-  assert.match(stderrParsed.error, /1 question thread\(s\).*post a resolving answer reply.*rerun close-gate-findings.*reject-closes/i);
+  assert.match(stderrParsed.error, /1 question thread\(s\).*rerun close-gate-findings.*reject-closes/i);
   assert.doesNotMatch(stderrParsed.error, /open defect thread\(s\)/i);
 });
 
@@ -427,7 +430,7 @@ function nitThreadNode({ fp = "7".repeat(16), commentId = 9003, id = "THREAD_NIT
 
 // Copilot review (PR 2402): a nit is never a fixer target — the raw
 // `gh pr ready` path must name close-gate-findings' unconditional
-// resolve-with-rationale remedy, never the fixer fix-close/defer-close text
+// resolve-with-rationale remedy, never the defect text naming the fixed-act close
 // that only applies to high/medium/low (a nit can never be cleared by it).
 test("#2381: the raw `gh pr ready` path names the nit-specific close-gate-findings remedy for an unresolved nit thread, distinct from the defect and question remedies", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-2381-nit-repro-"));
@@ -821,7 +824,7 @@ async function runPolicyChangeGate(tmpDir, approvalReads) {
     ghCommand: "gh",
     repoRoot: tmpDir,
     runChild,
-    verifyPolicyChangeApproval: (a, rt) => realVerifyPolicyChangeApproval(a, { ...rt, runChild: approvalReadsRunChild(approvalReads(headSha)) }),
+    verifyPolicyChangeApproval: (a, rt) => realVerifyPolicyChangeApproval(a, { ...rt, env: { ...rt.env, ...NO_APPROVAL_KEY_ENV }, runChild: approvalReadsRunChild(approvalReads(headSha)) }),
   });
   return { result, headSha };
 }

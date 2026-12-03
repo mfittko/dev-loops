@@ -9,6 +9,7 @@ import {
   defaultFetchOrigin,
   evaluateStandingAuthorizationRecord,
   readStandingAuthorization,
+  resolveDefaultBranch,
 } from "../../scripts/loop/standing-authorization.mjs";
 
 const NOW = new Date("2026-10-04T12:00:00Z");
@@ -218,6 +219,14 @@ test("a record whose grantedAt is after today refuses (not yet valid)", () => {
   assert.equal(r.inForce, false);
   assert.equal(r.state, "malformed");
   assert.match(r.detail, /not yet valid/);
+});
+
+test("resolveDefaultBranch reads the full symbolic ref, so a local origin/<branch> branch cannot make it return null (--short would disambiguate to remotes/origin/<branch>)", () => {
+  const calls = [];
+  const git = (args) => { calls.push(args); return "refs/remotes/origin/release/2026\n"; };
+  assert.equal(resolveDefaultBranch({ repoRoot: "/nonexistent", git }), "release/2026");
+  assert.deepEqual(calls[0], ["symbolic-ref", "refs/remotes/origin/HEAD"]);
+  assert.equal(resolveDefaultBranch({ repoRoot: "/nonexistent", git: () => "refs/remotes/origin/\n" }), null);
 });
 
 test("an unresolved origin/HEAD refuses with default_branch_unresolved instead of guessing main", () => {

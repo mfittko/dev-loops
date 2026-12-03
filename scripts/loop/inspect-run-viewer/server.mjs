@@ -2,6 +2,7 @@ import { execFile as execFileCallback } from "node:child_process";
 import { createServer } from "node:http";
 import { promisify } from "node:util";
 import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
 
 import {
   DEFAULT_INBOX_MODE,
@@ -32,7 +33,7 @@ import {
   normalizeInspectionTarget,
   readRateLimitResetMs,
 } from "../_inspect-run-viewer-adapter.mjs";
-import { dedupeRepoSlugOptions, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
+import { dedupeRepoSlugOptions, detectRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { buildDevLoopHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { runContextEnv } from "@dev-loops/core/loop/run-context";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
@@ -103,23 +104,34 @@ function requireSnapshotForJson(snapshot) {
 }
 
 
-async function runResolverForTarget(target, { repoRoot = process.cwd(), timeoutMs = 30000 } = {}) {
+export async function runResolverForTarget(target, { repoRoot = process.cwd(), timeoutMs = 30000, detectRepoSlugImpl = detectRepoSlug, execFileImpl = execFile } = {}) {
   if (typeof target.repo !== "string" || target.repo.trim().length === 0) {
     throw new Error("Cannot resolve handoff envelope: target repo is required");
   }
+  // The resolver runs against the checkout at repoRoot, so a target in another repo has no envelope here.
+  const checkoutSlug = detectRepoSlugImpl(repoRoot);
+  if (!checkoutSlug || !repoSlugEquals(target.repo, checkoutSlug)) {
+    return null;
+  }
   // `--no-reconcile`: the viewer is read-only, and the resolver's post-emit board
   // self-heal is a write path whose gh fan-out dominated this call's wall time.
-  const args = ["scripts/loop/resolve-dev-loop-startup.mjs", "--pr", String(target.pr), "--no-reconcile"];
+  const args = [fileURLToPath(new URL("../resolve-dev-loop-startup.mjs", import.meta.url)), "--pr", String(target.pr), "--no-reconcile"];
   // Read-only envelope preview: never claims and must render PRs the operator
   // does not own, so the ownership gate is bypassed like every inspection path.
   const env = { ...process.env, ...runContextEnv("viewer-operator-tool"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
-  const { stdout, stderr } = await execFile("node", args, { cwd: repoRoot, timeout: timeoutMs, env });
+  const { stdout, stderr } = await execFileImpl("node", args, { cwd: repoRoot, timeout: timeoutMs, env });
   try {
     return JSON.parse(stdout);
   } catch (_err) {
     const preview = (stdout || stderr || "").trim().slice(0, 300);
     throw new Error("Invalid resolver JSON output: " + preview);
   }
+}
+
+function malformedTarget(message, cause) {
+  const error = new Error(message, cause === undefined ? undefined : { cause });
+  error.code = "MALFORMED_TARGET";
+  return error;
 }
 
 function parseUpdatedWithinDaysFromUrl(rawValue) {
@@ -133,9 +145,7 @@ function parseUpdatedWithinDaysFromUrl(rawValue) {
   if (/^\d+$/.test(trimmed) && Number(trimmed) > 0) {
     return Number(trimmed);
   }
-  const error = new Error("updated must be a positive integer or 'all'");
-  error.code = "MALFORMED_TARGET";
-  throw error;
+  throw malformedTarget("updated must be a positive integer or 'all'");
 }
 
 function parseInboxPageFromUrl(rawValue) {
@@ -146,9 +156,7 @@ function parseInboxPageFromUrl(rawValue) {
   if (/^\d+$/.test(trimmed) && Number(trimmed) > 0) {
     return Number(trimmed);
   }
-  const error = new Error("page must be a positive integer");
-  error.code = "MALFORMED_TARGET";
-  throw error;
+  throw malformedTarget("page must be a positive integer");
 }
 
 function parseInboxStateFromUrl(rawValue) {
@@ -159,9 +167,7 @@ function parseInboxStateFromUrl(rawValue) {
   if (INBOX_STATE_FILTER_VALUES.has(trimmed)) {
     return trimmed;
   }
-  const error = new Error(`state must be one of: ${Array.from(INBOX_STATE_FILTER_VALUES).join(", ")}`);
-  error.code = "MALFORMED_TARGET";
-  throw error;
+  throw malformedTarget(`state must be one of: ${Array.from(INBOX_STATE_FILTER_VALUES).join(", ")}`);
 }
 
 function parseInboxModeFromUrl(rawValue) {
@@ -172,19 +178,14 @@ function parseInboxModeFromUrl(rawValue) {
   if (INBOX_MODE_FILTER_VALUES.has(trimmed)) {
     return trimmed;
   }
-  const error = new Error(`mode must be one of: ${Array.from(INBOX_MODE_FILTER_VALUES).join(", ")}`);
-  error.code = "MALFORMED_TARGET";
-  throw error;
+  throw malformedTarget(`mode must be one of: ${Array.from(INBOX_MODE_FILTER_VALUES).join(", ")}`);
 }
 
 function normalizeRepoQueryParam(rawValue) {
   try {
     return normalizeCliRepoOption(rawValue);
   } catch (error) {
-    const wrapped = new Error(error instanceof Error ? error.message : String(error));
-    wrapped.code = "MALFORMED_TARGET";
-    wrapped.cause = error;
-    throw wrapped;
+    throw malformedTarget(error instanceof Error ? error.message : String(error), error);
   }
 }
 
@@ -212,23 +213,17 @@ function normalizeRequestedViewFromUrl(rawUrl, fixedRepo = null, fallbackTarget 
     : normalizeRepoQueryParam(selectedRepo);
 
   if (fixedRepo !== null && normalizedScope !== null && !repoSlugEquals(normalizedScope, fixedRepo)) {
-    const error = new Error("scope query param must match the repo-scoped viewer");
-    error.code = "MALFORMED_TARGET";
-    throw error;
+    throw malformedTarget("scope query param must match the repo-scoped viewer");
   }
   if (fixedRepo !== null && normalizedSelectedRepo !== null && !repoSlugEquals(normalizedSelectedRepo, fixedRepo)) {
-    const error = new Error("repo query param must match the repo-scoped viewer");
-    error.code = "MALFORMED_TARGET";
-    throw error;
+    throw malformedTarget("repo query param must match the repo-scoped viewer");
   }
 
   const effectiveScope = fixedRepo ?? normalizedScope;
   const effectiveSelectedRepo = fixedRepo ?? normalizedSelectedRepo;
   const pr = url.searchParams.get("pr");
   if (pr !== null && effectiveSelectedRepo === null) {
-    const error = new Error("repo is required when selecting a PR without --repo");
-    error.code = "MALFORMED_TARGET";
-    throw error;
+    throw malformedTarget("repo is required when selecting a PR without --repo");
   }
 
   return {
@@ -391,17 +386,6 @@ export function createInspectRunViewerServer(options, deps = {}) {
     cachedInboxSignals.set(key, value);
   }
 
-  function gateStateFromSnapshot(snapshot) {
-    return snapshot
-      ? {
-        currentHeadSha: snapshot.currentHeadSha || null,
-        ciStatus: snapshot.ciStatus || null,
-        unresolvedThreadCount: typeof snapshot.unresolvedThreadCount === "number" ? snapshot.unresolvedThreadCount : 0,
-        copilotRoundCount: typeof snapshot.copilotRoundCount === "number" ? snapshot.copilotRoundCount : 0,
-      }
-      : {};
-  }
-
   // Returns the ENTRY, not the envelope: a target whose envelope legitimately
   // resolves to null must still count as a hit, or the 5-minute cache never
   // suppresses anything and every handoff-tab open re-spawns the resolver.
@@ -413,24 +397,13 @@ export function createInspectRunViewerServer(options, deps = {}) {
     return entry;
   }
 
-  // One source of gate state for every envelope representation: the HTML
-  // fragment and `/handoff-envelope.json` must not describe the same target's
-  // head SHA and CI status differently.
-  async function loadGateState(target) {
-    try {
-      return gateStateFromSnapshot(await adapter.loadSnapshot(target, { ...adapterOptions, includeLoopIterations: false }));
-    } catch {
-      return {};
-    }
-  }
-
   function writeCachedHandoffEnvelope(target, envelope) {
     handoffEnvelopeCache.set(renderTargetKey(target), { cachedAt: Date.now(), envelope });
   }
 
   // One in-flight warm per target: repeated renders never stack resolver spawns.
   const handoffEnvelopeWarming = new Map();
-  function warmHandoffEnvelope(target, gateState) {
+  function warmHandoffEnvelope(target) {
     const key = renderTargetKey(target);
     const inFlight = handoffEnvelopeWarming.get(key);
     if (inFlight) {
@@ -451,7 +424,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
       return buildDevLoopHandoffEnvelope(
         resolverResult,
         devLoopConfig,
-        gateState,
+        {},
         { repoSlug: target.repo },
       );
     })()
@@ -488,7 +461,7 @@ export function createInspectRunViewerServer(options, deps = {}) {
     if (typeof adapter.loadHandoffEnvelope === "function") {
       return adapter.loadHandoffEnvelope(target, snapshot, adapterOptions);
     }
-    return warmHandoffEnvelope(target, snapshot === null ? {} : gateStateFromSnapshot(snapshot));
+    return warmHandoffEnvelope(target);
   }
 
   const HTML_HEADERS = { "content-type": "text/html; charset=utf-8" };
@@ -727,17 +700,11 @@ export function createInspectRunViewerServer(options, deps = {}) {
           return;
         }
         try {
-          const resolverResult = await runResolverForTargetImpl(requestTarget, { repoRoot: process.cwd() });
-          if (!resolverResult || resolverResult.bundleKind !== "resolved") {
-            writeJson(response, 400, { ok: false, target: requestTarget, error: { message: "Resolver did not return a resolved bundle; handoff envelope unavailable." } });
+          const envelope = await resolveHandoffEnvelopeForFragment(requestTarget);
+          if (envelope === null) {
+            writeJson(response, 400, { ok: false, target: requestTarget, error: { message: "Handoff envelope unavailable for this target." } });
             return;
           }
-          const { config: devLoopConfig, errors: configErrors } = await loadDevLoopConfigImpl({ repoRoot: process.cwd() });
-          if (configErrors && configErrors.length > 0) {
-            writeJson(response, 500, { ok: false, target: requestTarget, error: { message: "Dev-loop config has validation errors; handoff envelope unavailable." } });
-            return;
-          }
-          const envelope = buildDevLoopHandoffEnvelope(resolverResult, devLoopConfig, await loadGateState(requestTarget));
           writeJson(response, 200, envelope);
         } catch (error) {
           writeJson(response, 500, jsonErrorPayload(requestTarget, error));

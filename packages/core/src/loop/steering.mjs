@@ -400,88 +400,49 @@ function hasStopAtNextSafeGate(events) {
 export function submitSteering(event, steeringState, loopState) {
   const acknowledgedAt = new Date().toISOString();
 
-  // Validate seq ordering
-  if (event.seq < steeringState.nextSeq) {
-    const ackResult = {
-      eventId: event.eventId,
-      seq: event.seq,
-      result: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-      reason: `Sequence number ${event.seq} is out of order; expected >= ${steeringState.nextSeq}`,
-      acknowledgedAt,
-    };
+  // One acknowledgement for every branch. `record: false` (out-of-order seq)
+  // leaves the event log and nextSeq untouched; `extra` adds queue/stack changes.
+  const reply = (result, reason, { record = true, ...extra } = {}) => {
+    const ackResult = { eventId: event.eventId, seq: event.seq, result, reason, acknowledgedAt };
     return {
       steeringState: {
         ...steeringState,
         latestResult: ackResult,
         resultHistory: [...steeringState.resultHistory, ackResult],
+        ...(record && {
+          events: [...steeringState.events, event],
+          nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
+        }),
+        ...extra,
       },
       result: ackResult,
     };
+  };
+
+  // Validate seq ordering
+  if (event.seq < steeringState.nextSeq) {
+    return reply(
+      STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
+      `Sequence number ${event.seq} is out of order; expected >= ${steeringState.nextSeq}`,
+      { record: false },
+    );
   }
 
   // Check for conflicts with existing effective stack
   const conflictReason = detectConflict(event, steeringState.effectiveStack, steeringState.queuedEvents);
   if (conflictReason) {
-    const ackResult = {
-      eventId: event.eventId,
-      seq: event.seq,
-      result: STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING,
-      reason: conflictReason,
-      acknowledgedAt,
-    };
-    return {
-      steeringState: {
-        ...steeringState,
-        latestResult: ackResult,
-        resultHistory: [...steeringState.resultHistory, ackResult],
-        events: [...steeringState.events, event],
-        nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-      },
-      result: ackResult,
-    };
+    return reply(STEERING_RESULT.REJECTED_INVALID_OR_CONFLICTING, conflictReason);
   }
 
   const safePointCategory = classifySafePoint(loopState);
 
   if (event.kind === STEERING_KIND.STOP_AT_NEXT_SAFE_GATE) {
     if (hasStopAtNextSafeGate(steeringState.effectiveStack)) {
-      const ackResult = {
-        eventId: event.eventId,
-        seq: event.seq,
-        result: STEERING_RESULT.APPLIED_NOW,
-        reason: "stop_at_next_safe_gate is already effective for this run",
-        acknowledgedAt,
-      };
-      return {
-        steeringState: {
-          ...steeringState,
-          latestResult: ackResult,
-          resultHistory: [...steeringState.resultHistory, ackResult],
-          events: [...steeringState.events, event],
-          nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-        },
-        result: ackResult,
-      };
+      return reply(STEERING_RESULT.APPLIED_NOW, "stop_at_next_safe_gate is already effective for this run");
     }
 
     if (hasStopAtNextSafeGate(steeringState.queuedEvents)) {
-      const ackResult = {
-        eventId: event.eventId,
-        seq: event.seq,
-        result: STEERING_RESULT.QUEUED_FOR_SAFE_POINT,
-        reason: "stop_at_next_safe_gate is already queued for the next safe point",
-        acknowledgedAt,
-      };
-      return {
-        steeringState: {
-          ...steeringState,
-          latestResult: ackResult,
-          resultHistory: [...steeringState.resultHistory, ackResult],
-          events: [...steeringState.events, event],
-          nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-        },
-        result: ackResult,
-      };
+      return reply(STEERING_RESULT.QUEUED_FOR_SAFE_POINT, "stop_at_next_safe_gate is already queued for the next safe point");
     }
   }
 
@@ -504,60 +465,20 @@ export function submitSteering(event, steeringState, loopState) {
       reason = `Loop state '${loopState}' does not have an active run to steer`;
     }
 
-    const ackResult = { eventId: event.eventId, seq: event.seq, result, reason, acknowledgedAt };
-    return {
-      steeringState: {
-        ...steeringState,
-        latestResult: ackResult,
-        resultHistory: [...steeringState.resultHistory, ackResult],
-        events: [...steeringState.events, event],
-        nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-      },
-      result: ackResult,
-    };
+    return reply(result, reason);
   }
 
   // Non-safe states or caller-requested deferred application: queue the event
   if (safePointCategory === SAFE_POINT_CATEGORY.NEXT_POINT || event.applyMode === "next_safe_point") {
-    const ackResult = {
-      eventId: event.eventId,
-      seq: event.seq,
-      result: STEERING_RESULT.QUEUED_FOR_SAFE_POINT,
-      reason: `Loop is in '${loopState}' (not a safe point for immediate application); steering queued for next safe point`,
-      acknowledgedAt,
-    };
-    return {
-      steeringState: {
-        ...steeringState,
-        latestResult: ackResult,
-        resultHistory: [...steeringState.resultHistory, ackResult],
-        events: [...steeringState.events, event],
-        queuedEvents: [...steeringState.queuedEvents, event],
-        nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-      },
-      result: ackResult,
-    };
+    return reply(
+      STEERING_RESULT.QUEUED_FOR_SAFE_POINT,
+      `Loop is in '${loopState}' (not a safe point for immediate application); steering queued for next safe point`,
+      { queuedEvents: [...steeringState.queuedEvents, event] },
+    );
   }
 
   // Safe point and immediate mode: apply now
-  const ackResult = {
-    eventId: event.eventId,
-    seq: event.seq,
-    result: STEERING_RESULT.APPLIED_NOW,
-    reason: null,
-    acknowledgedAt,
-  };
-  return {
-    steeringState: {
-      ...steeringState,
-      latestResult: ackResult,
-      resultHistory: [...steeringState.resultHistory, ackResult],
-      events: [...steeringState.events, event],
-      effectiveStack: [...steeringState.effectiveStack, event],
-      nextSeq: Math.max(steeringState.nextSeq, event.seq + 1),
-    },
-    result: ackResult,
-  };
+  return reply(STEERING_RESULT.APPLIED_NOW, null, { effectiveStack: [...steeringState.effectiveStack, event] });
 }
 
 // ---------------------------------------------------------------------------

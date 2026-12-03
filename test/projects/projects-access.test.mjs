@@ -6,6 +6,7 @@ import {
   discoverProjects,
   listProjectFields,
   extractStatus,
+  classifyQueueExitCode,
 } from "@dev-loops/core/projects/projects-access";
 
 // Mock runChild: returns queued gh-graphql payloads in order, and records the
@@ -159,5 +160,24 @@ describe("extractStatus", () => {
   it("skips malformed field-value entries without a field", () => {
     const node = { fieldValues: { nodes: [null, { name: "orphan" }, { field: { name: "Status" }, name: "Next Up" }] } };
     assert.equal(extractStatus(node), "Next Up");
+  });
+});
+
+describe("classifyQueueExitCode", () => {
+  it("maps INVALID_* to 1, *_NOT_FOUND to 3, MISSING_REFINEMENT_ARTIFACT to 4 and the rest to 2", () => {
+    const table = [
+      ["INVALID_ITEM", 1],
+      ["INVALID_REPO", 1],
+      ["INVALID_ARGS", 1],
+      ["ITEM_NOT_FOUND", 3],
+      ["PROJECT_NOT_FOUND", 3],
+      ["CONTENT_NOT_FOUND", 3],
+      ["MISSING_REFINEMENT_ARTIFACT", 4],
+      ["GH_API_ERROR", 2],
+      [undefined, 2],
+    ];
+    for (const [code, exit] of table) {
+      assert.equal(classifyQueueExitCode({ code }), exit, String(code));
+    }
   });
 });

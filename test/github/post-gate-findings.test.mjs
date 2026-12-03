@@ -15,7 +15,6 @@ import {
   postGateFindings,
   renderBoundedFindingsCommentBody,
   renderFindingsCommentBody,
-  sanitizeInline,
 } from "../../scripts/github/post-gate-findings.mjs";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
@@ -23,6 +22,7 @@ import {
 // intentional backward-compat coverage (normalizeSeverity normalizes them on
 // read), not stale fixture drift; do not mass-rewrite them to the canonical
 // spelling.
+
 // postGateFindings resolves the authenticated `gh` viewer's login (the
 // author-scoping trust boundary for findMarkedComment) as its first gh call
 // whenever gates.postFindingsComments does not short-circuit it. Every
@@ -194,11 +194,11 @@ test("parseFindings keeps an explicit disposition on a nice-to-have finding", ()
 
 test("postGateFindings accepts findings from --findings-file", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-file-"));
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "post-gate-findings-repo-"));
+  const repoRoot = await optedInRepoRoot();
   try {
     const findingsFile = path.join(tmpDir, "findings.json");
     await writeFile(findingsFile, FINDINGS_JSON, "utf8");
-    const { env, ghPath } = await writeGhStub(tmpDir, [
+    const { env, ghPath, ghLogPath } = await writeGhStub(tmpDir, [
       userEntry(),
       {
         assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/42/comments?per_page=100"],
@@ -209,13 +209,19 @@ test("postGateFindings accepts findings from --findings-file", async () => {
         assertArgContains: ["dev-loops:gate-findings"],
         stdout: JSON.stringify({ id: 303, html_url: "https://github.com/owner/repo/pull/42#issuecomment-303" }) + "\n",
       },
-    ]);
+    ], { logCalls: true });
     const result = await postGateFindings(
       { repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: "abc1234", findingsFile },
       { env, ghCommand: ghPath, repoRoot },
     );
     assert.equal(result.ok, true);
+    assert.equal(result.action, "created");
+    assert.equal(result.commentId, 303);
     assert.equal(result.findingsCount, 3);
+    const calls = (await readFile(ghLogPath, "utf8")).trim().split("\n").map((line) => JSON.parse(line));
+    const postCall = calls.find((args) => args.some((a) => typeof a === "string" && a.startsWith("body=")));
+    assert.ok(postCall, "expected a gh call carrying the posted comment body");
+    assert.match(postCall.find((a) => a.startsWith("body=")), /Scope too broad/);
   } finally {
     await rm(tmpDir, { recursive: true, force: true });
     await rm(repoRoot, { recursive: true, force: true });
@@ -710,7 +716,6 @@ test("postGateFindings falls back to the default (skips) when the config fails t
 // match the other tool's rendered body (the class of silent overwrite
 // observed live on PR 1513 before the single-surface rework).
 test("findings comment and verdict body are mutually unclaimable (#1514)", async () => {
-  const { renderFindingsCommentBody, buildFindingsMarker } = await import("../../scripts/github/post-gate-findings.mjs");
   const { renderGateReviewCommentBody } = await import("../../scripts/github/upsert-checkpoint-verdict.mjs");
   const { parseGateReviewCommentMarkerBody, summarizeGateReviewCommentMarkers } = await import("@dev-loops/core/github/copilot-helpers");
 

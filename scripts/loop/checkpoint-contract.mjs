@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { execFileSync } from "node:child_process";
 import { readFileSync, statSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
@@ -7,7 +6,7 @@ import process from "node:process";
 import { parseArgs } from "node:util";
 import { isDirectCliRun } from "@dev-loops/core/cli/helpers";
 import { normalizeCheckpointCycleIdentity, normalizeRetroProvenance, RETROSPECTIVE_PROVENANCE } from "@dev-loops/core/loop/public-dev-loop-routing";
-import { parseMainWorktreePath } from "@dev-loops/core/loop/worktree-guard";
+import { resolveMainWorktreeRoot } from "./_repo-root-resolver.mjs";
 import { parsePositiveInteger } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
@@ -68,29 +67,15 @@ function parseError(message) {
  * wrote it. `resolve-dev-loop-startup.mjs`'s read path uses this exact same
  * helper so read and write always address one file.
  *
- * `git worktree list`'s first line is always the main worktree, regardless of
- * which worktree of the same repo `cwd` is inside — this reuses the existing
- * `parseMainWorktreePath` parser (also used by the worktree-isolation gate)
- * rather than new path logic. Falls back to `cwd` itself, never throwing,
- * when `git worktree list` cannot be resolved at all (cwd is not inside a git
- * repo) — the only case where a caller-supplied cwd is trusted as-is.
+ * This is `resolveMainWorktreeRoot`: the main worktree regardless of which
+ * worktree of the same repo `cwd` is inside, ignoring an ambient GIT_DIR, and
+ * `cwd` itself when it is not inside a git repo.
  *
  * @param {string} cwd
  * @returns {string}
  */
 export function resolveCheckpointRepoRoot(cwd) {
-  try {
-    const output = execFileSync("git", ["worktree", "list"], {
-      cwd,
-      encoding: "utf8",
-      stdio: ["ignore", "pipe", "pipe"],
-    });
-    const mainPath = parseMainWorktreePath(output);
-    if (mainPath) return mainPath;
-  } catch {
-    // Not inside a git repo at all — fall through to cwd itself.
-  }
-  return cwd;
+  return resolveMainWorktreeRoot(cwd);
 }
 
 export function buildRetrospectiveCheckpointPayload({ state, notes = null, reason = null, identity = null, provenance = null }, now = new Date()) {
@@ -256,6 +241,7 @@ function parseCliArgs(argv) {
     identity,
     provenance,
     jq: values.jq,
+    fields: values.fields,
     silent: values.silent === true,
   };
 }
@@ -272,7 +258,7 @@ async function run(argv) {
   const checkpointPath = path.join(resolveCheckpointRepoRoot(process.cwd()), CHECKPOINT_FILE);
   await mkdir(path.dirname(checkpointPath), { recursive: true });
   await writeFile(checkpointPath, `${JSON.stringify(payload, null, 2)}\n`, "utf8");
-  return emitResult({ ok: true, path: CHECKPOINT_FILE, checkpoint: payload }, { jq: parsed.jq, silent: parsed.silent });
+  return emitResult({ ok: true, path: CHECKPOINT_FILE, checkpoint: payload }, { jq: parsed.jq, silent: parsed.silent, fields: parsed.fields });
 }
 
 if (isDirectCliRun(import.meta.url)) {

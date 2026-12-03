@@ -12,7 +12,8 @@ import {
 import { resolveJudgeTrack } from "@dev-loops/core/config/judge-track";
 import { detectScope } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
-import { DIFF_ISOLATION_FLAGS, gitEnvWithoutDirOverrides } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
 
@@ -107,6 +108,7 @@ function parseCliArgs(argv) {
     headSha: values["head-sha"] ?? null,
     inlineFindingSeverities: parseSeverities(values["inline-severities"]),
     jq: values.jq,
+    fields: values.fields,
     silent: values.silent === true,
   };
 }
@@ -139,7 +141,7 @@ function resolveHeadSha({ base, head, cwd }) {
     return execFileSync(
       "git",
       [...DIFF_ISOLATION_FLAGS, "rev-parse", "--verify", `${(base && head) ? head : "HEAD"}^{commit}`],
-      { cwd: cwd || undefined, encoding: "utf8", env: gitEnvWithoutDirOverrides(), stdio: ["ignore", "pipe", "ignore"] },
+      { cwd: cwd || undefined, encoding: "utf8", env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] },
     ).trim();
   } catch {
     return null;
@@ -158,7 +160,7 @@ function detectChangedFiles({ base, head, cwd }) {
     const output = execFileSync(
       "git",
       [...DIFF_ISOLATION_FLAGS, "diff", "--no-ext-diff", "--name-only", "--no-renames", diffRange(base, head)],
-      { cwd: cwd || undefined, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, env: gitEnvWithoutDirOverrides(), stdio: ["ignore", "pipe", "ignore"] },
+      { cwd: cwd || undefined, encoding: "utf8", maxBuffer: 10 * 1024 * 1024, env: gitEnvNoDirOverrides(), stdio: ["ignore", "pipe", "ignore"] },
     );
     return output.split("\n").map((l) => l.trim()).filter((l) => l.length > 0);
   } catch {
@@ -190,7 +192,7 @@ export async function run(argv) {
         threshold: null,
         track: "full",
         trackReason: "scope_detection_failed",
-      }, { jq: opts.jq, silent: opts.silent });
+      }, { jq: opts.jq, silent: opts.silent, fields: opts.fields });
       return;
     }
     const threshold = !opts.hasFullLabel ? resolveLightMode(config) : null;
@@ -263,7 +265,7 @@ export async function run(argv) {
     });
     process.exitCode = emitResult(
       { ok: true, gate: opts.gate, scope, mode: decision.mode, reason: decision.reason, threshold, angles: decision.angles, groups: decision.groups, floors: decision.floors, track: decision.track, trackReason: decision.trackReason },
-      { jq: opts.jq, silent: opts.silent },
+      { jq: opts.jq, silent: opts.silent, fields: opts.fields },
     );
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);

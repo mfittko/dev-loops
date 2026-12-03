@@ -4,7 +4,8 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import path from "node:path";
 import { buildParseError, isDirectCliRun, formatCliError } from "../_core-helpers.mjs";
-import { JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { parseCliTokens } from "../_cli-primitives.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { canonicalizeScope } from "./_gate-names.mjs";
 import { renderRequiredReadLine } from "./write-gate-context.mjs";
 const USAGE = `Usage: verify-fresh-review-context.mjs [--help] [--scope <name>] [--context-path <path>]
@@ -97,13 +98,12 @@ Options:
                   GATE-EXEC-ROUND-RETIREMENT) and re-fan fresh at the same
                   head. See "Sentinel lifecycle" in
                   skills/docs/gate-review-sub-loop-contract.md.
-  --pr-body-fix-retry  Deprecated alias for --same-head-retry (identical
-                  semantics; kept for existing callers).
 Output (stdout, JSON):
   { "ok": true, "fresh": true, "sentinelCreated": true, "round": "<headSha|null>", "repoRoot": "<abs invocation cwd>" }
   { "ok": true, "fresh": true, "sentinelCreated": true, "round": "...", "repoRoot": "...", "gateContextPath": "...", "gateContextPresent": true }
-  { "ok": true, "fresh": true, "sentinelCreated": true, "round": "...", "repoRoot": "...", "sameHeadRetry": true, "prBodyFixRetry": true, "prefixHash": "..." }
+  { "ok": true, "fresh": true, "sentinelCreated": true, "round": "...", "repoRoot": "...", "sameHeadRetry": true, "prefixHash": "..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "reason": "..." }
+  { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "reason": "...", "recovery": "..." }  (sentinel already exists)
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": false, "reason": "..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "required read <kind> ..." }
   { "ok": true, "fresh": false, "sentinelCreated": false, "round": "...", "gateContextPath": "...", "gateContextPresent": true, "reason": "gate-context artifact is unreadable ..." }
@@ -116,9 +116,8 @@ Output (stdout, JSON):
   { "ok": false, "error": "...", "usage": "..." }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
-  0  Clean (first run), OR a sanctioned --same-head-retry (or its alias
-     --pr-body-fix-retry) whose prefix hash matches the existing sentinel's
-     recorded hash
+  0  Clean (first run), OR a sanctioned --same-head-retry whose prefix hash
+     matches the existing sentinel's recorded hash
   1  Refuse to review: contaminated (prior session detected), OR (with
      --context-path) the seeded gate-context artifact is missing or resolves
      outside the reviewer's working directory, OR (with --context-path) a
@@ -136,23 +135,18 @@ Exit codes:
 const VALID_SCOPE_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 const SHA256_HEX_RE = /^[0-9a-f]{64}$/;
 const parseError = buildParseError(USAGE);
-// Resolve a `--flag <value>` argument. Returns null when the flag is absent,
-// "" when it is present but the value is missing/empty/flag-like (a following
-// `-`-prefixed token, which must not be silently consumed), else the value.
-function resolveFlagValue(argv, flag) {
-  const idx = argv.indexOf(flag);
-  if (idx === -1) return null;
-  const val = argv[idx + 1];
-  if (val === undefined || val === "" || (val.length > 0 && val[0] === "-")) {
-    return ""; // provided but missing/empty/flag-like
-  }
-  return val;
-}
-function resolveScope(argv) {
-  return resolveFlagValue(argv, "--scope");
-}
-function resolveValidatedScope(argv) {
-  const rawInput = resolveScope(argv);
+const SENTINEL_EXISTS_RECOVERY = "The reviewer stops and hands back. The coordinator re-emits each unit whose agent ended without a findings artifact with `dev-loops-run scripts/github/emit-fanout-dispatch.mjs --repo <owner/name> --pr <n> --gate <gate> --head-sha <sha> --pending --retry-crashed <unit>`, where <unit> is the emitted unit name (for example `group:holistic+...`), not the scope slug. After a context rebuild (changed prefix hash) it first runs `retire-gate-round.mjs` (GATE-EXEC-ROUND-RETIREMENT).";
+const FLAG_OPTIONS = {
+  help: { type: "boolean", short: "h" },
+  scope: { type: "string" },
+  "context-path": { type: "string" },
+  "prefix-hash": { type: "string" },
+  "prefix-file": { type: "string" },
+  "same-head-retry": { type: "boolean" },
+  ...JQ_OUTPUT_PARSE_OPTIONS,
+};
+function resolveValidatedScope(values) {
+  const rawInput = values.get("scope") ?? null;
   if (rawInput === null) return null;
   // Canonicalize a gate-id-derived scope (underscore) to the hyphen-only
   // convention BEFORE validating and keying the sentinel, so an underscore
@@ -167,15 +161,6 @@ function resolveValidatedScope(argv) {
     return undefined; // signals invalid
   }
   return raw;
-}
-function resolveContextPath(argv) {
-  return resolveFlagValue(argv, "--context-path");
-}
-function resolvePrefixHash(argv) {
-  return resolveFlagValue(argv, "--prefix-hash");
-}
-function resolvePrefixFile(argv) {
-  return resolveFlagValue(argv, "--prefix-file");
 }
 // Round = the current head SHA, so a retry on a new head gets a fresh key while
 // a same-head re-entry collides and fails closed. `git rev-parse HEAD` yields the
@@ -205,24 +190,12 @@ function sentinelRelative(scope, round) {
   const roundSuffix = round ? `-${round}` : "";
   return path.join("tmp", `${CHECKPOINT_SENTINEL_PREFIX.slice(0, -1)}${scopeSuffix}${roundSuffix}.json`);
 }
-function legacySentinelRelative(scope) {
-  const suffix = scope ? `-${scope}` : "";
-  return path.join("tmp", `gate-review-context-sentinel${suffix}.json`);
-}
 async function checkSentinelExists(scope, round, cwd = process.cwd()) {
   const sentinelPath = path.resolve(cwd, sentinelRelative(scope, round));
-  try { await stat(sentinelPath); return { exists: true, path: sentinelPath, legacy: false }; } catch (err) {
+  try { await stat(sentinelPath); return { exists: true, path: sentinelPath }; } catch (err) {
     if (err.code !== "ENOENT") throw err;
   }
-  // Legacy names predate head-keyed rounds; only consult them for the
-  // scope-only key so a stale pre-round sentinel never blocks a new round.
-  if (!round) {
-    const legacyPath = path.resolve(cwd, legacySentinelRelative(scope));
-    try { await stat(legacyPath); return { exists: true, path: legacyPath, legacy: true }; } catch (err) {
-      if (err.code !== "ENOENT") throw err;
-    }
-  }
-  return { exists: false, path: sentinelPath, legacy: false };
+  return { exists: false, path: sentinelPath };
 }
 // Read the recorded `prefixHash` off an existing sentinel file, for the
 // --same-head-retry comparison. Returns null on any read/parse failure or
@@ -324,29 +297,18 @@ async function main(argv = process.argv.slice(2)) {
     process.stdout.write(`${USAGE}\n`);
     return 0;
   }
-  const scope = resolveValidatedScope(argv);
+  let values;
+  try {
+    ({ values } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
+  } catch (err) {
+    process.stderr.write(`${formatCliError(err)}\n`);
+    return 2;
+  }
+  const scope = resolveValidatedScope(values);
   if (scope === undefined) return 2;
-  const contextPathArg = resolveContextPath(argv);
-  if (contextPathArg === "") {
-    process.stderr.write(`${formatCliError(
-      parseError("Invalid --context-path value: must be non-empty.")
-    )}\n`);
-    return 2;
-  }
-  const prefixHashArg = resolvePrefixHash(argv);
-  if (prefixHashArg === "") {
-    process.stderr.write(`${formatCliError(
-      parseError("Invalid --prefix-hash value: must be non-empty.")
-    )}\n`);
-    return 2;
-  }
-  const prefixFileArg = resolvePrefixFile(argv);
-  if (prefixFileArg === "") {
-    process.stderr.write(`${formatCliError(
-      parseError("Invalid --prefix-file value: must be non-empty.")
-    )}\n`);
-    return 2;
-  }
+  const contextPathArg = values.get("context-path") ?? null;
+  const prefixHashArg = values.get("prefix-hash") ?? null;
+  const prefixFileArg = values.get("prefix-file") ?? null;
   if (prefixHashArg !== null && prefixFileArg !== null) {
     process.stderr.write(`${formatCliError(
       parseError("--prefix-hash and --prefix-file are mutually exclusive — pass at most one.")
@@ -359,7 +321,7 @@ async function main(argv = process.argv.slice(2)) {
     )}\n`);
     return 2;
   }
-  const sameHeadRetry = argv.includes("--same-head-retry") || argv.includes("--pr-body-fix-retry");
+  const sameHeadRetry = values.get("same-head-retry") === true;
   // GATE-EXEC-BRIEFING-PREFIX (#1618): a prefix hash is mandatory on EVERY
   // path, not only --same-head-retry. Before this, a first-run sentinel could
   // be created with NO recorded prefix hash — a hashless sentinel that
@@ -370,25 +332,19 @@ async function main(argv = process.argv.slice(2)) {
   // well-formed population to verify. A hashless sentinel is never grandfathered.
   if (prefixHashArg === null && prefixFileArg === null) {
     const why = sameHeadRetry
-      ? "--same-head-retry (alias --pr-body-fix-retry) requires --prefix-hash or --prefix-file (the sanctioned retry proves byte-identity by comparing prefix hashes, so a hash to compare is mandatory)."
+      ? "--same-head-retry requires --prefix-hash or --prefix-file (the sanctioned retry proves byte-identity by comparing prefix hashes, so a hash to compare is mandatory)."
       : "--prefix-hash or --prefix-file is required on every fresh-context reviewer run (GATE-EXEC-BRIEFING-PREFIX): the invariant-briefing prefix hash is recorded on the reviewer's sentinel so verify-briefing-prefixes.mjs can fail closed at fan-in when reviewers of the same round were seeded with different invariant blocks. A sentinel created without a recorded hash is a hashless sentinel, which the fan-in never grandfathered in.";
     process.stderr.write(`${formatCliError(parseError(why))}\n`);
     return 2;
   }
-  const jqArg = resolveFlagValue(argv, "--jq");
-  if (jqArg === "") {
-    process.stderr.write(`${formatCliError(
-      parseError("Invalid --jq value: must be non-empty.")
-    )}\n`);
-    return 2;
-  }
-  const jq = jqArg === null ? undefined : jqArg;
-  const silent = argv.includes("--silent") || argv.includes("-s");
+  const jq = values.get("jq");
+  const silent = values.get("silent") === true;
+  const fields = values.get("fields");
   // Every branch below reports ok:true (the tool ran successfully); the
   // fresh/contaminated verdict maps to the exit code via `ok` here so the
   // shared --jq/--silent contract composes with the existing 0=fresh/1=refuse
   // signal instead of always reading ok:true as success.
-  const finish = (payload, freshLike) => emitResult(payload, { jq, silent, ok: freshLike });
+  const finish = (payload, freshLike) => emitResult(payload, { jq, silent, fields, ok: freshLike });
   const round = resolveHeadRound();
   if (contextPathArg !== null) {
     const cwd = process.cwd();
@@ -521,8 +477,6 @@ async function main(argv = process.argv.slice(2)) {
           fresh: true,
           sentinelCreated: true,
           sameHeadRetry: true,
-          // Deprecated mirror of sameHeadRetry, kept while callers migrate.
-          prBodyFixRetry: true,
           round: round ?? null,
           // See the repoRoot note on the first-run payload below.
           repoRoot: process.cwd(),
@@ -543,7 +497,8 @@ async function main(argv = process.argv.slice(2)) {
       fresh: false,
       sentinelCreated: false,
       round: round ?? null,
-      reason: `Checkpoint context sentinel already exists${existing.legacy ? " (legacy name)" : ""} — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).`,
+      reason: `Checkpoint context sentinel already exists — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).`,
+      recovery: SENTINEL_EXISTS_RECOVERY,
     }, false);
   }
   const sentinel = {
@@ -565,7 +520,8 @@ async function main(argv = process.argv.slice(2)) {
         fresh: false,
         sentinelCreated: false,
         round: round ?? null,
-        reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. Restart the subagent with fresh context (subagent({context:\"fresh\"})).",
+        reason: "Checkpoint context sentinel already exists (detected on atomic create) — inherited session context detected. The reviewer stops and hands back; the coordinator re-emits the unit (see recovery).",
+        recovery: SENTINEL_EXISTS_RECOVERY,
       }, false);
     }
     process.stderr.write(`${formatCliError(err)}\n`);

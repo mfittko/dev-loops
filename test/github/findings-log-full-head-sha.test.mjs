@@ -17,7 +17,10 @@ import { runNode as runNodeHelper } from "../_helpers.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildFanoutEnforcement } from "../../scripts/github/detect-checkpoint-evidence.mjs";
 import { parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
-import { normalizeFullHeadSha } from "../../scripts/lib/head-sha.mjs";
+import { FULL_HEAD_SHA_RE, normalizeFullHeadSha } from "../../scripts/lib/head-sha.mjs";
+import { parseRetireGateRoundArgs, retireGateRound } from "../../scripts/github/retire-gate-round.mjs";
+import { main as verifyBriefingPrefixesMain } from "../../scripts/github/verify-briefing-prefixes.mjs";
+import { main as verifyDispatchPromptLayoutMain } from "../../scripts/github/verify-dispatch-prompt-layout.mjs";
 
 const writeGateFindingsLogScript = path.resolve("scripts/github/write-gate-findings-log.mjs");
 const fallbackPosterScript = path.resolve("skills/dev-loop/scripts/post-gate-verdict-fallback.mjs");
@@ -128,4 +131,32 @@ test("post-gate-verdict-fallback (#1407): the bundled fallback poster also rejec
   ], { cwd: process.cwd() });
   assert.notEqual(result.code, 0);
   assert.match(result.stderr, /FULL head commit SHA|40 or 64 hex/);
+});
+
+test("FULL_HEAD_SHA_RE accepts 40 and 64 lowercase hex and rejects a 39-hex value", () => {
+  assert.ok(FULL_HEAD_SHA_RE.test("a".repeat(40)));
+  assert.ok(FULL_HEAD_SHA_RE.test("0".repeat(64)));
+  assert.ok(!FULL_HEAD_SHA_RE.test("a".repeat(39)));
+  assert.ok(!FULL_HEAD_SHA_RE.test("A".repeat(40))); // the gate scripts lowercase before testing
+});
+
+test("retire-gate-round, verify-briefing-prefixes and verify-dispatch-prompt-layout accept an uppercase full SHA and refuse a short one", async () => {
+  const upper = "ABCDEF0123".repeat(4);
+  const base = ["--gate", "draft_gate", "--reason", "contextual rebuild at the same head"];
+  assert.equal(parseRetireGateRoundArgs([...base, "--head-sha", upper]).headSha, upper.toLowerCase());
+  assert.throws(() => parseRetireGateRoundArgs([...base, "--head-sha", "abcdef0"]), /FULL 40- or 64-char/);
+  await assert.rejects(() => retireGateRound({ gate: "draft_gate", headSha: "abcdef0", reason: "x" }), /FULL 40- or 64-char/);
+
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-full-head-sha-upper-"));
+  const realWrite = process.stderr.write;
+  process.stderr.write = () => true;
+  try {
+    for (const main of [verifyBriefingPrefixesMain, verifyDispatchPromptLayoutMain]) {
+      assert.notEqual(await main(["--head-sha", upper], { tmpRoot: tmpDir }), 2);
+      assert.equal(await main(["--head-sha", "abcdef0"], { tmpRoot: tmpDir }), 2);
+    }
+  } finally {
+    process.stderr.write = realWrite;
+    await rm(tmpDir, { recursive: true, force: true });
+  }
 });

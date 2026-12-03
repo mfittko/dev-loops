@@ -31,6 +31,12 @@ for (const [id, states, table, terminals, entries] of sources) {
   });
 }
 
+test('buildInspectionGraph returns exactly layers and initialLayerId', () => {
+  const graph = buildInspectionGraph(makeSnapshot({}));
+  assert.deepEqual(Object.keys(graph).sort(), ['initialLayerId', 'layers']);
+  assert.equal(graph.layers.some(item => item.id === graph.initialLayerId), true);
+});
+
 test('next highlights use normalized snapshot/table intersection, not arbitrary snapshot destinations', () => {
   const graphLayer = layer(snapshotCopilot('waiting_for_copilot_review', [' waiting_for_ci ', 'waiting_for_ci', 'ready_to_rerequest_review', 'done', 3, '']));
   assert.deepEqual(graphLayer.nodes.filter(node => node.snapshot.next).map(node => node.stateId).sort(), ['ready_to_rerequest_review', 'waiting_for_ci']);

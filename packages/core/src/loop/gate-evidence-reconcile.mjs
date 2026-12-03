@@ -19,8 +19,8 @@
  *    clean current-head verdict MUST keep failing the check (fail-closed).
  */
 
-/** Required commit-status context posted by the gate-evidence workflow. */
-export const GATE_EVIDENCE_STATUS_CONTEXT = "gate-evidence";
+/** Required commit-status context posted by the gate-evidence workflow (defined once in copilot-ci-status). */
+export { LOOP_DERIVED_CI_CHECK_NAME as GATE_EVIDENCE_STATUS_CONTEXT } from "./copilot-ci-status.mjs";
 
 /**
  * Extract the Actions run id from a gate-evidence commit-status `target_url`.

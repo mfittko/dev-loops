@@ -1,11 +1,13 @@
 import { describe, it } from "bun:test";
 import assert from "node:assert/strict";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 import { main } from "../../scripts/projects/reorder-queue-item.mjs";
 import {
   userPayload,
   existingProject,
   issueSideItemsResponse,
   itemNodeResponse,
+  itemsByContentResponse,
 } from "./_fixtures.mjs";
 
 // ── Helpers ─────────────────────────────────────────────────────────────
@@ -64,6 +66,9 @@ function emptyItemsResponse() {
   return issueSideItemsResponse([]);
 }
 
+// The before and after board snapshots of the shared reorder path.
+const EMPTY_LISTING = { payload: itemsByContentResponse([]) };
+
 function updatePositionResponse() {
   return {
     data: {
@@ -82,14 +87,14 @@ function makeItemContent(ref, typename, repo) {
   };
 }
 
-function makeItemNode(itemId, ref, typename) {
+function makeItemNode(itemId, ref, typename, status) {
   return {
     id: itemId,
     fieldValues: {
       nodes: [
         {
           field: { id: "PVTSSF_status", name: "Status" },
-          name: "Backlog",
+          name: status || "Backlog",
         },
       ],
     },
@@ -105,7 +110,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_1", 630)]) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const runChild = mockRunChild(responses);
 
@@ -117,7 +122,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
       // The mutation is the 4th call (index 3 in responses)
       // extract input from gh args
       const input = extractGraphqlInput(args);
-      if (input !== null) capturedInput = input;
+      if (input?.itemId) capturedInput = input;
       return result;
     };
 
@@ -130,7 +135,8 @@ describe("reorder-queue-item — move to top (no --after)", () => {
     assert.strictEqual(result.item.itemId, "PVTI_item_1");
     assert.strictEqual(result.item.issueNumber, 630);
     assert.strictEqual(result.item.position, "top");
-    assert.strictEqual(result.after, null);
+    assert.strictEqual(result.after_ref, null);
+    assert.deepStrictEqual(Object.keys(result).sort(), ["after", "after_ref", "before", "item", "ok"]);
     assert.ok(capturedInput !== null, "Should have captured mutation input");
     assert.strictEqual(capturedInput.projectId, "PVT_proj1");
     assert.strictEqual(capturedInput.itemId, "PVTI_item_1");
@@ -142,7 +148,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: itemNodeResponse(makeItemNode("PVTI_item_x", 88, "PullRequest")) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const runChild = mockRunChild(responses);
 
@@ -150,7 +156,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
     const wrapped = async (cmd, args, env) => {
       const result = await runChild(cmd, args, env);
       const input = extractGraphqlInput(args);
-      if (input !== null) capturedInput = input;
+      if (input?.itemId) capturedInput = input;
       return result;
     };
 
@@ -163,7 +169,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
     assert.strictEqual(result.item.itemId, "PVTI_item_x");
     assert.strictEqual(result.item.prNumber, 88);
     assert.strictEqual(result.item.position, "top");
-    assert.strictEqual(result.after, null);
+    assert.strictEqual(result.after_ref, null);
     assert.ok(capturedInput !== null);
     assert.strictEqual(capturedInput.afterId, undefined);
   });
@@ -176,7 +182,7 @@ describe("reorder-queue-item — move to top (no --after)", () => {
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: itemNodeResponse(makeItemNode(hyphenId, 88, "PullRequest")) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
 
     const result = await main(
@@ -197,7 +203,7 @@ describe("reorder-queue-item — move after another item", () => {
       // One issue-side lookup per ref: item, then after-item.
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_630", 630)]) },
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_625", 625)]) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const runChild = mockRunChild(responses);
 
@@ -205,7 +211,7 @@ describe("reorder-queue-item — move after another item", () => {
     const wrapped = async (cmd, args, env) => {
       const result = await runChild(cmd, args, env);
       const input = extractGraphqlInput(args);
-      if (input !== null) capturedInput = input;
+      if (input?.itemId) capturedInput = input;
       return result;
     };
 
@@ -216,12 +222,28 @@ describe("reorder-queue-item — move after another item", () => {
 
     assert.ok(result.ok);
     assert.strictEqual(result.item.position, "after");
-    assert.strictEqual(result.after.itemId, "PVTI_item_625");
-    assert.strictEqual(result.after.issueNumber, 625);
+    assert.strictEqual(result.after_ref.itemId, "PVTI_item_625");
+    assert.strictEqual(result.after_ref.issueNumber, 625);
+    assert.deepStrictEqual(Object.keys(result).sort(), ["after", "after_ref", "before", "item", "ok"]);
+    assert.deepStrictEqual(result.before, []);
+    assert.deepStrictEqual(result.after, []);
     assert.ok(capturedInput !== null);
     assert.strictEqual(capturedInput.projectId, "PVT_proj1");
     assert.strictEqual(capturedInput.itemId, "PVTI_item_630");
     assert.strictEqual(capturedInput.afterId, "PVTI_item_625");
+  });
+
+  it("flag form fails closed with INVALID_MIXED_STATUS (exit 1) when the items sit in different Status columns", async () => {
+    const responses = [
+      { payload: userPayload() },
+      { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
+      { payload: issueSideItemsResponse([makeItemNode("PVTI_item_630", 630, "Issue", "Backlog")]) },
+      { payload: issueSideItemsResponse([makeItemNode("PVTI_item_625", 625, "Issue", "Done")]) },
+    ];
+    await assert.rejects(
+      () => main({ repo: "mfittko/dev-loops", project: "1", item: "630", after: "625" }, { runChild: mockRunChild(responses) }),
+      (err) => err.code === "INVALID_MIXED_STATUS" && classifyQueueExitCode(err) === 1,
+    );
   });
 
   it("fails closed when after item is not found", async () => {
@@ -303,7 +325,7 @@ describe("reorder-queue-item — URI project resolution", () => {
     const responses = [
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_1", 630)]) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const result = await main(
       {
@@ -326,7 +348,7 @@ describe("reorder-queue-item — board title resolution (no --project)", () => {
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_1", 630)]) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const result = await main(
       {
@@ -348,7 +370,7 @@ describe("reorder-queue-item — mutation input construction", () => {
       { payload: userPayload() },
       { payload: listUserProjectsResponse([EXISTING_PROJECT]) },
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_1", 630)]) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const runChild = mockRunChild(responses);
 
@@ -356,7 +378,7 @@ describe("reorder-queue-item — mutation input construction", () => {
     const wrapped = async (cmd, args, env) => {
       const result = await runChild(cmd, args, env);
       const input = extractGraphqlInput(args);
-      if (input !== null) capturedInput = input;
+      if (input?.itemId) capturedInput = input;
       return result;
     };
 
@@ -379,7 +401,7 @@ describe("reorder-queue-item — mutation input construction", () => {
       // Item 630 resolves from the issue side, the after-ref node ID by node.
       { payload: issueSideItemsResponse([makeItemNode("PVTI_item_630", 630)]) },
       { payload: itemNodeResponse(makeItemNode("PVTI_item_625", 625)) },
-      { payload: updatePositionResponse() },
+      EMPTY_LISTING, { payload: updatePositionResponse() }, EMPTY_LISTING,
     ];
     const runChild = mockRunChild(responses);
 
@@ -387,7 +409,7 @@ describe("reorder-queue-item — mutation input construction", () => {
     const wrapped = async (cmd, args, env) => {
       const result = await runChild(cmd, args, env);
       const input = extractGraphqlInput(args);
-      if (input !== null) capturedInput = input;
+      if (input?.itemId) capturedInput = input;
       return result;
     };
 

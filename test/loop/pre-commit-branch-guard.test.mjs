@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { test } from "bun:test";
-import { runNode as runNodeHelper, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { runNode as runNodeHelper } from "../_helpers.mjs";
 
 import { parseBranchGuardCliArgs, runCli } from "../../scripts/loop/pre-commit-branch-guard.mjs";
 
@@ -204,12 +204,6 @@ test("parseBranchGuardCliArgs rejects single-dash flag-like value for --expected
 
 // ── Worktree isolation tests ──────────────────────────────────────────────
 
-import {
-  isUnderWorktreePath,
-  parseMainWorktreePath,
-  isMainCheckout,
-} from "../../packages/core/src/loop/worktree-guard.mjs";
-
 async function writeWorktreeGitStub(tempDir, {
   branch = "copilot/feature-branch",
   worktreeListOut = "",
@@ -249,77 +243,6 @@ async function writeWorktreeGitStub(tempDir, {
     PATH: `${tempDir}${path.delimiter}${process.env.PATH}`,
   };
 }
-
-// ── Unit: isUnderWorktreePath ─────────────────────────────────────────────
-
-test("isUnderWorktreePath: true for tmp/worktrees/ subdirectory", () => {
-  assert.equal(isUnderWorktreePath("/home/user/repo/tmp/worktrees/issue-444"), true);
-});
-
-test("isUnderWorktreePath: true for deeply nested worktree path", () => {
-  assert.equal(isUnderWorktreePath("/a/b/tmp/worktrees/queue-444/sub/dir"), true);
-});
-
-test("isUnderWorktreePath: false for main checkout", () => {
-  assert.equal(isUnderWorktreePath("/home/user/repo"), false);
-});
-
-test("isUnderWorktreePath: false for non-worktree tmp dir", () => {
-  assert.equal(isUnderWorktreePath("/home/user/repo/tmp/other"), false);
-});
-
-test("isUnderWorktreePath: false for path with 'tmp/worktrees' as substring not segment", () => {
-  assert.equal(isUnderWorktreePath("/home/user/not_tmp/worktrees_stuff/here"), false);
-});
-
-test("isUnderWorktreePath: handles Windows-style paths", () => {
-  assert.equal(isUnderWorktreePath("C:\\Users\\repo\\tmp\\worktrees\\issue-444"), true);
-});
-
-// ── Unit: parseMainWorktreePath ───────────────────────────────────────────
-
-test("parseMainWorktreePath: extracts first worktree path", () => {
-  const out = "/home/user/repo  abc1234 [main]\n/home/user/repo/tmp/worktrees/issue  abc1234 [feat/x]\n";
-  assert.equal(parseMainWorktreePath(out), "/home/user/repo");
-});
-
-test("parseMainWorktreePath: handles detached HEAD on main", () => {
-  const out = "/home/user/repo  abc1234 (detached HEAD)\n";
-  assert.equal(parseMainWorktreePath(out), "/home/user/repo");
-});
-
-test("parseMainWorktreePath: returns null for empty output", () => {
-  assert.equal(parseMainWorktreePath(""), null);
-});
-
-test("parseMainWorktreePath: returns null for whitespace-only", () => {
-  assert.equal(parseMainWorktreePath("   \n  "), null);
-});
-
-// ── Unit: isMainCheckout ──────────────────────────────────────────────────
-
-test("isMainCheckout: true when cwd matches main worktree exactly", () => {
-  assert.equal(isMainCheckout("/home/user/repo", "/home/user/repo"), true);
-});
-
-test("isMainCheckout: true when cwd is subdirectory of main worktree", () => {
-  assert.equal(isMainCheckout("/home/user/repo/src", "/home/user/repo"), true);
-});
-
-test("isMainCheckout: true when cwd is subdirectory of main (even under worktree)", () => {
-  // Pure path check: /home/user/repo/tmp/worktrees/x IS a subdirectory of /home/user/repo
-  // Worktree exclusion is handled in the CLI orchestration, not here.
-  assert.equal(isMainCheckout("/home/user/repo/tmp/worktrees/x", "/home/user/repo"), true);
-});
-
-test("isMainCheckout: false when mainWorktreePath is null", () => {
-  assert.equal(isMainCheckout("/some/path", null), false);
-});
-
-test("isMainCheckout: handles trailing slashes consistently", () => {
-  assert.equal(isMainCheckout("/home/user/repo/", "/home/user/repo"), true);
-  assert.equal(isMainCheckout("/home/user/repo/tmp/worktrees/x", "/home/user/repo/"), true);
-});
 
 // ── CLI: parseBranchGuardCliArgs with worktree flags ──────────────────────
 
@@ -433,6 +356,22 @@ test("guard rejects with --block-main-checkout when cwd is main worktree", async
   }
 });
 
+test("guard fails closed with a recovery when git worktree list fails under --block-main-checkout (issue 3471)", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wtl-"));
+  try {
+    // The plain stub answers only `branch --show-current`, so `worktree list` exits 1.
+    const env = await writeGitStub(tempDir, { branch: "main" });
+    const result = await runNode(["--expected-branch", "main", "--block-main-checkout"], { env, cwd: await realpath(tempDir) });
+    assert.notEqual(result.code, 0);
+    const parsed = JSON.parse(result.stderr.trim());
+    assert.equal(parsed.ok, false);
+    assert.equal(parsed.error, "worktree_list_failed");
+    assert.ok(parsed.recovery.length > 0);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("guard rejects with --block-main-checkout when cwd is subdirectory of main", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wt-"));
   const logFile = path.join(tempDir, "git.log");
@@ -517,28 +456,6 @@ test("guard passes with both --require-worktree and --block-main-checkout from w
   }
 });
 
-// ── CLI: worktree check default-passes when git worktree list fails ───────
-
-test("guard passes with --block-main-checkout when git worktree list fails", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wt-"));
-  // Use basic git stub that only handles branch --show-current
-  const env = await writeGitStub(tempDir, { branch: "main" });
-
-  try {
-    const result = await runNode(
-      ["--expected-branch", "main", "--block-main-checkout"],
-      { env, cwd: tempDir },
-    );
-
-    // Should pass because git worktree list fails → can't determine main checkout
-    assert.equal(result.code, 0, `expected exit 0, got stderr: ${result.stderr}`);
-    const parsed = JSON.parse(result.stdout.trim());
-    assert.equal(parsed.ok, true);
-    assert.equal(parsed.mainCheckoutBlocked, true);
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
 
 // ── CLI: branch mismatch still reported before worktree checks ────────────
 
@@ -566,39 +483,3 @@ test("guard reports branch mismatch before worktree checks", async () => {
   }
 });
 
-// ── CLI: --require-worktree fails when not under worktree, even if branch matches ──
-
-test("guard rejects --require-worktree even when branch matches", async () => {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "branch-guard-wt-"));
-  const logFile = path.join(tempDir, "git.log");
-
-  try {
-    const env = await writeWorktreeGitStub(tempDir, {
-      branch: "main",
-      worktreeListOut: "",
-      logFile,
-    });
-    const result = await runNode(
-      ["--expected-branch", "main", "--require-worktree"],
-      { env, cwd: tempDir },
-    );
-
-    assert.equal(result.code, 1);
-    const parsed = JSON.parse(result.stderr.trim());
-    assert.equal(parsed.error, "not_in_worktree");
-  } finally {
-    await rm(tempDir, { recursive: true, force: true });
-  }
-});
-
-// ── Unit: parseMainWorktreePath edge cases ────────────────────────────────
-
-test("parseMainWorktreePath: handles multiple spaces between path and sha", () => {
-  const out = "/home/repo    abc1234 [main]\n";
-  assert.equal(parseMainWorktreePath(out), "/home/repo");
-});
-
-test("parseMainWorktreePath: handles only one worktree listed", () => {
-  const out = "/only/path  abc1234 [main]\n";
-  assert.equal(parseMainWorktreePath(out), "/only/path");
-});

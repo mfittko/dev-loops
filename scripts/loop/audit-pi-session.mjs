@@ -96,14 +96,14 @@ export async function runAuditCli(
     if (values.harness !== undefined) {
       if (!VALID_HARNESS_VALUES.includes(values.harness)) {
         stderr.write(`${formatCliError(`Invalid --harness value "${values.harness}". Expected one of: ${VALID_HARNESS_VALUES.join(", ")}.`, { usage: USAGE })}\n`);
-        return 2;
+        return 1;
       }
       options.harness = values.harness;
     }
 
     if (positionals.length > 1) {
       stderr.write(`${formatCliError("Pass at most one session path.", { usage: USAGE })}\n`);
-      return 2;
+      return 1;
     }
     if (positionals.length === 1) {
       options.sessionPath = positionals[0];
@@ -115,7 +115,7 @@ export async function runAuditCli(
 
   if (options.sessionPath && options.latest) {
     stderr.write(`${formatCliError("Pass either an explicit session path or --latest, not both.", { usage: USAGE })}\n`);
-    return 2;
+    return 1;
   }
 
   let result;

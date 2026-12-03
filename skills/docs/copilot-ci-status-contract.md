@@ -8,15 +8,14 @@ Installed skill/runtime consumers should read this bundled `skills/docs/` copy v
 
 Implementation: `@dev-loops/core/loop/copilot-ci-status` (`packages/core/src/loop/copilot-ci-status.mjs`).
 
-- `normalizeStatusCheckRollupContract(statusCheckRollup)` normalizes the `gh pr view` rollup.
 - `normalizeHeadScopedCiContract({ checkRunsStatus, commitStatus })` normalizes explicit current-head check-runs/commit-status refreshes.
 - `deriveLoopCiStatusFromRollup(statusCheckRollup)` excludes loop-derived checks and returns `{ status, excludedFailureDetails }`.
 
-The first two return the shared machine-readable shape documented below.
+`normalizeHeadScopedCiContract` returns the shared machine-readable shape documented below.
 
 ## Loop-derived check exclusion
 
-Exclude all FOUR `.github/workflows/gate-evidence.yml` surfaces before deriving loop CI: the `gate-evidence` commit `StatusContext` (`.context`), the `gate-evidence-runner` detector check run, the `gate-evidence-reporter` reporter check run, and the `head-declared-keys` check run. `LOOP_DERIVED_CI_CHECK_NAME` names the first; `LOOP_DERIVED_CI_CHECK_NAMES` contains all four. Workflow tests require every job id to belong to the full set.
+Exclude all FOUR `.github/workflows/gate-evidence.yml` surfaces before deriving loop CI: the `gate-evidence` commit `StatusContext` (`.context`) and the check runs `gate-evidence-runner`, `gate-evidence-reporter` and `head-declared-keys`. `LOOP_DERIVED_CI_CHECK_NAME` names the first; `LOOP_DERIVED_CI_CHECK_NAMES` holds all four, and workflow tests require every job id in it.
 
 These are derived from loop progress, not independent build/test signals. Missing current-head evidence fails closed to definitive `failure`; that evidence, unresolved threads, stale runners and genuine gate violations remain independently tracked in the loop snapshot. Exclusion applies regardless of conclusion, including historical pending entries and definitive failures; the workflow never posts pending. It also excludes cancelled superseded runner checks without treating cancellation of real CI as green.
 
@@ -24,17 +23,31 @@ These are derived from loop progress, not independent build/test signals. Missin
 
 With independent checks green, exclusion yields ordinary `"success"`, never `"crediblyGreen"`. A genuinely failing neighboring check still yields `"failure"` and remains in `failedChecks`; excluded failures remain visible in `excludedFailureDetails`. Shared-fixture tests pin detector/prober agreement on this exclusion rule.
 
+### PR wait check-state mismatch diagnostic
+
+The PR-scoped `watchCiStatus` result, including `probe-ci-status.mjs --pr` and
+`wait-pr-checks.mjs`, optionally includes `checkStateMismatches`. Each entry is
+`{ name, status, conclusion, completed_at, reason }`, preserving the provider's
+fields for a visible, non-loop-derived current-head check run whose status is
+`in_progress`, conclusion is `success`, and `completed_at` is a parseable ISO
+UTC timestamp (`YYYY-MM-DDTHH:mm:ss[.fraction]Z`). A missing or invalid name is
+reported as `unknown`. The reason explains that the check remains
+pending because GitHub still reports it as in progress. The list is omitted
+when empty; ordinary running checks and completed successes do not produce it.
+
+The diagnostic uses the same head and visible checks as the existing PR wait.
+It carries no settlement or approval authority: a mixed check remains pending
+even with a green commit-status aggregate, and a single mixed check with no
+failures still yields `settled: false`, `ciStatus: "pending"`, no failed checks,
+and exit 2 from `wait-pr-checks.mjs --timeout 0`. It does not authenticate an
+Actions workflow run or attempt, change normalization, or affect commit-scoped
+probing, polling budgets, exit codes, or gate evidence.
+
 ### Zero-suite local-validation exception
 
-`"crediblyGreen"` is reserved for the bounded zero-suite local-validation exception, never produced by gate-evidence exclusion. Its prerequisites remain: zero current-head suites/statuses, previous-head green, and a sanctioned local full-validation result for that same head from `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation`. These facts do not authorize self-certifying CI or overriding `none`; refresh the detector and proceed under this exception only on authoritative current-head `crediblyGreen` evidence.
-
-The CLI rejects the removed `--local-validation-head-sha` flag and supplies no local-validation evidence input, so an ordinary refresh cannot activate this exception. If the result remains `none`, follow the existing wait/reconciliation policy. The internal promotion helper additionally requires matching local-validation/head identity, successful fallback rollup, a current-head submitted Copilot review and zero unresolved/actionable threads; those checks do not make the missing CLI input available.
+No detector path produces `"crediblyGreen"`, and gate-evidence exclusion never produces it. The value is valid only in a supplied `--input` snapshot. These facts do not authorize self-certifying CI or overriding `none`. If a refresh returns `none`, follow the existing wait/reconciliation policy.
 
 ## Inputs
-
-### `normalizeStatusCheckRollupContract(statusCheckRollup)`
-
-- `statusCheckRollup` — the raw PR `statusCheckRollup` array from `gh pr view`; entries may be CheckRun-like (`status` + `conclusion`) or legacy StatusContext-like (`state`)
 
 ### `normalizeHeadScopedCiContract({ checkRunsStatus, commitStatus })`
 

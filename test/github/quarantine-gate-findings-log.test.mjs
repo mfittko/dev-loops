@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync, mkdirSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, rm, utimes, writeFile } from "node:fs/promises";
 import { spawnSync } from "node:child_process";
 import os from "node:os";
@@ -10,6 +11,7 @@ import { main as resolveMain } from "../../scripts/github/resolve-angle-carry-fo
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildGateFaninLedgerPath } from "../../scripts/github/_gate-artifact-paths.mjs";
+import { latestQuarantineMs } from "../../scripts/github/_gate-quarantine-cutoff.mjs";
 import { buildCarryForwardPlanPath } from "../../scripts/github/write-gate-context.mjs";
 
 const REPO = "o/r";
@@ -29,8 +31,7 @@ async function withRepo(fn) {
   }
 }
 
-// Prior log with a finding whose angle matches no provenance.perAngle entry
-// (the PR 2838 shape), plus its keyed fan-in ledger.
+// Prior log with a finding that has no angle (an integrity failure), plus its keyed fan-in ledger.
 async function seed(dir, { valid = false, ledgerRoot = "ctx-tmp", withLedger = true, rawLog = null } = {}) {
   const logPath = path.join(dir, buildLogPath({ repo: REPO, pr: PR, gate: GATE, headSha: PRIOR, tmpRoot: "tmp" }));
   const ledgerPath = path.join(dir, buildGateFaninLedgerPath({ repo: REPO, pr: PR, gate: GATE, headSha: PRIOR, tmpRoot: ledgerRoot }));
@@ -39,7 +40,7 @@ async function seed(dir, { valid = false, ledgerRoot = "ctx-tmp", withLedger = t
   await writeFile(logPath, rawLog ?? JSON.stringify({
     headSha: PRIOR, gate: GATE, repo: REPO, pr: PR,
     verdict: "findings_present",
-    findings: [{ angle: valid ? "contradiction-lens" : "operator-residue", severity: "low", summary: "x" }],
+    findings: [{ ...(valid ? { angle: "contradiction-lens" } : {}), severity: "low", summary: "x" }],
     provenance: { perAngle: [{ angle: "contradiction-lens", reviewer: "r" }] },
   }), "utf8");
   if (withLedger) await writeFile(ledgerPath, "{}\n", "utf8");
@@ -61,7 +62,7 @@ test("quarantine moves an integrity-failing log and ledger to the audit dir with
     assert.equal(record.reason, "findings_log_integrity_failure");
     assert.equal(record.status, "complete");
     assert.equal(record.ledgerAbsent, false);
-    assert.match(record.integrityFailure, /operator-residue.*matches no provenance\.perAngle entry/);
+    assert.match(record.integrityFailure, /finding with no angle/);
   });
 });
 
@@ -231,6 +232,28 @@ test("the audit record is replaced atomically and leaves no temp file", async ()
   });
 });
 
+test("the audit record is written through a temp sibling: a blocked temp path fails before anything moves", async () => {
+  await withRepo(async (dir) => {
+    const { logPath } = await seed(dir);
+    const auditDir = path.join(dir, "tmp", "quarantined-gate-findings", "o-r", `pr-${PR}`, `${GATE}-${PRIOR}-20261028000000000`);
+    const realIso = Date.prototype.toISOString;
+    const tmpSibling = path.join(auditDir, "quarantine.json.tmp");
+    // Plant a directory at the temp sibling on the first clock read after the audit dir exists
+    // (before the first record save), so a write through it fails.
+    Date.prototype.toISOString = function toISOString() {
+      if (existsSync(auditDir) && !existsSync(tmpSibling)) mkdirSync(tmpSibling);
+      return "2026-10-28T00:00:00.000Z";
+    };
+    try {
+      await assert.rejects(run(dir), (err) => err.code === "EISDIR");
+    } finally {
+      Date.prototype.toISOString = realIso;
+    }
+    assert.ok(await readFile(logPath, "utf8"), "the log must not have moved");
+    await assert.rejects(readFile(path.join(auditDir, "quarantine.json"), "utf8"));
+  });
+});
+
 test("resolve-angle-carry-forward records a fallback plan when --prev-head is the quarantined head", async () => {
   await withRepo(async (dir) => {
     await writeFile(path.join(dir, ".devloops"), `version: 1\ngates:\n  preApproval:\n    angles:\n      - name: "contradiction-lens"\n        persona: review\n        prompt: Review the angle.\n`, "utf8");
@@ -339,4 +362,10 @@ test("resolve-angle-carry-forward surfaces the typed code for a seal-mismatched 
     }
     assert.equal(JSON.parse(errs.join("").trim().split("\n").pop()).code, "gate_artifact_out_of_band_write");
   });
+});
+
+test("an unsafe repo slug throws in the quarantine dir and in buildLogPath", async () => {
+  const unsafe = "owner/..";
+  await assert.rejects(() => latestQuarantineMs({ repo: unsafe, pr: 1, gate: "draft_gate", tmpRoot: "tmp" }), /--repo segment/);
+  assert.throws(() => buildLogPath({ repo: unsafe, pr: 1, gate: "draft_gate", headSha: "a".repeat(40), tmpRoot: "tmp" }), /--repo segment/);
 });

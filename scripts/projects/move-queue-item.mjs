@@ -3,7 +3,9 @@ import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
-import { main, classifyExitCode } from "@dev-loops/core/projects/move-queue-item";
+import { requireTokenValue } from "../_cli-primitives.mjs";
+import { main } from "@dev-loops/core/projects/move-queue-item";
+import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
 const USAGE = `Usage: dev-loops queue move --repo <owner/name> --project <number|id|board-uri> --item <number|node-id> --to-column <name>
        (dev-loops project move … is a back-compat alias)
@@ -36,14 +38,6 @@ Exit codes:
 
 function parseCliArgs(argv) {
   const parseError = (message) => Object.assign(new Error(message), { usage: USAGE });
-  const requireValue = (token, message) => {
-    const v = token.value;
-    if (typeof v !== "string" || v.length === 0 || v.startsWith("-")) {
-      throw parseError(message);
-    }
-    return v;
-  };
-
   const args = {};
   const { tokens } = parseArgs({
     args: [...argv],
@@ -75,19 +69,19 @@ function parseCliArgs(argv) {
         args.help = true;
         break;
       case "repo":
-        args.repo = requireValue(token, "--repo requires a value (owner/name)");
+        args.repo = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "project":
-        args.project = requireValue(token, "--project requires a value (number or node ID)");
+        args.project = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "item":
-        args.item = requireValue(token, "--item requires a value (number or node ID)");
+        args.item = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       case "to-column":
-        args.toColumn = requireValue(token, "--to-column requires a value");
+        args.toColumn = requireTokenValue(token, parseError, { flagPattern: /^-/u });
         break;
       default: {
-        if (matchJqOutputToken(token, args, (t) => requireValue(t, "--jq requires a filter"))) break;
+        if (matchJqOutputToken(token, args, (t) => requireTokenValue(t, parseError, { flagPattern: /^-/u }))) break;
         throw parseError(`Unknown flag: ${token.rawName}`);
       }
     }
@@ -116,10 +110,10 @@ async function runCli(argv, { stdout = process.stdout, stderr = process.stderr, 
 
   try {
     const result = await main(args, { env, cwd });
-    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, stdout, stderr });
+    process.exitCode = emitResult(result, { jq: args.jq, silent: args.silent, fields: args.fields, stdout, stderr });
   } catch (err) {
     stderr.write(JSON.stringify({ ok: false, error: err.message, code: err.code ?? "UNKNOWN" }) + "\n");
-    process.exitCode = classifyExitCode(err);
+    process.exitCode = classifyQueueExitCode(err);
   }
 }
 

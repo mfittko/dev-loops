@@ -6,6 +6,8 @@ Accepted — 2026-11-12 ([PR 3188](https://github.com/mfittko/dev-loops/pull/318
 
 Amends [ADR 0250](./0250-clean-cap-round-chain-extension.md) decision item 2. Every other decision of that record stays in force, and the record stays unedited.
 
+Superseded by ADR 0324 (issue 3461), slice 2, for the chain clauses: the code of those clauses is deleted.
+
 ## Context
 
 ADR 0250 item 2 treats a clean cap-round head equal to the PR head as the head being posted, so no cap round exists at that head. The coordination detector already counts a finished live current-head ledger (`includeLiveCurrentHead`), so `resolveCapRound` and the detector disagree about the same head. See [issue 3178](https://github.com/mfittko/dev-loops/issues/3178) and [PR 3188](https://github.com/mfittko/dev-loops/pull/3188).

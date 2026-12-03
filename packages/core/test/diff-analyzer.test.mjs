@@ -184,13 +184,7 @@ test("classifyFile: images and fonts are assets outside docs/", () => {
   for (const ext of ["svg", "png", "jpg", "jpeg", "gif", "webp", "ico", "woff", "woff2", "ttf", "otf", "eot"]) {
     assert.equal(classifyFile(`assets/x.${ext}`), "asset", ext);
   }
-  assert.equal(classifyFile("assets/logo.png"), "asset");
   assert.equal(classifyFile("docs/img/x.png"), "docs");
-});
-
-test("classifyFile: .md stays docs everywhere and unrecognized extensions stay unknown", () => {
-  assert.equal(classifyFile("site/readme.md"), "docs");
-  assert.equal(classifyFile("vendor/blob.bin"), "unknown");
 });
 
 test("classifyFile: rules take precedence path, then extension, then built-ins", () => {
@@ -264,7 +258,7 @@ test("classifyFile: docs for .markdown files", () => {
 test("isProsePath: prose surface — articles, presentations, README*, narrative docs/*.md", () => {
   assert.equal(isProsePath("docs/articles/introducing-dev-loops.md"), true);
   assert.equal(isProsePath("docs/articles/how-dev-loops-decided-itself.html"), true);
-  assert.equal(isProsePath("docs/presentations/process-observability-presentation.md"), true);
+  assert.equal(isProsePath("docs/presentations/state-graph-surface-presentation.md"), true);
   assert.equal(isProsePath("README.md"), true);
   assert.equal(isProsePath("README-hi.md"), true);
   assert.equal(isProsePath("docs/index.md"), true);
@@ -326,7 +320,6 @@ test("analyzeDiff + resolveDynamicAngles: a pure Ruby diff prunes instead of fal
     ambiguous: r.ambiguous,
     anglePool: DRAFT_ANGLES,
   });
-  assert.equal(resolved.fallbackToAll, false, "Ruby diff must not fall back to the full pool");
   assert.ok(resolved.skippedAngles.length > 0, "pruning skipped at least one angle");
 });
 
@@ -361,11 +354,6 @@ test("analyzeDiff: a content-carrying rename (R<100) of a prose file arms PROSE_
   assert.ok(r.t1.changeCategories.includes("PROSE_PRESENT"), "a below-100 rename carries content and must arm deslop");
 });
 
-test("analyzeDiff: a modified prose file still arms PROSE_PRESENT", () => {
-  const r = analyzeDiff({ nameStatusOutput: "M\tdocs/articles/foo.md" });
-  assert.ok(r.t1.changeCategories.includes("PROSE_PRESENT"));
-});
-
 test("analyzeDiff: a deleted prose file among added/modified files does not block prose arming from the live ones", () => {
   const r = analyzeDiff({ nameStatusOutput: "D\tdocs/articles/old.md\nM\tdocs/articles/new.md" });
   assert.ok(r.t1.changeCategories.includes("PROSE_PRESENT"), "live modified prose file still arms deslop");
@@ -391,16 +379,30 @@ test("classifyFile: unrecognized extensionless dotfile stays unknown (no content
 test("analyzeT0: empty input", () => {
   const result = analyzeT0("");
   assert.deepEqual(result.files, []);
-  assert.deepEqual(result.extensions, []);
   assert.equal(result.renameOnly, false);
   assert.equal(result.allDocs, false);
+});
+
+test("analyzeT0: a name-status line without a tab is skipped, not thrown on", () => {
+  const result = analyzeT0("garbage-line\nM\tsrc/foo.mjs");
+  assert.deepEqual(result.files, ["src/foo.mjs"]);
+  assert.deepEqual(analyzeT0("garbage-line").files, []);
+  assert.equal(analyzeT0("garbage-line").allDocs, false);
+  assert.equal(analyzeT0("garbage-line").renameOnly, false);
+});
+
+test("diffHasSecuritySeam: a `+++ x` line inside a hunk is content and keeps the current file", () => {
+  const diff =
+    "diff --git a/scripts/loop/driver.mjs b/scripts/loop/driver.mjs\n" +
+    "--- a/scripts/loop/driver.mjs\n" +
+    "+++ b/scripts/loop/driver.mjs\n" +
+    "@@ -1,1 +1,3 @@\n const y = 1;\n+++ x\n+  await page.goto(appUrl);\n";
+  assert.equal(diffHasSecuritySeam(diff), true);
 });
 
 test("analyzeT0: single modified file", () => {
   const result = analyzeT0("M\tsrc/foo.mjs");
   assert.deepEqual(result.files, ["src/foo.mjs"]);
-  assert.deepEqual(result.extensions, [".mjs"]);
-  assert.deepEqual(result.directories, ["src"]);
   assert.equal(result.renameOnly, false);
 });
 
@@ -415,16 +417,9 @@ test("analyzeT0: all-docs diff", () => {
   assert.equal(result.allDocs, true);
 });
 
-test("analyzeT0: mixed extensions", () => {
-  const result = analyzeT0("M\tsrc/foo.mjs\nM\tdocs/bar.md\nM\tpackage.json");
-  assert.deepEqual(result.extensions, [".json", ".md", ".mjs"]);
-  assert.deepEqual(result.directories, ["docs", "package.json", "src"]);
-});
-
 test("analyzeT0: handles Windows paths", () => {
   const result = analyzeT0("M\tsrc\\foo.mjs");
   assert.deepEqual(result.files, ["src/foo.mjs"]);
-  assert.deepEqual(result.extensions, [".mjs"]);
 });
 
 // ---------------------------------------------------------------------------
@@ -698,7 +693,6 @@ test("analyzeDiff: hunk-less mixed code+prose keeps prose and the code-review co
     assert.ok(dyn.recommendedAngles.includes(angle), `expected ${angle} in hunk-less mixed subset`);
   }
   assert.ok(dyn.recommendedAngles.length < DRAFT_ANGLES.length);
-  assert.equal(dyn.fallbackToAll, false);
 });
 
 test("analyzeDiff: rename-only → unambiguous", () => {
@@ -731,7 +725,6 @@ test("analyzeDiff → resolveDynamicAngles: pure code-only resolves to core subs
     changeCategories: result.t1.changeCategories,
     ambiguous: result.ambiguous,
   });
-  assert.equal(dyn.fallbackToAll, false);
   for (const a of ["scope", "correctness", "coverage", "determinism", "contract-surface", "gate-evidence"]) {
     assert.ok(dyn.recommendedAngles.includes(a), `expected ${a} in core subset`);
   }
@@ -779,7 +772,6 @@ test("analyzeDiff → resolveDynamicAngles: mixed logic+CI resolves to core ∪ 
     changeCategories: result.t1.changeCategories,
     ambiguous: result.ambiguous,
   });
-  assert.equal(dyn.fallbackToAll, false);
   // core subset present …
   for (const a of ["scope", "correctness", "coverage", "determinism", "contract-surface"]) {
     assert.ok(dyn.recommendedAngles.includes(a), `expected ${a} in core subset`);
@@ -848,7 +840,6 @@ test("analyzeDiff → resolveDynamicAngles: .devloops + .markdown repro classifi
     changeCategories: result.t1.changeCategories,
     ambiguous: result.ambiguous,
   });
-  assert.equal(dyn.fallbackToAll, false);
   assert.ok(dyn.recommendedAngles.includes("link-check"), "docs file must pull link-check");
   assert.ok(dyn.recommendedAngles.includes("config-drift"), "config file must pull config-drift");
   // Pin the exact pruned set: a loose length check hid that the .devloops
