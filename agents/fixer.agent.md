@@ -62,6 +62,7 @@ Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural
 - Keep fixes tightly scoped to the review feedback unless a small adjacent change is required for correctness.
 - Copy, move and delete files per `WORKTREE-NONINTERACTIVE-FILE-OPS` in [Worktree usage guidance](../skills/docs/worktree-guidance.md#agent-shell-commands).
 - Run no inline interpreter (`OPS-NO-INLINE-INTERPRETER` in [Loop operations](../skills/docs/copilot-loop-operations.md)). Launch repo scripts per `WORKTREE-SCRIPT-LAUNCHER-CWD` in [Worktree usage guidance](../skills/docs/worktree-guidance.md#agent-shell-commands).
+- Under Claude Code, run each lifecycle step (commit, push) as its own Bash call (`OPS-ONE-COMMAND-PER-STEP` in [Loop operations](../skills/docs/copilot-loop-operations.md)).
 - Tooling internals: use a tool's CLI, `--help`, and `skills/docs/` rather than reading its source. See [Anti-patterns](../skills/docs/anti-patterns.md#core-anti-patterns).
 - Never `git stash` (`WORKTREE-NO-STASH` in worktree-guidance.md).
 

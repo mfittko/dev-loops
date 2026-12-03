@@ -496,7 +496,7 @@
     {
       "id": "GATE-EXEC-OPERATOR-FOCUS",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by emit-fixer-work-order.mjs (item validation, the fingerprint and thread binding, and the capLedgerActs bind of a recurrence-escalated cap-ledger act finding that refuses an empty act list with no bound finding), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-review-sub-loop-contract.md owns the clauses"
+      "enforcementNote": "Enforced by emit-fixer-work-order.mjs (item validation, the fingerprint and thread binding, and the round-ledger bind of an unlisted focus fingerprint that refuses an empty act list with no bound finding), check-operator-focus.mjs (the pre-dispatch reader check), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-review-sub-loop-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE",
@@ -839,6 +839,10 @@
     },
     {
       "id": "OPS-POLICY-HOOK-DENIAL-RECOVERABLE",
+      "enforcement": "doc"
+    },
+    {
+      "id": "OPS-ONE-COMMAND-PER-STEP",
       "enforcement": "doc"
     },
     {
