@@ -4260,11 +4260,16 @@ test("renderBriefingEvidence: validationResultsPath present appends the section 
     "already records is outside a read-only angle review's scope. A record with",
     "`status: \"incomplete\"` ran no suite; it is incomplete evidence, never a pass. A record with",
     "`status: \"complete\"` and `authority: \"ci-authoritative\"` ran no local suite by design: current-head CI",
-    "is its evidence, so it satisfies gate evidence. If the record",
+    "is its evidence, so it satisfies gate evidence. A record with `status: \"not_configured\"` means validation",
+    "not performed: the repo configures no validation and the head has no CI checks. It is nonblocking and never a",
+    "pass. Report its `warning` once as a note and raise no gate-evidence finding for it. If the record",
     "is absent, unreadable, incomplete, or stamped with a head SHA other than abc1234, say so",
     "as a gate-evidence finding instead of substituting your own run.",
   ].join("\n");
   assert.ok(r1.text.endsWith(expectedSection + "\n"), "section is the LAST content, exact wording");
+  assert.match(r1.text, /`status: "not_configured"` means validation\nnot performed/);
+  assert.match(r1.text, /nonblocking and never a\npass\. Report its `warning` once as a note and raise no gate-evidence finding/);
+  assert.doesNotMatch(r1.text, /not_configured[^.]*\b(is|counts as) (a )?passed?\b/);
   // Appears exactly once, and after the "## Changed files" section that
   // otherwise ends the prefix.
   const changedFilesIndex = r1.text.indexOf("## Changed files + adjacent-code summary");

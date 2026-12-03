@@ -527,8 +527,70 @@ test("ci-only without package.json records a complete ci-authoritative artifact 
   }
 });
 
+// An unconfigured base (no .devloops, no validation key, or an empty block) with a package.json and no Bun on PATH.
+async function unconfiguredFixture(kind) {
+  const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : "version: 1\n");
+  await writeFile(path.join(repoRoot, "package.json"), JSON.stringify({ name: "consumer", packageManager: `bun@${bunVersion}`, scripts: { verify: "exit 1" } }));
+  execFileSync("git", ["add", "package.json"], { cwd: repoRoot });
+  if (kind === "no .devloops") execFileSync("git", ["rm", "-q", ".devloops"], { cwd: repoRoot });
+  commit(repoRoot, "unconfigured consumer");
+  execFileSync("git", ["push", "-q", "origin", "HEAD:refs/heads/main"], { cwd: repoRoot });
+  execFileSync("git", ["fetch", "-q", "origin"], { cwd: repoRoot });
+  return { repoRoot, headSha: headOf(repoRoot) };
+}
+
+test("an unconfigured repo with no CI checks resolves not_configured, runs no suite and needs no Bun", async () => {
+  const loopOnly = async ({ headSha }) => ({ headSha, rollup: [{ name: "gate-evidence-runner", status: "COMPLETED", conclusion: "SUCCESS" }] });
+  for (const kind of ["no .devloops", "no validation key", "empty block"]) {
+    for (const rollupKind of ["empty", "loop-derived only"]) {
+      const { repoRoot, headSha } = await unconfiguredFixture(kind);
+      try {
+        const readCi = rollupKind === "empty" ? ciReader(headSha, null) : async () => loopOnly({ headSha });
+        const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi, env: { PATH: "/usr/bin:/bin" } });
+        assert.equal(result.status, "not_configured", `${kind} / ${rollupKind}`);
+        assert.equal(result.ok, true);
+        assert.equal(result.allPassed, false);
+        assert.match(result.warning, /^validation not performed/);
+        assert.match(result.warning, /validation\.mode|validation\.fullCommand/);
+        const artifact = JSON.parse(await readFile(path.join(repoRoot, result.artifactPath), "utf8"));
+        assert.equal(artifact.status, "not_configured");
+        assert.equal(artifact.ok, true);
+        assert.equal(artifact.allPassed, false);
+        assert.deepEqual(artifact.suites, []);
+        assert.equal(artifact.warning, result.warning);
+        assert.equal(artifact.headSha, headSha);
+      } finally { await rm(repoRoot, { recursive: true, force: true }); }
+    }
+  }
+});
+
+test("an unconfigured repo keeps ci-authoritative complete on green CI and failed on red CI", async () => {
+  const { repoRoot, headSha } = await unconfiguredFixture("no validation key");
+  try {
+    const green = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
+    assert.equal(green.status, "complete");
+    assert.equal(green.artifact.authority, "ci-authoritative");
+    const red = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, "FAILURE") });
+    assert.equal(red.status, "failed");
+    assert.equal(red.ok, false);
+    const pending = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: async () => ({ headSha, rollup: [{ name: "ci", status: "IN_PROGRESS", conclusion: "" }] }) });
+    assert.equal(pending.status, "incomplete");
+    const wrong = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader("b".repeat(40), null) });
+    assert.equal(wrong.status, "incomplete");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("an explicit ci-only block with an empty rollup stays incomplete", async () => {
+  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, null) });
+    assert.equal(result.status, "incomplete");
+    assert.equal(result.ok, false);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 test("ci-only fails closed on red, pending, missing and wrong-head CI", async () => {
-  const { repoRoot, headSha } = await bareFixture("version: 1\n");
+  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
   try {
     const other = "b".repeat(40);
     const cases = [
