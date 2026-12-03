@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, pullReceiptPath, pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, pullReceiptPath, pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
@@ -169,7 +169,7 @@ test("Codex bootstrap pins emitting source bytes and keeps canonical authority a
     assert.equal(typeof bootstrap.cwd.branch, "string");
     assert.match(bootstrap.instructions.join("\n"), /shasum.*hash.*fully read.*requiredReads.*actual cwd.*stop/s);
     // Main/base and candidate renderers must agree: native spawn inherits the parent's cwd.
-    const originalRenderer = (workOrder) => `# Coordinator work order (ADR 0106)\n\nTreat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners.\n\n\`\`\`json\n${JSON.stringify(workOrder, null, 2)}\n\`\`\`\n`;
+    const originalRenderer = (workOrder) => `# Coordinator work order (ADR 0106)\n\nTreat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.\n\n${WORKER_RULE_BLOCK}\n\n\`\`\`json\n${JSON.stringify(workOrder, null, 2)}\n\`\`\`\n`;
     assert.equal(originalRenderer(plan.workOrder), renderCoordinatorWorkOrder(plan.workOrder));
     assert.equal(await readFile(path.join(path.dirname(codex.planPath), "order.md"), "utf8"), originalRenderer(plan.workOrder));
   });
@@ -322,6 +322,13 @@ test("C9 every cited rule owner exists as a rule marker in its document", () => 
     assert.ok(readFileSync(doc, "utf8").includes(`<!-- rule: ${rule} -->`), ref);
   }
   assert.equal(RULE_REFERENCES.guardFailure.onFailure, "stop_and_report");
+});
+
+test("3098: the coordinator order cites PRE-PR-BEFORE-FIRST-PUSH and renders the worker rule block and the bare agent type sentence", () => {
+  assert.ok(RULE_REFERENCES.operationalRules.includes("skills/docs/pre-pr-review-contract.md#PRE-PR-BEFORE-FIRST-PUSH"));
+  const text = renderCoordinatorWorkOrder({ target: { repo: "o/r" } });
+  assert.ok(text.includes(WORKER_RULE_BLOCK));
+  assert.ok(text.includes("Dispatch a dev-loops child by its bare agent type (`developer`, `fixer`, `review`, `judge`) when `loop claude-launch` rendered an override for that role."));
 });
 
 test("C6a a --tmp-root outside the listed checkouts refuses, since the pointer cannot reach it", async () => {

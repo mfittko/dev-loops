@@ -892,7 +892,10 @@ export function parseCloseGateFindingsCliArgs(argv) {
 // ---------------------------------------------------------------------------
 
 export async function closeGateFindings(options, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() } = {}) {
-  const { repo, pr, gate, headSha, findings, verdict, provenance, prBodySha256: ledgerBodySha256 } = await readGateFindingsLedger(options.ledgerPath, { errorFactory: parseError });
+  const ledger = await readGateFindingsLedger(options.ledgerPath, { errorFactory: parseError });
+  const { repo, pr, gate, headSha, verdict, provenance, prBodySha256: ledgerBodySha256 } = ledger;
+  // A caller that merged judge dispositions onto the ledger in memory passes them, so the close reads what the post judged.
+  const findings = options.findings ?? ledger.findings;
   // The findings-log ledger (resolveGateRound's local-count cross-check) is
   // anchored at the MAIN worktree; default there so a close running
   // inside a linked worktree still counts the centralized prior-round ledgers.
