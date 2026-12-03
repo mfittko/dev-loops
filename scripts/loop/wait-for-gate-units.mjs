@@ -40,7 +40,7 @@ Outcomes (JSON on stdout): all_done (exit 0), timeout (exit 2), pending (exit 2)
   --emit-plan <path>   the round's <gate>-<headSha>.emit-plan.json; waits on every unit unless --unit narrows it
   --unit <scope>       repeatable; restrict the wait to these unit scopes
   --judge-plan <path>  the round's judge-emit-plan.json; waits on the one judge unit
-  --artifact <path>    single-unit join (COORDINATOR-SINGLE-CHILD-JOIN): waits until this file parses as JSON and carries its terminal field (outcome), or, with no terminal field, stays unchanged for ${ARTIFACT_STABLE_MS / 1000} seconds; excludes the plan flags and --tmp-root. For a full-phase fixer pass its joinRef (the final-on-write report).
+  --artifact <path>    single-unit join (COORDINATOR-SINGLE-CHILD-JOIN): waits until this file parses as JSON and carries its terminal field (outcome, or headSha on a fixer handoff), or, with no terminal field, stays unchanged for ${ARTIFACT_STABLE_MS / 1000} seconds; excludes the plan flags and --tmp-root. For a full-phase fixer pass its joinRef (the final-on-write report).
   --after <path>       required with --artifact: an absolute path to a file written before the dispatch (the emitted fixer plan). An --artifact older than it is pending and the result reports stale: true.
   --tmp-root <dir>     tmp root with the sentinels and retirement records (default: the nearest tmp directory above the plan path, else the gate tmp root resolved from the current directory; omit it)
   --timeout <seconds>  0 to ${MAX_TIMEOUT_MS / 1000} (default ${DEFAULT_TIMEOUT_MS / 1000}; 0 = single immediate check)`;
@@ -159,7 +159,7 @@ export const ARTIFACT_STALE_REMEDY = "The artifact predates --after, so it is a 
 export const ARTIFACT_STALE_PENDING_REMEDY = "The artifact predates --after, so it is a leftover. Fixer: check that --after and the artifact path both come from the current emission (the latest emitted plan and its joinRef); if not, re-emit the work order and join the new joinRef.";
 
 // Any hand-back type, with no writer obligation on the child: the artifact parses as JSON and carries its terminal field
-// (`outcome`), or, with no terminal field, stays byte-identical for ARTIFACT_STABLE_MS.
+// (`outcome`, or `headSha` on a full-phase fixer handoff, written last), or, with no terminal field, stays byte-identical for ARTIFACT_STABLE_MS.
 // A missing, empty or non-JSON file is pending (a partial write reads as not done on this tick); any other read failure propagates.
 // A file strictly older than the dispatch reference (`afterMs`) is a stale leftover and is pending.
 async function artifactReady(file, seen, at, after) {
@@ -176,6 +176,7 @@ async function artifactReady(file, seen, at, after) {
     raw = await readFile(file, "utf8"); parsed = JSON.parse(raw);
   } catch (error) { if (error?.code === "ENOENT" || error instanceof SyntaxError) { seen.raw = undefined; return false; } throw error; }
   if (typeof parsed?.outcome === "string" && parsed.outcome !== "") return true;
+  if (typeof parsed?.headSha === "string" && parsed.headSha !== "") return true;
   if (seen.raw !== raw) { seen.raw = raw; seen.since = at; return false; }
   return at - seen.since >= ARTIFACT_STABLE_MS;
 }
