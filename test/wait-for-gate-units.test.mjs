@@ -521,6 +521,10 @@ test("--artifact: a fixer handoff { headSha } newer than --after is terminal at 
     assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "all_done");
     await writeFile(file, JSON.stringify({ headSha: HEAD, siteCoverage: [] }));
     assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "all_done");
+    for (const headSha of ["", 1]) {
+      await writeFile(file, JSON.stringify({ headSha }));
+      assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "timeout", `headSha ${JSON.stringify(headSha)} is not terminal`);
+    }
   });
 });
 
