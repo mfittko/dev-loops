@@ -77,8 +77,8 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 
 0. Recheck tools after preflight: \`Agent\` (Claude), \`subagent\` (Pi), \`collaboration.spawn_agent\` (Codex). Absent: return \`FANOUT_UNAVAILABLE_MESSAGE\` (\`FANOUT_UNAVAILABLE\`) naming the tool; stop. Head or route may have changed.
 1. Head check. \`git -C "$W" rev-parse HEAD\` must equal $H. Otherwise stop with \`head_changed\`.
-2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. Pass each targeted \`gateSuites\` entry of \`resolveTargetedValidation(changedPaths)\` as a repeated \`--suite\`. When targeting is unsafe or yields no suite, use \`--profile full-repository\` with no \`--suite\`.
-   \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile targeted --suite <gateSuite> --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
+2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. Derive nothing: \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`.
+   \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on \`review\`. The gate token is \`draft\` for \`draft_gate\` and \`preApproval\` for \`pre_approval_gate\`. Add \`--full-label\` on \`gate:full\`.
    \`dev-loops-run --repo-root "$W" scripts/loop/resolve-gate-dispatch.mjs --gate <draft|preApproval> --base "origin/$BASE" --head "$H"\`
    On \`mode: "full_fanout"\` continue. On the inline mode run no fan-out and no judge: do steps 3 and 4, review the diff in one pass, write the findings (severity, disposition, angle, summary) as a JSON array to \`$F/inline-findings.json\` and set \`VERDICT\` to \`clean\` or \`findings_present\`. A blocking-severity finding escalates first: rerun this step with \`--inline-severities <csv>\` and continue at step 3 on \`full_fanout\`. Otherwise write the log:

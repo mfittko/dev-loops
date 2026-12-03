@@ -282,9 +282,14 @@ Cache priming is an optional, non-semantic execution optimization. A harness or 
 <!-- rule: GATE-EXEC-VALIDATION-RESOLUTION -->
 `GATE-EXEC-VALIDATION-RESOLUTION`: The preamble MUST resolve the round's validation set exactly
 once, before any reviewer is dispatched, via `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation`
-with each explicit targeted `gateSuites` entry from `resolveTargetedValidation(changedPaths)`
-from `@dev-loops/core/loop/validation-classify` (or its full-repository
-profile when targeting is unsafe or the targeted result has an empty `gateSuites`), and MUST persist
+with `--profile auto` and no `--suite`: the resolver reads the changed paths from `git diff origin/HEAD...<head>`,
+matches them against the base `validation.paths` with `resolveTargetedValidation` from
+`@dev-loops/core/loop/validation-classify`, and selects the targeted `gateSuites` or, when a changed path is deleted
+(the diff runs with `--no-renames`, so a rename counts as a deleted path), matches no targeted rule, the selection has an
+empty `gateSuites` or the diff cannot be resolved after the trusted base configuration loads (for example no merge base), the full-repository
+profile, in every mode (ADR 0165). An unset `origin/HEAD` is a prerequisite failure: `readBaseValidation()` refuses the trusted-base lookup and `resolveValidation()` returns typed `incomplete` before selection, so no validation runs. The coordinator derives nothing, and `--profile auto` with a `--suite` is refused at
+parse time. A complete or failed artifact records the selected profile; an incomplete artifact of an auto request records `auto`.
+An explicit `--profile targeted --suite <name>` or `--profile full-repository` keeps its behavior. The preamble MUST persist
 the result as `<gate>-<headSha>.validation.json` beside the gate-context artifact. When
 that artifact exists, the briefing prefix MUST point every reviewer at it
 (`write-gate-context.mjs --validation-results <path>`), and a reviewer MUST consume it
