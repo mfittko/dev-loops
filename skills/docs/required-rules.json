@@ -842,6 +842,10 @@
       "enforcement": "doc"
     },
     {
+      "id": "OPS-ONE-COMMAND-PER-STEP",
+      "enforcement": "doc"
+    },
+    {
       "id": "OPS-HOOK-STOP-CLASS",
       "enforcement": "doc"
     },
