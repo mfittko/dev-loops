@@ -251,7 +251,7 @@ test("3572: a thread the operator-focus close closed is not replied to a second 
   }, { prefix: "dev-loops-clean-close-operator-" });
 });
 
-// AC rows 1 to 4 through the real entry point: the one upsertCheckpointVerdict call posts the clean verdict and closes the gate thread.
+// AC row 2 through the real entry point: the one upsertCheckpointVerdict call posts the clean verdict and closes the deferred gate thread.
 test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes the deferred gate thread in the same call", async () => {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-repo-"));
@@ -299,6 +299,7 @@ test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes 
     ];
     const out = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild });
     assert.equal(out.ok, true);
+    assert.equal(verdictPosted, true);
     assert.equal(out.closeError, undefined);
     assert.equal(out.gateClose.deferredResolved, 1);
     assert.equal(resolvesOf(calls).length, 1);
