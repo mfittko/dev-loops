@@ -2922,7 +2922,7 @@ export async function closeGateThreadsOfCleanPost(result, options, { env = proce
   // The draft-transition path re-enters upsertCheckpointVerdict, so the inner call may already have closed. The already-satisfied noop never read the ledger identity.
   if (result.gateClose !== undefined || result.closeError !== undefined || result.draftGateAlreadySatisfied) return result;
   try {
-    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, allowedRefs: options.allowedRefs, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { env, ghCommand, runChild, repoRoot }) };
+    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, findings: options.enrichedLedgerFindings, allowedRefs: options.allowedRefs, tmpRoot: ledgerTmpRoot(options.findingsLedger) }, { env, ghCommand, runChild, repoRoot }) };
   } catch (error) {
     return { ...result, closeError: error instanceof Error ? error.message : String(error) };
   }
@@ -3569,6 +3569,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // Re-check after the merge: the early check saw only the ledger's own dispositions, not the ones just copied onto it.
     if (preloadedFindingsLedger) assertJudgeSpecSourceMatchesLedger(options, preloadedFindingsLedger.findings ?? []);
+    // The thread close after a clean post reads these merged findings, not the unjudged ledger file.
+    if (preloadedFindingsLedger) options.enrichedLedgerFindings = preloadedFindingsLedger.findings;
     const actItems = listOpenActItems(flatFindings);
     enrichedActItems = actItems;
     // An unjudged JSON finding that duplicates a judged ledger finding (same fingerprint: first file plus normalized summary) is dropped, so fan-in's unjudged --out cannot un-judge the round.
