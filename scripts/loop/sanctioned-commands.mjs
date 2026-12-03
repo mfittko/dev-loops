@@ -105,7 +105,8 @@ export const SANCTIONED_COMMANDS = Object.freeze({
 });
 
 // The wrapper-path-bearing groups are the object-valued groups (reads/edits/
-// lifecycle); `forbidden`/`orchestratorOwned` are string arrays, not path maps.
+// lifecycle); `forbidden`/`orchestratorOwned` are string arrays and `rawGh` is an
+// array of row objects, not path maps.
 const PATH_GROUP_KEYS = Object.freeze(
   Object.keys(SANCTIONED_COMMANDS).filter(
     (k) => !Array.isArray(SANCTIONED_COMMANDS[k]),

@@ -334,11 +334,11 @@ const COMMENT_TEXT =
   "Post a new comment with `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <n> --body-file <f>` and edit one with `dev-loops-run scripts/github/edit-comment.mjs`.";
 const COMMENT_REASON = withHookMarker("OPERATOR-OWNED-LINE", COMMENT_TEXT);
 const decision = decideBashGate(bashGateFacts);
-// The decider decides first. Only the decider's raw write denies (the body-write rule and the generic subagent external write deny) are replaced by the comment reason;
+// The decider decides first. Only the decider's raw write denies (the body-write rule, RAW-GH-WRAPPER-ONLY and the generic subagent external write deny) are replaced by the comment reason;
 // a registered rule such as COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY keeps its own remedy.
 if (decision.decision === "deny") {
   // The decision object carries no rule ID, so the reason prefix identifies the rule.
-  // The ADR-TRIPWIRE deny gets the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
+  // The ADR-TRIPWIRE and RAW-GH-WRAPPER-ONLY denies get the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
   const reason = decision.reason ?? "";
   const replacement = reason.startsWith("ADR-TRIPWIRE-STANDING-WAIVER:") || reason.startsWith("RAW-GH-WRAPPER-ONLY:") ? COMMENT_REASON
     : reason.startsWith("Ad-hoc GitHub issue/PR creation") ? withHookMarker("SUBAGENT_EXTERNAL_WRITE", COMMENT_TEXT) : null;
