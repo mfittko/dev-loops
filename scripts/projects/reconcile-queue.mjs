@@ -1,10 +1,12 @@
 #!/usr/bin/env node
 // Reconcile board Status columns from live GitHub state. For each queue
 // item it derives the target column from live facts (merged PR / closed issue →
-// Done; open PR, draft or ready → In Progress) and moves ONLY the items whose
-// derived column differs from their current Status. Backlog/Next Up ordering is
-// left untouched (items that derive null are skipped). Idempotent: a second run
-// over a converged board performs no moves.
+// Done) and moves ONLY the items whose derived column differs from their current
+// Status. A card in In Progress whose linked open PR has no live, non-stale claim
+// in the runner-coordination store moves to Next Up; reconcile never moves a card
+// into In Progress. Other cards are left untouched. A per-item fact gap is
+// reported as { number, ok: false, error }. Idempotent: a second run over a
+// converged board performs no moves.
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -13,6 +15,8 @@ import { applyDevloopsBoard } from "./_resolve-project.mjs";
 import { main as listQueueItems } from "./list-queue-items.mjs";
 import { main as moveQueueItem } from "./move-queue-item.mjs";
 import { detectLinkedIssuePrs } from "@dev-loops/core/github/issue-ops";
+import { loadRunnerCoordinationState } from "../loop/_pr-runner-coordination.mjs";
+import { describeRunnerLiveness } from "../loop/_stale-runner-detection.mjs";
 import { planReconcile, loadStateColumnMap, LOGICAL_COLUMN } from "@dev-loops/core/loop/queue-board-sync";
 import { classifyQueueExitCode } from "@dev-loops/core/projects/projects-access";
 
@@ -20,11 +24,16 @@ const USAGE = `Usage: dev-loops queue reconcile --repo <owner/name> [--project <
        (dev-loops project reconcile … is a back-compat alias)
 
 Reconcile board Status columns from live GitHub state. Derives each item's
-target column from live GitHub facts (merged PR or closed issue → Done; an open
-PR, draft or not → In Progress) and moves ONLY the items whose derived column
-differs from their current Status. Backlog/Next Up ordering is left untouched.
+target column from live GitHub facts (merged PR or closed issue → Done) and moves
+ONLY the items whose derived column differs from their current Status. A card in
+In Progress moves to Next Up when its linked open PR (the item itself for a PR
+item, the linked open PR for an issue item) has no live, non-stale claim in the
+runner-coordination store. Reconcile never moves a card into In Progress. Cards
+with no linked open PR and cards outside In Progress stay where they are.
 Idempotent: a second run over a converged board performs no moves. Best-effort:
-individual per-item failures are recorded but do not fail the run.
+a per-item failure or fact gap (no item state, an issue missing from the linked-PR
+result, an unreadable claim record) is reported in reconciled with ok: false and
+does not fail the run.
 
 Options:
   --repo <owner/name>     Required. Repository to scope the project search.
@@ -35,7 +44,7 @@ Options:
   --help, -h              Show this help.
 
 Output (stdout):
-  JSON: { ok: true, moved, unchanged, reconciled: [{ number, from, to, ok }, ...] }
+  JSON: { ok: true, moved, unchanged, reconciled: [{ number, from, to, ok } | { number, ok: false, error }, ...] }
 
 ${JQ_OUTPUT_USAGE}
 
@@ -94,10 +103,12 @@ function parseCliArgs(argv) {
 // Real live-facts gatherer. Item state comes from the board listing
 // (item.contentState); open issues share one batched linked-PR query. Keyed by
 // the stable item node id (item.itemId), not the bare number, so a multi-repo
-// board where two items share a number cannot collide. Best-effort: an item
-// without contentState, or an issue missing from the batch result, records
-// inert facts → derives null → untouched. No per-item gh call is made.
-export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn } = {}) {
+// board where two items share a number cannot collide. An item without
+// contentState, an issue missing from the batch result or an unreadable claim
+// record records a `gap` reason that planReconcile reports. `liveClaim` is true
+// when the open PR has a claim record with an active, non-stale run in the store
+// under `cwd`. No per-item gh call is made.
+export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, cwd = process.cwd() } = {}) {
   const eligible = items.filter((item) => {
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     if (number == null || item.itemId == null) return false;
@@ -115,17 +126,31 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn }
     ? await detectLinkedIssuePrs({ repo, issues: openIssues }, { env, runChild })
     : new Map();
 
-  return new Map(eligible.map((item) => {
+  const claimFacts = async (pr) => {
+    try {
+      const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
+      const live = state?.activeRun?.runId && !describeRunnerLiveness(state).stale;
+      return { liveClaim: Boolean(live) };
+    } catch (err) {
+      return { liveClaim: false, gap: `claim record unreadable for PR ${pr}: ${err?.message ?? err}` };
+    }
+  };
+
+  return new Map(await Promise.all(eligible.map(async (item) => {
     const state = String(item.contentState ?? "").toUpperCase();
+    const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null, prIsDraft: null, liveClaim: false };
+    if (!state) return [item.itemId, { ...base, gap: "item state missing from the board listing" }];
     if (item.prNumber != null) {
-      return [item.itemId, { itemKind: "pr", issueState: null, prState: state || null, prIsDraft: null }];
+      const facts = { ...base, prState: state };
+      return [item.itemId, state === "OPEN" ? { ...facts, ...await claimFacts(item.prNumber) } : facts];
     }
-    if (state === "CLOSED") {
-      return [item.itemId, { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null }];
-    }
-    const prState = isOpenIssue(item) && linked.get(item.issueNumber) === true ? "OPEN" : null;
-    return [item.itemId, { itemKind: "issue", issueState: "OPEN", prState, prIsDraft: null }];
-  }));
+    if (state === "CLOSED") return [item.itemId, { ...base, issueState: "CLOSED" }];
+    const facts = { ...base, issueState: "OPEN" };
+    if (!isOpenIssue(item)) return [item.itemId, facts];
+    if (!linked.has(item.issueNumber)) return [item.itemId, { ...facts, gap: "issue missing from the linked-PR result" }];
+    const pr = linked.get(item.issueNumber);
+    return [item.itemId, pr == null ? facts : { ...facts, prState: "OPEN", ...await claimFacts(pr) }];
+  })));
 }
 
 async function main(args, { env = process.env, runChild, cwd = process.cwd(), listItems, gatherFacts, moveItem, skipTerminalColumn = false } = {}) {
@@ -150,13 +175,13 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   const factsByItemId = await (gatherFacts ?? ((its, repo, o) => gatherLiveFacts(its, repo, o)))(
     items,
     args.repo,
-    { env, runChild, doneColumn },
+    { env, runChild, doneColumn, cwd },
   );
 
-  const { moves, unchanged } = planReconcile(items, factsByItemId, columnNames);
+  const { moves, unchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
-  const reconciled = [];
+  const reconciled = [...gaps];
   let moved = 0;
   for (const m of moves) {
     try {

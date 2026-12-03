@@ -111,8 +111,9 @@ export function boardColumnForLoopState(loopState, mapping = {}) {
 
 /**
  * Derive the board's target LOGICAL column for a queue item from live GitHub
- * facts. Returns LOGICAL_COLUMN.DONE, LOGICAL_COLUMN.IN_PROGRESS, or
- * null when the item should be left where it is (Backlog/Next Up untouched).
+ * facts. Returns LOGICAL_COLUMN.DONE, or null when the item should be left where
+ * it is. An open linked PR never derives a column: a running lane moves its own
+ * card into In Progress, and planReconcile handles the idle In Progress card.
  *
  * facts: {
  *   itemKind: "issue" | "pr",
@@ -122,13 +123,10 @@ export function boardColumnForLoopState(loopState, mapping = {}) {
  * }
  */
 export function deriveReconcileColumn(facts = {}) {
-  const { itemKind, issueState, prState, prIsDraft } = facts;
+  const { itemKind, issueState, prState } = facts;
   // Merged PR (item is a PR, or issue's linked PR merged) => Done.
   if (prState === "MERGED") return LOGICAL_COLUMN.DONE;
   if (itemKind === "issue" && issueState === "CLOSED") return LOGICAL_COLUMN.DONE;
-  // Any OPEN linked PR (draft or ready) => In Progress: a runner owns the item,
-  // so it must never be advertised in the pickup queue.
-  if (prState === "OPEN") return LOGICAL_COLUMN.IN_PROGRESS;
   // Otherwise leave the item untouched (Backlog / Next Up ordering preserved).
   return null;
 }
@@ -148,21 +146,32 @@ export function deriveReconcileColumn(facts = {}) {
  * items: [{ itemId, issueNumber, prNumber, status, ... }]  (from list-queue-items)
  * factsByItemId: Map<itemId, factsObject>   (facts as consumed by deriveReconcileColumn)
  * columnNames: { in_progress, done, ... }   (LOGICAL_COLUMN -> display name)
+ *
+ * A card in the In Progress column whose open PR has no live claim
+ * (`liveClaim: false`) moves to Next Up. A fact gap (`facts.gap`, a reason
+ * string) is returned in `gaps` as { number, ok: false, error } and is not
+ * counted in `unchanged`.
  */
 export function planReconcile(items = [], factsByItemId = new Map(), columnNames = {}) {
   const moves = [];
+  const gaps = [];
   let unchanged = 0;
   for (const item of items) {
     const facts = factsByItemId.get(item.itemId);
-    const logical = facts ? deriveReconcileColumn(facts) : null;
+    // `number` is kept only for reporting; the move is applied by node id.
+    const number = item.prNumber != null ? item.prNumber : item.issueNumber;
+    if (facts?.gap) { gaps.push({ number, ok: false, error: facts.gap }); continue; }
+    let logical = facts ? deriveReconcileColumn(facts) : null;
+    if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
+      && item.status === columnNames[LOGICAL_COLUMN.IN_PROGRESS]) {
+      logical = LOGICAL_COLUMN.NEXT_UP;
+    }
     if (logical == null) { unchanged += 1; continue; }
     const target = columnNames[logical];
     if (!target || item.status === target) { unchanged += 1; continue; }
-    // `number` is kept only for reporting; the move is applied by node id.
-    const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     moves.push({ itemId: item.itemId, number, from: item.status ?? null, to: target });
   }
-  return { moves, unchanged };
+  return { moves, unchanged, gaps };
 }
 
 // ── Local config loader ─────────────────────────────────────────────────
