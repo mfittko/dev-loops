@@ -16,7 +16,7 @@ import { authenticateOriginalPlan, beginFixerEmission } from "../../scripts/gith
 import { decideFixerWriteGuard } from "../../.claude/hooks/_hook-decisions.mjs";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { classifyValidationCommand } from "@dev-loops/core/loop/validation-classify";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, executionIndexPath, materializationHash, pullReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, executionIndexPath, materializationHash, pullReceiptPath, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, POLICY_HOOK_DENIAL_SPLIT, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
@@ -2627,6 +2627,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder));
       assert.ok(renderWorkOrder(unit.workOrder).includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only task carries the shared denial split");
+      assert.ok(renderWorkOrder(unit.workOrder).includes(WORKER_RULE_BLOCK), "the delivery-only order carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
       assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
@@ -2710,6 +2711,26 @@ test("AC1b: --completion-only after a crash before the push emits at the plan he
     const text = renderWorkOrder(unit.workOrder);
     assert.ok(text.includes(`1. Stop and report when the local HEAD is not ${candidate}.`));
     assert.ok(text.includes(`git push origin '${candidate}:refs/heads/issue-1'`));
+  });
+});
+
+test("WORKER_RULE_BLOCK names its six rule IDs and the scratch, find / and optional-check clauses", () => {
+  for (const id of ["OPS-NO-INLINE-INTERPRETER", "OPS-EDITOR-TOOL-WRITES", "WORKTREE-NO-STASH", "COPILOT-FOLLOWUP-WAIT-TOOLS", "WORKTREE-SCRIPT-LAUNCHER-CWD", "OPS-POLICY-HOOK-DENIAL-RECOVERABLE"]) {
+    assert.ok(WORKER_RULE_BLOCK.includes(id), `the block names ${id}`);
+  }
+  for (const phrase of ["scratch", "find /", "optional check"]) assert.ok(WORKER_RULE_BLOCK.includes(phrase), `the block states ${phrase}`);
+});
+
+test("3098: the fixer order carries the worker rule block and states validation without a JavaScript function", async () => {
+  await withFixture(async (fx) => {
+    const { workOrder } = await pulledFull(fx, "ACT");
+    const text = renderWorkOrder(workOrder);
+    assert.ok(text.includes(WORKER_RULE_BLOCK));
+    assert.ok(!text.includes("resolveTargetedValidation("));
+    assert.ok(text.includes("read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path"));
+    assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
+    assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `dev-loops gate resolve-validation`"));
+    assert.ok(text.includes("only through `dev-loops gate resolve-validation`"));
   });
 });
 

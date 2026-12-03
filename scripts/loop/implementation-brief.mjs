@@ -33,6 +33,7 @@ import {
   ruleOwnerIndex,
 } from "../docs/validate-rule-ownership.mjs";
 import { detectRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { WORKER_RULE_BLOCK } from "../github/_work-order-protocol.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot } from "./_repo-root-resolver.mjs";
 import { collectCopilotClasses, collectFindingClasses, defaultCopilotFile } from "./gate-finding-classes.mjs";
 import { resolveChecklistItems, resolveSelfCheckAngles } from "./_self-check-items.mjs";
@@ -63,7 +64,13 @@ Output (stdout, JSON):
     "selfCheck": { "angles": [{ "id", "angle", "constraint" }], "classes": [{ "angle", "count", "share", "examples": ["<one summary>"] }],
       "copilotClasses": [{ "class", "count", "share", "examples": ["<one body>"] }], "items": [{ "id", "angle", "check", "finalStep"?: true }] },
     "requiredReads": ["skills/docs/structural-quality.md", "changes/README.md"],
+    "workerRules": "<the shared worker rule block>",
+    "commit": { "template": "<commit message form with <placeholders>>", "rules": ["<one rule per line>"] },
     "findings": [{ "kind", "reason" }] }
+
+"workerRules" is the shared worker rule block (WORKER_RULE_BLOCK of scripts/github/_work-order-protocol.mjs), the
+same text the fixer, judge, reviewer and coordinator work orders carry. "commit" is the commit form the
+commit-msg guard accepts: fill the placeholders of "template" and apply every line of "rules".
 
 "touchedPaths", "unresolvedPaths", "adrTripwirePaths", the rule IDs and the ADRs
 are sorted and de-duplicated; "nonGoals" keeps body order (duplicates included),
@@ -167,6 +174,17 @@ function relativeSpecifiers(source) {
 const execFileAsync = promisify(execFile);
 
 const REQUIRED_READS = Object.freeze(["skills/docs/structural-quality.md", "changes/README.md"]);
+// The commit form the commit-msg guard accepts (WORKTREE-COMMIT-MSG-GUARD); a test runs the real guard on the filled template.
+const COMMIT = Object.freeze({
+  template: "<type>(<scope>): <summary>\n\n<body>\n\nRefs #<issue>\n\nCo-Authored-By: Claude <model> <noreply@anthropic.com>\nClaude-Session: <session-url>",
+  rules: Object.freeze([
+    "The subject is `<type>(<scope>): <summary>`. The accepted types are feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build.",
+    "Write `#<digits>` only in a Closes, Fixes or Refs reference. Never put `(#N)` in the subject.",
+    "Under Codex the trailer is `Co-Authored-By: Codex <model> <noreply@openai.com>`, with no Claude-Session line.",
+    "Under `PRE-PR-BEFORE-FIRST-PUSH` in skills/docs/pre-pr-review-contract.md, commit locally and do not push before the pre-PR review record covers the head.",
+    "Write the failing test first for non-trivial logic (`LOCAL-TEST-FIRST-COVERAGE`).",
+  ]),
+});
 const ADR_NEED_UNSTATED = "unstated";
 // Repo-relative path citation, including an ./-prefixed extensionless entry
 // (./LICENSE). A token never ends on a dot, so sentence punctuation stays out. Leading
@@ -621,6 +639,8 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     importers: await importersByModule(root, touchedPaths, resolved, trackedSources.files),
     selfCheck: await selfCheck(root, declared, copilotFile),
     requiredReads: [...REQUIRED_READS],
+    workerRules: WORKER_RULE_BLOCK,
+    commit: { template: COMMIT.template, rules: [...COMMIT.rules] },
     findings,
   };
 }
