@@ -408,6 +408,7 @@ function extractRepoFlagsFromGhSubcmdVerbSegments(command, subcmd, verb) {
  */
 const EXTERNAL_WRITE_VERB_FORMS = Object.freeze([
   ["issue", "create"],
+  ["issue", "new"],
   ["issue", "comment"],
   ["issue", "edit"],
   ["pr", "comment"],

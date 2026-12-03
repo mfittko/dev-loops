@@ -215,7 +215,7 @@ const INLINE_FIXTURES = [
     name: "subagent ad-hoc external write",
     denyId: "SUBAGENT_EXTERNAL_WRITE",
     facts: { ...BASE, role: "developer", command: "gh issue comment 5 --body hi" },
-    reason: "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Use the sanctioned node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs.",
+    reason: "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Issue creation is reserved for the main agent, which runs scripts/github/create-issue.mjs. Use the sanctioned node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs.",
   },
 ];
 
@@ -526,6 +526,8 @@ test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wra
     const variants = [command, `${command} --repo other/repo`, `echo ok && ${command}`];
     for (const role of [null, "developer"]) {
       for (const variant of variants) {
+        // A subagent's in-scope raw `gh issue create` keeps the terminal stop (see the test below).
+        if (role && command.startsWith("gh issue create") && !variant.includes("--repo")) continue;
         const decision = decideBashGateDeny({ ...BASE, role, command: variant });
         assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${variant}`);
         assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
@@ -533,6 +535,20 @@ test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wra
     }
   }
   assert.equal(RAW_GH_CASES.length, RAW_GH_WRAPPERS.length, "one case per table row");
+});
+
+test("a subagent's raw `gh issue create` keeps the terminal SUBAGENT_EXTERNAL_WRITE stop and role null gets the wrapper marker", () => {
+  for (const command of ["gh issue create --title x", "gh issue new --title x", "echo ok && gh issue create --title x"]) {
+    const subagent = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.equal(subagent?.ruleId, null, command);
+    assert.match(subagent.reason, /stop: escalate; SUBAGENT_EXTERNAL_WRITE/, command);
+    assert.match(subagent.reason, /reserved for the main agent, which runs scripts\/github\/create-issue\.mjs/, command);
+    const orchestrator = decideBashGateDeny({ ...BASE, role: null, command });
+    assert.equal(orchestrator?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
+    assert.equal(orchestrator.reason.split("\n").at(-1), "policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run scripts/github/create-issue.mjs");
+  }
+  // Only create moves: a subagent's `gh issue edit` still gets the recoverable wrapper marker.
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "gh issue edit 5 --body-file b.md" })?.ruleId, "RAW-GH-WRAPPER-ONLY");
 });
 
 test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {

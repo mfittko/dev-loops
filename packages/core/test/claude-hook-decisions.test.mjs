@@ -341,10 +341,10 @@ test("decideBashGate evaluates each gh pr create segment's scope (multi-create b
 
 const SUB = "dev-loop"; // any non-null agent_type = subagent context
 
-test("decideBashGate denies raw gh issue create from a subagent on the target repo", () => {
+test("decideBashGate denies raw gh issue create from a subagent on the target repo with the terminal stop", () => {
   const d = decideBashGate({ command: "gh issue create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /RAW-GH-WRAPPER-ONLY/);
+  assert.match(d.reason, /stop: escalate; SUBAGENT_EXTERNAL_WRITE/);
 });
 
 test("decideBashGate denies raw gh issue create from the MAIN agent (agentType null) through RAW-GH-WRAPPER-ONLY", () => {

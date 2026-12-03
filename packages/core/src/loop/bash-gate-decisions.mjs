@@ -317,7 +317,8 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *     (`role` non-null) on the managed repo. Sanctioned external writes flow through node
  *     wrappers; the MAIN AGENT / operator (role null) retains direct access to these two.
  *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
- *     `gh issue create` / `gh issue edit`) are blocked for EVERY actor in a managed context.
+ *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
+ *     is checked first by the subagent external-write deny and keeps its terminal stop; role null gets the marker.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
  *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
@@ -583,6 +584,43 @@ function decideBashGateDenyUnmarked(facts) {
         "to a patch file, or use a separate scratch worktree instead of stashing.",
     };
   }
+  // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`comment`/`edit` and `gh pr comment` on the
+  // target repo from a subagent, so external writes flow through the sanctioned node wrappers. The main-agent/operator
+  // path (role null) is unaffected. A subagent's raw `gh issue create` is checked here, before RAW-GH-WRAPPER-ONLY, so it
+  // keeps this terminal stop (issue creation is orchestrator-owned); every other raw form is checked after that rule.
+  const subagentExternalWriteDeny = () => {
+    if (typeof role !== "string" || !commandContainsRawExternalWrite(command)) return null;
+    // The cwd repo IS the managed/target repo exactly when inManagedRepo.
+    const cwdTargets = inManagedRepo;
+    // Scope PER segment, mirroring the `gh pr create` block: in scope when no explicit --repo and
+    // cwd is the target, or an explicit --repo/-R equals the managed slug. An explicit repo that is
+    // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
+    // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
+    // (in scope). DENY if ANY external-write segment is in scope.
+    const anyWriteInScope = extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
+      seg.explicitRepo == null
+        ? cwdTargets
+        : managedSlug !== null
+          ? seg.explicitRepo.toLowerCase() === managedSlug
+          : inManagedContext,
+    );
+    if (!anyWriteInScope) return null;
+    // Inline deny with no registered rule ID (see BASH_GATE_RULES).
+    return {
+      ruleId: null,
+      reason: withHookMarker("SUBAGENT_EXTERNAL_WRITE",
+        "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Issue creation is reserved for " +
+        "the main agent, which runs scripts/github/create-issue.mjs. Use the sanctioned " +
+        "node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, " +
+        "review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via " +
+        "scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs."),
+    };
+  };
+  if (typeof role === "string" && inManagedContext
+    && ["create", "new"].some((verb) => commandContainsGhSubcmdVerb(command, "issue", verb))) {
+    const denied = subagentExternalWriteDeny();
+    if (denied) return denied;
+  }
   // RAW-GH-WRAPPER-ONLY: every actor, any `--repo`, because each wrapper takes `--repo`. It reads no role.
   const rawGh = inManagedContext
     ? RAW_GH_WRAPPERS.find(({ subcmd, verb, aliases = [] }) =>
@@ -598,36 +636,8 @@ function decideBashGateDenyUnmarked(facts) {
       form: `dev-loops-run ${rawGh.wrapper}${rawGh.flags ? ` ${rawGh.flags}` : ""}`,
     };
   }
-  // Subagent-scoped external-write guard: block ad-hoc `gh issue comment`/`gh pr comment` on the target repo
-  // from a subagent (issue create/edit are denied above by RAW-GH-WRAPPER-ONLY in a managed context), so external
-  // writes flow through the sanctioned node wrappers. The main-agent/operator path (role null) is unaffected.
-  if (typeof role === "string" && commandContainsRawExternalWrite(command)) {
-    // The cwd repo IS the managed/target repo exactly when inManagedRepo.
-    const cwdTargets = inManagedRepo;
-    // Scope PER segment, mirroring the `gh pr create` block: in scope when no explicit --repo and
-    // cwd is the target, or an explicit --repo/-R equals the managed slug. An explicit repo that is
-    // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
-    // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
-    // (in scope). DENY if ANY external-write segment is in scope.
-    const anyWriteInScope = extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
-      seg.explicitRepo == null
-        ? cwdTargets
-        : managedSlug !== null
-          ? seg.explicitRepo.toLowerCase() === managedSlug
-          : inManagedContext,
-    );
-    if (anyWriteInScope) {
-      // Inline deny with no registered rule ID (see BASH_GATE_RULES).
-      return {
-        ruleId: null,
-        reason: withHookMarker("SUBAGENT_EXTERNAL_WRITE",
-          "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Use the sanctioned " +
-          "node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, " +
-          "review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via " +
-          "scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs."),
-      };
-    }
-  }
+  const subagentWriteDeny = subagentExternalWriteDeny();
+  if (subagentWriteDeny) return subagentWriteDeny;
   // Scan ALL shell segments — the PreToolUse gate blocks pre-emptively, so a gated verb in any
   // segment (even after `&&` or `;`) must be caught. This differs from the Pi extension's
   // post-execute `isGhPrReadyCommand`/`isGhPrMergeCommand` which scan only the first segment

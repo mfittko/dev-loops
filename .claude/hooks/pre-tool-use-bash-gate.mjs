@@ -23,6 +23,8 @@
  *     writers (comment-issue.mjs and edit-comment.mjs) even when the decider also denies the command.
  *   - `RAW-GH-WRAPPER-ONLY` — in a managed context, for every actor and any `--repo`, a raw `gh issue create|edit|close|reopen|view|list`
  *     or `gh pr view` is denied (a `--help` form passes); the deny names the sanctioned wrapper (`RAW_GH_WRAPPERS` in the shared module).
+ *     A subagent's raw `gh issue create` is checked first by the subagent external-write deny and keeps its terminal
+ *     `SUBAGENT_EXTERNAL_WRITE` stop; role null gets the `create-issue.mjs` marker.
  *   - in a managed repo the whole command is denied when its tokens (any segment, any order; comma brace groups and
  *     `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`, `updateIssue` or `body`
