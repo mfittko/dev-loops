@@ -21,6 +21,18 @@ async function check(focus) {
   }
 }
 
+test("an unknown flag exits 1 with an ok:false JSON error", async () => {
+  let out = "";
+  const previous = process.exitCode;
+  await main(["--bogus"], { stdout: { write: (t) => { out += t; } }, stderr: { write: (t) => { out += t; } } });
+  const exitCode = process.exitCode;
+  process.exitCode = previous;
+  assert.equal(exitCode, 1);
+  const parsed = JSON.parse(out);
+  assert.equal(parsed.ok, false);
+  assert.ok(parsed.error && parsed.recovery);
+});
+
 const RECOVERY = "edit the focus file and run the check again";
 
 test("a valid focus file prints ok", async () => {

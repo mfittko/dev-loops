@@ -500,7 +500,7 @@ async function emitPlan({
     ciActParsed = act.parsed;
   }
   const guardFile = actListFile ?? ciActFile, guardParsed = actListFile ? source.parsed : ciActParsed;
-  // Issue 3460 AC8: an empty list (every item withheld by the recurrence escalation) is allowed with an operator focus file, which must then bind one item below.
+  // An empty list is allowed with an operator focus file, whose item must then bind a round-ledger finding below.
   if (actListFile && !(Array.isArray(source.parsed) && (source.parsed.length > 0 || operatorFocusFile) && source.parsed.every(isActItem))) {
     throw new Refusal(`act list ${actListFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
   }
@@ -681,7 +681,7 @@ async function emitPlan({
       if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
       if (existsSync(ledgerFile)) roundLedger = (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(m) })).findings;
     }
-    const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, fingerprint: item.fingerprint })));
+    const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
     if (extra.length > 0) {
       const bytes = Buffer.from(`${JSON.stringify([...source.parsed, ...extra], null, 2)}\n`);
       // The extended list is its own pinned copy: the required read names it.

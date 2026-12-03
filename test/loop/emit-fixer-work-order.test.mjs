@@ -2952,7 +2952,9 @@ test("a non-cap draft_gate round binds an operator focus item that names a judge
     const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
     const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.match(read.path, /act-list-focus\.json$/);
-    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [sibling.fingerprint, rejectedFp].sort());
+    const list = JSON.parse(await readFile(read.path, "utf8"));
+    assert.deepEqual(list.map((i) => i.fingerprint).sort(), [sibling.fingerprint, rejectedFp].sort());
+    assert.equal(list.find((i) => i.fingerprint === rejectedFp).judgeDisposition, "act");
   });
 });
 

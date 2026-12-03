@@ -15,16 +15,26 @@ ${JQ_OUTPUT_USAGE}`;
 
 export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
   const args = {};
-  const { tokens } = parseArgs({ args: argv, options: { "operator-focus-file": { type: "string" }, help: { type: "boolean" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: false, tokens: true });
-  for (const token of tokens) {
-    if (token.kind !== "option") continue;
-    if (token.name === "operator-focus-file") args.file = token.value;
-    else if (token.name === "help") args.help = true;
-    else matchJqOutputToken(token, args);
+  try {
+    const { tokens } = parseArgs({ args: argv, options: { "operator-focus-file": { type: "string" }, help: { type: "boolean" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true, tokens: true });
+    for (const token of tokens) {
+      if (token.kind !== "option") continue;
+      if (token.name === "operator-focus-file") args.file = token.value;
+      else if (token.name === "help") args.help = true;
+      else matchJqOutputToken(token, args);
+    }
+  } catch (error) {
+    stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: "run with --help for the usage" })}\n`);
+    process.exitCode = 1;
+    return;
   }
-  if (args.help || !args.file) {
+  if (args.help) {
     stdout.write(`${USAGE}\n`);
-    process.exitCode = args.help ? 0 : 1;
+    return;
+  }
+  if (!args.file) {
+    stderr.write(`${JSON.stringify({ ok: false, error: "--operator-focus-file is required", recovery: "pass --operator-focus-file <path>" })}\n`);
+    process.exitCode = 1;
     return;
   }
   let result;
