@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer, executionIndexPath, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, executionIndexPath, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
@@ -113,6 +113,15 @@ test("the work order states the judge's allowed search commands and the Read off
     assert.ok(!text.includes("the work order's worktree root"));
     assert.match(text, /On Claude Code and Pi, Bash otherwise runs only the work-order pull and `check-judge-decision\.mjs`\. The Codex after-pull setup governs Codex\./);
     assert.doesNotMatch(text, /Grep|Glob/);
+  });
+});
+
+test("the judge work order carries the worker rule block for every harness (issue 3098)", async () => {
+  await withDir(async (root) => {
+    for (const harness of ["claude", "codex"]) {
+      const text = await readFile((await emitJudgeWorkOrder({ ...(await seed(root)), harness })).promptPath, "utf8");
+      assert.ok(text.includes(WORKER_RULE_BLOCK), harness);
+    }
   });
 });
 
@@ -631,8 +640,9 @@ test("operator focus: the round renders before the required reads and is pinned;
     const plain = await emitJudgeWorkOrder({ ...sources, roundId });
     const plainText = await readFile(plain.promptPath, "utf8");
     assert.ok(!plainText.includes("Operator focus") && !("operatorFocus" in plain.workOrder));
-    // Absent focus leaves the Widening line followed directly by one blank line and the required reads.
-    assert.match(plainText, /\nWidening: [^\n]*\n\n## Required reads\n/);
+    // Absent focus leaves the worker rule block (after the Widening line) followed directly by one blank line and the required reads.
+    assert.match(plainText, /\nWidening: [^\n]*\n\n## Worker rules\n/);
+    assert.ok(plainText.includes(`${WORKER_RULE_BLOCK}\n\n## Required reads\n`));
     const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000001-bbbbbbbb" });
     const text = await readFile(plan.promptPath, "utf8");
     assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Required reads"));
