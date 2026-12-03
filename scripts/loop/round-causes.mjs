@@ -42,8 +42,8 @@ selected merge (inclusive).
 Causes: byCause splits rounds by roundCause (${ROUND_CAUSES.join(", ")}). A ledger written before the
 stamp is derived in memory (derivedRounds). A derived round counts as undetermined, outside the causes,
 when git cannot answer (a missing commit object) or its head is contained in the current origin/<base>
-(the base then holds the landed PR, so a base-only probe misreads it). A derived round reads the blocked ledgers
-and retirement records of its head that lie between the previous round and itself (system_rerun and body_only). The retirement records come from
+(the base then holds the landed PR, so a base-only probe misreads it). A derived first round or head move reads the blocked ledgers
+and retirement records of its head that lie between the previous round and itself (system_rerun and body_only); a same-head derived round is body_only when both PR body digests are valid and differ, else system_rerun. The retirement records come from
 <tmp-root> (a relative path resolves against the working directory) and from the tmp directory of the checkout root that contains the working directory and of every registered worktree of it; a record elsewhere (for example under a removed checkout)
 is unread and can undercount system_rerun and body_only. An unreadable retirement record or directory is skipped,
 and warnings names it, as it names a failed worktree listing in a git checkout and a run outside any git checkout (the repository .devloops and the worktree retirement records can then be unread). A blocked ledger without a valid loggedAt counts only when no bound applies. unreadableLedgers counts ledgers of the --gate read that the findings reader dropped (invalid JSON or an invalid verdict).

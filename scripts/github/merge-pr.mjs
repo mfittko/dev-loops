@@ -95,7 +95,7 @@ Optional:
                                human_merge_only failure). A config load error
                                still refuses with a nonzero exit and the stderr
                                refusal JSON. --human-approved-by
-                               is optional with --check. Any actor may run it.
+                               is optional with --check. Only the orchestrator runs it.
                                Without --human-approved-by the approval path assumes
                                no approval exists (approverAssumed: true).
   --method <m>                 Merge method: squash (default) | merge | rebase
