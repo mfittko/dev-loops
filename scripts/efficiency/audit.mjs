@@ -5,11 +5,13 @@ import readline from "node:readline";
 import { parseArgs } from "node:util";
 import { parseTranscriptFile } from "../lib/audit-pi-session.mjs";
 import { isDirectCliRun } from "../lib/direct-run.mjs";
+import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
 const USAGE = "Usage: audit.mjs --root <dir> --from <iso> --to <iso>\n"
   + "Offline token, tool-call and denial totals per role and per PR over the Claude Code subagent transcripts under <root>/<session>/subagents/ whose first record is in [from, to).\n"
   + "Symlinked directories and files are not followed.\n"
-  + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials }], prs: [...] }";
+  + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials }], prs: [...] }\n\n"
+  + JQ_OUTPUT_USAGE;
 
 class ArgError extends Error {}
 
@@ -149,7 +151,7 @@ async function main() {
     let values;
     try {
       ({ values } = parseArgs({
-        options: { root: { type: "string" }, from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" } },
+        options: { root: { type: "string" }, from: { type: "string" }, to: { type: "string" }, help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS },
       }));
     } catch (error) {
       if (error instanceof TypeError) throw new ArgError(error.message);
@@ -159,7 +161,7 @@ async function main() {
       process.stdout.write(`${USAGE}\n`);
       return;
     }
-    process.stdout.write(`${JSON.stringify(await auditEfficiency(values))}\n`);
+    process.exitCode = emitResult(await auditEfficiency(values), { jq: values.jq, silent: values.silent, fields: values.fields });
   } catch (error) {
     if (!(error instanceof ArgError)) throw error;
     process.stderr.write(`${error.message}\n${USAGE}\n`);
