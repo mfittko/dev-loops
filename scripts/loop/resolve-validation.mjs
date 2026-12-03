@@ -22,7 +22,7 @@ import { staleBaseReason } from "./pre-write-remote-freshness-guard.mjs";
 import { DEVLOOPS_CONFIG_PATHS } from "./check-adr-tripwire.mjs";
 import { readDefaultBranchConfig } from "./standing-authorization.mjs";
 
-const USAGE = `Usage: dev-loops gate resolve-validation --profile <targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>]\nTargeted profile requires at least one explicit --suite.\n${JQ_OUTPUT_USAGE}`;
+const USAGE = `Usage: dev-loops gate resolve-validation --profile <auto|targeted|full-repository> --repo <owner/name> --pr <number> --gate <gate> --head-sha <full SHA> [--suite <script>]... [--tmp-root <dir>]\nTargeted profile requires at least one explicit --suite. Profile auto selects the profile and suites from the changed paths and takes no --suite.\n${JQ_OUTPUT_USAGE}`;
 
 async function removeParseFailedArtifact(argv) {
   const identity = {};
@@ -55,11 +55,13 @@ export function parseResolveValidationArgs(argv) {
   const inline = indices.length === 1 && args[indices[0]].startsWith("--profile=");
   const profile = inline ? args[indices[0]].slice("--profile=".length) : args[indices[0] + 1];
   if (indices.length !== 1 || !profile) throw new Error("exactly one --profile is required");
-  if (!["targeted", "full-repository"].includes(profile)) throw new Error("--profile must be targeted or full-repository");
+  if (!["targeted", "full-repository", "auto"].includes(profile)) throw new Error("--profile must be targeted, full-repository or auto");
   args.splice(indices[0], inline ? 1 : 2);
   const hasSuite = args.some((arg) => arg === "--suite" || arg.startsWith("--suite="));
+  if (profile === "auto" && hasSuite) throw new Error("--profile auto takes no --suite: the resolver selects the suites");
   if (profile === "targeted" && !hasSuite) throw new Error("targeted profile requires an explicit --suite");
-  if (profile === "full-repository" && !hasSuite) args.push("--suite", "verify");
+  // The verify suite is a placeholder for auto; the resolver replaces it with the selection.
+  if (profile !== "targeted" && !hasSuite) args.push("--suite", "verify");
   const options = parseRunGateValidationCliArgs(args);
   if (!/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(options.headSha)) throw new Error("--head-sha must be a full 40- or 64-character SHA");
   if (profile === "full-repository" && options.suites.join(",") !== "verify") {
@@ -209,10 +211,29 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     // The base paths select the suites for the PR's changed paths. When they select full-repository validation or no gate suite,
     // the full-repository profile runs, as it does with no difference; a PR cannot narrow it.
     let runOptions = options;
-    if (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths)) {
-      const changed = execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", `origin/HEAD...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
-      const selected = resolveTargetedValidation(changed, base.validation.paths);
-      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 ? { ...options, suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
+    // `--profile auto` always selects from the changed paths, in every mode (ADR 0165).
+    const auto = options.profile === "auto";
+    if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
+      const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `origin/HEAD...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
+      let selected;
+      let changedPaths = [];
+      try {
+        const changed = changedPaths = diff();
+        // A deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
+        selected = auto && diff("--diff-filter=D").length > 0 ? { profile: "full-repository", gateSuites: [] } : resolveTargetedValidation(changed, base.validation.paths);
+      } catch (error) {
+        // ADR 0165: auto falls back to full validation when the diff is unresolvable (no origin/HEAD, no merge base).
+        if (!auto) throw error;
+        selected = { profile: "full-repository", gateSuites: [] };
+      }
+      // Under auto every changed path needs its own gate suite, as in validation-record.mjs; otherwise a path with no gate suite escapes validation.
+      const everyPathGated = !auto || selected.gateSuites.length === 0 || changedPaths.every((p) => resolveTargetedValidation([p], base.validation.paths).gateSuites.length > 0);
+      // As in validation-record.mjs, local mode with package.json selects targeted only when the gate suites classify as targeted; a throw (suite missing from package.json) counts as not targeted.
+      let suitesTargeted = true;
+      if (auto && mode === "local" && existsSync(path.join(repoRoot, "package.json"))) {
+        try { suitesTargeted = classifyPackageSuites(selected.gateSuites, await readPackageScripts(repoRoot)) === "targeted"; } catch { suitesTargeted = false; }
+      }
+      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 && everyPathGated && suitesTargeted ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
     }
     // A declared command also serves a targeted request in a repo without package.json.
     const declared = mode === "local" && fullCommand && (runOptions.profile === "full-repository" || !existsSync(path.join(repoRoot, "package.json"))) && fullCommand;
@@ -227,7 +248,7 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
       const ranSuite = partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest
         .some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
       if (ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
-      artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: options.profile, generatedAt: new Date().toISOString(), suites: [] };
+      artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
     } else if (declared) {
       artifact = { ...await runDeclaredFullCommand(declared, runOptions, { repoRoot, env }), profile: runOptions.profile };
     } else {
