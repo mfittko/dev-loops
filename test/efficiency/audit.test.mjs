@@ -68,6 +68,20 @@ describe("efficiency audit selection (AC2)", () => {
     assert.equal(out.status, 0);
     assert.deepEqual(out.json.roles, [{ role: "subagent", agents: 2, tokens: 2, toolCalls: 0, denials: 0 }]);
   });
+
+  it("does not follow a symlinked subagents directory and skips a subagents file", () => {
+    const root = tempRoot();
+    const elsewhere = tempRoot();
+    fs.writeFileSync(path.join(elsewhere, "agent-linked.jsonl"), `${JSON.stringify(assistant(INSIDE, "m1", { input: 1 }))}\n`);
+    fs.mkdirSync(path.join(root, "session-link"));
+    fs.symlinkSync(elsewhere, path.join(root, "session-link", "subagents"));
+    fs.mkdirSync(path.join(root, "session-file"));
+    fs.writeFileSync(path.join(root, "session-file", "subagents"), "not a directory");
+
+    const out = run(["--root", root, "--from", FROM, "--to", TO]);
+    assert.equal(out.status, 0);
+    assert.deepEqual(out.json.roles, []);
+  });
 });
 
 describe("efficiency audit roles (AC3)", () => {
@@ -104,10 +118,14 @@ describe("efficiency audit PR attribution (AC4)", () => {
     writeAgent(root, "lane2", { meta: { agentType: "dev-loop" }, records: [assistant(INSIDE, "l1", { input: 1000, toolUses: [bash("ls")] })] });
     writeAgent(root, "orphan", { meta: { agentType: "fixer", parentAgentId: "missing" }, records: [assistant(INSIDE, "o1", { input: 10000 })] });
 
+    // Cyclic sidecars must terminate the walk and land in unattributed.
+    writeAgent(root, "cycA", { meta: { agentType: "fixer", parentAgentId: "cycB" }, records: [assistant(INSIDE, "y1", { input: 100000 })] });
+    writeAgent(root, "cycB", { meta: { agentType: "fixer", parentAgentId: "cycA" }, records: [assistant(INSIDE, "y2", { input: 1000000 })] });
+
     const out = run(["--root", root, "--from", FROM, "--to", TO]);
     assert.equal(prRow(out, "42").tokens, 2 + 10 + 100);
     assert.equal(prRow(out, "42").agents, 3);
-    assert.equal(prRow(out, "unattributed").tokens, 1000 + 10000);
+    assert.equal(prRow(out, "unattributed").tokens, 1000 + 10000 + 100000 + 1000000);
     assert.equal(out.json.prs.length, 2);
   });
 });
@@ -119,6 +137,8 @@ describe("efficiency audit argument errors (AC5)", () => {
     ["an unknown flag", ["--root", os.tmpdir(), "--from", FROM, "--to", TO, "--bogus"], "--bogus"],
     ["a missing --from", ["--root", os.tmpdir(), "--to", TO], "--from"],
     ["an unparsable --to", ["--root", os.tmpdir(), "--from", FROM, "--to", "not-a-date"], "--to"],
+    ["a zone-less --from", ["--root", os.tmpdir(), "--from", "2026-11-23T21:17", "--to", TO], "--from"],
+    ["a non-ISO --to", ["--root", os.tmpdir(), "--from", FROM, "--to", "Nov 23 2026"], "--to"],
   ];
   for (const [title, args, name] of cases) {
     it(`exits non-zero and names the argument for ${title}`, () => {

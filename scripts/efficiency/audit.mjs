@@ -10,23 +10,28 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-
 const USAGE = "Usage: audit.mjs --root <dir> --from <iso> --to <iso>\n"
   + "Offline token, tool-call and denial totals per role and per PR over the Claude Code subagent transcripts under <root>/<session>/subagents/ whose first record is in [from, to).\n"
   + "Symlinked directories and files are not followed.\n"
-  + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials }], prs: [...] }\n\n"
+  + "Output (stdout, JSON): { ok, roles: [{ role, agents, tokens, toolCalls, denials }], prs: [{ pr: \"<n>\" | \"unattributed\", agents, tokens, toolCalls, denials }] }\n\n"
   + JQ_OUTPUT_USAGE;
 
 class ArgError extends Error {}
 
 function parseWindowTime(value, name) {
-  const ms = typeof value === "string" ? Date.parse(value) : NaN;
+  // A zone-less or non-ISO string would parse as local time or through an engine-specific fallback.
+  const iso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+  const ms = typeof value === "string" && iso.test(value) ? Date.parse(value) : NaN;
   if (!Number.isFinite(ms)) throw new ArgError(`--${name} is missing or not a parsable ISO timestamp`);
   return ms;
 }
+
+// readdirSync order is file-system dependent; sorting makes the winner of a duplicate agent ID deterministic.
+const readSorted = (dir) => fs.readdirSync(dir, { withFileTypes: true }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 
 // Every agent-*.jsonl and agent-*.meta.json below <root>/*/subagents/, workflow subdirectories included.
 function collectAgentFiles(root) {
   const transcripts = new Map();
   const sidecars = new Map();
   const walk = (dir) => {
-    for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    for (const entry of readSorted(dir)) {
       const full = path.join(dir, entry.name);
       if (entry.isDirectory()) walk(full);
       else if (entry.isFile() && /^agent-.+\.jsonl$/.test(entry.name)) transcripts.set(entry.name.slice(6, -6), full);
@@ -40,9 +45,9 @@ function collectAgentFiles(root) {
       }
     }
   };
-  for (const session of fs.readdirSync(root, { withFileTypes: true })) {
+  for (const session of readSorted(root)) {
     const subagents = path.join(root, session.name, "subagents");
-    if (session.isDirectory() && fs.existsSync(subagents)) walk(subagents);
+    if (session.isDirectory() && fs.lstatSync(subagents, { throwIfNoEntry: false })?.isDirectory()) walk(subagents);
   }
   return { transcripts, sidecars };
 }
