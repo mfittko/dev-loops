@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-23 ([issue 3460](https://github.com/mfittko/dev-loops/issues/3460), with [issue 3523](https://github.com/mfittko/dev-loops/issues/3523) folded in). Amends ADR 0208, ADR 0218, ADR 0250 and ADR 0317 for the cap exit. The chain proof (`resolveCapRoundFixed`) stays the fallback until [issue 3524](https://github.com/mfittko/dev-loops/issues/3524) lands.
 
+Amended by [ADR 3544](./3544-operator-focus-directive-channel.md): the operator focus binding reads the act list's round ledger at any round, and the escalated-only cap-ledger condition is deleted.
+
 ## Context
 
 A draft PR at the round cap went ready only when a chain of sealed delta records, linked by commit SHAs, proved the cap round fixed. A base merge, an amend, a thread-route fix or a CI fix broke the chain, and each break received its own exception. PR 3447 ended with five interacting conditions and recovery advice that was wrong for several combinations. In issue 3523 the operator decided to fix an escalated item in the same PR, the emitter refused the item as operator focus, and the chain could not reach the head.

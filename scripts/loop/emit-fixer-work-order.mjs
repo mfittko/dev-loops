@@ -500,7 +500,7 @@ async function emitPlan({
     ciActParsed = act.parsed;
   }
   const guardFile = actListFile ?? ciActFile, guardParsed = actListFile ? source.parsed : ciActParsed;
-  // Issue 3460 AC8: an empty list (every item withheld by the recurrence escalation) is allowed with an operator focus file, which must then bind one item below.
+  // An empty list is allowed with an operator focus file, whose item must then bind a round-ledger finding below.
   if (actListFile && !(Array.isArray(source.parsed) && (source.parsed.length > 0 || operatorFocusFile) && source.parsed.every(isActItem))) {
     throw new Refusal(`act list ${actListFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
   }
@@ -558,7 +558,6 @@ async function emitPlan({
     } catch { return null; }
   };
   // One read of the operator focus file for the scoped-round decision and the binding below: a shape error refuses here under GATE-EXEC-OPERATOR-FOCUS, never inside the swallowing cap-round catch.
-  let capLedgerActs = []; // the act findings of the cap-round ledger, read at the cap round on either gate (issue 3460 AC8)
   const operatorFocusRaw = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
   if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
     const runtime = { env, ghCommand, runChild };
@@ -585,7 +584,6 @@ async function emitPlan({
     let ledgerFindings = [];
     if (preCap > 0 && (gate === "pre_approval_gate" ? preRounds >= preCap : preRounds > preCap)) {
       ledgerFindings = await readCapRoundLedger(ledgerPath(guardHead), { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: guardHead, gate, runtime }) });
-      if (gate === "pre_approval_gate") capLedgerActs = ledgerFindings.filter((f) => f.judgeDisposition === "act");
     }
     // At the pre_approval_gate cap round the cap-round blocker set (GATE-EXEC-SOFT-CAP) stops the fixer; draft_gate checks its cap round below.
     if (gate === "pre_approval_gate" && preCap > 0 && preRounds === preCap) {
@@ -644,7 +642,6 @@ async function emitPlan({
       if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
       // Issue 3437: a missing ledger skips the refusal only for the round being posted; a posted blocked verdict has its ledger, so ledger-only blockers still apply.
       const ledgerFindings = await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: capRoundHead, gate, runtime: { env, ghCommand, runChild } }) });
-      capLedgerActs = ledgerFindings.filter((f) => f.judgeDisposition === "act");
       const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round, cap });
       if (blockers.length > 0) {
         throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
@@ -672,13 +669,20 @@ async function emitPlan({
   if (badFingerprint) {
     throw new Refusal(`act list ${guardFile} has an act item (${JSON.stringify(badFingerprint.summary)}) whose fingerprint is ${badFingerprint.fingerprint === undefined ? "missing" : "not the canonical fingerprintFinding value"}; re-run judge-pass to regenerate it`);
   }
-  // Issue 3460 AC8: at the cap round, an operator focus item that names by fingerprint, with a decision, an act finding of the cap-round ledger that the recurrence escalation withheld from the act list binds,
-  // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint that is no act finding of that ledger still refuses at the binding below.
+  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds,
+  // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint in no finding of that ledger still refuses at the binding below.
   if (actListFile && operatorFocusRaw?.items) {
     const listed = new Set(source.parsed.map((item) => item.fingerprint));
     const closed = closedFingerprints(operatorFocusRaw);
-    const extra = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !closed.has(item.fingerprint) && !listed.has(item.fingerprint))
-      .flatMap((item) => capLedgerActs.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, fingerprint: item.fingerprint })));
+    const unlisted = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !closed.has(item.fingerprint) && !listed.has(item.fingerprint));
+    let roundLedger = [];
+    if (unlisted.length > 0) {
+      let ledgerFile = ledgerPath(capRoundHead);
+      if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
+      const ledgerRecovery = "restore the round ledger (re-run judge-pass at the PR head), then re-run emit-fixer-work-order.mjs with the same --operator-focus-file";
+      if (existsSync(ledgerFile)) roundLedger = (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(`GATE-EXEC-OPERATOR-FOCUS: round ledger ${ledgerFile} is unreadable or malformed: ${m}`, "operator_focus_ledger_unreadable", ledgerRecovery) })).findings;
+    }
+    const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
     if (extra.length > 0) {
       const bytes = Buffer.from(`${JSON.stringify([...source.parsed, ...extra], null, 2)}\n`);
       // The extended list is its own pinned copy: the required read names it.
@@ -687,7 +691,7 @@ async function emitPlan({
       source = { read: { ...source.read, path: actListCopy, sha256: sha256(bytes), bytes: bytes.length }, parsed: [...source.parsed, ...extra] };
     }
   }
-  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a cap-ledger act finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
+  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a round-ledger finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
   // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
   if (actListFile && source.parsed.every(isDeltaBodyItem)) {
     const refs = source.parsed.map((item, i) => item?.ref ?? item?.fingerprint ?? `act-${i + 1}`).join(", ");

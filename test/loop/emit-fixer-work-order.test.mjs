@@ -2231,7 +2231,7 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
     };
     await refuses({ items: [{ fingerprint: "nope", decision: "x" }] });
     await refuses({ items: [{ fingerprint: ACT_REF, decision: "x" }] }, { actListFile: undefined, gate: undefined, threadsFile: files.threads });
-    await refuses({ items: [{ fingerprint: ACT_REF, decision: "x".repeat(501) }] });
+    await refuses({ items: [{ fingerprint: ACT_REF, decision: "x".repeat(2001) }] });
     await refuses({ items: [{ fingerprint: ACT_REF, decision: "<``>" }] });
     await refuses({ round: "ok", extra: 1 });
     assert.ok(!existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), "no plan is written");
@@ -2875,22 +2875,22 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
     });
     await withFixture(async (fx) => {
       const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision }]);
-      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
     });
   }
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [sibling], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
     await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);
   });
-  // An empty act list binds nothing without a decided cap-ledger item: the emitter refuses instead of emitting a fixer order with no act items.
+  // An empty act list binds nothing without a decided round-ledger item: the emitter refuses instead of emitting a fixer order with no act items.
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
     await writeFile(focusFile, JSON.stringify({ round: "note" }));
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
 });
 
@@ -2936,6 +2936,56 @@ test("a pre_approval_gate cap round binds an operator focus item that names a wi
     const plan = await emit({ gate: "pre_approval_gate", phase: "full", operatorFocusFile: focusFile });
     const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [act.fingerprint, escalatedFp].sort());
+  });
+});
+
+// GATE-EXEC-OPERATOR-FOCUS: at a non-cap round an operator focus decision binds a judge-rejected finding of the round ledger and adds it to the fixer act list.
+test("a non-cap draft_gate round binds an operator focus item that names a judge-rejected ledger finding", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    const rejected = { severity: "medium", angle: "correctness", summary: "rejected guard", file: "src/b.mjs", line: 9, judgeDisposition: "reject", judgeRationale: "not a defect" };
+    const rejectedFp = fingerprintFinding(rejected);
+    const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
+    await writeCurrentLog(path.join(root, "tmp"), head, [{ ...sibling, judgeDisposition: "act" }, rejected]);
+    await writeFile(files.actList, JSON.stringify([sibling]));
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: rejectedFp, decision: "fix it" }] }));
+    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
+    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
+    assert.match(read.path, /act-list-focus\.json$/);
+    const list = JSON.parse(await readFile(read.path, "utf8"));
+    assert.deepEqual(list.map((i) => i.fingerprint).sort(), [sibling.fingerprint, rejectedFp].sort());
+    assert.equal(list.find((i) => i.fingerprint === rejectedFp).judgeDisposition, "act");
+  });
+});
+
+// GATE-EXEC-OPERATOR-FOCUS: a corrupt round ledger fails closed with a refusal code and a recovery, and the emit throws before any plan is returned.
+test("an operator focus binding refuses a corrupt round ledger with a code and a recovery", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
+    await writeCurrentLog(path.join(root, "tmp"), head, []);
+    await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`), "{ not json");
+    await writeFile(files.actList, JSON.stringify([sibling]));
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0123456789abcdef", decision: "fix it" }] }));
+    await assert.rejects(emit({ phase: "full", operatorFocusFile: focusFile }), (e) => e.refusal === "operator_focus_ledger_unreadable" && /GATE-EXEC-OPERATOR-FOCUS/.test(e.message) && /judge-pass/.test(e.recovery));
+  });
+});
+
+// GATE-EXEC-LOW-ROUND-FLOOR: an operator-bound nit is exempt from the floor, because actSeverities is computed before the binding adds it.
+test("a draft_gate round 2 below the cap binds a judge-rejected nit with an empty act list and writes the work order", async () => {
+  await withFixture(async ({ root, head, files, emit }) => {
+    const prior = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
+    await mkdir(path.dirname(prior), { recursive: true });
+    await writeFile(prior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
+    const nit = { severity: "nit", angle: "correctness", summary: "rename the helper", file: "src/b.mjs", line: 9, judgeDisposition: "reject", judgeRationale: "style only" };
+    const nitFp = fingerprintFinding(nit);
+    await writeCurrentLog(path.join(root, "tmp"), head, [nit]);
+    await writeFile(files.actList, JSON.stringify([]));
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: nitFp, decision: "fix it" }] }));
+    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
+    const list = JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8"));
+    assert.deepEqual(list.map((i) => i.fingerprint), [nitFp]);
   });
 });
 

@@ -8,6 +8,8 @@ Amends [ADR 0205](./0205-operator-focus-work-order-field.md) and [ADR 0291](./02
 
 Amended by [ADR 3749](./3749-contract-drift-since-v1012.md): the writer keeps `resurfaces` for an operator-decided fingerprint whatever file the rewording cites.
 
+Amended by [ADR 3544](./3544-operator-focus-directive-channel.md): the fixer binds an operator focus item to any finding of the act list's round ledger, not only an escalated cap-ledger finding.
+
 ## Context
 
 An operator decision is a fingerprint item of the operator focus file. The fingerprint hashes the summary text, so a reviewer who rewords a decided finding in the next round produces a new fingerprint. The judge marked the rewording `act` again. The operator decided it again in every round, and on PR 3689 the repeat ended in a `round_cap_reached` stop. A `reject` had no typed form and closed nothing.
