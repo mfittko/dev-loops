@@ -923,7 +923,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
       { stdout: jsonLine([[{ id: 11, body: cleanDraftGateBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
       { stdout: "[]\n" },
       { stdout: "\n" },
-      ...linkedIssues.map(({ body }) => ({ stdout: JSON.stringify({ body }) + "\n" })),
+      ...linkedIssues.map(({ body, fail }) => (fail ? { stdout: "", stderr: "issue view failed\n", exitCode: 1 } : { stdout: JSON.stringify({ body }) + "\n" })),
     ]);
     return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface }));
   } finally {
@@ -966,8 +966,8 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
 });
 
 const LINKED_ISSUE_BODY = "## Problem\n\nX.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of `skills/docs/a-contract.md` is in the diff. |\n\n## Non-goals\n\n- none\n";
-const blockWithList = async (args) => ({
-  adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
+const adrBlockWithList = async (args) => ({
+  adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
   sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
 });
 
@@ -975,11 +975,11 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: one linked issue passes its body to the evalua
   let received;
   const result = await runEarlySurfaceFixture({
     isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }],
-    evaluateEarlySurface: async (args) => { received = args; return blockWithList(args); },
+    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
   });
   assert.equal(received.issueBody, LINKED_ISSUE_BODY);
   assert.deepEqual(result.adrTripwire.unnamedContractDocs, ["skills/docs/b-contract.md"]);
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
   assert.equal(JSON.stringify(result).includes(JSON.stringify(LINKED_ISSUE_BODY)), false);
   assert.equal(JSON.stringify(result).includes("linkedIssueBody"), false);
 });
@@ -988,7 +988,17 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: two linked issues pass no issueBody and carry 
   let received;
   const result = await runEarlySurfaceFixture({
     isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }, { number: 6, body: LINKED_ISSUE_BODY }],
-    evaluateEarlySurface: async (args) => { received = args; return blockWithList(args); },
+    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
+  });
+  assert.equal("issueBody" in received && received.issueBody !== undefined, false);
+  assert.equal("unnamedContractDocs" in result.adrTripwire, false);
+});
+
+test("ADR-TRIPWIRE-EARLY-SURFACE: two linked issues with one failed body fetch pass no issueBody and carry no list", async () => {
+  let received;
+  const result = await runEarlySurfaceFixture({
+    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }, { number: 6, fail: true }],
+    evaluateEarlySurface: async (args) => { received = args; return adrBlockWithList(args); },
   });
   assert.equal("issueBody" in received && received.issueBody !== undefined, false);
   assert.equal("unnamedContractDocs" in result.adrTripwire, false);
