@@ -22,7 +22,6 @@ import {
   buildGateBriefingPrefixPath,
   buildGateBriefingScopePath,
   buildGateBriefingVolatilePath,
-  buildGateContext,
   buildGateContextArtifact,
   buildGateContextPath,
   buildGateDiffPath,
@@ -50,7 +49,9 @@ import {
   prBodySha256,
   readCompletedAnglesForHead,
   readsPrBody,
+  resolveDiffScope,
   resolveFanoutDispatch,
+  resolveHeadAngles,
   resolvePrSpecContext,
   resolvePriorDispositions,
   countCompletedRounds,
@@ -110,7 +111,7 @@ async function stubGhRun(_command, args) {
 // A git repo fixture with a `base` commit and a later HEAD commit that adds an
 // import chain (changed.mjs <- caller.mjs, changed.mjs -> dep.mjs), so a
 // `--base <baseSha>` diff exercises the full scope.diffPath + changedFiles +
-// adjacentCode build (mirrors the buildGateContext adjacentCode fixture above).
+// adjacentCode build (mirrors the writeGateContext adjacentCode fixture below).
 async function makeBaseDiffRepo() {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-cli-"));
   initGitFixture(repoRoot, { commit: null });
@@ -246,7 +247,7 @@ async function makeDocsOnlyDiffRepo() {
 
 // Write a .devloops gate config the CLI's loadDevLoopConfig will pick up. Mirrors
 // draftConfig() but as the on-disk YAML the loader reads, so the CLI path and the
-// programmatic buildGateContext path (which receives the same loaded config) see
+// resolveHeadAngles seam (which receives the same loaded config) see
 // identical config and must resolve identical angle sets.
 async function writeDraftDevLoops(repoRoot, overrides = {}) {
   const {
@@ -279,6 +280,59 @@ async function writeDraftDevLoops(repoRoot, overrides = {}) {
 }
 
 const DOCS_TIER = [{ name: "docs-only", match: { kinds: ["docs"] }, angles: ["link-check"] }];
+
+// The seam input of resolveHeadAngles: the head whose draft artifact seamFirstRoundFor reads.
+const seamAt = (gate) => ({ gate, repo: "owner/repo", pr: 12, headSha: "abc1234567890" });
+
+const DRAFT_POOL = ["gate-evidence", "scope", "coverage", "correctness", "docs", "link-check", "config-drift"];
+
+// writeGateContext options with literal `angles`. The scope fields (diffPath, diffToWrite, changedFiles, diffOutput) come from the production resolveDiffScope.
+async function contextOptions({ diff = null, angles = DRAFT_POOL, gate = "draft_gate", repo = "owner/repo", ...rest }, { repoRoot }) {
+  const scope = await resolveDiffScope({ diff, repo, pr: rest.pr, gate, headSha: rest.headSha }, { repoRoot });
+  return { ...rest, gate, repo, angles, ...scope };
+}
+
+const writeLiteralContext = async (input, { repoRoot }) => writeGateContext(await contextOptions(input, { repoRoot }), { repoRoot });
+
+// Runs main() with `input` mapped to flags and a `.devloops` file, and returns the result JSON main() prints. A refusal throws main()'s stderr message.
+// This is the caller wiring: the same-head state, the carried angles and the fan-out plan all come from main().
+async function runMain(input, { repoRoot }) {
+  // The shipped extension defaults merge into any .devloops: switch off every shipped angle the fixture does not name, so the fixture alone defines the pool.
+  const gateKey = input.gate === "pre_approval_gate" ? "preApproval" : "draft";
+  const { config: shippedConfig } = await loadDevLoopConfig({ repoRoot: path.join(repoRoot, "no-config") });
+  const shippedNames = shippedConfig.gates[gateKey].angles.map((entry) => entry.name ?? entry);
+  assert.ok(shippedNames.length > 0, `shipped ${gateKey} angle pool must not be empty`);
+  const gates = input.config.gates;
+  const named = new Set(gates[gateKey].angles.map((entry) => entry.name ?? entry));
+  const config = { ...input.config, gates: { ...gates, [gateKey]: { ...gates[gateKey], angles: [...gates[gateKey].angles, ...shippedNames.filter((name) => !named.has(name)).map((name) => ({ name, enabled: false }))] } } };
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify(config), "utf8");
+  const argv = ["--repo", input.repo, "--pr", String(input.pr), "--gate", input.gate, "--head-sha", input.headSha];
+  for (const [flag, value] of [["--pr-body", input.fetchPrBody ? null : input.prBody], ["--issue-body", input.issueBody], ["--validation-posture", input.validationPosture]]) {
+    if (value != null) argv.push(flag, value);
+  }
+  // The spec source maps to what main() is given: a provided pointer is a flag, "none" and hasClosingIssue:false mean the PR closes no issue, and all three flags make the all-flags path.
+  if (input.acceptanceCriteriaSource === "provided") argv.push("--acceptance-criteria", "#9");
+  if (input.bodyNamesClosingIssue === false) argv.push("--issue-body", "stub issue body");
+  const closing = input.acceptanceCriteriaSource === "none" || input.hasClosingIssue === false ? [] : [{ number: 9 }];
+  if (input.carriedAngles) argv.push("--carried-angles", JSON.stringify(input.carriedAngles));
+  const priorExitCode = process.exitCode;
+  const stdoutWrite = process.stdout.write.bind(process.stdout);
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  let out = "";
+  let err = "";
+  process.stdout.write = (chunk) => { out += String(chunk); return true; };
+  process.stderr.write = (chunk) => { err += String(chunk); return true; };
+  process.exitCode = undefined;
+  try {
+    await main(argv, { repoRoot, run: specStubRun({ prBody: input.prBody ?? "stub PR body", closing, issueBody: input.issueBody ?? "stub issue body" }) });
+    if (process.exitCode === 1) throw new Error(JSON.parse(err.trim().split("\n").at(-1)).error);
+    return JSON.parse(out);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+  }
+}
 
 // gh stub whose `pr view --json labels` answer is injectable, for the
 // derive-gate:full-from-live-labels CLI path.
@@ -791,40 +845,6 @@ for (const [label, facts] of [
   });
 }
 
-// End-to-end wiring check (buildGateContext, not just the pure resolver above):
-// gate: "review" resolves the SAME union+drop shape through the actual artifact
-// builder — no resolveGateAnglesDynamic tiering, no config-key crash.
-test("buildGateContext --gate review resolves the draft+preApproval union and drops acceptance-criteria with no spec-of-record", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-review-"));
-  try {
-    const config = {
-      version: 1,
-      gates: {
-        draft: { angles: buildAngleEntries({ angles: ["correctness", "acceptance-criteria"], mandatoryAngles: [], excludeAngles: [] }) },
-        preApproval: { angles: buildAngleEntries({ angles: ["docs"], mandatoryAngles: [], excludeAngles: [] }) },
-      },
-    };
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "review",
-        repo: "owner/repo",
-        pr: 12,
-        headSha: "abc1234567890",
-        hasClosingIssue: false,
-        prBody: "no AC checklist here",
-      },
-      { repoRoot },
-    );
-    assert.deepEqual(result.artifact.resolvedAngles, ["correctness", "docs"]);
-    const dropped = result.artifact.rationale.find((r) => r.angle === "acceptance-criteria");
-    assert.equal(dropped.action, "dropped");
-    assert.equal(dropped.reason, "no spec-of-record");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------------------
 // rationaleFromResolver — maps resolver output, does not re-derive angles
 // ---------------------------------------------------------------------------
@@ -937,47 +957,36 @@ test("rationaleFromResolver falls back to a sane default reason for an added ang
 });
 
 // ---------------------------------------------------------------------------
-// buildGateContext — integration with the canonical resolver
+// writeGateContext — integration with the canonical resolver
 // ---------------------------------------------------------------------------
 
-test("buildGateContext persists resolveGateAnglesDynamic output (docs-only)", async () => {
+test("writeGateContext persists the given angles, rationale and scope", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
-    const config = draftConfig();
+    const angles = ["gate-evidence", "docs"];
+    const rationale = [
+      { angle: "gate-evidence", action: "kept", reason: "mandatory" },
+      { angle: "docs", action: "kept", reason: "docs-only diff" },
+      { angle: "coverage", action: "dropped", reason: "docs-only diff" },
+    ];
 
-    // Verify against the canonical resolver directly (single source of truth).
-    const resolver = await resolveGateAnglesDynamic(config, "draft", { diff: DOCS_ONLY_DIFF });
-    assert.equal(resolver.dynamicAnglesActive, true);
-
-    const result = await buildGateContext(
-      {
-        config,
+    const result = await writeGateContext(
+      await contextOptions({
+        config: draftConfig(),
         gate: "draft_gate",
         diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
+        angles,
+        rationale,
         acceptanceCriteria: "#877",
         validationPosture: "npm run verify",
-      },
+      }, { repoRoot }),
       { repoRoot },
     );
 
-    // resolvedAngles mirror the resolver's recommendedAngles exactly.
-    assert.deepEqual(result.artifact.resolvedAngles, resolver.recommendedAngles);
-
-    // Mandatory floor present in resolvedAngles.
-    assert.ok(result.artifact.resolvedAngles.includes("gate-evidence"));
-
-    // Dropped angles (skipped by the resolver) appear in rationale as 'dropped'.
-    for (const dropped of resolver.skippedAngles) {
-      const entry = result.artifact.rationale.find((r) => r.angle === dropped);
-      assert.equal(entry.action, "dropped");
-      assert.equal(entry.reason, resolver.reasons[dropped]);
-    }
-    // docs-only drops code lenses.
-    assert.ok(!result.artifact.resolvedAngles.includes("coverage"));
-    assert.ok(result.artifact.rationale.some((r) => r.angle === "coverage" && r.action === "dropped"));
+    assert.deepEqual(result.artifact.resolvedAngles, angles);
+    assert.deepEqual(result.artifact.rationale, rationale);
 
     // Scope persisted. DOCS_ONLY_DIFF has empty diffOutput, so diffPath is null
     // and changedFiles is parsed from nameStatusOutput.
@@ -994,32 +1003,7 @@ test("buildGateContext persists resolveGateAnglesDynamic output (docs-only)", as
     const onDisk = await readGateContext({
       repo: "owner/repo", pr: 12, gate: "draft_gate", headSha: "abc1234567890",
     }, { repoRoot });
-    assert.deepEqual(onDisk.resolvedAngles, resolver.recommendedAngles);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-// ADR 0278 caller wiring: sizeOutcome and changedFiles must reach resolveFanoutDispatch through buildGateContext, and a same-head rebuild without size evidence keeps the recorded tier.
-test("buildGateContext threads sizeOutcome and changedFiles into the persisted fanout size tier", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-size-tier-"));
-  try {
-    const base = draftConfig();
-    const config = { ...base, gates: { ...base.gates, fanout: { sizeTiers: [{ maxWholeLogicLoc: 40, maxAnglesPerUnit: 10 }] } } };
-    const input = { config, hasFullLabel: false, gate: "draft_gate", diff: DOCS_ONLY_DIFF, repo: "owner/repo", pr: 12, headSha: "abc1234567890", acceptanceCriteria: "#877", validationPosture: "npm run verify", sizeOutcome: { outcome: "pass", wholeLogicLoc: 30, tierLogicLoc: { t1: 0 } } };
-    const applied = await buildGateContext(input, { repoRoot });
-    assert.equal(applied.artifact.fanout.sizeTier.tier.maxAnglesPerUnit, 10);
-    assert.deepEqual(applied.artifact.fanout.sizeTier.reasons, ["size_tier_applied"]);
-    assert.equal(applied.artifact.fanout.unitBound, 10);
-    const noEvidenceRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-size-tier-none-"));
-    let noEvidence;
-    try {
-      noEvidence = await buildGateContext({ ...input, sizeOutcome: null }, { repoRoot: noEvidenceRoot });
-    } finally {
-      await rm(noEvidenceRoot, { recursive: true, force: true });
-    }
-    assert.deepEqual(noEvidence.artifact.fanout.sizeTier.reasons, ["size_outcome_unavailable"]);
-    assert.equal(noEvidence.artifact.fanout.unitBound, 5);
+    assert.deepEqual(onDisk.resolvedAngles, angles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1050,7 +1034,7 @@ const DOCS_ONLY_DIFF_WITH_TEXT = {
   ].join("\n"),
 };
 
-test("buildGateContext applies a matching diff-class tier (tier angles + tier rationale persisted)", async () => {
+test("resolveHeadAngles applies a matching diff-class tier (tier angles + tier rationale)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig({
@@ -1061,59 +1045,21 @@ test("buildGateContext applies a matching diff-class tier (tier angles + tier ra
     assert.equal(resolver.dynamicAnglesActive, true);
     assert.deepEqual([...resolver.recommendedAngles].sort(), ["gate-evidence", "link-check"]);
 
-    // hasFullLabel: false is the caller's ATTESTATION that the live PR carries
-    // no gate:full label — the only value that enables tier reduction.
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF_WITH_TEXT,
-        repo: "owner/repo",
-        pr: 12,
-        headSha: "abc1234567890",
-        hasFullLabel: false,
-      },
-      { repoRoot },
-    );
+    // fullLabel: false is the live PR carrying no gate:full label, the only value that enables tier reduction.
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
-    // Tier-reduced set persisted verbatim, mandatory floor included.
-    assert.deepEqual(result.artifact.resolvedAngles, resolver.recommendedAngles);
-    assert.ok(result.artifact.resolvedAngles.includes("gate-evidence"));
-    // Angles outside the tier are dropped with the tier named in the reason.
-    const dropped = result.artifact.rationale.find((r) => r.angle === "coverage");
-    assert.equal(dropped.action, "dropped");
-    assert.match(dropped.reason, /tier:docs-only/);
+    // Tier-reduced set verbatim, mandatory floor included.
+    assert.deepEqual(result.recommendedAngles, resolver.recommendedAngles);
+    assert.ok(result.recommendedAngles.includes("gate-evidence"));
+    // Angles outside the tier are skipped with the tier named in the reason.
+    assert.ok(result.skippedAngles.includes("coverage"));
+    assert.match(result.reasons.coverage, /tier:docs-only/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext fails closed to the untriered set when hasFullLabel is omitted (no attestation)", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    const config = draftConfig({
-      tiers: [{ name: "docs-only", match: { kinds: ["docs"] }, angles: ["link-check"] }],
-    });
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF_WITH_TEXT,
-        repo: "owner/repo",
-        pr: 12,
-        headSha: "abc1234567890",
-      },
-      { repoRoot },
-    );
-    // A caller that never checked the labels must not get the reduced tier:
-    // "docs" survives untriered dynamic resolution but is not in the tier set.
-    assert.ok(result.artifact.resolvedAngles.includes("docs"));
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("buildGateContext skips tier reduction when hasFullLabel is set", async () => {
+test("resolveHeadAngles skips tier reduction when fullLabel is set", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig({
@@ -1126,56 +1072,34 @@ test("buildGateContext skips tier reduction when hasFullLabel is set", async () 
     // Full-label resolution must not collapse to the tier set.
     assert.ok(untiered.recommendedAngles.length > 2);
 
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF_WITH_TEXT,
-        repo: "owner/repo",
-        pr: 12,
-        headSha: "abc1234567890",
-        hasFullLabel: true,
-      },
-      { repoRoot },
-    );
-    assert.deepEqual(result.artifact.resolvedAngles, untiered.recommendedAngles);
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: true, seamInput: seamAt("draft_gate") }, repoRoot);
+    assert.deepEqual(result.recommendedAngles, untiered.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext with dynamicAngles=off persists the static pool, all kept", async () => {
+test("resolveHeadAngles with dynamicAngles=off resolves the static pool, all kept", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
     const resolver = await resolveGateAnglesDynamic(config, "draft", { diff: DOCS_ONLY_DIFF });
     assert.equal(resolver.dynamicAnglesActive, false);
 
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
-        pr: 13,
-        headSha: "deadbeef1234",
-      },
-      { repoRoot },
-    );
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF, seamInput: seamAt("draft_gate") }, repoRoot);
 
     // Static pool preserved unchanged (no drops) — matches resolver output.
-    assert.deepEqual(result.artifact.resolvedAngles, resolver.recommendedAngles);
-    assert.ok(result.artifact.resolvedAngles.includes("coverage")); // not dropped
-    assert.ok(result.artifact.resolvedAngles.includes("gate-evidence")); // mandatory floor
-    // No 'dropped' rationale entries in static mode.
-    assert.ok(result.artifact.rationale.every((r) => r.action === "kept"));
-    assert.equal(result.artifact.rationale.length, resolver.recommendedAngles.length);
+    assert.deepEqual(result.recommendedAngles, resolver.recommendedAngles);
+    assert.ok(result.recommendedAngles.includes("coverage")); // not dropped
+    assert.ok(result.recommendedAngles.includes("gate-evidence")); // mandatory floor
+    // Nothing is skipped in static mode.
+    assert.deepEqual(result.skippedAngles, []);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext maps pre_approval_gate to the preApproval config key", async () => {
+test("resolveHeadAngles maps pre_approval_gate to the preApproval config key", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = {
@@ -1187,31 +1111,19 @@ test("buildGateContext maps pre_approval_gate to the preApproval config key", as
         },
       },
     };
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "pre_approval_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "a/b",
-        pr: 14,
-        headSha: "feedface1234",
-      },
-      { repoRoot },
-    );
+    const result = await resolveHeadAngles(config, "pre_approval_gate", { diff: DOCS_ONLY_DIFF, seamInput: seamAt("pre_approval_gate") }, repoRoot);
     // Mandatory floor honored for the preApproval gate.
-    assert.ok(result.artifact.resolvedAngles.includes("renderer-security"));
-    assert.equal(result.artifact.gate, "pre_approval_gate");
-    assert.equal(result.path, path.join("tmp", "gate-context", "a-b", "pr-14", "pre_approval_gate-feedface1234.json"));
+    assert.ok(result.recommendedAngles.includes("renderer-security"));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
 // ---------------------------------------------------------------------------
-// buildGateContext — full-diff capture
+// writeGateContext — full-diff capture
 // ---------------------------------------------------------------------------
 
-test("buildGateContext writes the .diff file and records scope.diffPath + scope.changedFiles when diffOutput is present", async () => {
+test("writeGateContext writes the .diff file and records scope.diffPath + scope.changedFiles when diffOutput is present", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
@@ -1230,7 +1142,7 @@ test("buildGateContext writes the .diff file and records scope.diffPath + scope.
       diffOutput,
     };
 
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1269,11 +1181,11 @@ test("buildGateContext writes the .diff file and records scope.diffPath + scope.
   }
 });
 
-test("buildGateContext leaves scope.diffPath null when diffOutput is absent (still records changedFiles)", async () => {
+test("writeGateContext leaves scope.diffPath null when diffOutput is absent (still records changedFiles)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1292,10 +1204,10 @@ test("buildGateContext leaves scope.diffPath null when diffOutput is absent (sti
 });
 
 // ---------------------------------------------------------------------------
-// buildGateContext — neutral adjacent-code bundle (#895)
+// writeGateContext — neutral adjacent-code bundle (#895)
 // ---------------------------------------------------------------------------
 
-test("buildGateContext attaches a deterministic adjacentCode bundle (imports + importers of the changed file)", async () => {
+test("resolveDiffScope builds a deterministic adjacentCode bundle (imports + importers of the changed file)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     // Build a small repo: changed.mjs imports dep.mjs; caller.mjs imports changed.mjs.
@@ -1310,23 +1222,18 @@ test("buildGateContext attaches a deterministic adjacentCode bundle (imports + i
       await writeFile(abs, content, "utf8");
     }
 
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
-        },
-        repo: "owner/repo",
-        pr: 30,
-        headSha: "abc1234567890",
+    const input = {
+      diff: {
+        nameStatusOutput: "M\tsrc/changed.mjs\n",
+        diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
       },
-      { repoRoot },
-    );
-
-    const bundle = result.artifact.adjacentCode;
+      repo: "owner/repo",
+      pr: 30,
+      gate: "draft_gate",
+      headSha: "abc1234567890",
+      tmpRoot: "tmp",
+    };
+    const { adjacentCode: bundle } = await resolveDiffScope(input, { repoRoot });
     assert.ok(bundle, "adjacentCode bundle attached");
     const byPath = Object.fromEntries(bundle.files.map((f) => [f.path, f]));
     assert.equal(byPath["src/changed.mjs"].role, "changed");
@@ -1334,69 +1241,42 @@ test("buildGateContext attaches a deterministic adjacentCode bundle (imports + i
     assert.equal(byPath["src/caller.mjs"].role, "importedBy"); // in-edge
 
     // Deterministic: a second build produces an identical bundle.
-    const result2 = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
-        },
-        repo: "owner/repo",
-        pr: 30,
-        headSha: "abc1234567890",
-      },
-      { repoRoot },
-    );
-    assert.equal(JSON.stringify(result2.artifact.adjacentCode), JSON.stringify(bundle));
-
-    // Round-trips on disk.
-    const onDisk = await readGateContext({
-      repo: "owner/repo", pr: 30, gate: "draft_gate", headSha: "abc1234567890",
-    }, { repoRoot });
-    assert.ok(onDisk.adjacentCode);
-    assert.deepEqual(
-      onDisk.adjacentCode.files.map((f) => f.path).sort(),
-      ["src/caller.mjs", "src/changed.mjs", "src/dep.mjs"],
-    );
+    const second = await resolveDiffScope(input, { repoRoot });
+    assert.equal(JSON.stringify(second.adjacentCode), JSON.stringify(bundle));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext forwards config.gates.contextExpansion to adjacentCode.expansion", async () => {
+test("resolveDiffScope forwards the expansion option to adjacentCode.expansion", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     await mkdir(path.join(repoRoot, "src"), { recursive: true });
     await writeFile(path.join(repoRoot, "src/changed.mjs"), "export function changed() {\n  return 1;\n}\n", "utf8");
     await writeFile(path.join(repoRoot, "src/caller.mjs"), 'import { changed } from "./changed.mjs";\nchanged();\n', "utf8");
-    const config = draftConfig({ dynamicAngles: false });
-    config.gates.contextExpansion = { maxFiles: 1 };
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n--- a/src/changed.mjs\n+++ b/src/changed.mjs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
-        },
-        repo: "owner/repo",
-        pr: 31,
-        headSha: "abc1234567890",
+    const scope = await resolveDiffScope({
+      diff: {
+        nameStatusOutput: "M\tsrc/changed.mjs\n",
+        diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n--- a/src/changed.mjs\n+++ b/src/changed.mjs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
       },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.adjacentCode.expansion.maxFiles, 1);
+      repo: "owner/repo",
+      pr: 31,
+      gate: "draft_gate",
+      headSha: "abc1234567890",
+      tmpRoot: "tmp",
+      expansion: { maxFiles: 1 },
+    }, { repoRoot });
+    assert.equal(scope.adjacentCode.expansion.maxFiles, 1);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext omits adjacentCode when there are no changed files (backward-compatible shape)", async () => {
+test("writeGateContext omits adjacentCode when there are no changed files (backward-compatible shape)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", repo: "owner/repo", pr: 31, headSha: "abc1234567890" },
       { repoRoot },
     );
@@ -1406,11 +1286,11 @@ test("buildGateContext omits adjacentCode when there are no changed files (backw
   }
 });
 
-test("buildGateContext leaves scope.diffPath null and changedFiles empty when no diff is given", async () => {
+test("writeGateContext leaves scope.diffPath null and changedFiles empty when no diff is given", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1744,7 +1624,7 @@ test("CLI without --angles resolves angles dynamically (trims for a docs-only di
     assert.ok(artifact, "artifact written without --angles");
     // Mandatory floor survives dynamic selection.
     assert.ok(artifact.resolvedAngles.includes("gate-evidence"), "mandatory floor kept");
-    // "coverage" is dropped for a docs-only diff (matches the buildGateContext
+    // "coverage" is dropped for a docs-only diff (matches the resolveHeadAngles
     // DOCS_ONLY_DIFF behavior) — proves the dynamic resolver RAN on the CLI path,
     // not just returned the static pool verbatim.
     assert.ok(!artifact.resolvedAngles.includes("coverage"), "non-docs candidate trimmed");
@@ -1758,7 +1638,7 @@ test("CLI without --angles resolves angles dynamically (trims for a docs-only di
   }
 });
 
-test("CLI without --angles matches buildGateContext resolvedAngles (CLI/API parity, dynamicAngles:true)", async () => {
+test("CLI without --angles matches resolveHeadAngles resolvedAngles (CLI/seam parity, dynamicAngles:true)", async () => {
   const { repoRoot, baseSha, headSha } = await makeBaseDiffRepo();
   try {
     await writeDraftDevLoops(repoRoot); // dynamicAngles: true
@@ -1771,15 +1651,12 @@ test("CLI without --angles matches buildGateContext resolvedAngles (CLI/API pari
       repo: "owner/repo", pr: 51, gate: "draft_gate", headSha,
     }, { repoRoot });
 
-    // API path: same loaded config + the same captured diff the CLI used.
+    // Seam path: same loaded config + the same captured diff the CLI used.
     const { config } = await loadDevLoopConfig({ repoRoot });
     const diff = captureDiffFromBase(baseSha, { repoRoot });
-    const apiResult = await buildGateContext(
-      { config, repo: "owner/repo", pr: "51", gate: "draft_gate", headSha, branch: null, diff, tmpRoot: "tmp" },
-      { repoRoot },
-    );
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
-    assert.deepEqual(cliArtifact.resolvedAngles, apiResult.artifact.resolvedAngles);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1800,12 +1677,9 @@ test("CLI without --angles + dynamicAngles:false falls back to the full static p
 
     const { config } = await loadDevLoopConfig({ repoRoot });
     const diff = captureDiffFromBase(baseSha, { repoRoot });
-    const apiResult = await buildGateContext(
-      { config, repo: "owner/repo", pr: "52", gate: "draft_gate", headSha, branch: null, diff, tmpRoot: "tmp" },
-      { repoRoot },
-    );
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
-    assert.deepEqual(cliArtifact.resolvedAngles, apiResult.artifact.resolvedAngles);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1860,14 +1734,11 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
       assert.ok(cliArtifact.resolvedAngles.includes(a), `${a} present in the static fallback pool`);
     }
 
-    // CLI/API parity: buildGateContext with the same loaded config and diff:null
+    // CLI/seam parity: resolveHeadAngles with the same loaded config and diff:null
     // must resolve the identical angle set as the CLI path.
     const { config } = await loadDevLoopConfig({ repoRoot });
-    const apiResult = await buildGateContext(
-      { config, repo: "owner/repo", pr: "61", gate: "draft_gate", headSha: "abc1234567890", branch: null, diff: null, tmpRoot: "tmp" },
-      { repoRoot },
-    );
-    assert.deepEqual(cliArtifact.resolvedAngles, apiResult.artifact.resolvedAngles);
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff: null, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -2019,7 +1890,7 @@ test("writeGateContext refuses a zero-angle bundle at the shared writer boundary
   try {
     // The programmatic path never passes through main(), so the refusal must
     // live in writeGateContext itself: validateAngleList accepts `[]`, and a
-    // direct caller (or buildGateContext) would otherwise persist a bundle with
+    // direct caller would otherwise persist a bundle with
     // resolvedAngles: [] and zero dispatch groups — zero review coverage.
     const options = parseWriteGateContextCliArgs([
       "--repo", "owner/repo", "--pr", "66", "--gate", "review",
@@ -2936,7 +2807,7 @@ test("captureDiffFromBase: cross-environment byte-reproducibility — a CONTRARY
   }
 });
 
-test("buildGateContext with an empty diffOutput leaves diffPath null but still builds changedFiles + adjacentCode, and (programmatic) omits diffSource", async () => {
+test("resolveDiffScope and writeGateContext with an empty diffOutput leave diffPath null but still build changedFiles + adjacentCode, and (programmatic) omits diffSource", async () => {
   // Downstream proof of the best-effort split at the LIBRARY layer: an empty
   // diffOutput (what a failed full-diff capture returns) leaves diffPath null
   // while changedFiles + adjacentCode are still built. Programmatic callers do
@@ -2954,37 +2825,50 @@ test("buildGateContext with an empty diffOutput leaves diffPath null but still b
       await mkdir(path.dirname(abs), { recursive: true });
       await writeFile(abs, content, "utf8");
     }
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await buildGateContext(
+    const scope = await resolveDiffScope(
       {
-        config,
-        gate: "draft_gate",
         // diffOutput:"" == what captureDiffFromBase returns on a best-effort full-diff failure.
         diff: { nameStatusOutput: "M\tsrc/changed.mjs\n", diffOutput: "" },
         repo: "owner/repo",
         pr: 46,
+        gate: "draft_gate",
         headSha: "abc1234567890",
+        tmpRoot: "tmp",
       },
       { repoRoot },
     );
-    assert.equal(result.artifact.scope.diffPath, null);
-    // Programmatic callers omit diffSource entirely (CLI-only marker, backward compat).
-    assert.equal(result.artifact.scope.diffSource, undefined);
-    assert.deepEqual(result.artifact.scope.changedFiles, ["src/changed.mjs"]);
-    assert.ok(result.artifact.adjacentCode, "adjacentCode still built from changedFiles");
-    const byPath = Object.fromEntries(result.artifact.adjacentCode.files.map((f) => [f.path, f]));
+    assert.equal(scope.diffPath, null);
+    assert.equal(scope.diffToWrite, null);
+    // The posture marker is CLI-only: the scope carries no diffSource.
+    assert.equal(Object.hasOwn(scope, "diffSource"), false);
+    assert.deepEqual(scope.changedFiles, ["src/changed.mjs"]);
+    assert.ok(scope.adjacentCode, "adjacentCode still built from changedFiles");
+    const byPath = Object.fromEntries(scope.adjacentCode.files.map((f) => [f.path, f]));
     assert.equal(byPath["src/dep.mjs"].role, "imports");
     assert.equal(byPath["src/caller.mjs"].role, "importedBy");
+    const written = await writeLiteralContext(
+      {
+        config: draftConfig({ dynamicAngles: false }),
+        diff: { nameStatusOutput: "M\tsrc/changed.mjs\n", diffOutput: "" },
+        repo: "owner/repo",
+        pr: 46,
+        gate: "draft_gate",
+        headSha: "abc1234567890",
+        tmpRoot: "tmp",
+      },
+      { repoRoot },
+    );
+    assert.equal(Object.hasOwn(written.artifact.scope, "diffSource"), false);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext (programmatic) never stamps scope.acceptanceCriteriaSource — that resolution is CLI-only", async () => {
+test("writeGateContext (programmatic) never stamps scope.acceptanceCriteriaSource — that resolution is CLI-only", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-ac-source-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 47, headSha: "abc1234567890", acceptanceCriteria: "#1" },
       { repoRoot },
     );
@@ -3453,10 +3337,10 @@ test("buildGateBriefingPrefixPath sits beside the context artifact + diff (same 
 });
 
 // ---------------------------------------------------------------------------
-// buildGateContext / writeGateContext — briefing prefix end-to-end (#1220)
+// writeGateContext — briefing prefix end-to-end (#1220)
 // ---------------------------------------------------------------------------
 
-test("buildGateContext writes an inline-mode briefing prefix under the cap; scope.prefixMode + result.prefixHash/prefixPath agree; deterministic across two builds", async () => {
+test("writeGateContext writes an inline-mode briefing prefix under the cap; scope.prefixMode + result.prefixHash/prefixPath agree; deterministic across two builds", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-prefix-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
@@ -3464,7 +3348,7 @@ test("buildGateContext writes an inline-mode briefing prefix under the cap; scop
       nameStatusOutput: "M\tsrc/a.mjs\n",
       diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n",
     };
-    const buildOnce = async () => buildGateContext(
+    const buildOnce = async () => writeLiteralContext(
       {
         config, gate: "draft_gate", diff, repo: "owner/repo", pr: 50, headSha: "abc1234567890",
         prBody: "PR description", acceptanceCriteria: "#42", issueBody: "Issue description",
@@ -3497,7 +3381,7 @@ test("buildGateContext writes an inline-mode briefing prefix under the cap; scop
   }
 });
 
-test("buildGateContext falls back to pointer mode when the diff exceeds the inline cap, and discloses it", async () => {
+test("writeGateContext falls back to pointer mode when the diff exceeds the inline cap, and discloses it", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-prefix-cap-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
@@ -3506,7 +3390,7 @@ test("buildGateContext falls back to pointer mode when the diff exceeds the inli
       nameStatusOutput: "M\tsrc/big.mjs\n",
       diffOutput: `diff --git a/src/big.mjs b/src/big.mjs\n${bigDiffBody}\n`,
     };
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 51, headSha: "deadbeef123456" },
       { repoRoot },
     );
@@ -3524,12 +3408,12 @@ test("buildGateContext falls back to pointer mode when the diff exceeds the inli
   }
 });
 
-test("buildGateContext omits the Linked issue section for an issue-less PR (no crash, no issue label)", async () => {
+test("writeGateContext omits the Linked issue section for an issue-less PR (no crash, no issue label)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-prefix-noissue-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
     const diff = { nameStatusOutput: "M\tsrc/a.mjs\n", diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n" };
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 52, headSha: "cafef00d123456", prBody: "Just a PR body" },
       { repoRoot },
     );
@@ -3546,7 +3430,7 @@ test("buildGateContext omits the Linked issue section for an issue-less PR (no c
 // Filtered-diff inlining into the shared per-head block (issue #1853)
 // ---------------------------------------------------------------------------
 
-test("buildGateContext: a lockfile's hunk is filtered out of the inlined diff, but the file still appears in the changed-files summary and stays fully readable at scope.diffPath", async () => {
+test("writeGateContext: a lockfile's hunk is filtered out of the inlined diff, but the file still appears in the changed-files summary and stays fully readable at scope.diffPath", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-diff-filter-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
@@ -3568,7 +3452,7 @@ test("buildGateContext: a lockfile's hunk is filtered out of the inlined diff, b
         "",
       ].join("\n"),
     };
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 53, headSha: "1234567890abcdef" },
       { repoRoot },
     );
@@ -3592,7 +3476,7 @@ test("buildGateContext: a lockfile's hunk is filtered out of the inlined diff, b
   }
 });
 
-test("buildGateContext: AC2 — the static-only leading span (before the diff section) is unchanged by a diff-content change", async () => {
+test("writeGateContext: AC2 — the static-only leading span (before the diff section) is unchanged by a diff-content change", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-diff-static-span-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
@@ -3605,9 +3489,9 @@ test("buildGateContext: AC2 — the static-only leading span (before the diff se
       nameStatusOutput: "M\tsrc/a.mjs\nM\tyarn.lock\n",
       diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+SECOND, DIFFERENT version\ndiff --git a/yarn.lock b/yarn.lock\n+lockfile churn\n",
     };
-    const resultA = await buildGateContext({ ...baseInput, diff: diffA }, { repoRoot });
+    const resultA = await writeLiteralContext({ ...baseInput, diff: diffA }, { repoRoot });
     const onDiskA = await readFile(path.resolve(repoRoot, resultA.evidencePath), "utf8");
-    const resultB = await buildGateContext({ ...baseInput, diff: diffB }, { repoRoot });
+    const resultB = await writeLiteralContext({ ...baseInput, diff: diffB }, { repoRoot });
     const onDiskB = await readFile(path.resolve(repoRoot, resultB.evidencePath), "utf8");
 
     const diffHeadingIdx = onDiskA.indexOf("## Diff at reviewed head");
@@ -3918,16 +3802,17 @@ test("writeGateContext reports both write and marker-cleanup failures without de
 });
 
 for (const failure of ["plan", "volatile", "live-sentinel", "write"]) {
-  test(`buildGateContext preserves referenced diff and scoped briefing on ${failure} refusal or invalidates before writes`, async () => {
+  test(`writeGateContext preserves referenced diff and scoped briefing on ${failure} refusal or invalidates before writes`, async () => {
     const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-reference-order-"));
     try {
       const config = { gates: { draft: { angles: [{ name: "docs", scope: "docs-only" }], dynamic: { subtractive: false } } } };
       const input = {
         repo: "owner/repo", pr: 76, gate: "draft_gate", headSha: "abc1234567890",
         config, harness: "pi", acceptanceCriteria: "#1", issueBody: "original body",
+        angles: ["docs"], angleScopes: { docs: "docs-only" },
         diff: { nameStatusOutput: "M\tdocs/example.md\n", diffOutput: "diff --git a/docs/example.md b/docs/example.md\n+original\n" },
       };
-      const first = await buildGateContext(input, { repoRoot });
+      const first = await writeLiteralContext(input, { repoRoot });
       const variantPath = first.artifact.briefingVariants["docs-only"];
       const paths = [first.path, first.prefixPath, first.evidencePath, first.volatilePath, first.requestPlanPath, first.artifact.scope.diffPath, variantPath]
         .map((p) => path.resolve(repoRoot, p));
@@ -3948,7 +3833,7 @@ for (const failure of ["plan", "volatile", "live-sentinel", "write"]) {
         await mkdir(path.resolve(repoRoot, first.volatilePath));
         expectedError = /EISDIR/;
       }
-      await assert.rejects(buildGateContext(next, { repoRoot }), expectedError);
+      await assert.rejects(writeLiteralContext(next, { repoRoot }), expectedError);
       if (failure === "write") {
         assert.equal(await readGateContext(input, { repoRoot }), null);
         assert.match(await readFile(path.resolve(repoRoot, variantPath), "utf8"), /replacement body/);
@@ -3964,7 +3849,7 @@ for (const failure of ["plan", "volatile", "live-sentinel", "write"]) {
   });
 }
 
-test("buildGateContext invalidates the marker for a changed full diff even when filtering keeps the inlined evidence identical", async () => {
+test("writeGateContext invalidates the marker for a changed full diff even when filtering keeps the inlined evidence identical", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-filtered-diff-"));
   try {
     const input = {
@@ -3972,11 +3857,11 @@ test("buildGateContext invalidates the marker for a changed full diff even when 
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tpackage-lock.json\n", diffOutput: "diff --git a/package-lock.json b/package-lock.json\n+original\n" },
     };
-    const first = await buildGateContext(input, { repoRoot });
+    const first = await writeLiteralContext(input, { repoRoot });
     const markerPath = path.resolve(repoRoot, first.path);
     const retainedMarker = path.join(repoRoot, "prior-marker.json");
     await link(markerPath, retainedMarker); // Retain the inode so unlink/recreate cannot reuse it.
-    const second = await buildGateContext({ ...input, diff: { ...input.diff, diffOutput: input.diff.diffOutput.replace("+original", "+replacement") } }, { repoRoot });
+    const second = await writeLiteralContext({ ...input, diff: { ...input.diff, diffOutput: input.diff.diffOutput.replace("+original", "+replacement") } }, { repoRoot });
     const evidenceHash = (result) => result.artifact.requiredReads.find((read) => read.kind === "evidence").sha256;
     assert.equal(evidenceHash(second), evidenceHash(first), "filtering keeps the inlined evidence identical");
     assert.notEqual(second.prefixHash, first.prefixHash, "the prefix hash-binds the full diff");
@@ -3993,12 +3878,12 @@ function splitFixtureDiff({ files, hunksPerFile, linesPerHunk, width }) {
   return Array.from({ length: files }, (_, f) => `diff --git a/src/f${f}.mjs b/src/f${f}.mjs\n--- a/src/f${f}.mjs\n+++ b/src/f${f}.mjs\n${Array.from({ length: hunksPerFile }, (_, h) => hunk(h * 1000 + 1)).join("")}`).join("");
 }
 
-test("buildGateContext persists a large filtered diff as Read-sized parts cut at file and hunk boundaries", async () => {
+test("writeGateContext persists a large filtered diff as Read-sized parts cut at file and hunk boundaries", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-diff-parts-"));
   try {
     // 5 files, ~30 KB each: several parts, no hunk above the cap.
     const diffOutput = splitFixtureDiff({ files: 5, hunksPerFile: 6, linesPerHunk: 40, width: 120 });
-    const result = await buildGateContext({
+    const result = await writeLiteralContext({
       repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: "abc1234567890",
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tsrc/f0.mjs\n", diffOutput },
@@ -4027,12 +3912,12 @@ test("buildGateContext persists a large filtered diff as Read-sized parts cut at
   }
 });
 
-test("buildGateContext marks a single hunk above the part cap as an oversized part", async () => {
+test("writeGateContext marks a single hunk above the part cap as an oversized part", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-diff-oversized-"));
   try {
     const small = splitFixtureDiff({ files: 1, hunksPerFile: 1, linesPerHunk: 3, width: 10 });
     const big = splitFixtureDiff({ files: 1, hunksPerFile: 1, linesPerHunk: 500, width: 120 }).replace(/f0\.mjs/g, "big.mjs");
-    const result = await buildGateContext({
+    const result = await writeLiteralContext({
       repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: "abc1234567890",
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tsrc/big.mjs\n", diffOutput: small + big },
@@ -5725,7 +5610,7 @@ test("collapsePureSubstitutionRuns: a block whose header carries a mode change o
 
 // ---------------------------------------------------------------------------
 // AC3 (#1572) — per-angle scoped briefings: buildGateBriefingScopePath,
-// renderScopedBriefingVariant, and their wiring into writeGateContext/buildGateContext
+// renderScopedBriefingVariant, and their wiring into writeGateContext
 // ---------------------------------------------------------------------------
 
 test("buildGateBriefingScopePath produces a deterministic per-scope companion path; rejects scope \"full\"", () => {
@@ -5917,7 +5802,7 @@ test("renderScopedBriefingVariant: neither the docs-only nor the changed-files v
   assert.ok(!docsOnly.includes("src/a.mjs"), "docs-only lists no non-doc path");
 });
 
-test("buildGateContext (AC3): a docs-only-scoped angle emits a docs-only companion file, excludes non-doc hunks, and records angleScopes + briefingVariants", async () => {
+test("writeGateContext (AC3): a docs-only-scoped angle emits a docs-only companion file, excludes non-doc hunks, and records angleScopes + briefingVariants", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-scope-docs-"));
   try {
     const config = {
@@ -5955,8 +5840,12 @@ test("buildGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
         "",
       ].join("\n"),
     };
-    const result = await buildGateContext(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 90, headSha: "abc1234567890" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 90, headSha: "abc1234567890",
+        angles: ["gate-evidence", "scope", "link-check"],
+        angleScopes: { "gate-evidence": "full", scope: "full", "link-check": "docs-only" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.angleScopes.scope, "full");
@@ -5990,7 +5879,7 @@ test("buildGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
   }
 });
 
-test("buildGateContext (#3095): a multi-part filtered diff lists every part path in the evidence file and the changed-files variant", async () => {
+test("writeGateContext (#3095): a multi-part filtered diff lists every part path in the evidence file and the changed-files variant", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-multipart-"));
   try {
     const config = {
@@ -6014,8 +5903,12 @@ test("buildGateContext (#3095): a multi-part filtered diff lists every part path
       "",
     ].join("\n");
     const diff = { nameStatusOutput: "M\tsrc/f1.mjs\nM\tsrc/f2.mjs\nM\tsrc/f3.mjs\n", diffOutput: [1, 2, 3].map(file).join("") };
-    const result = await buildGateContext(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     const parts = result.artifact.requiredReads.filter((r) => r.kind === "diff");
@@ -6031,7 +5924,7 @@ test("buildGateContext (#3095): a multi-part filtered diff lists every part path
   }
 });
 
-test("buildGateContext (AC3): a changed-files-scoped angle's companion points at the filtered diff and omits the adjacent-code bundle", async () => {
+test("writeGateContext (AC3): a changed-files-scoped angle's companion points at the filtered diff and omits the adjacent-code bundle", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-scope-changed-"));
   try {
     const config = {
@@ -6061,8 +5954,12 @@ test("buildGateContext (AC3): a changed-files-scoped angle's companion points at
         "",
       ].join("\n"),
     };
-    const result = await buildGateContext(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.angleScopes.coverage, "changed-files");
@@ -6081,7 +5978,7 @@ test("buildGateContext (AC3): a changed-files-scoped angle's companion points at
   }
 });
 
-test("buildGateContext: a scoped briefing variant lists the filtered-diff excludes right after its diff pointers (#2504)", async () => {
+test("writeGateContext: a scoped briefing variant lists the filtered-diff excludes right after its diff pointers (#2504)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-scope-excluded-"));
   try {
     const config = {
@@ -6102,8 +5999,12 @@ test("buildGateContext: a scoped briefing variant lists the filtered-diff exclud
         "diff --git a/package-lock.json b/package-lock.json\n+LOCKFILE-MARKER\n",
       ].join(""),
     };
-    const result = await buildGateContext(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 93, headSha: "cafefeed654321" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 93, headSha: "cafefeed654321",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     const variantText = await readFile(path.resolve(repoRoot, result.artifact.briefingVariants["changed-files"]), "utf8");
@@ -6124,13 +6025,17 @@ test("renderScopedBriefingVariant omits the excluded-files block when nothing wa
   assert.ok(!text.includes("Excluded from the filtered diff"));
 });
 
-test("buildGateContext (AC3): every resolved angle at scope full emits no briefingVariants field (backward compatible artifact shape)", async () => {
+test("writeGateContext (AC3): every resolved angle at scope full emits no briefingVariants field (backward compatible artifact shape)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-scope-none-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
     const diff = { nameStatusOutput: "M\tsrc/a.mjs\n", diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n" };
-    const result = await buildGateContext(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 92, headSha: "beadfeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 92, headSha: "beadfeed123456",
+        angles: ["gate-evidence", "scope"],
+        angleScopes: { "gate-evidence": "full", scope: "full" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.briefingVariants, undefined);
@@ -6695,45 +6600,11 @@ test("#1726 sequential:false keeps the maxConcurrent wave plan (no serialization
 });
 
 // ---------------------------------------------------------------------------
-// #1635 — availableReviewers threaded through the buildGateContext /
-// main() composition (coverage gap: none of the async buildGateContext tests
+// #1635 — availableReviewers threaded through the writeGateContext /
+// main() composition (coverage gap: none of the async writeGateContext tests
 // exercised the #1507 preflight end to end, and readCompletedAnglesForHead had
 // no direct test).
 // ---------------------------------------------------------------------------
-
-test("buildGateContext threads input.availableReviewers into the persisted artifact's fanout.preflight", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    // Static pool, no tiers: 6 angles + the mandatory "gate-evidence" floor =
-    // 7 angles → default maxAnglesPerGroup 5 auto-chunks into 2 groups
-    // (5+2), so requiredReviewers is 2 and a budget of 1 is short by 1.
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
-        pr: 50,
-        headSha: "cafef00d1234",
-        availableReviewers: 1,
-      },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
-    assert.equal(result.artifact.fanout.preflight.availableReviewers, 1);
-    assert.equal(result.artifact.fanout.preflight.dispatch, false);
-    assert.equal(result.artifact.fanout.preflight.shortfall, 1);
-    assert.equal(result.artifact.fanout.preflight.reason, "budget_shortfall");
-
-    // Round-trips on disk — the persisted artifact carries the same preflight.
-    const onDisk = await readGateContext({ repo: "owner/repo", pr: 50, gate: "draft_gate", headSha: "cafef00d1234" }, { repoRoot });
-    assert.equal(onDisk.fanout.preflight.dispatch, false);
-    assert.equal(onDisk.fanout.preflight.shortfall, 1);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
 
 test("main() threads --available-reviewers to the written artifact's fanout.preflight", async () => {
   const { repoRoot, headSha } = await makeBaseDiffRepo();
@@ -6756,50 +6627,6 @@ test("main() threads --available-reviewers to the written artifact's fanout.pref
     assert.equal(artifact.fanout.preflight.dispatch, false);
     assert.equal(artifact.fanout.preflight.shortfall, 1);
     assert.equal(artifact.fanout.preflight.reason, "budget_shortfall");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("buildGateContext threads input.carriedAngles into the persisted artifact's fanout.preflight (mutation pin: deleting the carriedAngles pass-through at the buildGateContext->resolveFanoutDispatch seam must fail this test)", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    // Same 7-angle static pool as the availableReviewers test above (mandatory
-    // angles sort first, so the pool is [gate-evidence, scope, coverage,
-    // correctness, docs, link-check, config-drift] and the 3-angle-per-group
-    // chunking yields 3 groups: [gate-evidence+scope+coverage],
-    // [correctness+docs+link-check], [config-drift]). Carrying forward the
-    // WHOLE 2nd group ("correctness"/"docs"/"link-check") drops
-    // requiredReviewers from 3 to 2, so a budget of 2 — which would shortfall
-    // by 1 without carriedAngles — now dispatches clean. This exercises the
-    // multi-angle all-carried exclusion path (not just a singleton group).
-    const config = draftConfig({ dynamicAngles: false });
-    // Phase 1 first: a carried body-reading angle needs a recorded body baseline to stay carried.
-    const phase1 = { config, gate: "draft_gate", diff: DOCS_ONLY_DIFF, repo: "owner/repo", pr: 52, headSha: "cafef00d5678" };
-    await buildGateContext(phase1, { repoRoot });
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
-        pr: 52,
-        headSha: "cafef00d5678",
-        availableReviewers: 2,
-        carriedAngles: ["correctness", "docs", "link-check"],
-      },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
-    assert.equal(result.artifact.fanout.preflight.dispatch, true);
-    assert.equal(result.artifact.fanout.preflight.shortfall, null);
-    assert.deepEqual(result.artifact.fanout.preflight.carriedAngles, ["correctness", "docs", "link-check"]);
-
-    // Round-trips on disk — the persisted artifact carries the same preflight.
-    const onDisk = await readGateContext({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha: "cafef00d5678" }, { repoRoot });
-    assert.equal(onDisk.fanout.preflight.requiredReviewers, 2);
-    assert.equal(onDisk.fanout.preflight.dispatch, true);
-    assert.deepEqual(onDisk.fanout.preflight.carriedAngles, ["correctness", "docs", "link-check"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -6878,7 +6705,7 @@ test("main(): the --angles path resolves the request plan's models from an on-di
   }
 });
 
-test("buildGateContext threads input.config into the persisted request plan's resolved models (mutation pin: deleting the config: input.config pass-through must fail this test)", async () => {
+test("writeGateContext threads input.config into the persisted request plan's resolved models (mutation pin: deleting the config: input.config pass-through must fail this test)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-planconfig-"));
   try {
     const config = {
@@ -6892,7 +6719,7 @@ test("buildGateContext threads input.config into the persisted request plan's re
         },
       },
     };
-    const result = await buildGateContext(
+    const result = await writeLiteralContext(
       {
         config,
         harness: "pi",
@@ -6901,6 +6728,7 @@ test("buildGateContext threads input.config into the persisted request plan's re
         repo: "owner/repo",
         pr: 59,
         headSha: "cafef00d9999",
+        angles: ["correctness", "docs"],
       },
       { repoRoot },
     );
@@ -7056,15 +6884,14 @@ test("readCompletedAnglesForHead: resolves a RELATIVE tmpRoot against the runtim
   }
 });
 
-test("buildGateContext threads { repoRoot } into its own readCompletedAnglesForHead call (mutation pin: dropping either call site's { repoRoot } pass-through must fail this test)", async () => {
+test("main threads { repoRoot } into its own readCompletedAnglesForHead call (mutation pin: dropping the call site's { repoRoot } pass-through must fail this test)", async () => {
   // The round-2 fixture above pins readCompletedAnglesForHead's OWN parameter
   // directly; it does not exercise the two production call sites that pass
-  // { repoRoot } through — buildGateContext and main(). Deleting either
-  // pass-through would silently restore the cwd-dependent scan while every
-  // other test in this suite (none of which reference completedAngles) stays
-  // green. This seeds a clean artifact under a RELATIVE tmpRoot ("tmp", the
-  // default) resolved against a repoRoot distinct from process.cwd(), and
-  // proves buildGateContext's own scan picks it up end to end.
+  // { repoRoot } through, in main(). Deleting the pass-through would silently
+  // restore the cwd-dependent scan while every other test in this suite
+  // stays green. This seeds a clean artifact under a RELATIVE tmpRoot ("tmp",
+  // the default) resolved against a repoRoot distinct from process.cwd(), and
+  // proves main()'s own scan picks it up end to end.
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-composition-"));
   try {
     assert.notEqual(repoRoot, process.cwd());
@@ -7085,7 +6912,7 @@ test("buildGateContext threads { repoRoot } into its own readCompletedAnglesForH
     // exclusion (from a completed-at-this-head scan, not from carriedAngles)
     // is directly observable in pendingGroups/requiredReviewers.
     config.gates.fanout = { maxAnglesPerGroup: 1 };
-    const result = await buildGateContext(
+    const result = await runMain(
       { config, gate, diff: null, repo, pr, headSha },
       { repoRoot },
     );
@@ -7094,13 +6921,13 @@ test("buildGateContext threads { repoRoot } into its own readCompletedAnglesForH
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
+    assert.deepEqual(result.artifact.fanout.pendingGroups.flatMap((g) => g.angles), ["scope", "gate-evidence"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("buildGateContext: a findings_present unit is absent from fanout.pendingGroups while a missing-artifact unit stays pending (issue 3641)", async () => {
+test("main: a findings_present unit is absent from fanout.pendingGroups while a missing-artifact unit stays pending (issue 3641)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-pending-fp-"));
   try {
     const repo = "owner/repo";
@@ -7121,7 +6948,7 @@ test("buildGateContext: a findings_present unit is absent from fanout.pendingGro
     );
     const config = draftConfig({ dynamicAngles: false, angles: ["scope", "docs", "srp"], mandatoryAngles: ["gate-evidence"] });
     config.gates.fanout = { maxAnglesPerGroup: 1 };
-    const result = await buildGateContext({ config, gate, diff: null, repo, pr, headSha }, { repoRoot });
+    const result = await runMain({ config, gate, diff: null, repo, pr, headSha }, { repoRoot });
     const pending = result.artifact.fanout.pendingGroups.flatMap((g) => g.angles);
     assert.equal(pending.includes("docs"), false);
     assert.equal(pending.includes("scope"), true);
@@ -7367,11 +7194,11 @@ test("CLI selects Codex from the active session for both gate plans", async () =
   }
 });
 
-test("buildGateContext forwards an explicit Codex harness", async () => {
+test("writeGateContext forwards an explicit Codex harness", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-codex-"));
   try {
-    const result = await buildGateContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890",
+    const result = await writeLiteralContext({
+      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
       harness: "codex", config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
     }, { repoRoot });
     assert.equal(result.artifact.harness, "codex");
@@ -7382,15 +7209,15 @@ test("buildGateContext forwards an explicit Codex harness", async () => {
   }
 });
 
-test("buildGateContext inherits the active Codex harness when omitted", async () => {
+test("writeGateContext inherits the active Codex harness when omitted", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-active-codex-"));
   const priorThread = process.env.CODEX_THREAD_ID;
   const priorClaude = process.env.CLAUDECODE;
   process.env.CODEX_THREAD_ID = "test-codex-thread";
   delete process.env.CLAUDECODE;
   try {
-    const result = await buildGateContext({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890",
+    const result = await writeLiteralContext({
+      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
       config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
     }, { repoRoot });
     assert.equal(result.artifact.harness, "codex");
@@ -8257,39 +8084,37 @@ test("writeGateContext: prior-round ledger SHA filenames match case-insensitivel
   }
 });
 
-test("#1866 review-gate wiring: an issue-less PR body with a real AC checklist but NO Non-goals keeps the acceptance-criteria angle (real buildGateContext wiring)", async () => {
+test("#1866 review-gate wiring: an issue-less PR body with a real AC checklist but NO Non-goals keeps the acceptance-criteria angle (CLI main wiring)", async () => {
   // The #1866 refinement predicate requires an explicit Non-goals section, so
   // a bare .hasACs read would be false for this body and the review-gate
   // resolver would silently drop acceptance-criteria (fail-open regression).
-  // Exercises the REAL wiring end to end: buildGateContext -> the
+  // Exercises the REAL wiring end to end: main() -> the
   // hasAcChecklist guard -> resolveReviewGateAngles.
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-review-"));
   try {
-    const config = {
-      version: 1,
-      gates: {
-        draft: { angles: buildAngleEntries({ angles: ["correctness", "acceptance-criteria"], mandatoryAngles: [], excludeAngles: [] }) },
-        preApproval: { angles: buildAngleEntries({ angles: ["docs"], mandatoryAngles: [], excludeAngles: [] }) },
-      },
-    };
-    const result = await buildGateContext(
-      {
-        config,
-        gate: "review",
-        repo: "owner/repo",
-        pr: 12,
-        headSha: "abc1234567890",
-        hasClosingIssue: false,
-        prBody: "## Acceptance criteria\n\n- [ ] does the thing\n",
-      },
-      { repoRoot },
-    );
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - correctness\n      - acceptance-criteria\n  preApproval:\n    angles:\n      - docs\n", "utf8");
+    const run = async (command, args) => (args[0] === "pr" && args[1] === "view"
+      ? { code: 0, stdout: JSON.stringify({ body: "## Acceptance criteria\n\n- [ ] does the thing\n", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" }
+      : stubGhRun(command, args));
+    await main(["--repo", "owner/repo", "--pr", "12", "--gate", "review", "--head-sha", "abc1234567890"], { repoRoot, run });
+    const artifact = await readGateContext({ repo: "owner/repo", pr: 12, gate: "review", headSha: "abc1234567890" }, { repoRoot });
     assert.ok(
-      result.artifact.resolvedAngles.includes("acceptance-criteria"),
+      artifact.resolvedAngles.includes("acceptance-criteria"),
       "acceptance-criteria must be kept: an AC checklist is its own spec-of-record even without Non-goals",
     );
-    const kept = result.artifact.rationale.find((r) => r.angle === "acceptance-criteria");
+    const kept = artifact.rationale.find((r) => r.angle === "acceptance-criteria");
     assert.equal(kept?.action, "kept");
+
+    // No AC checklist and no closing issue: main() drops acceptance-criteria with the "no spec-of-record" reason.
+    const bare = async (command, args) => (args[0] === "pr" && args[1] === "view"
+      ? { code: 0, stdout: JSON.stringify({ body: "Plain description.", closingIssuesReferences: [], baseRefName: "main" }), stderr: "" }
+      : stubGhRun(command, args));
+    await main(["--repo", "owner/repo", "--pr", "13", "--gate", "review", "--head-sha", "abc1234567890"], { repoRoot, run: bare });
+    const dropped = await readGateContext({ repo: "owner/repo", pr: 13, gate: "review", headSha: "abc1234567890" }, { repoRoot });
+    assert.equal(dropped.resolvedAngles.includes("acceptance-criteria"), false);
+    const reason = dropped.rationale.find((r) => r.angle === "acceptance-criteria");
+    assert.equal(reason?.action, "dropped");
+    assert.match(JSON.stringify(reason), /no spec-of-record/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -8930,30 +8755,6 @@ test("issue 2885: a stale local refs/heads/main base diffs against origin/main, 
   }
 });
 
-// Wiring pin: deleting the seamFirstRound line in buildGateContext restores the
-// resolver default (false for preApproval) and must fail this test.
-test("buildGateContext passes seamFirstRoundFor to the resolver: a pre_approval seam round adds threat-model only when no draft artifact at the head lists it", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-seam-wiring-"));
-  try {
-    const config = { version: 1, gates: { preApproval: { angles: ["scope", { name: "threat-model", enabled: false }] } } };
-    const seamDiff = {
-      nameStatusOutput: "M\tscripts/x.mjs",
-      diffOutput: "diff --git a/scripts/x.mjs b/scripts/x.mjs\n--- a/scripts/x.mjs\n+++ b/scripts/x.mjs\n@@ -1 +1,2 @@\n a\n+spawn(cmd);\n",
-    };
-    const id = { repo: "owner/repo", pr: 12, headSha: "a".repeat(40) };
-    const build = () => buildGateContext({ config, gate: "pre_approval_gate", diff: seamDiff, ...id, branch: "issue-1" }, { repoRoot });
-    const noDraft = await build();
-    assert.ok(noDraft.artifact.resolvedAngles.includes("threat-model"), "no draft artifact at the head");
-    const draftPath = path.join(repoRoot, buildGateContextPath({ ...id, gate: "draft_gate" }));
-    await mkdir(path.dirname(draftPath), { recursive: true });
-    await writeFile(draftPath, JSON.stringify({ resolvedAngles: ["scope", "threat-model"] }));
-    const afterDraft = await build();
-    assert.ok(!afterDraft.artifact.resolvedAngles.includes("threat-model"), "draft artifact lists threat-model");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 // Wiring pin: deleting `seamFirstRound: await seamFirstRoundFor(options, repoRoot)`
 // in main() restores the resolver default (false for preApproval) and must fail this test.
 test("main() passes seamFirstRoundFor to the resolver: a pre_approval seam round adds threat-model only when no draft artifact at the head lists it", async () => {
@@ -9462,7 +9263,7 @@ async function seedCompleteBodyRound(repoRoot, scopes = Object.values(bodyRerunU
 test("readCompletedAnglesForHead drops the always-surface angles only when the pr-body digest changed", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-completed-"));
   try {
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot, []);
     const prior = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
@@ -9478,7 +9279,7 @@ test("readCompletedAnglesForHead drops the always-surface angles only when the p
 test("readCompletedAnglesForHead drops findings_present body-reading angles when the pr-body digest changed", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-findings-completed-"));
   try {
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     for (const angle of ["holistic", "renderer-security", "scope"]) {
       await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "findings_present", headSha: BODY_RERUN_SHA, findings: [{ severity: "low", summary: "A finding." }] }), "utf8");
@@ -9502,7 +9303,7 @@ async function postedPreApprovalRound(item, sentinelUnits = [], shape = {}) {
     const base = bodyRerunInput(prBody, shape);
     return { ...base, gate: "pre_approval_gate", issueRef: "#9", issueBody, config: { ...base.config, gates: { ...base.config.gates, preApproval: base.config.gates.draft } } };
   };
-  const first = await buildGateContext(input("Original", "one"), { repoRoot });
+  const first = await runMain(input("Original", "one"), { repoRoot });
   const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA }));
   await mkdir(reviews, { recursive: true });
   // The dispatch record of the body-reading unit marks the round as dispatched; it has no live sentinel.
@@ -9519,7 +9320,7 @@ async function postedPreApprovalRound(item, sentinelUnits = [], shape = {}) {
   await mkdir(path.dirname(ledger), { recursive: true });
   const prBodySha256 = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
   await writeFile(ledger, JSON.stringify({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, verdict: "findings_present", prBodySha256, findings: [item] }), "utf8");
-  return { repoRoot, first, rebuild: () => buildGateContext(input("Edited", "two"), { repoRoot }), ledger };
+  return { repoRoot, first, rebuild: () => runMain(input("Edited", "two"), { repoRoot }), ledger };
 }
 
 test("a posted pre_approval_gate round of PR-body act items retires on a body edit that changes the prefix (#3684)", async () => {
@@ -9598,9 +9399,9 @@ test("a posted pre_approval_gate round with a code act item still refuses a pref
 test("a body-only rebuild retires only the completed body-reading units and keeps the other unit live", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-retire-"));
   try {
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
-    const second = await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.equal(second.prefixHash, first.prefixHash);
     assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     const live = await readdir(path.join(repoRoot, "tmp"));
@@ -9622,19 +9423,19 @@ test("a body-only rebuild retires only the completed body-reading units and keep
 test("a body-only rebuild refuses while a body unit is in flight, leaves other gates and an unchanged body alone", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-inflight-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const other = `checkpoint-context-sentinel-pre-approval-gate-group-process-${BODY_RERUN_SHA}.json`;
     await writeFile(path.join(repoRoot, "tmp", other), "{}\n", "utf8");
     const snapshot = async () => (await readdir(path.join(repoRoot, "tmp"))).sort();
     const before = await snapshot();
     // An unchanged body moves nothing.
-    const same = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const same = await runMain(bodyRerunInput("Original"), { repoRoot });
     assert.equal(same.bodyOnlyRerun, undefined);
     assert.deepEqual(await snapshot(), before);
     // A missing artifact makes the process unit in flight.
     await rm(path.join(reviews, "pr-description.json"));
-    await assert.rejects(buildGateContext(bodyRerunInput("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN/);
       assert.ok(err.message.includes(bodyRerunUnits.process), err.message);
       return true;
@@ -9650,10 +9451,10 @@ test("a body-only rebuild refuses on a broken live-sentinel scan", { skip: SKIP_
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-scanerr-"));
   const tmpDir = path.join(repoRoot, "tmp");
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
     await chmod(tmpDir, 0o111);
-    await assert.rejects(buildGateContext(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*live-sentinel scan failed/s);
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*live-sentinel scan failed/s);
   } finally {
     await chmod(tmpDir, 0o755).catch(() => {});
     await rm(repoRoot, { recursive: true, force: true });
@@ -9663,9 +9464,9 @@ test("a body-only rebuild refuses on a broken live-sentinel scan", { skip: SKIP_
 test("a body edit moves the always-angle artifacts of a completed unit that has no live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-nosentinel-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
-    const second = await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     for (const angle of ["scope", "pr-description", "gate-evidence", "renderer-security"]) assert.ok(!existsSync(path.join(reviews, `${angle}.json`)), `${angle} artifact moved`);
     assert.ok(existsSync(path.join(reviews, "holistic.json")));
     assert.deepEqual(second.bodyOnlyRerun.scopes, []);
@@ -9682,7 +9483,7 @@ test("a missing prior context counts as a changed body for the always-angle arti
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
     assert.deepEqual((await readCompletedAnglesForHead({ ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config })).sort(), ["holistic"]);
-    const built = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const built = await runMain(bodyRerunInput("Original"), { repoRoot });
     assert.deepEqual(built.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     assert.ok(!existsSync(path.join(reviews, "renderer-security.json")));
     assert.ok(existsSync(path.join(reviews, "holistic.json")));
@@ -9694,11 +9495,11 @@ test("a missing prior context counts as a changed body for the always-angle arti
 test("a malformed input throws before a body-only rebuild retires any unit", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-malformed-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(buildGateContext({ ...bodyRerunInput("Edited"), validationPosture: "line one\nline two" }, { repoRoot }), /validationPosture must not contain a newline/);
+    await assert.rejects(runMain({ ...bodyRerunInput("Edited"), validationPosture: "line one\nline two" }, { repoRoot }), /validationPosture must not contain a newline/);
     assert.deepEqual(await snapshot(), before);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9708,11 +9509,11 @@ test("a malformed input throws before a body-only rebuild retires any unit", asy
 test("a body-only rebuild treats an artifact older than its sentinel as in flight", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-stale-artifact-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const old = new Date(Date.now() - 60_000);
     await utimes(path.join(reviews, "pr-description.json"), old, old);
-    await assert.rejects(buildGateContext(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -9721,10 +9522,10 @@ test("a body-only rebuild treats an artifact older than its sentinel as in fligh
 test("a body-only rebuild keeps a finished non-body unit whose artifact is findings_present and its live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-findings-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: "holistic", verdict: "findings_present", headSha: BODY_RERUN_SHA, findings: [{ severity: "low", summary: "A finding." }] }), "utf8");
-    const second = await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     assert.deepEqual(second.bodyOnlyRerun.scopes.sort(), [bodyRerunUnits.process, bodyRerunUnits.rendererSecurity].sort());
     const live = await readdir(path.join(repoRoot, "tmp"));
@@ -9738,10 +9539,10 @@ test("a body-only rebuild keeps a finished non-body unit whose artifact is findi
 test("a body-only rebuild retires a finished pending non-body unit whose artifact is blocked and its live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-blocked-nonbody-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: "holistic", verdict: "blocked", headSha: BODY_RERUN_SHA, findings: [], unreviewedAngles: ["holistic"], reason: "budget" }), "utf8");
-    const second = await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.ok(second.bodyOnlyRerun.scopes.includes(bodyRerunUnits.holistic));
     const live = await readdir(path.join(repoRoot, "tmp"));
     assert.equal(live.includes(`checkpoint-context-sentinel-${bodyRerunUnits.holistic}-${BODY_RERUN_SHA}.json`), false, "the sentinel moved");
@@ -9753,7 +9554,7 @@ test("a body-only rebuild retires a finished pending non-body unit whose artifac
 test("a body edit drops the verifiedItems angles acceptance-criteria and pr-checklist from the completed set", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-verified-"));
   try {
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     for (const angle of ["acceptance-criteria", "pr-checklist"]) {
       await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [], verifiedItems: [] }), "utf8");
@@ -9769,24 +9570,27 @@ test("a body edit drops the verifiedItems angles acceptance-criteria and pr-chec
   }
 });
 
-test("a carried body-reading angle survives a same-body Phase 2 rebuild but not one after a Phase 1 body edit (buildGateContext)", async () => {
+test("a carried body-reading angle survives a same-body Phase 2 rebuild but not one after a Phase 1 body edit (writeGateContext)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-carried-seq-"));
   try {
+    // main() refuses to carry an always-run angle (holistic), so "kiss" is the carried angle that does not read the PR body.
+    const input = (body) => bodyRerunInput(body, { angles: [...BODY_RERUN_ANGLES, "kiss"] });
     const carriedAfter = async (bodies) => {
-      for (const body of bodies) await buildGateContext(bodyRerunInput(body), { repoRoot });
-      const { artifact } = await buildGateContext({ ...bodyRerunInput(bodies.at(-1)), carriedAngles: ["scope", "holistic"] }, { repoRoot });
+      for (const body of bodies) await runMain(input(body), { repoRoot });
+      const { artifact } = await runMain({ ...input(bodies.at(-1)), carriedAngles: ["scope", "kiss"] }, { repoRoot });
       return artifact.fanout.preflight.carriedAngles;
     };
     // Phase 1 on the edited body, then the carried rebuild: the Phase 1 build must not erase the edit.
-    assert.deepEqual(await carriedAfter(["Original", "Edited"]), ["holistic"]);
+    assert.deepEqual(await carriedAfter(["Original", "Edited"]), ["kiss"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
   const sameBody = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-carried-same-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot: sameBody });
-    const { artifact } = await buildGateContext({ ...bodyRerunInput("Original"), carriedAngles: ["scope", "holistic"] }, { repoRoot: sameBody });
-    assert.deepEqual([...artifact.fanout.preflight.carriedAngles].sort(), ["holistic", "scope"]);
+    const input = (body) => bodyRerunInput(body, { angles: [...BODY_RERUN_ANGLES, "kiss"] });
+    await runMain(input("Original"), { repoRoot: sameBody });
+    const { artifact } = await runMain({ ...input("Original"), carriedAngles: ["scope", "kiss"] }, { repoRoot: sameBody });
+    assert.deepEqual([...artifact.fanout.preflight.carriedAngles].sort(), ["kiss", "scope"]);
   } finally {
     await rm(sameBody, { recursive: true, force: true });
   }
@@ -9816,7 +9620,7 @@ test("dropBodyReadingCarriedAngles: no recorded baseline counts as changed, like
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
     const carried = ["correctness", "scope", "holistic"];
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config }), ["holistic"]);
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const prior = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config }), ["holistic"]);
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: prior }, { repoRoot, config: bodyRerunInput("").config }), carried);
@@ -9828,7 +9632,7 @@ test("dropBodyReadingCarriedAngles: no recorded baseline counts as changed, like
 test("every angle whose prompt reads the PR body is excluded from the completed set after a pr-body digest change", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-reading-set-"));
   try {
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     const bodyReading = ["contradiction-lens", "scope", "correctness"];
     for (const angle of bodyReading) {
@@ -9861,7 +9665,7 @@ test("a body-only rebuild refuses on a split-group sub-unit whose clean artifact
       ] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const units = expandDispatchUnits(input("x").config.gates.fanout.groups, new Set(["process", "wide"]));
     assert.equal(units.length, 3, "process plus the 5 + 1 split of wide");
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
@@ -9872,7 +9676,7 @@ test("a body-only rebuild refuses on a split-group sub-unit whose clean artifact
     const old = new Date(Date.now() - 60_000);
     await utimes(path.join(reviews, "holistic.json"), old, old);
     const before = (await readdir(path.join(repoRoot, "tmp"))).sort();
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
       assert.ok(err.message.includes("unit draft-gate-holistic"), err.message);
       return true;
@@ -9888,11 +9692,11 @@ test("an abbreviated head on the no-sentinel body-only path refuses with the ful
   const abbreviated = BODY_RERUN_SHA.slice(0, 12);
   const input = (prBody) => ({ ...bodyRerunInput(prBody), headSha: abbreviated });
   try {
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: abbreviated }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(reviews, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "clean", headSha: abbreviated, findings: [] }), "utf8");
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*FULL 40- or 64-char head SHA.*--head-sha/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*FULL 40- or 64-char head SHA.*--head-sha/s);
     assert.ok(existsSync(path.join(reviews, "pr-description.json")), "a refusal moves no file");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9903,17 +9707,24 @@ test("a PR-body spec edit under live sentinels refuses and moves nothing", async
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-"));
   const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "none" });
   try {
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
     assert.deepEqual(await snapshot(), before);
-    // The same edit passes when a linked issue carries the spec.
-    const linked = await buildGateContext({ ...bodyRerunInput("Edited"), acceptanceCriteriaSource: "linked-issue" }, { repoRoot });
-    assert.ok(linked.bodyOnlyRerun);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
+  }
+  // The same edit passes when a linked issue carries the spec (its body is part of the evidence, so the whole sequence runs linked, in its own root: the same root refuses with GATE-EXEC-ROUND-RETIREMENT).
+  const linkedRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-linked-"));
+  try {
+    await runMain(bodyRerunInput("Original"), { repoRoot: linkedRoot });
+    await seedCompleteBodyRound(linkedRoot);
+    const linked = await runMain(bodyRerunInput("Edited"), { repoRoot: linkedRoot });
+    assert.ok(linked.bodyOnlyRerun);
+  } finally {
+    await rm(linkedRoot, { recursive: true, force: true });
   }
 });
 
@@ -9947,12 +9758,12 @@ test("a body-only rebuild with a --known-findings capture that gained a thread i
 test("a body-only rebuild refuses while a non-body unit is in flight and moves nothing", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-nonbody-inflight-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await rm(path.join(reviews, "holistic.json"));
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(buildGateContext(bodyRerunInput("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
       assert.ok(err.message.includes(bodyRerunUnits.holistic), err.message);
       return true;
@@ -9965,11 +9776,11 @@ test("a body-only rebuild refuses while a non-body unit is in flight and moves n
 
 test("a PR-body spec edit refuses when hasClosingIssue is false on the fetch path with a provided acceptance-criteria pointer", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-fetch-"));
-  const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", hasClosingIssue: false });
+  const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", hasClosingIssue: false, fetchPrBody: true });
   try {
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -9983,9 +9794,9 @@ test("a PR-body spec edit refuses when the caller supplied an acceptance-criteri
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-provided-"));
   const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", bodyNamesClosingIssue: false });
   try {
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10044,11 +9855,11 @@ test("a body-only rebuild refuses a unit whose artifact is truncated or names an
     ]) {
       const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-invalid-artifact-"));
       try {
-        await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+        await runMain(bodyRerunInput("Original"), { repoRoot });
         const reviews = await seedCompleteBodyRound(repoRoot);
         await writeFile(path.join(reviews, `${angle}.json`), content, "utf8");
         const before = (await readdir(path.join(repoRoot, "tmp"))).sort();
-        await assert.rejects(buildGateContext(bodyRerunInput("Edited"), { repoRoot }), new RegExp(`GATE-EXEC-BODY-ONLY-RERUN.*unit ${unit} is in flight`, "s"), `${angle} ${label}`);
+        await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), new RegExp(`GATE-EXEC-BODY-ONLY-RERUN.*unit ${unit} is in flight`, "s"), `${angle} ${label}`);
         assert.deepEqual((await readdir(path.join(repoRoot, "tmp"))).sort(), before, `${angle} ${label}: no sentinel retired`);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
@@ -10067,13 +9878,13 @@ test("a body-only rebuild retires a unit whose body-reading angle round 1 carrie
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["scope"] };
     };
     // The first build records the sticky baseline; the second keeps the carried body-reading angle against it.
-    await buildGateContext(input("Original"), { repoRoot });
-    assert.deepEqual((await buildGateContext(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
+    await runMain(input("Original"), { repoRoot });
+    assert.deepEqual((await runMain(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["srp", "ocp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    const edited = await buildGateContext(input("Edited"), { repoRoot });
+    const edited = await runMain(input("Edited"), { repoRoot });
     assert.deepEqual(edited.bodyOnlyRerun.scopes, ["draft-gate-group-design"], "the unit retires instead of refusing as in flight");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10089,14 +9900,14 @@ test("a body-only rebuild treats a blocked reviewer artifact as a finished unit 
       config.gates.fanout = { groups: [{ name: "design", angles: ["scope", "srp", "ocp"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["scope", "srp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
     // emit-reviewer-blocked.mjs writes verdict "blocked" with no findings.
     await writeFile(path.join(reviews, "ocp.json"), JSON.stringify({ angle: "ocp", verdict: "blocked", headSha: BODY_RERUN_SHA, findings: [], unreviewedAngles: ["ocp"], reason: "budget" }), "utf8");
-    const edited = await buildGateContext(input("Edited"), { repoRoot });
+    const edited = await runMain(input("Edited"), { repoRoot });
     assert.deepEqual(edited.bodyOnlyRerun.scopes, ["draft-gate-group-design"], "the finished blocked unit retires instead of refusing as in flight");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10113,12 +9924,12 @@ test("a body-only rebuild derives the in-flight membership after the carry filte
       config.gates.fanout = { groups: [{ name: "design-solid", angles: solid }, { name: "scope-input", angles: ["scope"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["soc"] };
     };
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-solid-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["srp", "ocp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await buildGateContext(input("Edited"), { repoRoot });
+    await runMain(input("Edited"), { repoRoot });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10133,12 +9944,12 @@ test("a body-only rebuild looks up the sentinel of the dispatched membership and
       config.gates.fanout = { groups: [{ name: "design", angles: ["scope", "srp"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["scope"] };
     };
-    await buildGateContext(input("Original"), { repoRoot });
-    assert.deepEqual((await buildGateContext(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
+    await runMain(input("Original"), { repoRoot });
+    assert.deepEqual((await runMain(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
     // Round 1 dispatched only srp, so its live sentinel is keyed by the angle, not by the group; no srp artifact exists yet.
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-srp-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-srp is in flight/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-srp is in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10155,14 +9966,14 @@ test("a body-only rebuild refuses when one delta-suffixed angle's artifact is st
       config.gates.fanout = { groups: [{ name: "design", angles }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     // Both artifacts name the A angle: B's file must not count as finished on A's say-so (both collapse to base "scope").
     for (const angle of angles) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle: angles[0], verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await assert.rejects(buildGateContext(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10179,11 +9990,11 @@ test("a body-only rebuild checks the dispatched group membership when the rebuil
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, ...(carriedAngles ? { carriedAngles } : {}) };
     };
     // Round 1 carries nothing and dispatches the whole group, so its live sentinel is the group's.
-    await buildGateContext(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
     // The rebuild carries ocp: the current set would look up draft-gate-srp and miss the live group sentinel.
-    await assert.rejects(buildGateContext(input("Edited", ["ocp"]), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
+    await assert.rejects(runMain(input("Edited", ["ocp"]), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10252,11 +10063,11 @@ test("the sticky pr-body baseline survives a failed context write (issue 3080 AC
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-sticky-"));
   try {
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
-    const first = await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const original = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     // The failure path removes the context file before the retry runs.
     await rm(path.join(repoRoot, buildGateContextPath(id)), { force: true });
-    const retry = await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    const retry = await runMain(bodyRerunInput("Edited"), { repoRoot });
     const edited = retry.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     assert.notEqual(edited, original);
     const config = bodyRerunInput("").config;
@@ -10299,10 +10110,10 @@ test("readsPrBody recognises every PR-body phrasing in an angle prompt (issue 30
 test("a body-only rebuild accepts an artifact whose angle differs only by case or whitespace (issue 3080)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-angle-norm-"));
   try {
-    await buildGateContext(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: " Holistic ", verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await buildGateContext(bodyRerunInput("Edited"), { repoRoot });
+    await runMain(bodyRerunInput("Edited"), { repoRoot });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
