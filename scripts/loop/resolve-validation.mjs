@@ -216,8 +216,9 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
       const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `origin/HEAD...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
       let selected;
+      let changedPaths = [];
       try {
-        const changed = diff();
+        const changed = changedPaths = diff();
         // A deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
         selected = auto && diff("--diff-filter=D").length > 0 ? { profile: "full-repository", gateSuites: [] } : resolveTargetedValidation(changed, base.validation.paths);
       } catch (error) {
@@ -225,7 +226,9 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
         if (!auto) throw error;
         selected = { profile: "full-repository", gateSuites: [] };
       }
-      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
+      // Under auto every changed path needs its own gate suite, as in validation-record.mjs; otherwise a path with no gate suite escapes validation.
+      const everyPathGated = !auto || selected.gateSuites.length === 0 || changedPaths.every((p) => resolveTargetedValidation([p], base.validation.paths).gateSuites.length > 0);
+      runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 && everyPathGated ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
     }
     // A declared command also serves a targeted request in a repo without package.json.
     const declared = mode === "local" && fullCommand && (runOptions.profile === "full-repository" || !existsSync(path.join(repoRoot, "package.json"))) && fullCommand;

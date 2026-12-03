@@ -1080,12 +1080,12 @@ const git = (repoRoot, ...a) => execFileSync("git", ["-c", "user.name=Test", "-c
 const docsOnlyRules = (mode) => `version: 1\nvalidation:\n  mode: ${mode}\n  paths:\n    - match: "docs/**"\n      surface: docs\n      commands: [bun run test:docs]\n      gateSuites: [test:docs]\n`;
 
 // Publishes a base with the docs rule, then commits `change` on top as the PR head.
-async function autoFixture(change, mode = "local", prepare = async () => {}) {
+async function autoFixture(change, mode = "local", prepare = async () => {}, rules = docsOnlyRules(mode)) {
   const f = await fixture();
   await prepare(f.repoRoot);
   await mkdir(path.join(f.repoRoot, "docs"));
   await writeFile(path.join(f.repoRoot, "docs", "old.md"), "old\n");
-  await writeFile(path.join(f.repoRoot, ".devloops"), docsOnlyRules(mode));
+  await writeFile(path.join(f.repoRoot, ".devloops"), rules);
   git(f.repoRoot, "add", "docs");
   git(f.repoRoot, "commit", "-qam", "base paths");
   git(f.repoRoot, "push", "-q", "origin", "HEAD:refs/heads/main");
@@ -1124,6 +1124,21 @@ for (const [name, change] of [
     } finally { await rm(repoRoot, { recursive: true, force: true }); }
   });
 }
+
+test("--profile auto with a matched path whose rule has no gate suite runs the full-repository profile", async () => {
+  const rules = `${docsOnlyRules("local")}    - match: "src/**"\n      surface: src\n      commands: [echo lint]\n`;
+  const { repoRoot, headSha } = await autoFixture(async (r) => {
+    await mkdir(path.join(r, "src"));
+    await writeFile(path.join(r, "src", "a.ts"), "a\n");
+    await writeFile(path.join(r, "docs", "new.md"), "n\n");
+  }, "local", async () => {}, rules);
+  try {
+    const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot });
+    assert.equal(result.status, "complete");
+    assert.equal(result.profile, "full-repository");
+    assert.deepEqual(result.artifact.suites.map((s) => s.name), ["verify"]);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
 
 test("--profile auto with a --suite is refused at parse time", () => {
   assert.throws(() => parseResolveValidationArgs([...autoArgs("a".repeat(40)), "--suite", "test:docs"]), /--profile auto takes no --suite/);
