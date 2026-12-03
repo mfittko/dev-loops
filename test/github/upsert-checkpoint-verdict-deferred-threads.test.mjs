@@ -1,10 +1,11 @@
 import assert from "node:assert/strict";
-import { mkdir, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { initGitFixture, runGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
-import { closeGateThreadsOfCleanPost, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { closeGateThreadsOfCleanPost, parseUpsertCheckpointVerdictCliArgs, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // GATE-EXEC-OPERATOR-FOCUS: the clean post closes the gate thread of each deferred fingerprint and no other thread.
 const REPO = "owner/repo";
@@ -232,6 +233,61 @@ test("3572: a thread the operator-focus close closed is not replied to a second 
     assert.equal(repliesOf(calls).length, 1);
     assert.equal(resolvesOf(calls).length, 1);
   }, { prefix: "dev-loops-clean-close-operator-" });
+});
+
+// AC rows 1 to 4 through the real entry point: the one upsertCheckpointVerdict call posts the clean verdict and closes the gate thread.
+test("3572: upsertCheckpointVerdict posts a clean draft_gate verdict and closes the deferred gate thread in the same call", async () => {
+  const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-gitstub-"));
+  const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-e2e-close-repo-"));
+  const originalPath = process.env.PATH;
+  try {
+    await writeFile(path.join(gitStubDir, "git"), "#!/bin/sh\n[ \"$1\" = cat-file ] && exit 1\nexit 0\n", "utf8");
+    await chmod(path.join(gitStubDir, "git"), 0o755);
+    process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
+    const real = await readFile(path.resolve(".devloops"), "utf8");
+    await writeFile(path.join(root, ".devloops"), real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false").replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n"), "utf8");
+    const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", judgeRationale: "later", followUpDraft: { title: "t", body: "b" } };
+    const ledger = path.join(root, "ledger.json");
+    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD, [deferred], { overallVerdict: "clean" })), "utf8");
+    const calls = [];
+    const nodes = [gateThread("T-e2e", 701, deferred, "defer")];
+    const closeChild = makeCloseRunChild(nodes, calls, "draft_gate");
+    let verdictPosted = false;
+    const prJson = JSON.stringify({ number: PR, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }] }) + "\n";
+    // The post's own gh reads are answered here; every other call (threads, replies, resolves) goes to the stateful close stub.
+    const runChild = async (cmd, args = [], env, stdin = "") => {
+      const a = args.join(" ");
+      if (cmd === "git") return { code: 0, stdout: "", stderr: "" };
+      if (a.includes(`pulls/${PR}/reviews`) && a.includes("-X POST")) {
+        verdictPosted = true;
+        return { code: 0, stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-101"}\n', stderr: "" };
+      }
+      if (a.includes("requested_reviewers")) return { code: 0, stdout: '{"users":[],"teams":[]}\n', stderr: "" };
+      // No verdict comment exists until the post lands, so the post creates one; the close then reads it.
+      if (a.includes(`issues/${PR}/comments`) && (!verdictPosted || !a.includes("--slurp"))) return { code: 0, stdout: "[]\n", stderr: "" };
+      if (a.includes(`pulls/${PR}/files`)) return { code: 0, stdout: "[]\n", stderr: "" };
+      if (a.includes("--json") && a.includes("headRefOid") && !a.includes("state") && !a.includes("statusCheckRollup")) return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD }) + "\n", stderr: "" };
+      if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
+      if (a.includes("--json") && a.includes("statusCheckRollup")) return { code: 0, stdout: prJson, stderr: "" };
+      return closeChild(cmd, args, env, stdin);
+    };
+    const args = [
+      "--repo", REPO, "--pr", String(PR), "--gate", "draft_gate", "--head-sha", HEAD,
+      "--findings-summary", "e2e close", "--findings-ledger", ledger,
+      "--next-action", "mark ready for review", "--inline-reason", "e2e close", "--verdict", "clean",
+      "--findings-severity-counts", JSON.stringify({ high: 0, medium: 1, low: 0, question: 0, nit: 0 }),
+    ];
+    const out = await upsertCheckpointVerdict(parseUpsertCheckpointVerdictCliArgs(args), { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", repoRoot: root, runChild });
+    assert.equal(out.ok, true);
+    assert.equal(out.closeError, undefined);
+    assert.equal(out.gateClose.deferredResolved, 1);
+    assert.equal(resolvesOf(calls).length, 1);
+    assert.match(resolvesOf(calls)[0].a, /threadId=T-e2e/);
+  } finally {
+    if (originalPath !== undefined) process.env.PATH = originalPath;
+    await rm(gitStubDir, { recursive: true, force: true });
+    await rm(root, { recursive: true, force: true });
+  }
 });
 
 test("3652: a relative --operator-focus-file resolves once against cwd for every reader", async () => {
