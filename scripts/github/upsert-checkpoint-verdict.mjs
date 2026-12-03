@@ -65,6 +65,7 @@ import {
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
+import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
 import { mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
@@ -406,7 +407,14 @@ Optional:
                                             write-gate-findings-log.mjs ledger
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
-                                            verifiedItems? }). A fan-out
+                                            verifiedItems? }). A clean
+                                            draft_gate or pre_approval_gate post
+                                            that stands then runs the
+                                            close-gate-findings.mjs passes with
+                                            this ledger and --allowed-refs and
+                                            returns the result as gateClose (or
+                                            closeError when the close failed).
+                                            A fan-out
                                             draft/pre-approval post refuses
                                             ledger findings without
                                             judgeDisposition unless a judged
@@ -2906,11 +2914,23 @@ export async function resolveDeferredGateThreads(result, options, { env = proces
   return resolved > 0 ? { ...result, deferredThreadsResolved: resolved } : result;
 }
 
+// GATE-EXEC-THREAD-DISPOSITION: a clean draft_gate or pre_approval_gate post that stands closes the gate threads the round shows fixed, rejected or deferred (the close-gate-findings.mjs passes), so the ready flip finds none open.
+// A findings_present post keeps its close after the fixer triage. A failed close keeps the posted verdict and reports closeError; the close is idempotent, so a rerun of close-gate-findings.mjs closes the rest.
+export async function closeGateThreadsOfCleanPost(result, options, { env = process.env, ghCommand = "gh", runChild, repoRoot = process.cwd() } = {}) {
+  if (!result?.ok || (options.gate !== "draft_gate" && options.gate !== "pre_approval_gate") || !options.findingsLedger) return result;
+  if ((result.reviewVerdict ?? options.verdict) !== "clean" || result.gateBlockers?.length > 0) return result;
+  try {
+    return { ...result, gateClose: await closeGateFindings({ ledgerPath: options.findingsLedger, allowedRefs: options.allowedRefs }, { env, ghCommand, runChild, repoRoot }) };
+  } catch (error) {
+    return { ...result, closeError: error.message };
+  }
+}
+
 export async function upsertCheckpointVerdict(options, runtime = {}) {
   // One absolute path for every reader of the focus file (the deferral read, the cap clear and the thread close), as the detector resolves it.
   if (options.operatorFocusFile !== undefined) options.operatorFocusFile = path.resolve(options.operatorFocusFile);
   try {
-    return await resolveDeferredGateThreads(await postCheckpointVerdict(options, runtime), options, runtime);
+    return await closeGateThreadsOfCleanPost(await resolveDeferredGateThreads(await postCheckpointVerdict(options, runtime), options, runtime), options, runtime);
   } finally {
     // A refused or failed post leaves no snapshot either, so a retry loads fresh instead of re-reading frozen values.
     await deletePrGateCoordinationSnapshot({ repo: options.repo, pr: options.pr }, { repoRoot: runtime.repoRoot ?? process.cwd(), runChild: runtime.runChild, coordinationSnapshotRoot: runtime.coordinationSnapshotRoot });

@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
-import { writeFile } from "node:fs/promises";
+import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
-import { buildFindingMarker } from "../../scripts/github/_gate-finding-surface.mjs";
-import { resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { initGitFixture, runGitFixture, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
+import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { closeGateThreadsOfCleanPost, renderGateReviewCommentBody, resolveDeferredGateThreads, upsertCheckpointVerdict } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 
 // GATE-EXEC-OPERATOR-FOCUS: the clean post closes the gate thread of each deferred fingerprint and no other thread.
 const REPO = "owner/repo";
@@ -13,13 +13,13 @@ const HEAD = "abc1234000000000000000000000000000000000";
 const DEFERRED_FP = "da9735d5c9d6ec81";
 const OTHER_FP = "20f6d24370c05022";
 
-const node = (id, commentId, fp, author = "gate-bot") => ({
+const node = (id, commentId, fp, author = "gate-bot", body = `${buildFindingMarker({ fp, severity: "medium", angle: "correctness", round: 1 })}\nfinding ${fp}`) => ({
   id,
   isResolved: false,
   isOutdated: false,
   path: "a.mjs",
   line: 1,
-  comments: { nodes: [{ id: `gid-${commentId}`, databaseId: commentId, body: `${buildFindingMarker({ fp, severity: "medium", angle: "correctness", round: 1 })}\nfinding ${fp}`, authorAssociation: "OWNER", author: { login: author, __typename: "User" } }] },
+  comments: { nodes: [{ id: `gid-${commentId}`, databaseId: commentId, body, authorAssociation: "OWNER", author: { login: author, __typename: "User" } }] },
 });
 
 function makeRunChild(nodes, calls) {
@@ -104,6 +104,134 @@ test("3652: no thread closes for a non-clean verdict, a focus file without a def
       assert.equal(calls.length, 0, `${name} makes no gh call`);
     }
   }, { prefix: "dev-loops-deferred-threads-skip-" });
+});
+
+// Issue 3572: the clean post runs the close-gate-findings.mjs passes in the same call (GATE-EXEC-THREAD-DISPOSITION).
+// A stateful runChild: a resolve flips the thread, so the close re-reads what the operator close already closed.
+function makeCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) {
+  const verdictComment = [{ id: 1, body: renderGateReviewCommentBody({ gate, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }];
+  return async (cmd, args = [], env, stdin = "") => {
+    const a = args.join(" ");
+    if (failThreadRead && a.includes("reviewThreads")) return { code: 1, stdout: "", stderr: "graphql down" };
+    if (a.includes("resolveReviewThread")) {
+      const id = args.find((arg) => arg.startsWith("threadId=")).slice("threadId=".length);
+      nodes.find((n) => n.id === id).isResolved = true;
+    }
+    if (a.includes("pulls/comments/")) calls.push({ a, stdin: String(stdin ?? "") });
+    if (a.includes("--slurp") && a.includes(`pulls/${PR}/reviews`)) return { code: 0, stdout: "[]\n", stderr: "" };
+    if (a.includes("--slurp") && a.includes(`issues/${PR}/comments`)) return { code: 0, stdout: `${JSON.stringify(verdictComment)}\n`, stderr: "" };
+    if (a.includes("--slurp")) return { code: 0, stdout: "[]\n", stderr: "" };
+    if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [{ number: 9500, repository: { name: "repo", owner: { login: "owner" } } }] })}\n`, stderr: "" };
+    if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
+    const commentId = a.match(/pulls\/comments\/(\d+)/)?.[1];
+    if (commentId) return { code: 0, stdout: `${JSON.stringify({ id: Number(commentId), body: nodes.find((n) => String(n.comments.nodes[0].databaseId) === commentId).comments.nodes[0].body })}\n`, stderr: "" };
+    return makeRunChild(nodes, calls)(cmd, args, env, stdin);
+  };
+}
+
+const closeLedger = (gate, headSha, findings = [], extra = {}) => ({ repo: REPO, pr: PR, gate, headSha, verdict: "clean", loggedAt: "2026-08-03T00:00:00.000Z", findings, ...extra });
+const gateThread = (id, commentId, finding, judge, markerSeverity = finding.severity) => {
+  const fp = fingerprintFinding(finding);
+  return node(id, commentId, fp, "gate-bot", `${buildFindingMarker({ fp, severity: markerSeverity, angle: finding.angle, round: 1 })}\n**${markerSeverity}** (\`${finding.angle}\`): ${finding.summary} — judge: ${judge}`);
+};
+const repliesOf = (calls) => calls.filter((c) => c.a.includes("/replies"));
+const resolvesOf = (calls) => calls.filter((c) => c.a.includes("resolveReviewThread"));
+
+test("3572: a clean draft_gate post with a ledger closes a gate act thread that the round shows fixed", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir);
+    const a = runGitFixture(tempDir, ["rev-parse", "HEAD"]);
+    runGitFixture(tempDir, ["commit", "-q", "--allow-empty", "-m", "fix"]);
+    const b = runGitFixture(tempDir, ["rev-parse", "HEAD"]);
+    const finding = { severity: "worth-fixing-now", angle: "perf", summary: "stale cache not invalidated" };
+    const ledger = path.join(tempDir, "ledger.json");
+    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", b, [], { provenance: { perAngle: [{ angle: "perf", reviewer: "review-a" }] } })), "utf8");
+    const priorDir = path.join(tempDir, "tmp", "gate-findings", "owner-repo", `pr-${PR}`);
+    await mkdir(priorDir, { recursive: true });
+    await writeFile(path.join(priorDir, `draft_gate-${a}.json`), JSON.stringify(closeLedger("draft_gate", a, [{ ...finding, judgeDisposition: "act", judgeRationale: "fix it" }], { verdict: "findings_present" })), "utf8");
+    const calls = [];
+    const nodes = [gateThread("T-act", 601, finding, "act")];
+    const options = { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", findingsLedger: ledger };
+    const out = await closeGateThreadsOfCleanPost({ ...posted, reviewVerdict: "clean" }, options, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild(nodes, calls, "draft_gate"), repoRoot: tempDir });
+    assert.equal(out.ok, true);
+    assert.equal(out.gateClose.fixedActClosed, 1);
+    assert.equal(out.gateClose.unresolvedGateThreadCount, 0);
+    assert.equal(resolvesOf(calls).length, 1);
+    assert.match(repliesOf(calls)[0].stdin, /did not raise it again/);
+  }, { prefix: "dev-loops-clean-close-fixed-" });
+});
+
+test("3572: a clean pre_approval_gate post reject-closes a rejected medium thread and closes a deferred thread", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir);
+    const rejected = { severity: "medium", angle: "correctness", summary: "the claim about parsing", judgeDisposition: "reject", judgeRationale: "The claim contradicts the spec." };
+    const deferred = { severity: "high", angle: "perf", summary: "n+1 query", judgeDisposition: "defer", followUpDraft: { title: "t", body: "b" } };
+    const ledger = path.join(tempDir, "ledger.json");
+    await writeFile(ledger, JSON.stringify(closeLedger("pre_approval_gate", HEAD, [rejected, deferred])), "utf8");
+    const calls = [];
+    const nodes = [gateThread("T-rej", 611, rejected, "reject"), gateThread("T-def", 612, deferred, "defer", "worth-fixing-now")];
+    const options = { repo: REPO, pr: PR, gate: "pre_approval_gate", verdict: "clean", findingsLedger: ledger };
+    const out = await closeGateThreadsOfCleanPost({ ...posted, gate: "pre_approval_gate", reviewVerdict: "clean" }, options, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild(nodes, calls, "pre_approval_gate"), repoRoot: tempDir });
+    assert.equal(out.gateClose.rejectClosed, 1);
+    assert.equal(out.gateClose.deferredResolved, 1);
+    assert.equal(out.gateClose.unresolvedGateThreadCount, 0);
+    const replies = repliesOf(calls);
+    assert.equal(replies.length, 2);
+    assert.match(replies.find((c) => c.a.includes("comments/611/")).stdin, /Examined on merits:[\s\S]*The claim contradicts the spec\./);
+    assert.ok(replies.find((c) => c.a.includes("comments/612/")));
+    assert.ok(calls.some((c) => c.a.includes("PATCH") && c.a.includes("disposition=deferred")));
+  }, { prefix: "dev-loops-clean-close-reject-defer-" });
+});
+
+test("3572: no close runs for findings_present, the review gate, a post without a ledger or a gate blocker", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledger = path.join(tempDir, "ledger.json");
+    for (const [name, result, options] of [
+      ["findings_present", posted, { verdict: "findings_present" }],
+      ["review", posted, { verdict: "clean", gate: "review" }],
+      ["no ledger", { ...posted, reviewVerdict: "clean" }, { verdict: "clean", findingsLedger: undefined }],
+      ["gate blocker", { ...posted, reviewVerdict: "clean", gateBlockers: ["round_cap_reached"] }, { verdict: "clean" }],
+      ["failed post", { ok: false }, { verdict: "clean" }],
+    ]) {
+      const calls = [];
+      const out = await closeGateThreadsOfCleanPost(result, { repo: REPO, pr: PR, gate: "draft_gate", findingsLedger: ledger, ...options }, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([node("T", 1, DEFERRED_FP)], calls, "draft_gate"), repoRoot: tempDir });
+      assert.equal(out.gateClose, undefined, name);
+      assert.equal(out.closeError, undefined, name);
+      assert.equal(calls.length, 0, `${name} makes no gh call`);
+    }
+  }, { prefix: "dev-loops-clean-close-skip-" });
+});
+
+test("3572: a close that throws after the verdict posted keeps the verdict and reports closeError", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir);
+    const ledger = path.join(tempDir, "ledger.json");
+    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD)), "utf8");
+    const options = { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", findingsLedger: ledger };
+    const out = await closeGateThreadsOfCleanPost({ ...posted, reviewVerdict: "clean" }, options, { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([], [], "draft_gate", { failThreadRead: true }), repoRoot: tempDir });
+    assert.equal(out.ok, true);
+    assert.equal(out.headSha, HEAD);
+    assert.equal(out.gateClose, undefined);
+    assert.match(out.closeError, /graphql down|reviewThreads|gh/);
+  }, { prefix: "dev-loops-clean-close-error-" });
+});
+
+test("3572: a thread the operator-focus close closed is not replied to a second time by the close", async () => {
+  await withTempDir(async (tempDir) => {
+    initGitFixture(tempDir);
+    const focus = path.join(tempDir, "focus.json");
+    await writeFile(focus, JSON.stringify({ items: [{ fingerprint: DEFERRED_FP, decision: "defer" }] }), "utf8");
+    const ledger = path.join(tempDir, "ledger.json");
+    await writeFile(ledger, JSON.stringify(closeLedger("draft_gate", HEAD)), "utf8");
+    const calls = [];
+    const options = { repo: REPO, pr: PR, gate: "draft_gate", verdict: "clean", operatorFocusFile: focus, findingsLedger: ledger };
+    const runtime = { env: runIdFreeEnv(), ghCommand: "gh", runChild: makeCloseRunChild([node("T-def", 501, DEFERRED_FP)], calls, "draft_gate"), repoRoot: tempDir };
+    const out = await closeGateThreadsOfCleanPost(await resolveDeferredGateThreads({ ...posted, reviewVerdict: "clean" }, options, runtime), options, runtime);
+    assert.equal(out.deferredThreadsResolved, 1);
+    assert.equal(out.gateClose.unresolvedGateThreadCount, 0);
+    assert.equal(repliesOf(calls).length, 1);
+    assert.equal(resolvesOf(calls).length, 1);
+  }, { prefix: "dev-loops-clean-close-operator-" });
 });
 
 test("3652: a relative --operator-focus-file resolves once against cwd for every reader", async () => {
