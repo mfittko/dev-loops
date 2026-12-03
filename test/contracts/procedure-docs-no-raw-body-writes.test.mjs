@@ -101,7 +101,6 @@ const ALLOWLIST = [
   // Prohibitions phrased outside the narrow "never/MUST NOT [use|call] [raw]" form.
   { file: "skills/local-implementation/SKILL.md", ctx: "MUST NOT open them via raw gh pr create" },
   { file: "skills/docs/merge-preconditions.md", ctx: "prefer it over a raw gh pr edit --remove-reviewer" },
-  { file: "skills/docs/main-agent-contract.md", ctx: "which names raw gh issue create" },
   { file: "skills/docs/decision-record-contract.md", ctx: "JSON line after the gh pr create" },
   { file: "commands/loop-enqueue.command.md", ctx: "do not call raw gh issue create" },
 ];

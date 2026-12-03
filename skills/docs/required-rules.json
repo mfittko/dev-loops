@@ -972,6 +972,9 @@
       "enforcement": "doc"
     },
     {
+      "id": "RAW-GH-WRAPPER-ONLY"
+    },
+    {
       "id": "RECOVERY-COMMAND-REQUIRED",
       "enforcement": "runtime"
     },

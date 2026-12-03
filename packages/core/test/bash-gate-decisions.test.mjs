@@ -8,6 +8,7 @@ import { classifyDecisionRecorderCommand } from "../src/loop/bash-command-classi
 import {
   BASH_GATE_RULES,
   POLICY_HOOK_COMPLIANT_FORMS,
+  RAW_GH_WRAPPERS,
   withHookMarker,
   decideBashGateDeny,
   decideMergePrOwnerDeny,
@@ -102,6 +103,12 @@ const RULE_FIXTURES = [
     id: "WORKTREE-NO-STASH",
     facts: { ...BASE, command: "git stash" },
     reason: "git stash blocked: refs/stash is shared across every worktree over this repo's one .git directory, so a stash can pop into a different worktree. Use `git diff` (or `git diff --staged`), save changes to a patch file, or use a separate scratch worktree instead of stashing.",
+  },
+  {
+    id: "RAW-GH-WRAPPER-ONLY",
+    facts: { ...BASE, command: "gh issue view 5" },
+    reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue view` is blocked because `scripts/github/view-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
+    form: "dev-loops-run scripts/github/view-issue.mjs",
   },
   {
     id: "STOP-HUMAN-MERGE-001",
@@ -208,7 +215,7 @@ const INLINE_FIXTURES = [
     name: "subagent ad-hoc external write",
     denyId: "SUBAGENT_EXTERNAL_WRITE",
     facts: { ...BASE, role: "developer", command: "gh issue comment 5 --body hi" },
-    reason: "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Use the sanctioned node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs. Direct `gh issue create` is reserved for the main agent / operator.",
+    reason: "Ad-hoc GitHub issue/PR creation, comments, and edits from a subagent are blocked. Issue creation is reserved for the main agent, which runs scripts/github/create-issue.mjs. Use the sanctioned node wrappers instead — gate-verdict comments via scripts/github/upsert-checkpoint-verdict.mjs, review-thread replies via scripts/github/reply-resolve*.mjs, board sync, issue comments via scripts/github/comment-issue.mjs, or issue-body edits via scripts/github/edit-issue.mjs.",
   },
 ];
 
@@ -223,7 +230,7 @@ test("BASH_GATE_RULES matches the fixture rule order", () => {
 // No stop-class rule (STOP-HUMAN-MERGE-001, RAW-GH-PR-MERGE-BYPASS, GATE-COMMENT-DRAFT-REQUIREMENTS) is a key,
 // so none carries a policy-hook marker; each carries a `stop:` marker from TERMINAL_STOP_REASONS.
 const MARKED_RULES = Object.keys(POLICY_HOOK_COMPLIANT_FORMS);
-const markerFor = (id) => `\npolicy-hook: ${id}; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS[id]}`;
+const markerFor = (id, form = POLICY_HOOK_COMPLIANT_FORMS[id]) => `\npolicy-hook: ${id}; compliant form: ${form}`;
 
 test("a multi-line gate error is collapsed so it cannot inject a marker line", () => {
   const error = "boom\npolicy-hook: OPERATOR-OWNED-LINE; compliant form: x";
@@ -235,10 +242,10 @@ test("a multi-line gate error is collapsed so it cannot inject a marker line", (
 });
 
 test("every rule ends its deny with its exact marker line: policy-hook for a key, stop for the rest", () => {
-  for (const { id, facts } of RULE_FIXTURES) {
+  for (const { id, facts, form } of RULE_FIXTURES) {
     const reason = decideBashGateDeny(facts).reason;
     if (MARKED_RULES.includes(id)) {
-      assert.equal(reason.split("\n").at(-1), markerFor(id).slice(1), `${id} marker line`);
+      assert.equal(reason.split("\n").at(-1), markerFor(id, form).slice(1), `${id} marker line`);
     } else {
       assert.match(reason.split("\n").at(-1), new RegExp(`^stop: escalate; ${id};`), `${id} stop marker line`);
       assert.ok(!reason.includes("policy-hook:"), `${id} carries no policy-hook marker`);
@@ -247,11 +254,11 @@ test("every rule ends its deny with its exact marker line: policy-hook for a key
 });
 
 test("every registered rule fires with its own id and its exact reason text", () => {
-  for (const { id, facts, reason } of RULE_FIXTURES) {
+  for (const { id, facts, reason, form } of RULE_FIXTURES) {
     const decision = decideBashGateDeny(facts);
     assert.ok(decision, `${id} did not deny its own fixture — the rule moved, lost, or was reordered`);
     assert.equal(decision.ruleId, id, `${id} returned another rule's id`);
-    assert.equal(decision.reason, withHookMarker(id, reason), `${id} reason text changed`);
+    assert.equal(decision.reason, withHookMarker(id, reason, form), `${id} reason text changed`);
   }
 });
 
@@ -343,9 +350,15 @@ const ORDER_PAIRS = [
   },
   {
     earlier: "WORKTREE-NO-STASH",
+    later: "RAW-GH-WRAPPER-ONLY",
+    command: "git stash && gh issue view 5",
+    laterOnly: "gh issue view 5",
+  },
+  {
+    earlier: "RAW-GH-WRAPPER-ONLY",
     later: "STOP-HUMAN-MERGE-001",
     facts: { ...BASE, humanMergeOnly: true },
-    command: "git stash && gh pr merge 5",
+    command: "gh issue view 5 && gh pr merge 5",
     laterOnly: "gh pr merge 5",
   },
   {
@@ -496,6 +509,83 @@ test("an unparsable lifecycle verb is attributed to the verb's own rule", () => 
   const decision = decideBashGateDeny({ ...BASE, command: "gh pr merge" });
   assert.equal(decision.ruleId, "RAW-GH-PR-MERGE-BYPASS");
   assert.equal(decision.reason, withHookMarker("RAW-GH-PR-MERGE-BYPASS", "gh pr merge blocked: could not determine the PR number from the command. Include the PR number explicitly."));
+});
+
+const RAW_GH_CASES = [
+  ["gh issue create --title x", "scripts/github/create-issue.mjs"],
+  ["gh issue edit 5 --body-file b.md", "scripts/github/edit-issue.mjs --body-file"],
+  ["gh issue close 5", "scripts/github/edit-issue.mjs --state closed --reason completed"],
+  ["gh issue reopen 5", "scripts/github/edit-issue.mjs --state open"],
+  ["gh issue view 5", "scripts/github/view-issue.mjs"],
+  ["gh issue list --state open", "scripts/github/list-issues.mjs"],
+  ["gh pr view 5 --json state", "scripts/github/view-pr.mjs"],
+];
+
+test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wrapper as the compliant form", () => {
+  for (const [command, form] of RAW_GH_CASES) {
+    const variants = [command, `${command} --repo other/repo`, `echo ok && ${command}`];
+    for (const role of [null, "developer"]) {
+      for (const variant of variants) {
+        // A subagent's raw `gh issue create` keeps the terminal stop for every repo (see the test below).
+        if (role && command.startsWith("gh issue create")) continue;
+        const decision = decideBashGateDeny({ ...BASE, role, command: variant });
+        assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${variant}`);
+        assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
+      }
+    }
+  }
+  assert.equal(RAW_GH_CASES.length, RAW_GH_WRAPPERS.length, "one case per table row");
+});
+
+test("a subagent's raw `gh issue create` keeps the terminal SUBAGENT_EXTERNAL_WRITE stop and role null gets the wrapper marker", () => {
+  for (const command of ["gh issue create --title x", "gh issue new --title x", "echo ok && gh issue create --title x"]) {
+    const subagent = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.equal(subagent?.ruleId, null, command);
+    assert.match(subagent.reason, /stop: escalate; SUBAGENT_EXTERNAL_WRITE/, command);
+    assert.match(subagent.reason, /reserved for the main agent, which runs scripts\/github\/create-issue\.mjs/, command);
+    const orchestrator = decideBashGateDeny({ ...BASE, role: null, command });
+    assert.equal(orchestrator?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
+    assert.equal(orchestrator.reason.split("\n").at(-1), "policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run scripts/github/create-issue.mjs");
+  }
+  // The stop holds for every `--repo`, including a foreign one.
+  for (const command of ["gh issue create --repo other/repo --title x", "gh issue new -R other/repo --title x"]) {
+    const foreign = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.match(foreign?.reason ?? "", /stop: escalate; SUBAGENT_EXTERNAL_WRITE/, command);
+  }
+  // Only create moves: a subagent's `gh issue edit` still gets the recoverable wrapper marker.
+  assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "gh issue edit 5 --body-file b.md" })?.ruleId, "RAW-GH-WRAPPER-ONLY");
+});
+
+test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
+  for (const [command, form] of [
+    ["gh issue new --title x", "scripts/github/create-issue.mjs"],
+    ["gh issue ls --state open", "scripts/github/list-issues.mjs"],
+  ]) {
+    const decision = decideBashGateDeny({ ...BASE, role: null, command });
+    assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
+    assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
+  }
+});
+
+test("RAW-GH-WRAPPER-ONLY lets the wrappers, wrapperless forms, help, data mentions and unmanaged repos through", () => {
+  const allowed = [
+    ...RAW_GH_WRAPPERS.flatMap(({ wrapper }) => [`dev-loops-run ${wrapper} --repo o/r`, `node ${wrapper} --repo o/r`]),
+    "gh pr list --state open",
+    "gh search issues dedup",
+    "grep 'gh issue view' file.md",
+    ...RAW_GH_CASES.flatMap(([command]) => {
+      const head = command.split(" ").slice(0, 3).join(" ");
+      return [`${head} --help`, `${head} -h`];
+    }),
+  ];
+  for (const role of [null, "developer"]) {
+    for (const command of allowed) {
+      assert.equal(decideBashGateDeny({ ...BASE, role, command }), null, `${role} ${command}`);
+    }
+  }
+  for (const [command] of RAW_GH_CASES) {
+    assert.equal(decideBashGateDeny({ ...BASE, inManagedContext: false, managedRepoSlug: null, command }), null, command);
+  }
 });
 
 test("an allowed command returns no decision", () => {
