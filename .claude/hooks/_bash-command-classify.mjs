@@ -353,6 +353,14 @@ function findGhSubcmdVerbSegment(command, subcmd, verb) {
 }
 
 /**
+ * Whether `command` has a `gh <subcmd> <verb>` call (ignoring --help/-h) in ANY shell segment.
+ * @param {string} command @param {string} subcmd @param {string} verb @returns {boolean}
+ */
+export function commandContainsGhSubcmdVerb(command, subcmd, verb) {
+  return findGhSubcmdVerbSegment(command, subcmd, verb) !== null;
+}
+
+/**
  * Extract the `--repo`/`-R` flag value from an already-isolated `gh <subcmd> <verb>` segment.
  * @param {string} segment @param {string} subcmd @param {string} verb @returns {string|null}
  */

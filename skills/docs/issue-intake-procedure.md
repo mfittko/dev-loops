@@ -144,7 +144,7 @@ Preflight verdicts:
 - if the plan-doc reference explicitly points at another GitHub repository, resolve `<resolved-repo>` first
 - search existing issues with:
   ```sh
-  gh issue list --repo <resolved-repo> --state all --search "<title keywords>"
+  gh search issues --repo <resolved-repo> "<title keywords>"
   ```
 - If a matching issue exists:
   - if the matching issue is closed, stop for a user decision before proceeding

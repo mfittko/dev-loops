@@ -14,7 +14,7 @@ const TARGET = "mfittko/dev-loops";
 
 test("decideBashGate allows non-gated commands", () => {
   assert.equal(decideBashGate({ command: "npm test", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET }).decision, "allow");
-  assert.equal(decideBashGate({ command: "gh pr view 1", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET }).decision, "allow");
+  assert.equal(decideBashGate({ command: "gh pr list", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET }).decision, "allow");
 });
 
 test("decideBashGate denies git stash on the target repo (refs/stash is shared across worktrees)", () => {
@@ -344,14 +344,16 @@ const SUB = "dev-loop"; // any non-null agent_type = subagent context
 test("decideBashGate denies raw gh issue create from a subagent on the target repo", () => {
   const d = decideBashGate({ command: "gh issue create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB });
   assert.equal(d.decision, "deny");
-  assert.match(d.reason, /Ad-hoc GitHub issue\/PR creation/);
+  assert.match(d.reason, /RAW-GH-WRAPPER-ONLY/);
 });
 
-test("decideBashGate ALLOWS raw gh issue create from the MAIN agent (agentType null) — AC3", () => {
-  assert.equal(decideBashGate({ command: "gh issue create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET }).decision, "allow");
+test("decideBashGate denies raw gh issue create from the MAIN agent (agentType null) through RAW-GH-WRAPPER-ONLY", () => {
+  const d = decideBashGate({ command: "gh issue create --title x --body y", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET });
+  assert.equal(d.decision, "deny");
+  assert.match(d.reason, /RAW-GH-WRAPPER-ONLY/);
   assert.equal(
     decideBashGate({ command: "gh issue create --title x", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: null }).decision,
-    "allow",
+    "deny",
   );
 });
 
@@ -373,25 +375,14 @@ test("decideBashGate denies raw gh issue edit from a subagent on the target repo
   );
 });
 
-test("decideBashGate ALLOWS raw gh issue edit from the MAIN agent (agentType null)", () => {
-  assert.equal(
-    decideBashGate({ command: "gh issue edit 5 --body-file x", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: null }).decision,
-    "allow",
-  );
-});
-
-test("decideBashGate allows subagent gh issue edit with an explicit non-target --repo", () => {
-  assert.equal(
-    decideBashGate({ command: "gh issue edit 5 --repo other/repo --body-file x", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
-    "allow",
-  );
-});
-
-test("decideBashGate allows subagent gh issue create with an explicit non-target --repo", () => {
-  assert.equal(
-    decideBashGate({ command: "gh issue create --repo other/repo --title x", repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
-    "allow",
-  );
+test("decideBashGate denies raw gh issue edit and create with a non-target --repo for the main agent and a subagent", () => {
+  for (const agentType of [null, SUB]) {
+    for (const command of ["gh issue edit 5 --repo other/repo --body-file x", "gh issue create --repo other/repo --title x"]) {
+      const d = decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType });
+      assert.equal(d.decision, "deny", `${agentType} ${command}`);
+      assert.match(d.reason, /RAW-GH-WRAPPER-ONLY/);
+    }
+  }
 });
 
 test("decideBashGate denies subagent gh issue create --repo targeting the repo regardless of cwd", () => {
@@ -425,12 +416,12 @@ test("decideBashGate denies subagent gh issue create redirected via inline GH_RE
 test("decideBashGate: explicit --repo wins over GH_REPO; non-target GH_REPO passes through (#1074)", () => {
   // flag precedence: --repo other/repo overrides GH_REPO=target → off-target → allow.
   assert.equal(
-    decideBashGate({ command: `GH_REPO=${TARGET} gh issue create --repo other/repo --title x`, repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
+    decideBashGate({ command: `GH_REPO=${TARGET} gh issue comment 5 --repo other/repo --body x`, repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
     "allow",
   );
   // GH_REPO=non-target from a non-target cwd → off-target → allow.
   assert.equal(
-    decideBashGate({ command: "GH_REPO=other/repo gh issue create --title x", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
+    decideBashGate({ command: "GH_REPO=other/repo gh issue comment 5 --body x", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
     "allow",
   );
 });
@@ -463,11 +454,11 @@ test("decideBashGate denies subagent external write hidden behind compound/newli
 
 test("decideBashGate passes through subagent external write off-target / no target --repo", () => {
   assert.equal(
-    decideBashGate({ command: "gh issue create --title x", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
+    decideBashGate({ command: "gh issue comment 5 --body x", repoSlug: "someone/else", inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
     "allow",
   );
   assert.equal(
-    decideBashGate({ command: "gh issue create --title x", repoSlug: null, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
+    decideBashGate({ command: "gh issue comment 5 --body x", repoSlug: null, inManagedContext: true, managedRepoSlug: TARGET, agentType: SUB }).decision,
     "allow",
   );
 });
@@ -1115,7 +1106,7 @@ test("decideBashGate denies bare file-marker poll loops for BOTH the coordinator
   // not a real loop construct. Use agentType: null (main agent) — a subagent `gh issue create` is
   // denied for a DIFFERENT reason (the external-write ban), which would mask the poll-loop fix.
   const quotedBody = decideBashGate({
-    command: 'gh issue create --title x --body "while [ -f x.done ]; do sleep 5; done"',
+    command: 'gh search issues "while [ -f x.done ]; do sleep 5; done"',
     repoSlug: TARGET,
     inManagedContext: true,
     managedRepoSlug: TARGET,
@@ -1920,7 +1911,6 @@ test("decideBashGate denies hardened raw body-write forms in launcher-only wordi
     "gh pr edit 5 --add-assignee me",
     `gh api -X POST repos/${TARGET}/pulls/5/comments -f body=x`,
     `gh api -X PATCH repos/${TARGET}/issues/5 -f title=x`,
-    "gh issue edit 5 --repo other/repo --body-file i.md",
   ]) {
     assert.equal(gate(command).decision, "allow", command);
   }

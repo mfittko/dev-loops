@@ -21,8 +21,8 @@
  *     that holds `gh` and also `issue|pr` with `comment|review|close|reopen`, or `api graphql`, is denied too (fail closed:
  *     the decoded flag is not judged); a `$'...'` word in any other `gh` command (a read) passes. The deny reason names the sanctioned
  *     writers (comment-issue.mjs and edit-comment.mjs) even when the decider also denies the command.
- *   - raw `gh issue create` — blocked only from a SUBAGENT context (agent_type present); the main agent/operator
- *     retains direct issue creation (#1051).
+ *   - `RAW-GH-WRAPPER-ONLY` — in a managed context, for every actor and any `--repo`, a raw `gh issue create|edit|close|reopen|view|list`
+ *     or `gh pr view` is denied (a `--help` form passes); the deny names the sanctioned wrapper (`RAW_GH_WRAPPERS` in the shared module).
  *   - in a managed repo the whole command is denied when its tokens (any segment, any order; comma brace groups and
  *     `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`, `updateIssue` or `body`
@@ -37,7 +37,7 @@
  *     rule above also denies `gh`, `api` and a body field (`-f`/`-F`/`--field`/`--raw-field` `body=`) or
  *     `--input`, in any order and behind any wrapper (the same accepted false positive applies).
  *     The raw `gh issue edit <n> --body`/`--body-file` command line form is NOT covered by this deny;
- *     it stays with the subagent-scoped external-write guard, which runs only when `agent_type` is present.
+ *     `RAW-GH-WRAPPER-ONLY` denies it.
  *   - `timeout N <sanctioned command>` — blocked outright: the wrapper hides the `dev-loops-run`
  *     head from operator allow rules. Run the command bare; wait/probe tools bound themselves.
  *   - `git stash` — blocked outright: `refs/stash` is shared across every worktree over this
@@ -81,7 +81,7 @@ import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
 const input = readHookInput();
 const command = input?.tool_input?.command;
 // Claude exposes `agent_type` only inside a subagent; null in the main agent. Scopes the
-// external-write guard (raw `gh issue create` etc. is blocked only from a subagent).
+// external-write guard (raw `gh issue comment` etc. is blocked only from a subagent).
 const agentType = typeof input?.agent_type === "string" ? input.agent_type : null;
 
 const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
@@ -332,7 +332,7 @@ const bashGateFacts = {
 const COMMENT_TEXT =
   "OPERATOR-OWNED-LINE: this command holds the tokens of a raw GitHub comment or review write (gh, issue or pr, comment and a body or editor flag; pr review and a body flag; close or reopen with a comment flag; or a gh api graphql addComment, updateIssueComment or addPullRequestReview mutation, or a REST issues comment write; a `$'...'` ANSI-C word in a command that holds one of the comment, review, close or reopen words is denied too, because the decoded flag is not judged), so it is blocked for every actor. " +
   "Post a new comment with `dev-loops-run scripts/github/comment-issue.mjs --repo <owner/repo> --issue <n> --body-file <f>` and edit one with `dev-loops-run scripts/github/edit-comment.mjs`. " +
-  "To read comments, use `gh pr view <n> --json comments`.";
+  "To read comments, use `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json comments`.";
 const COMMENT_REASON = withHookMarker("OPERATOR-OWNED-LINE", COMMENT_TEXT);
 const decision = decideBashGate(bashGateFacts);
 // The decider decides first. Only the decider's raw write denies (the body-write rule and the generic subagent external write deny) are replaced by the comment reason;
@@ -341,7 +341,7 @@ if (decision.decision === "deny") {
   // The decision object carries no rule ID, so the reason prefix identifies the rule.
   // The ADR-TRIPWIRE deny gets the recoverable comment text; the subagent ad-hoc write deny keeps its own stop marker.
   const reason = decision.reason ?? "";
-  const replacement = reason.startsWith("ADR-TRIPWIRE-STANDING-WAIVER:") ? COMMENT_REASON
+  const replacement = reason.startsWith("ADR-TRIPWIRE-STANDING-WAIVER:") || reason.startsWith("RAW-GH-WRAPPER-ONLY:") ? COMMENT_REASON
     : reason.startsWith("Ad-hoc GitHub issue/PR creation") ? withHookMarker("SUBAGENT_EXTERNAL_WRITE", COMMENT_TEXT) : null;
   emitDeny(writeKind === "comment" && replacement ? replacement : decision.reason);
 }
@@ -351,7 +351,7 @@ if (writeKind === "comment") {
 if (writeKind === "body") {
   emitDeny(withHookMarker("ADR-TRIPWIRE-STANDING-WAIVER",
     "ADR-TRIPWIRE-STANDING-WAIVER: this command holds the gh, pr, edit or create and body-flag tokens, or the gh, api and body-field (or --input) tokens, or the gh, api, graphql and updatePullRequest, updateIssue or body tokens, or a brace expansion too large to read, so it is blocked as a raw PR or issue body write. " +
-    "To read a body, use `gh pr view <n> --json body`. " +
+    "To read a body, use `dev-loops-run scripts/github/view-pr.mjs --repo <owner/repo> --pr <n> --json body`. " +
     "Write a PR body through the launcher: `dev-loops-run cli/index.mjs pr create` or `dev-loops-run cli/index.mjs pr edit` (it refuses a hand-written adr-tripwire:allow line). " +
     "Edit an issue body through `dev-loops-run cli/index.mjs issue edit`. " +
     "If the launcher command itself was denied because its title or body text holds the word gh, rephrase the title or move the text into the body file. " +

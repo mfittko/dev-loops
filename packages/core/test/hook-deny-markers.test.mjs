@@ -20,7 +20,7 @@ const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
 const POLICY_KEYS = [
   "OPS-NO-INLINE-INTERPRETER", "COPILOT-FOLLOWUP-WAIT-TOOLS", "OPS-NO-TIMEOUT-WRAPPER", "OPERATOR-DECISION-RECORDER",
   "SUBISSUE-NO-ADHOC-BYPASS", "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER", "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
-  "ADR-TRIPWIRE-STANDING-WAIVER", "WORKTREE-NO-STASH", "OPS-DRAFT-FIRST-PR", "OPERATOR-OWNED-LINE",
+  "ADR-TRIPWIRE-STANDING-WAIVER", "WORKTREE-NO-STASH", "RAW-GH-WRAPPER-ONLY", "OPS-DRAFT-FIRST-PR", "OPERATOR-OWNED-LINE",
   "COORDINATOR-VERIFY-BOUNDARY", "OPS-EDITOR-TOOL-WRITES", "COORDINATOR_DELEGATION_BOUNDARY", "GATE_COORDINATOR_REQUIRED", "JUDGE_READ_BOUNDARY",
   "FIXER_PULL_LINE", "JUDGE_WRITE_BOUNDARY", "WORKTREE-WRONG-CHECKOUT-GUARD", "FIXER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
@@ -73,6 +73,7 @@ const FIXTURES = {
   "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY": () => bash("gh api -X POST repos/o/r/pulls/5/requested_reviewers -f reviewers[]=x"),
   "ADR-TRIPWIRE-STANDING-WAIVER": () => bash("gh pr edit 5 --body hello"),
   "WORKTREE-NO-STASH": () => bash("git stash"),
+  "RAW-GH-WRAPPER-ONLY": () => bash("gh issue view 5"),
   "OPS-DRAFT-FIRST-PR": () => bash("gh pr create --fill"),
   "OPERATOR-OWNED-LINE": () => hook("pre-tool-use-bash-gate.mjs", { tool_name: "Bash", tool_input: { command: "gh issue comment 5 --body hi" }, cwd: root }),
   "COORDINATOR-VERIFY-BOUNDARY": () => bash("bun run verify", { agentType: "dev-loop", enforceCoordinator: true }),
@@ -94,7 +95,7 @@ const FIXTURES = {
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "GATE-COMMENT-DRAFT-REQUIREMENTS": () => bash("gh pr ready 5"),
-  SUBAGENT_EXTERNAL_WRITE: () => bash("gh issue create --title x", { agentType: "developer" }),
+  SUBAGENT_EXTERNAL_WRITE: () => bash("gh issue comment 5 --body hi", { agentType: "developer" }),
   MAIN_AGENT_READONLY_BOUNDARY: () => decideWriteGuard({ filePath: "a", isRepoMutation: true, enforce: true }).reason,
   FIXER_MUTATION_BOUNDARY: () => decideFixerWriteGuard({ agentType: "fixer", targetPath: "/r/x", symlinked: true, checkouts: fixerCheckouts }).reason,
   "MERGE-ASK-APPROVAL": () => hook("pre-tool-use-ask-answers-guard.mjs", { tool_input: { questions: [{ question: approvalText }], answers: { [approvalText]: "Yes" } } }),
@@ -105,7 +106,8 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
   assert.deepEqual(Object.keys(FIXTURES).sort(), [...POLICY_KEYS, ...STOP_KEYS].sort());
   for (const id of Object.keys(FIXTURES)) {
     const lines = FIXTURES[id]().split("\n");
-    const expected = withHookMarker(id, "").slice(1);
+    // The wrapper rule's compliant form is per row: this fixture denies `gh issue view`.
+    const expected = withHookMarker(id, "", id === "RAW-GH-WRAPPER-ONLY" ? "dev-loops-run scripts/github/view-issue.mjs" : null).slice(1);
     assert.ok(expected.length > 0, `${id} has a marker`);
     assert.equal(lines.at(-1), expected, `${id} last line`);
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, `${id} carries one marker line`);
@@ -121,7 +123,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 28);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 19);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 20);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {

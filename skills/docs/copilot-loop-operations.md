@@ -66,7 +66,7 @@ epic and `status:ready`. Inspect milestone, labels and acceptance criteria; chec
 an existing PR before proposing execution.
 
 Useful checks:
-- `gh issue list --state open`
+- `node scripts/github/list-issues.mjs --repo <owner/name> --state open`
 - `node scripts/github/view-issue.mjs --repo <owner/name> --issue <number>`
 - `gh pr list --state open`
 
