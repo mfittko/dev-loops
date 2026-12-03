@@ -416,6 +416,19 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal(result.unchanged, 3);
     });
 
+    it("the startup path (skipTerminalColumn) keeps an idle In Progress PR with no claim and still moves a merged PR to Done", async () => {
+      const cwd = tmp();
+      const items = [prItem(1), { ...prItem(2), contentState: "MERGED" }];
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        { env: {}, runChild: noGh, cwd, skipTerminalColumn: true, listItems: async () => ({ items }), moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
+      );
+      assert.deepEqual(result.reconciled.map((e) => [e.number, e.to]), [[2, "Done"]]);
+      assert.deepEqual(moveCalls.map((c) => c.item), ["P_2"]);
+      assert.equal(result.unchanged, 1);
+    });
+
     it("an unreadable claim record is a fact gap while the other items still move", async () => {
       const cwd = tmp();
       const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);

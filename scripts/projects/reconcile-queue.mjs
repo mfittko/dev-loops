@@ -174,15 +174,16 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
 
   const { columnNames } = loadStateColumnMap(cwd);
 
-  // Loop startup (skipTerminalColumn: true) skips Done items for speed. An
-  // explicit CLI run (default false) leaves doneColumn null so Done items are
-  // gathered, but nothing moves out of Done.
+  // Loop startup (skipTerminalColumn: true) skips Done items for speed and reads
+  // no claim, so it never moves an In Progress card to Next Up. An explicit CLI
+  // run (default false) gathers Done items (nothing moves out of Done) and reads
+  // claims, so only it moves an In Progress card to Next Up.
   const doneColumn = skipTerminalColumn ? columnNames[LOGICAL_COLUMN.DONE] : null;
 
   const factsByItemId = await (gatherFacts ?? ((its, repo, o) => gatherLiveFacts(its, repo, o)))(
     items,
     args.repo,
-    { env, runChild, doneColumn, inProgressColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
+    { env, runChild, doneColumn, inProgressColumn: skipTerminalColumn ? null : columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
   const { moves, unchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
