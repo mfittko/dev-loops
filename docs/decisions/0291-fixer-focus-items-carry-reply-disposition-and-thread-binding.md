@@ -6,6 +6,8 @@ Accepted, 2026-11-18 ([issue 3206](https://github.com/mfittko/dev-loops/issues/3
 
 Extends [ADR 0205](./0205-operator-focus-work-order-field.md). Every decision of that record stays in force, and its body stays unedited.
 
+Amended by [ADR 3544](./3544-operator-focus-directive-channel.md): the fixer binds an operator focus item to any finding of the act list's round ledger, not only an escalated cap-ledger finding.
+
 ## Context
 
 The fixer reply verifier posted "Fixed in commit" on every review thread the fixer touched. A thread that the operator decided to defer, reject or fix only in part got the same reply. The operator focus carrier of ADR 0205 had no field for the reply, and a fixer item bound only by act-item fingerprint, so a fixer pass driven by a `--threads-file` source had no way to name a thread.

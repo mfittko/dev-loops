@@ -8,8 +8,8 @@ import { readFile } from "node:fs/promises";
 
 export class OperatorFocusRefusal extends Error {}
 
-const MAX_CHARS = 500;
-const MAX_ITEMS = 20;
+const MAX_CHARS = 2000;
+const MAX_ITEMS = 200;
 const ITEM_KEYS = ["fingerprint", "decision"];
 
 function clean(value, label) {
