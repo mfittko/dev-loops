@@ -11,10 +11,11 @@ import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 const SCRIPT = path.resolve(import.meta.dirname, "../../scripts/loop/check-spawn-timeout.mjs");
 
 // Commits `base` files, then `head` files on a branch, and runs the lint CLI with a failing `gh` stub on PATH.
-async function lint({ base = {}, head }) {
+async function lint({ base = {}, head, gitConfig = [] }) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-spawn-timeout-"));
   try {
     initGitFixture(dir, { branch: "main" });
+    for (const [key, value] of gitConfig) runGitFixture(dir, ["config", key, value]);
     const write = async (files) => {
       for (const [file, text] of Object.entries(files)) {
         await mkdir(path.dirname(path.join(dir, file)), { recursive: true });
@@ -97,6 +98,20 @@ test("ac:2 a reasoned marker on the first line exempts; a bare marker does not",
 test("ac:1 an added ++ content line does not end the scan of its file", async () => {
   const { out } = await lint({ head: { [F]: 'const s = `\n++ note\n`;\nspawnSync("x");\n' } });
   assert.deepEqual(out.findings, [{ file: F, line: 4, callee: "spawnSync" }]);
+});
+
+test("ac:1 a quoted non-ASCII path is linted and does not leak state to the next file", async () => {
+  const { out } = await lint({ head: { "scripts/loop/café.mjs": 'spawnSync("x");\n', "docs/x.mjs": 'spawnSync("y");\n' } });
+  assert.deepEqual(out.findings, [{ file: "scripts/loop/café.mjs", line: 1, callee: "spawnSync" }]);
+});
+
+test("ac:3 diff.interHunkContext does not turn an unchanged call between two edits into an addition", async () => {
+  const { out } = await lint({
+    base: { [F]: 'a;\nspawnSync("old");\nb;\n' },
+    head: { [F]: 'a2;\nspawnSync("old");\nb2;\n' },
+    gitConfig: [["diff.interHunkContext", "1"]],
+  });
+  assert.deepEqual(out.findings, []);
 });
 
 test("ac:3 flags only the added call and makes no gh call", async () => {

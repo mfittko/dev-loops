@@ -12,6 +12,7 @@ import { parseArgs } from "node:util";
 
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { assertPlausibleRef, requireTokenValue } from "../_cli-primitives.mjs";
+import { decodeGitDiffPathToken } from "../github/build-adjacent-bundle.mjs";
 import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
@@ -29,16 +30,22 @@ const RECOVERY = `Add the timeout option (timeoutMs for runChild, timeout for sp
 function parseAddedLines(diffOutput) {
   const added = new Map();
   let file = null;
+  let inHunk = false;
   for (const line of diffOutput.split("\n")) {
-    // A header target is /dev/null or b/...; any other `+++ ` line is an added `++ ` content line.
-    if (line.startsWith("+++ ") && /^(\/dev\/null|b\/)/u.test(line.slice(4).trim())) {
-      const p = line.slice(4).trim().replace(/^b\//u, "");
+    // Content lines start with +, -, space or backslash, so `diff --git ` is always a file boundary.
+    if (line.startsWith("diff --git ")) { file = null; inHunk = false; continue; }
+    // The `+++ ` target header appears only before the first hunk; inside a hunk it is an added `++ ` line.
+    if (!inHunk && line.startsWith("+++ ")) {
+      const p = decodeGitDiffPathToken(line.slice(4)).replace(/^b\//u, "");
       file = IN_SCOPE_RE.test(p) && !TEST_FILE_RE.test(p) ? p : null;
       if (file) added.set(file, []);
       continue;
     }
     const hunk = file && /^@@ -\S+ \+(\d+)(?:,(\d+))? @@/u.exec(line);
-    if (hunk) for (let i = 0; i < Number(hunk[2] ?? 1); i += 1) added.get(file).push(Number(hunk[1]) + i);
+    if (hunk) {
+      inHunk = true;
+      for (let i = 0; i < Number(hunk[2] ?? 1); i += 1) added.get(file).push(Number(hunk[1]) + i);
+    } else if (line.startsWith("@@ ")) inHunk = true;
   }
   return added;
 }
@@ -84,7 +91,7 @@ export async function evaluateSpawnTimeout({ base, head = "HEAD", repoRoot = pro
   const git = (args) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
     cwd: repoRoot, env: gitEnvNoDirOverrides(env), maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
   }).toString();
-  const diffOutput = git(["diff", "--no-ext-diff", "--unified=0", "--no-color", `${base}...${head}`]);
+  const diffOutput = git(["diff", "--no-ext-diff", "--unified=0", "--inter-hunk-context=0", "--no-color", `${base}...${head}`]);
   return computeSpawnTimeout({ diffOutput, readHead: (file) => git(["show", `${head}:${file}`]) });
 }
 

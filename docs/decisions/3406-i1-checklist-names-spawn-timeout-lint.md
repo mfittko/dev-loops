@@ -12,7 +12,7 @@ Related records: [ADR 0304](0304-developer-pre-pr-self-check.md) defines the dev
 
 ## Decision
 
-Checklist line I1 names `scripts/loop/check-spawn-timeout.mjs --base origin/main`, so the developer runs the diff-scoped lint before the gate. The lint is standalone and agent-invoked. It is not wired into the ready gate or CI.
+Checklist line I1 names `scripts/loop/check-spawn-timeout.mjs --base <PR base ref>`, so the developer runs the diff-scoped lint before the gate. The lint is standalone and agent-invoked. It is not wired into the ready gate or CI.
 
 The edit stays within the ADR 0304 and ADR 0307 bounds. I1 stays one `<ID>: <text>` line of at most 200 characters. No id is added. The line count of the angle is unchanged.
 
