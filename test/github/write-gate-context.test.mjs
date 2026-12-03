@@ -8,8 +8,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 
-import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngleScope, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
-import { resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
+import { GATE_ANGLE_SCOPES, loadDevLoopConfig, loadDevLoopConfigStrict, resolveGateAngles, resolveGateAnglesDynamic, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildAngleRequestGroups, composeReviewerPromptText, DIFF_PART_MAX_BYTES, DIFF_PART_MAX_LINES, INHERIT_MODEL_KEY } from "@dev-loops/core/loop/review-dispatch-plan";
 import { initGitFixture, makeGhMock, runGitFixture, trustGhEntries } from "../_helpers.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -68,8 +67,6 @@ import {
   renderPrBodyRead,
   renderScopedBriefingVariant,
   resolveReviewGateAngles,
-  unionMustRerunAngles,
-  unionRationale,
   writeGateContext,
 } from "../../scripts/github/write-gate-context.mjs";
 import { parseChangedFiles } from "../../scripts/lib/git-delta.mjs";
@@ -284,55 +281,65 @@ async function writeDraftDevLoops(repoRoot, overrides = {}) {
 
 const DOCS_TIER = [{ name: "docs-only", match: { kinds: ["docs"] }, angles: ["link-check"] }];
 
-// The angle set of one head through the seam main() runs: resolveHeadAngles, mapped by rationaleFromResolver.
-async function resolveAnglesAt(config, gate, { diff = null, fullLabel = false } = {}, repoRoot) {
-  const seamInput = { gate, repo: "owner/repo", pr: 12, headSha: "abc1234567890" };
-  return rationaleFromResolver(await resolveHeadAngles(config, gate, { diff, fullLabel, seamInput }, repoRoot));
+// The seam input of resolveHeadAngles: the head whose draft artifact seamFirstRoundFor reads.
+const seamAt = (gate) => ({ gate, repo: "owner/repo", pr: 12, headSha: "abc1234567890" });
+
+const DRAFT_POOL = ["gate-evidence", "scope", "coverage", "correctness", "docs", "link-check", "config-drift"];
+
+// Literal writeGateContext options. `diff` becomes the scope fields resolveDiffScope returns, spelled out here, and `angles` is literal. No production function runs.
+function contextOptions({ diff = null, angles = DRAFT_POOL, gate = "draft_gate", repo = "owner/repo", ...rest }) {
+  const text = diff?.diffOutput;
+  const diffPath = text ? `tmp/gate-context/${repo.replace("/", "-")}/pr-${rest.pr}/${gate}-${rest.headSha}.diff` : null;
+  return {
+    ...rest, gate, repo, angles,
+    changedFiles: (diff?.nameStatusOutput ?? "").split("\n").filter(Boolean).map((line) => line.split("\t").at(-1)),
+    diffPath,
+    diffToWrite: diffPath ? { path: diffPath, text: text.endsWith("\n") ? text : `${text}\n` } : null,
+    diffOutput: typeof text === "string" ? text : null,
+  };
 }
 
-// The artifact through the seams main() runs: resolveHeadAngles, the must-rerun union, resolveDiffScope, resolveFanoutDispatch and writeGateContext, with the same-head state read from disk.
-// Non-review gates only. The in-memory `input` carries what main() reads from .devloops, git and GitHub.
-async function writeWithPlan(input, { repoRoot }) {
-  const { config, gate, repo, pr, headSha, prBody } = input;
-  const tmpRoot = input.tmpRoot || "tmp";
-  const configKey = resolveGateAngleCatalogKey(gate);
-  const head = rationaleFromResolver(await resolveHeadAngles(config, gate, { diff: input.diff, fullLabel: input.hasFullLabel !== false, sizeOutcome: input.sizeOutcome, checkFloors: input.checkFloors === true, seamInput: input }, repoRoot));
-  const union = await unionMustRerunAngles(head.resolvedAngles, { repo, pr, gate, headSha, tmpRoot }, { repoRoot, config });
-  const angles = union.angles;
-  const scope = await resolveDiffScope({ diff: input.diff, repo, pr, gate, headSha, tmpRoot, expansion: config?.gates?.contextExpansion }, { repoRoot });
-  const planFanout = async (explicitCompletedAngles) => {
-    const id = { repo, pr, gate, headSha, tmpRoot, prBodySha256: prBodySha256(prBody) };
-    const prior = await readGateContext(input, { repoRoot }).catch(() => null);
-    return resolveFanoutDispatch(config, configKey, angles, {
-      fullLabel: input.hasFullLabel !== false,
-      availableReviewers: input.availableReviewers ?? null,
-      completedAngles: explicitCompletedAngles ?? await readCompletedAnglesForHead(id, { repoRoot, config }),
-      carriedAngles: await dropBodyReadingCarriedAngles(input.carriedAngles ?? null, id, { repoRoot, config }),
-      singleWave: gate !== "review",
-      unitBound: prior?.fanout?.unitBound,
-      sizeOutcome: input.sizeOutcome,
-      changedFiles: scope.changedFiles,
-      harness: input.harness,
-      recordedSizeTier: prior?.fanout?.sizeTier,
-    });
-  };
-  return writeGateContext({
-    ...scope,
-    repo, pr, gate, headSha, tmpRoot, config,
-    angles,
-    rationale: unionRationale(head.rationale, union),
-    angleScopes: Object.fromEntries(angles.map((name) => [name, resolveGateAngleScope(config, configKey, name)])),
-    fanoutDispatch: await planFanout(input.completedAngles),
-    replanFanout: () => planFanout(),
-    acceptanceCriteria: input.acceptanceCriteria ?? null,
-    ...(typeof input.acceptanceCriteriaSource === "string" ? { acceptanceCriteriaSource: input.acceptanceCriteriaSource } : {}),
-    ...(typeof input.hasClosingIssue === "boolean" ? { hasClosingIssue: input.hasClosingIssue } : {}),
-    ...(typeof input.bodyNamesClosingIssue === "boolean" ? { bodyNamesClosingIssue: input.bodyNamesClosingIssue } : {}),
-    validationPosture: input.validationPosture ?? null,
-    prBody: prBody ?? null,
-    issueBody: input.issueBody ?? null,
-    harness: input.harness,
-  }, { repoRoot });
+const writeLiteralContext = (input, { repoRoot }) => writeGateContext(contextOptions(input), { repoRoot });
+
+// Runs main() with `input` mapped to flags and a `.devloops` file, and returns the result JSON main() prints. A refusal throws main()'s stderr message.
+// This is the caller wiring: the same-head state, the carried angles and the fan-out plan all come from main().
+async function runMain(input, { repoRoot }) {
+  // The shipped extension defaults merge into any .devloops: switch off every shipped angle the fixture does not name, so the fixture alone defines the pool.
+  const shipped = await readFile(path.resolve("packages/core/src/config/extension-defaults.yaml"), "utf8");
+  const gateKey = input.gate === "pre_approval_gate" ? "preApproval" : "draft";
+  const [from, to] = gateKey === "draft" ? ["\n  draft:", "\n  size:"] : ["\n  preApproval:", "\n  spike:"];
+  const shippedNames = [...shipped.slice(shipped.indexOf(from), shipped.indexOf(to)).matchAll(/^ {6}- name: (\S+)/gm)].map((m) => m[1]);
+  const gates = input.config.gates;
+  const named = new Set(gates[gateKey].angles.map((entry) => entry.name ?? entry));
+  const config = { ...input.config, gates: { ...gates, [gateKey]: { ...gates[gateKey], angles: [...gates[gateKey].angles, ...shippedNames.filter((name) => !named.has(name)).map((name) => ({ name, enabled: false }))] } } };
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify(config), "utf8");
+  const argv = ["--repo", input.repo, "--pr", String(input.pr), "--gate", input.gate, "--head-sha", input.headSha];
+  for (const [flag, value] of [["--pr-body", input.prBody], ["--acceptance-criteria", input.acceptanceCriteria], ["--issue-body", input.issueBody], ["--harness", input.harness], ["--validation-posture", input.validationPosture]]) {
+    if (value != null) argv.push(flag, value);
+  }
+  // The spec source maps to what main() is given: a provided pointer is a flag, "none" and hasClosingIssue:false mean the PR closes no issue, and all three flags make the all-flags path.
+  if (input.acceptanceCriteriaSource === "provided") argv.push("--acceptance-criteria", "#9");
+  if (input.bodyNamesClosingIssue === false) argv.push("--issue-body", "stub issue body");
+  const closing = input.acceptanceCriteriaSource === "none" || input.hasClosingIssue === false ? [] : [{ number: 9 }];
+  if (input.carriedAngles) argv.push("--carried-angles", JSON.stringify(input.carriedAngles));
+  if (input.availableReviewers != null) argv.push("--available-reviewers", String(input.availableReviewers));
+  const priorExitCode = process.exitCode;
+  const stdoutWrite = process.stdout.write.bind(process.stdout);
+  const stderrWrite = process.stderr.write.bind(process.stderr);
+  let out = "";
+  let err = "";
+  process.stdout.write = (chunk) => { out += String(chunk); return true; };
+  process.stderr.write = (chunk) => { err += String(chunk); return true; };
+  process.exitCode = undefined;
+  try {
+    await main(argv, { repoRoot, run: specStubRun({ prBody: input.prBody ?? "stub PR body", closing, issueBody: input.issueBody ?? "stub issue body" }) });
+    if (process.exitCode === 1) throw new Error(JSON.parse(err.trim().split("\n").at(-1)).error);
+    return JSON.parse(out);
+  } finally {
+    process.stdout.write = stdoutWrite;
+    process.stderr.write = stderrWrite;
+    process.exitCode = priorExitCode;
+  }
 }
 
 // gh stub whose `pr view --json labels` answer is injectable, for the
@@ -961,44 +968,33 @@ test("rationaleFromResolver falls back to a sane default reason for an added ang
 // writeGateContext — integration with the canonical resolver
 // ---------------------------------------------------------------------------
 
-test("writeGateContext persists the resolveHeadAngles output (docs-only)", async () => {
+test("writeGateContext persists the given angles, rationale and scope", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
-    const config = draftConfig();
+    const angles = ["gate-evidence", "docs"];
+    const rationale = [
+      { angle: "gate-evidence", action: "kept", reason: "mandatory" },
+      { angle: "docs", action: "kept", reason: "docs-only diff" },
+      { angle: "coverage", action: "dropped", reason: "docs-only diff" },
+    ];
 
-    // Verify against the canonical resolver directly (single source of truth).
-    const resolver = await resolveGateAnglesDynamic(config, "draft", { diff: DOCS_ONLY_DIFF });
-    assert.equal(resolver.dynamicAnglesActive, true);
-
-    const result = await writeWithPlan(
-      {
-        config,
+    const result = await writeGateContext(
+      contextOptions({
+        config: draftConfig(),
         gate: "draft_gate",
         diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
         pr: 12,
         headSha: "abc1234567890",
+        angles,
+        rationale,
         acceptanceCriteria: "#877",
         validationPosture: "npm run verify",
-      },
+      }),
       { repoRoot },
     );
 
-    // resolvedAngles mirror the resolver's recommendedAngles exactly.
-    assert.deepEqual(result.artifact.resolvedAngles, resolver.recommendedAngles);
-
-    // Mandatory floor present in resolvedAngles.
-    assert.ok(result.artifact.resolvedAngles.includes("gate-evidence"));
-
-    // Dropped angles (skipped by the resolver) appear in rationale as 'dropped'.
-    for (const dropped of resolver.skippedAngles) {
-      const entry = result.artifact.rationale.find((r) => r.angle === dropped);
-      assert.equal(entry.action, "dropped");
-      assert.equal(entry.reason, resolver.reasons[dropped]);
-    }
-    // docs-only drops code lenses.
-    assert.ok(!result.artifact.resolvedAngles.includes("coverage"));
-    assert.ok(result.artifact.rationale.some((r) => r.angle === "coverage" && r.action === "dropped"));
+    assert.deepEqual(result.artifact.resolvedAngles, angles);
+    assert.deepEqual(result.artifact.rationale, rationale);
 
     // Scope persisted. DOCS_ONLY_DIFF has empty diffOutput, so diffPath is null
     // and changedFiles is parsed from nameStatusOutput.
@@ -1015,7 +1011,7 @@ test("writeGateContext persists the resolveHeadAngles output (docs-only)", async
     const onDisk = await readGateContext({
       repo: "owner/repo", pr: 12, gate: "draft_gate", headSha: "abc1234567890",
     }, { repoRoot });
-    assert.deepEqual(onDisk.resolvedAngles, resolver.recommendedAngles);
+    assert.deepEqual(onDisk.resolvedAngles, angles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1058,15 +1054,14 @@ test("resolveHeadAngles applies a matching diff-class tier (tier angles + tier r
     assert.deepEqual([...resolver.recommendedAngles].sort(), ["gate-evidence", "link-check"]);
 
     // fullLabel: false is the live PR carrying no gate:full label, the only value that enables tier reduction.
-    const result = await resolveAnglesAt(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: false }, repoRoot);
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
     // Tier-reduced set verbatim, mandatory floor included.
-    assert.deepEqual(result.resolvedAngles, resolver.recommendedAngles);
-    assert.ok(result.resolvedAngles.includes("gate-evidence"));
-    // Angles outside the tier are dropped with the tier named in the reason.
-    const dropped = result.rationale.find((r) => r.angle === "coverage");
-    assert.equal(dropped.action, "dropped");
-    assert.match(dropped.reason, /tier:docs-only/);
+    assert.deepEqual(result.recommendedAngles, resolver.recommendedAngles);
+    assert.ok(result.recommendedAngles.includes("gate-evidence"));
+    // Angles outside the tier are skipped with the tier named in the reason.
+    assert.ok(result.skippedAngles.includes("coverage"));
+    assert.match(result.reasons.coverage, /tier:docs-only/);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1085,8 +1080,8 @@ test("resolveHeadAngles skips tier reduction when fullLabel is set", async () =>
     // Full-label resolution must not collapse to the tier set.
     assert.ok(untiered.recommendedAngles.length > 2);
 
-    const result = await resolveAnglesAt(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: true }, repoRoot);
-    assert.deepEqual(result.resolvedAngles, untiered.recommendedAngles);
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF_WITH_TEXT, fullLabel: true, seamInput: seamAt("draft_gate") }, repoRoot);
+    assert.deepEqual(result.recommendedAngles, untiered.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1099,15 +1094,14 @@ test("resolveHeadAngles with dynamicAngles=off resolves the static pool, all kep
     const resolver = await resolveGateAnglesDynamic(config, "draft", { diff: DOCS_ONLY_DIFF });
     assert.equal(resolver.dynamicAnglesActive, false);
 
-    const result = await resolveAnglesAt(config, "draft_gate", { diff: DOCS_ONLY_DIFF }, repoRoot);
+    const result = await resolveHeadAngles(config, "draft_gate", { diff: DOCS_ONLY_DIFF, seamInput: seamAt("draft_gate") }, repoRoot);
 
     // Static pool preserved unchanged (no drops) — matches resolver output.
-    assert.deepEqual(result.resolvedAngles, resolver.recommendedAngles);
-    assert.ok(result.resolvedAngles.includes("coverage")); // not dropped
-    assert.ok(result.resolvedAngles.includes("gate-evidence")); // mandatory floor
-    // No 'dropped' rationale entries in static mode.
-    assert.ok(result.rationale.every((r) => r.action === "kept"));
-    assert.equal(result.rationale.length, resolver.recommendedAngles.length);
+    assert.deepEqual(result.recommendedAngles, resolver.recommendedAngles);
+    assert.ok(result.recommendedAngles.includes("coverage")); // not dropped
+    assert.ok(result.recommendedAngles.includes("gate-evidence")); // mandatory floor
+    // Nothing is skipped in static mode.
+    assert.deepEqual(result.skippedAngles, []);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1125,9 +1119,9 @@ test("resolveHeadAngles maps pre_approval_gate to the preApproval config key", a
         },
       },
     };
-    const result = await resolveAnglesAt(config, "pre_approval_gate", { diff: DOCS_ONLY_DIFF }, repoRoot);
+    const result = await resolveHeadAngles(config, "pre_approval_gate", { diff: DOCS_ONLY_DIFF, seamInput: seamAt("pre_approval_gate") }, repoRoot);
     // Mandatory floor honored for the preApproval gate.
-    assert.ok(result.resolvedAngles.includes("renderer-security"));
+    assert.ok(result.recommendedAngles.includes("renderer-security"));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1156,7 +1150,7 @@ test("writeGateContext writes the .diff file and records scope.diffPath + scope.
       diffOutput,
     };
 
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1199,7 +1193,7 @@ test("writeGateContext leaves scope.diffPath null when diffOutput is absent (sti
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1221,7 +1215,7 @@ test("writeGateContext leaves scope.diffPath null when diffOutput is absent (sti
 // writeGateContext — neutral adjacent-code bundle (#895)
 // ---------------------------------------------------------------------------
 
-test("writeGateContext attaches a deterministic adjacentCode bundle (imports + importers of the changed file)", async () => {
+test("resolveDiffScope builds a deterministic adjacentCode bundle (imports + importers of the changed file)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     // Build a small repo: changed.mjs imports dep.mjs; caller.mjs imports changed.mjs.
@@ -1236,23 +1230,18 @@ test("writeGateContext attaches a deterministic adjacentCode bundle (imports + i
       await writeFile(abs, content, "utf8");
     }
 
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await writeWithPlan(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
-        },
-        repo: "owner/repo",
-        pr: 30,
-        headSha: "abc1234567890",
+    const input = {
+      diff: {
+        nameStatusOutput: "M\tsrc/changed.mjs\n",
+        diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
       },
-      { repoRoot },
-    );
-
-    const bundle = result.artifact.adjacentCode;
+      repo: "owner/repo",
+      pr: 30,
+      gate: "draft_gate",
+      headSha: "abc1234567890",
+      tmpRoot: "tmp",
+    };
+    const { adjacentCode: bundle } = await resolveDiffScope(input, { repoRoot });
     assert.ok(bundle, "adjacentCode bundle attached");
     const byPath = Object.fromEntries(bundle.files.map((f) => [f.path, f]));
     assert.equal(byPath["src/changed.mjs"].role, "changed");
@@ -1260,59 +1249,32 @@ test("writeGateContext attaches a deterministic adjacentCode bundle (imports + i
     assert.equal(byPath["src/caller.mjs"].role, "importedBy"); // in-edge
 
     // Deterministic: a second build produces an identical bundle.
-    const result2 = await writeWithPlan(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n+changed\n",
-        },
-        repo: "owner/repo",
-        pr: 30,
-        headSha: "abc1234567890",
-      },
-      { repoRoot },
-    );
-    assert.equal(JSON.stringify(result2.artifact.adjacentCode), JSON.stringify(bundle));
-
-    // Round-trips on disk.
-    const onDisk = await readGateContext({
-      repo: "owner/repo", pr: 30, gate: "draft_gate", headSha: "abc1234567890",
-    }, { repoRoot });
-    assert.ok(onDisk.adjacentCode);
-    assert.deepEqual(
-      onDisk.adjacentCode.files.map((f) => f.path).sort(),
-      ["src/caller.mjs", "src/changed.mjs", "src/dep.mjs"],
-    );
+    const second = await resolveDiffScope(input, { repoRoot });
+    assert.equal(JSON.stringify(second.adjacentCode), JSON.stringify(bundle));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
 });
 
-test("writeGateContext forwards config.gates.contextExpansion to adjacentCode.expansion", async () => {
+test("resolveDiffScope forwards the expansion option to adjacentCode.expansion", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     await mkdir(path.join(repoRoot, "src"), { recursive: true });
     await writeFile(path.join(repoRoot, "src/changed.mjs"), "export function changed() {\n  return 1;\n}\n", "utf8");
     await writeFile(path.join(repoRoot, "src/caller.mjs"), 'import { changed } from "./changed.mjs";\nchanged();\n', "utf8");
-    const config = draftConfig({ dynamicAngles: false });
-    config.gates.contextExpansion = { maxFiles: 1 };
-    const result = await writeWithPlan(
-      {
-        config,
-        gate: "draft_gate",
-        diff: {
-          nameStatusOutput: "M\tsrc/changed.mjs\n",
-          diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n--- a/src/changed.mjs\n+++ b/src/changed.mjs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
-        },
-        repo: "owner/repo",
-        pr: 31,
-        headSha: "abc1234567890",
+    const scope = await resolveDiffScope({
+      diff: {
+        nameStatusOutput: "M\tsrc/changed.mjs\n",
+        diffOutput: "diff --git a/src/changed.mjs b/src/changed.mjs\n--- a/src/changed.mjs\n+++ b/src/changed.mjs\n@@ -1,1 +1,1 @@\n-old\n+new\n",
       },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.adjacentCode.expansion.maxFiles, 1);
+      repo: "owner/repo",
+      pr: 31,
+      gate: "draft_gate",
+      headSha: "abc1234567890",
+      tmpRoot: "tmp",
+      expansion: { maxFiles: 1 },
+    }, { repoRoot });
+    assert.equal(scope.adjacentCode.expansion.maxFiles, 1);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1322,7 +1284,7 @@ test("writeGateContext omits adjacentCode when there are no changed files (backw
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", repo: "owner/repo", pr: 31, headSha: "abc1234567890" },
       { repoRoot },
     );
@@ -1336,7 +1298,7 @@ test("writeGateContext leaves scope.diffPath null and changedFiles empty when no
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
   try {
     const config = draftConfig();
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       {
         config,
         gate: "draft_gate",
@@ -1700,9 +1662,9 @@ test("CLI without --angles matches resolveHeadAngles resolvedAngles (CLI/seam pa
     // Seam path: same loaded config + the same captured diff the CLI used.
     const { config } = await loadDevLoopConfig({ repoRoot });
     const diff = captureDiffFromBase(baseSha, { repoRoot });
-    const seam = await resolveAnglesAt(config, "draft_gate", { diff, fullLabel: false }, repoRoot);
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
-    assert.deepEqual(cliArtifact.resolvedAngles, seam.resolvedAngles);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1723,9 +1685,9 @@ test("CLI without --angles + dynamicAngles:false falls back to the full static p
 
     const { config } = await loadDevLoopConfig({ repoRoot });
     const diff = captureDiffFromBase(baseSha, { repoRoot });
-    const seam = await resolveAnglesAt(config, "draft_gate", { diff, fullLabel: false }, repoRoot);
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
 
-    assert.deepEqual(cliArtifact.resolvedAngles, seam.resolvedAngles);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1783,8 +1745,8 @@ test("CLI without --base and without --angles: static fallback pool + CLI/API pa
     // CLI/seam parity: resolveHeadAngles with the same loaded config and diff:null
     // must resolve the identical angle set as the CLI path.
     const { config } = await loadDevLoopConfig({ repoRoot });
-    const seam = await resolveAnglesAt(config, "draft_gate", { diff: null, fullLabel: false }, repoRoot);
-    assert.deepEqual(cliArtifact.resolvedAngles, seam.resolvedAngles);
+    const seam = await resolveHeadAngles(config, "draft_gate", { diff: null, fullLabel: false, seamInput: seamAt("draft_gate") }, repoRoot);
+    assert.deepEqual(cliArtifact.resolvedAngles, seam.recommendedAngles);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -2871,25 +2833,25 @@ test("writeGateContext with an empty diffOutput leaves diffPath null but still b
       await mkdir(path.dirname(abs), { recursive: true });
       await writeFile(abs, content, "utf8");
     }
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await writeWithPlan(
+    const scope = await resolveDiffScope(
       {
-        config,
-        gate: "draft_gate",
         // diffOutput:"" == what captureDiffFromBase returns on a best-effort full-diff failure.
         diff: { nameStatusOutput: "M\tsrc/changed.mjs\n", diffOutput: "" },
         repo: "owner/repo",
         pr: 46,
+        gate: "draft_gate",
         headSha: "abc1234567890",
+        tmpRoot: "tmp",
       },
       { repoRoot },
     );
-    assert.equal(result.artifact.scope.diffPath, null);
-    // Programmatic callers omit diffSource entirely (CLI-only marker, backward compat).
-    assert.equal(result.artifact.scope.diffSource, undefined);
-    assert.deepEqual(result.artifact.scope.changedFiles, ["src/changed.mjs"]);
-    assert.ok(result.artifact.adjacentCode, "adjacentCode still built from changedFiles");
-    const byPath = Object.fromEntries(result.artifact.adjacentCode.files.map((f) => [f.path, f]));
+    assert.equal(scope.diffPath, null);
+    assert.equal(scope.diffToWrite, null);
+    // The posture marker is CLI-only: the scope carries no diffSource.
+    assert.equal(Object.hasOwn(scope, "diffSource"), false);
+    assert.deepEqual(scope.changedFiles, ["src/changed.mjs"]);
+    assert.ok(scope.adjacentCode, "adjacentCode still built from changedFiles");
+    const byPath = Object.fromEntries(scope.adjacentCode.files.map((f) => [f.path, f]));
     assert.equal(byPath["src/dep.mjs"].role, "imports");
     assert.equal(byPath["src/caller.mjs"].role, "importedBy");
   } finally {
@@ -2901,7 +2863,7 @@ test("writeGateContext (programmatic) never stamps scope.acceptanceCriteriaSourc
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-ac-source-"));
   try {
     const config = draftConfig({ dynamicAngles: false });
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 47, headSha: "abc1234567890", acceptanceCriteria: "#1" },
       { repoRoot },
     );
@@ -3381,7 +3343,7 @@ test("writeGateContext writes an inline-mode briefing prefix under the cap; scop
       nameStatusOutput: "M\tsrc/a.mjs\n",
       diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n",
     };
-    const buildOnce = async () => writeWithPlan(
+    const buildOnce = async () => writeLiteralContext(
       {
         config, gate: "draft_gate", diff, repo: "owner/repo", pr: 50, headSha: "abc1234567890",
         prBody: "PR description", acceptanceCriteria: "#42", issueBody: "Issue description",
@@ -3423,7 +3385,7 @@ test("writeGateContext falls back to pointer mode when the diff exceeds the inli
       nameStatusOutput: "M\tsrc/big.mjs\n",
       diffOutput: `diff --git a/src/big.mjs b/src/big.mjs\n${bigDiffBody}\n`,
     };
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 51, headSha: "deadbeef123456" },
       { repoRoot },
     );
@@ -3446,7 +3408,7 @@ test("writeGateContext omits the Linked issue section for an issue-less PR (no c
   try {
     const config = draftConfig({ dynamicAngles: false });
     const diff = { nameStatusOutput: "M\tsrc/a.mjs\n", diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n" };
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 52, headSha: "cafef00d123456", prBody: "Just a PR body" },
       { repoRoot },
     );
@@ -3485,7 +3447,7 @@ test("writeGateContext: a lockfile's hunk is filtered out of the inlined diff, b
         "",
       ].join("\n"),
     };
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 53, headSha: "1234567890abcdef" },
       { repoRoot },
     );
@@ -3522,9 +3484,9 @@ test("writeGateContext: AC2 — the static-only leading span (before the diff se
       nameStatusOutput: "M\tsrc/a.mjs\nM\tyarn.lock\n",
       diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+SECOND, DIFFERENT version\ndiff --git a/yarn.lock b/yarn.lock\n+lockfile churn\n",
     };
-    const resultA = await writeWithPlan({ ...baseInput, diff: diffA }, { repoRoot });
+    const resultA = await writeLiteralContext({ ...baseInput, diff: diffA }, { repoRoot });
     const onDiskA = await readFile(path.resolve(repoRoot, resultA.evidencePath), "utf8");
-    const resultB = await writeWithPlan({ ...baseInput, diff: diffB }, { repoRoot });
+    const resultB = await writeLiteralContext({ ...baseInput, diff: diffB }, { repoRoot });
     const onDiskB = await readFile(path.resolve(repoRoot, resultB.evidencePath), "utf8");
 
     const diffHeadingIdx = onDiskA.indexOf("## Diff at reviewed head");
@@ -3842,9 +3804,10 @@ for (const failure of ["plan", "volatile", "live-sentinel", "write"]) {
       const input = {
         repo: "owner/repo", pr: 76, gate: "draft_gate", headSha: "abc1234567890",
         config, harness: "pi", acceptanceCriteria: "#1", issueBody: "original body",
+        angles: ["docs"], angleScopes: { docs: "docs-only" },
         diff: { nameStatusOutput: "M\tdocs/example.md\n", diffOutput: "diff --git a/docs/example.md b/docs/example.md\n+original\n" },
       };
-      const first = await writeWithPlan(input, { repoRoot });
+      const first = await writeLiteralContext(input, { repoRoot });
       const variantPath = first.artifact.briefingVariants["docs-only"];
       const paths = [first.path, first.prefixPath, first.evidencePath, first.volatilePath, first.requestPlanPath, first.artifact.scope.diffPath, variantPath]
         .map((p) => path.resolve(repoRoot, p));
@@ -3865,7 +3828,7 @@ for (const failure of ["plan", "volatile", "live-sentinel", "write"]) {
         await mkdir(path.resolve(repoRoot, first.volatilePath));
         expectedError = /EISDIR/;
       }
-      await assert.rejects(writeWithPlan(next, { repoRoot }), expectedError);
+      await assert.rejects(writeLiteralContext(next, { repoRoot }), expectedError);
       if (failure === "write") {
         assert.equal(await readGateContext(input, { repoRoot }), null);
         assert.match(await readFile(path.resolve(repoRoot, variantPath), "utf8"), /replacement body/);
@@ -3889,11 +3852,11 @@ test("writeGateContext invalidates the marker for a changed full diff even when 
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tpackage-lock.json\n", diffOutput: "diff --git a/package-lock.json b/package-lock.json\n+original\n" },
     };
-    const first = await writeWithPlan(input, { repoRoot });
+    const first = await writeLiteralContext(input, { repoRoot });
     const markerPath = path.resolve(repoRoot, first.path);
     const retainedMarker = path.join(repoRoot, "prior-marker.json");
     await link(markerPath, retainedMarker); // Retain the inode so unlink/recreate cannot reuse it.
-    const second = await writeWithPlan({ ...input, diff: { ...input.diff, diffOutput: input.diff.diffOutput.replace("+original", "+replacement") } }, { repoRoot });
+    const second = await writeLiteralContext({ ...input, diff: { ...input.diff, diffOutput: input.diff.diffOutput.replace("+original", "+replacement") } }, { repoRoot });
     const evidenceHash = (result) => result.artifact.requiredReads.find((read) => read.kind === "evidence").sha256;
     assert.equal(evidenceHash(second), evidenceHash(first), "filtering keeps the inlined evidence identical");
     assert.notEqual(second.prefixHash, first.prefixHash, "the prefix hash-binds the full diff");
@@ -3915,7 +3878,7 @@ test("writeGateContext persists a large filtered diff as Read-sized parts cut at
   try {
     // 5 files, ~30 KB each: several parts, no hunk above the cap.
     const diffOutput = splitFixtureDiff({ files: 5, hunksPerFile: 6, linesPerHunk: 40, width: 120 });
-    const result = await writeWithPlan({
+    const result = await writeLiteralContext({
       repo: "owner/repo", pr: 79, gate: "draft_gate", headSha: "abc1234567890",
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tsrc/f0.mjs\n", diffOutput },
@@ -3949,7 +3912,7 @@ test("writeGateContext marks a single hunk above the part cap as an oversized pa
   try {
     const small = splitFixtureDiff({ files: 1, hunksPerFile: 1, linesPerHunk: 3, width: 10 });
     const big = splitFixtureDiff({ files: 1, hunksPerFile: 1, linesPerHunk: 500, width: 120 }).replace(/f0\.mjs/g, "big.mjs");
-    const result = await writeWithPlan({
+    const result = await writeLiteralContext({
       repo: "owner/repo", pr: 80, gate: "draft_gate", headSha: "abc1234567890",
       config: draftConfig({ dynamicAngles: false }),
       diff: { nameStatusOutput: "M\tsrc/big.mjs\n", diffOutput: small + big },
@@ -5872,8 +5835,12 @@ test("writeGateContext (AC3): a docs-only-scoped angle emits a docs-only compani
         "",
       ].join("\n"),
     };
-    const result = await writeWithPlan(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 90, headSha: "abc1234567890" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 90, headSha: "abc1234567890",
+        angles: ["gate-evidence", "scope", "link-check"],
+        angleScopes: { "gate-evidence": "full", scope: "full", "link-check": "docs-only" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.angleScopes.scope, "full");
@@ -5931,8 +5898,12 @@ test("writeGateContext (#3095): a multi-part filtered diff lists every part path
       "",
     ].join("\n");
     const diff = { nameStatusOutput: "M\tsrc/f1.mjs\nM\tsrc/f2.mjs\nM\tsrc/f3.mjs\n", diffOutput: [1, 2, 3].map(file).join("") };
-    const result = await writeWithPlan(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     const parts = result.artifact.requiredReads.filter((r) => r.kind === "diff");
@@ -5978,8 +5949,12 @@ test("writeGateContext (AC3): a changed-files-scoped angle's companion points at
         "",
       ].join("\n"),
     };
-    const result = await writeWithPlan(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 91, headSha: "cafefeed123456",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.angleScopes.coverage, "changed-files");
@@ -6019,8 +5994,12 @@ test("writeGateContext: a scoped briefing variant lists the filtered-diff exclud
         "diff --git a/package-lock.json b/package-lock.json\n+LOCKFILE-MARKER\n",
       ].join(""),
     };
-    const result = await writeWithPlan(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 93, headSha: "cafefeed654321" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 93, headSha: "cafefeed654321",
+        angles: ["gate-evidence", "scope", "coverage"],
+        angleScopes: { "gate-evidence": "full", scope: "full", coverage: "changed-files" },
+      },
       { repoRoot },
     );
     const variantText = await readFile(path.resolve(repoRoot, result.artifact.briefingVariants["changed-files"]), "utf8");
@@ -6046,8 +6025,12 @@ test("writeGateContext (AC3): every resolved angle at scope full emits no briefi
   try {
     const config = draftConfig({ dynamicAngles: false });
     const diff = { nameStatusOutput: "M\tsrc/a.mjs\n", diffOutput: "diff --git a/src/a.mjs b/src/a.mjs\n+line\n" };
-    const result = await writeWithPlan(
-      { config, gate: "draft_gate", diff, repo: "owner/repo", pr: 92, headSha: "beadfeed123456" },
+    const result = await writeLiteralContext(
+      {
+        config, gate: "draft_gate", diff, repo: "owner/repo", pr: 92, headSha: "beadfeed123456",
+        angles: ["gate-evidence", "scope"],
+        angleScopes: { "gate-evidence": "full", scope: "full" },
+      },
       { repoRoot },
     );
     assert.equal(result.artifact.briefingVariants, undefined);
@@ -6618,40 +6601,6 @@ test("#1726 sequential:false keeps the maxConcurrent wave plan (no serialization
 // no direct test).
 // ---------------------------------------------------------------------------
 
-test("writeGateContext threads input.availableReviewers into the persisted artifact's fanout.preflight", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    // Static pool, no tiers: 6 angles + the mandatory "gate-evidence" floor =
-    // 7 angles → default maxAnglesPerGroup 5 auto-chunks into 2 groups
-    // (5+2), so requiredReviewers is 2 and a budget of 1 is short by 1.
-    const config = draftConfig({ dynamicAngles: false });
-    const result = await writeWithPlan(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
-        pr: 50,
-        headSha: "cafef00d1234",
-        availableReviewers: 1,
-      },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
-    assert.equal(result.artifact.fanout.preflight.availableReviewers, 1);
-    assert.equal(result.artifact.fanout.preflight.dispatch, false);
-    assert.equal(result.artifact.fanout.preflight.shortfall, 1);
-    assert.equal(result.artifact.fanout.preflight.reason, "budget_shortfall");
-
-    // Round-trips on disk — the persisted artifact carries the same preflight.
-    const onDisk = await readGateContext({ repo: "owner/repo", pr: 50, gate: "draft_gate", headSha: "cafef00d1234" }, { repoRoot });
-    assert.equal(onDisk.fanout.preflight.dispatch, false);
-    assert.equal(onDisk.fanout.preflight.shortfall, 1);
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
 test("main() threads --available-reviewers to the written artifact's fanout.preflight", async () => {
   const { repoRoot, headSha } = await makeBaseDiffRepo();
   try {
@@ -6673,50 +6622,6 @@ test("main() threads --available-reviewers to the written artifact's fanout.pref
     assert.equal(artifact.fanout.preflight.dispatch, false);
     assert.equal(artifact.fanout.preflight.shortfall, 1);
     assert.equal(artifact.fanout.preflight.reason, "budget_shortfall");
-  } finally {
-    await rm(repoRoot, { recursive: true, force: true });
-  }
-});
-
-test("writeGateContext threads input.carriedAngles into the persisted artifact's fanout.preflight (mutation pin: deleting the carriedAngles pass-through at the plan->resolveFanoutDispatch seam must fail this test)", async () => {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-"));
-  try {
-    // Same 7-angle static pool as the availableReviewers test above (mandatory
-    // angles sort first, so the pool is [gate-evidence, scope, coverage,
-    // correctness, docs, link-check, config-drift] and the 3-angle-per-group
-    // chunking yields 3 groups: [gate-evidence+scope+coverage],
-    // [correctness+docs+link-check], [config-drift]). Carrying forward the
-    // WHOLE 2nd group ("correctness"/"docs"/"link-check") drops
-    // requiredReviewers from 3 to 2, so a budget of 2 — which would shortfall
-    // by 1 without carriedAngles — now dispatches clean. This exercises the
-    // multi-angle all-carried exclusion path (not just a singleton group).
-    const config = draftConfig({ dynamicAngles: false });
-    // Phase 1 first: a carried body-reading angle needs a recorded body baseline to stay carried.
-    const phase1 = { config, gate: "draft_gate", diff: DOCS_ONLY_DIFF, repo: "owner/repo", pr: 52, headSha: "cafef00d5678" };
-    await writeWithPlan(phase1, { repoRoot });
-    const result = await writeWithPlan(
-      {
-        config,
-        gate: "draft_gate",
-        diff: DOCS_ONLY_DIFF,
-        repo: "owner/repo",
-        pr: 52,
-        headSha: "cafef00d5678",
-        availableReviewers: 2,
-        carriedAngles: ["correctness", "docs", "link-check"],
-      },
-      { repoRoot },
-    );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
-    assert.equal(result.artifact.fanout.preflight.dispatch, true);
-    assert.equal(result.artifact.fanout.preflight.shortfall, null);
-    assert.deepEqual(result.artifact.fanout.preflight.carriedAngles, ["correctness", "docs", "link-check"]);
-
-    // Round-trips on disk — the persisted artifact carries the same preflight.
-    const onDisk = await readGateContext({ repo: "owner/repo", pr: 52, gate: "draft_gate", headSha: "cafef00d5678" }, { repoRoot });
-    assert.equal(onDisk.fanout.preflight.requiredReviewers, 2);
-    assert.equal(onDisk.fanout.preflight.dispatch, true);
-    assert.deepEqual(onDisk.fanout.preflight.carriedAngles, ["correctness", "docs", "link-check"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -6809,7 +6714,7 @@ test("writeGateContext threads input.config into the persisted request plan's re
         },
       },
     };
-    const result = await writeWithPlan(
+    const result = await writeLiteralContext(
       {
         config,
         harness: "pi",
@@ -6818,6 +6723,7 @@ test("writeGateContext threads input.config into the persisted request plan's re
         repo: "owner/repo",
         pr: 59,
         headSha: "cafef00d9999",
+        angles: ["correctness", "docs"],
       },
       { repoRoot },
     );
@@ -6976,12 +6882,11 @@ test("readCompletedAnglesForHead: resolves a RELATIVE tmpRoot against the runtim
 test("writeGateContext threads { repoRoot } into its own readCompletedAnglesForHead call (mutation pin: dropping either call site's { repoRoot } pass-through must fail this test)", async () => {
   // The round-2 fixture above pins readCompletedAnglesForHead's OWN parameter
   // directly; it does not exercise the two production call sites that pass
-  // { repoRoot } through — the plan helper and main(). Deleting either
-  // pass-through would silently restore the cwd-dependent scan while every
-  // other test in this suite (none of which reference completedAngles) stays
-  // green. This seeds a clean artifact under a RELATIVE tmpRoot ("tmp", the
-  // default) resolved against a repoRoot distinct from process.cwd(), and
-  // proves the plan helper's own scan picks it up end to end.
+  // { repoRoot } through, in main(). Deleting the pass-through would silently
+  // restore the cwd-dependent scan while every other test in this suite
+  // stays green. This seeds a clean artifact under a RELATIVE tmpRoot ("tmp",
+  // the default) resolved against a repoRoot distinct from process.cwd(), and
+  // proves main()'s own scan picks it up end to end.
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-composition-"));
   try {
     assert.notEqual(repoRoot, process.cwd());
@@ -7002,7 +6907,7 @@ test("writeGateContext threads { repoRoot } into its own readCompletedAnglesForH
     // exclusion (from a completed-at-this-head scan, not from carriedAngles)
     // is directly observable in pendingGroups/requiredReviewers.
     config.gates.fanout = { maxAnglesPerGroup: 1 };
-    const result = await writeWithPlan(
+    const result = await runMain(
       { config, gate, diff: null, repo, pr, headSha },
       { repoRoot },
     );
@@ -7011,7 +6916,7 @@ test("writeGateContext threads { repoRoot } into its own readCompletedAnglesForH
       result.artifact.fanout.pendingGroups.some((g) => g.angles.includes("docs")),
       false,
     );
-    assert.equal(result.artifact.fanout.preflight.requiredReviewers, 2);
+    assert.equal(result.artifact.fanout.preflight.requiredReviewers, result.artifact.fanout.pendingGroups.length);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -7038,7 +6943,7 @@ test("writeGateContext: a findings_present unit is absent from fanout.pendingGro
     );
     const config = draftConfig({ dynamicAngles: false, angles: ["scope", "docs", "srp"], mandatoryAngles: ["gate-evidence"] });
     config.gates.fanout = { maxAnglesPerGroup: 1 };
-    const result = await writeWithPlan({ config, gate, diff: null, repo, pr, headSha }, { repoRoot });
+    const result = await runMain({ config, gate, diff: null, repo, pr, headSha }, { repoRoot });
     const pending = result.artifact.fanout.pendingGroups.flatMap((g) => g.angles);
     assert.equal(pending.includes("docs"), false);
     assert.equal(pending.includes("scope"), true);
@@ -7287,8 +7192,8 @@ test("CLI selects Codex from the active session for both gate plans", async () =
 test("writeGateContext forwards an explicit Codex harness", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-api-codex-"));
   try {
-    const result = await writeWithPlan({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890",
+    const result = await writeLiteralContext({
+      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
       harness: "codex", config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
     }, { repoRoot });
     assert.equal(result.artifact.harness, "codex");
@@ -7306,8 +7211,8 @@ test("writeGateContext inherits the active Codex harness when omitted", async ()
   process.env.CODEX_THREAD_ID = "test-codex-thread";
   delete process.env.CLAUDECODE;
   try {
-    const result = await writeWithPlan({
-      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890",
+    const result = await writeLiteralContext({
+      repo: "owner/repo", pr: 86, gate: "draft_gate", headSha: "abc1234567890", angles: ["correctness"],
       config: { gates: { draft: { angles: [{ name: "correctness" }] } } },
     }, { repoRoot });
     assert.equal(result.artifact.harness, "codex");
@@ -9342,7 +9247,7 @@ async function seedCompleteBodyRound(repoRoot, scopes = Object.values(bodyRerunU
 test("readCompletedAnglesForHead drops the always-surface angles only when the pr-body digest changed", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-completed-"));
   try {
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot, []);
     const prior = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
@@ -9358,7 +9263,7 @@ test("readCompletedAnglesForHead drops the always-surface angles only when the p
 test("readCompletedAnglesForHead drops findings_present body-reading angles when the pr-body digest changed", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-findings-completed-"));
   try {
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     for (const angle of ["holistic", "renderer-security", "scope"]) {
       await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "findings_present", headSha: BODY_RERUN_SHA, findings: [{ severity: "low", summary: "A finding." }] }), "utf8");
@@ -9382,7 +9287,7 @@ async function postedPreApprovalRound(item, sentinelUnits = [], shape = {}) {
     const base = bodyRerunInput(prBody, shape);
     return { ...base, gate: "pre_approval_gate", issueRef: "#9", issueBody, config: { ...base.config, gates: { ...base.config.gates, preApproval: base.config.gates.draft } } };
   };
-  const first = await writeWithPlan(input("Original", "one"), { repoRoot });
+  const first = await runMain(input("Original", "one"), { repoRoot });
   const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA }));
   await mkdir(reviews, { recursive: true });
   // The dispatch record of the body-reading unit marks the round as dispatched; it has no live sentinel.
@@ -9399,7 +9304,7 @@ async function postedPreApprovalRound(item, sentinelUnits = [], shape = {}) {
   await mkdir(path.dirname(ledger), { recursive: true });
   const prBodySha256 = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
   await writeFile(ledger, JSON.stringify({ repo: "owner/repo", pr: 90, gate: "pre_approval_gate", headSha: BODY_RERUN_SHA, verdict: "findings_present", prBodySha256, findings: [item] }), "utf8");
-  return { repoRoot, first, rebuild: () => writeWithPlan(input("Edited", "two"), { repoRoot }), ledger };
+  return { repoRoot, first, rebuild: () => runMain(input("Edited", "two"), { repoRoot }), ledger };
 }
 
 test("a posted pre_approval_gate round of PR-body act items retires on a body edit that changes the prefix (#3684)", async () => {
@@ -9478,9 +9383,9 @@ test("a posted pre_approval_gate round with a code act item still refuses a pref
 test("a body-only rebuild retires only the completed body-reading units and keeps the other unit live", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-retire-"));
   try {
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
-    const second = await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.equal(second.prefixHash, first.prefixHash);
     assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     const live = await readdir(path.join(repoRoot, "tmp"));
@@ -9502,19 +9407,19 @@ test("a body-only rebuild retires only the completed body-reading units and keep
 test("a body-only rebuild refuses while a body unit is in flight, leaves other gates and an unchanged body alone", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-inflight-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const other = `checkpoint-context-sentinel-pre-approval-gate-group-process-${BODY_RERUN_SHA}.json`;
     await writeFile(path.join(repoRoot, "tmp", other), "{}\n", "utf8");
     const snapshot = async () => (await readdir(path.join(repoRoot, "tmp"))).sort();
     const before = await snapshot();
     // An unchanged body moves nothing.
-    const same = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const same = await runMain(bodyRerunInput("Original"), { repoRoot });
     assert.equal(same.bodyOnlyRerun, undefined);
     assert.deepEqual(await snapshot(), before);
     // A missing artifact makes the process unit in flight.
     await rm(path.join(reviews, "pr-description.json"));
-    await assert.rejects(writeWithPlan(bodyRerunInput("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN/);
       assert.ok(err.message.includes(bodyRerunUnits.process), err.message);
       return true;
@@ -9530,10 +9435,10 @@ test("a body-only rebuild refuses on a broken live-sentinel scan", { skip: SKIP_
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-scanerr-"));
   const tmpDir = path.join(repoRoot, "tmp");
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
     await chmod(tmpDir, 0o111);
-    await assert.rejects(writeWithPlan(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*live-sentinel scan failed/s);
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*live-sentinel scan failed/s);
   } finally {
     await chmod(tmpDir, 0o755).catch(() => {});
     await rm(repoRoot, { recursive: true, force: true });
@@ -9543,9 +9448,9 @@ test("a body-only rebuild refuses on a broken live-sentinel scan", { skip: SKIP_
 test("a body edit moves the always-angle artifacts of a completed unit that has no live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-nosentinel-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
-    const second = await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     for (const angle of ["scope", "pr-description", "gate-evidence", "renderer-security"]) assert.ok(!existsSync(path.join(reviews, `${angle}.json`)), `${angle} artifact moved`);
     assert.ok(existsSync(path.join(reviews, "holistic.json")));
     assert.deepEqual(second.bodyOnlyRerun.scopes, []);
@@ -9562,7 +9467,7 @@ test("a missing prior context counts as a changed body for the always-angle arti
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
     assert.deepEqual((await readCompletedAnglesForHead({ ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config })).sort(), ["holistic"]);
-    const built = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const built = await runMain(bodyRerunInput("Original"), { repoRoot });
     assert.deepEqual(built.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     assert.ok(!existsSync(path.join(reviews, "renderer-security.json")));
     assert.ok(existsSync(path.join(reviews, "holistic.json")));
@@ -9574,11 +9479,11 @@ test("a missing prior context counts as a changed body for the always-angle arti
 test("a malformed input throws before a body-only rebuild retires any unit", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-malformed-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(writeWithPlan({ ...bodyRerunInput("Edited"), validationPosture: "line one\nline two" }, { repoRoot }), /validationPosture must not contain a newline/);
+    await assert.rejects(runMain({ ...bodyRerunInput("Edited"), validationPosture: "line one\nline two" }, { repoRoot }), /validationPosture must not contain a newline/);
     assert.deepEqual(await snapshot(), before);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9588,11 +9493,11 @@ test("a malformed input throws before a body-only rebuild retires any unit", asy
 test("a body-only rebuild treats an artifact older than its sentinel as in flight", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-stale-artifact-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const old = new Date(Date.now() - 60_000);
     await utimes(path.join(reviews, "pr-description.json"), old, old);
-    await assert.rejects(writeWithPlan(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -9601,10 +9506,10 @@ test("a body-only rebuild treats an artifact older than its sentinel as in fligh
 test("a body-only rebuild keeps a finished non-body unit whose artifact is findings_present and its live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-findings-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: "holistic", verdict: "findings_present", headSha: BODY_RERUN_SHA, findings: [{ severity: "low", summary: "A finding." }] }), "utf8");
-    const second = await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.deepEqual(second.artifact.fanout.pendingGroups.map((g) => g.name).sort(), ["process", "renderer-security"]);
     assert.deepEqual(second.bodyOnlyRerun.scopes.sort(), [bodyRerunUnits.process, bodyRerunUnits.rendererSecurity].sort());
     const live = await readdir(path.join(repoRoot, "tmp"));
@@ -9618,10 +9523,10 @@ test("a body-only rebuild keeps a finished non-body unit whose artifact is findi
 test("a body-only rebuild retires a finished pending non-body unit whose artifact is blocked and its live sentinel", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-blocked-nonbody-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: "holistic", verdict: "blocked", headSha: BODY_RERUN_SHA, findings: [], unreviewedAngles: ["holistic"], reason: "budget" }), "utf8");
-    const second = await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    const second = await runMain(bodyRerunInput("Edited"), { repoRoot });
     assert.ok(second.bodyOnlyRerun.scopes.includes(bodyRerunUnits.holistic));
     const live = await readdir(path.join(repoRoot, "tmp"));
     assert.equal(live.includes(`checkpoint-context-sentinel-${bodyRerunUnits.holistic}-${BODY_RERUN_SHA}.json`), false, "the sentinel moved");
@@ -9633,7 +9538,7 @@ test("a body-only rebuild retires a finished pending non-body unit whose artifac
 test("a body edit drops the verifiedItems angles acceptance-criteria and pr-checklist from the completed set", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-verified-"));
   try {
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     for (const angle of ["acceptance-criteria", "pr-checklist"]) {
       await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [], verifiedItems: [] }), "utf8");
@@ -9652,21 +9557,24 @@ test("a body edit drops the verifiedItems angles acceptance-criteria and pr-chec
 test("a carried body-reading angle survives a same-body Phase 2 rebuild but not one after a Phase 1 body edit (writeGateContext)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-carried-seq-"));
   try {
+    // main() refuses to carry an always-run angle (holistic), so "kiss" is the carried angle that does not read the PR body.
+    const input = (body) => bodyRerunInput(body, { angles: [...BODY_RERUN_ANGLES, "kiss"] });
     const carriedAfter = async (bodies) => {
-      for (const body of bodies) await writeWithPlan(bodyRerunInput(body), { repoRoot });
-      const { artifact } = await writeWithPlan({ ...bodyRerunInput(bodies.at(-1)), carriedAngles: ["scope", "holistic"] }, { repoRoot });
+      for (const body of bodies) await runMain(input(body), { repoRoot });
+      const { artifact } = await runMain({ ...input(bodies.at(-1)), carriedAngles: ["scope", "kiss"] }, { repoRoot });
       return artifact.fanout.preflight.carriedAngles;
     };
     // Phase 1 on the edited body, then the carried rebuild: the Phase 1 build must not erase the edit.
-    assert.deepEqual(await carriedAfter(["Original", "Edited"]), ["holistic"]);
+    assert.deepEqual(await carriedAfter(["Original", "Edited"]), ["kiss"]);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
   const sameBody = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-carried-same-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot: sameBody });
-    const { artifact } = await writeWithPlan({ ...bodyRerunInput("Original"), carriedAngles: ["scope", "holistic"] }, { repoRoot: sameBody });
-    assert.deepEqual([...artifact.fanout.preflight.carriedAngles].sort(), ["holistic", "scope"]);
+    const input = (body) => bodyRerunInput(body, { angles: [...BODY_RERUN_ANGLES, "kiss"] });
+    await runMain(input("Original"), { repoRoot: sameBody });
+    const { artifact } = await runMain({ ...input("Original"), carriedAngles: ["scope", "kiss"] }, { repoRoot: sameBody });
+    assert.deepEqual([...artifact.fanout.preflight.carriedAngles].sort(), ["kiss", "scope"]);
   } finally {
     await rm(sameBody, { recursive: true, force: true });
   }
@@ -9696,7 +9604,7 @@ test("dropBodyReadingCarriedAngles: no recorded baseline counts as changed, like
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
     const carried = ["correctness", "scope", "holistic"];
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config }), ["holistic"]);
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const prior = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: "f".repeat(64) }, { repoRoot, config: bodyRerunInput("").config }), ["holistic"]);
     assert.deepEqual(await dropBodyReadingCarriedAngles(carried, { ...id, prBodySha256: prior }, { repoRoot, config: bodyRerunInput("").config }), carried);
@@ -9708,7 +9616,7 @@ test("dropBodyReadingCarriedAngles: no recorded baseline counts as changed, like
 test("every angle whose prompt reads the PR body is excluded from the completed set after a pr-body digest change", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-reading-set-"));
   try {
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot, []);
     const bodyReading = ["contradiction-lens", "scope", "correctness"];
     for (const angle of bodyReading) {
@@ -9741,7 +9649,7 @@ test("a body-only rebuild refuses on a split-group sub-unit whose clean artifact
       ] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const units = expandDispatchUnits(input("x").config.gates.fanout.groups, new Set(["process", "wide"]));
     assert.equal(units.length, 3, "process plus the 5 + 1 split of wide");
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
@@ -9752,7 +9660,7 @@ test("a body-only rebuild refuses on a split-group sub-unit whose clean artifact
     const old = new Date(Date.now() - 60_000);
     await utimes(path.join(reviews, "holistic.json"), old, old);
     const before = (await readdir(path.join(repoRoot, "tmp"))).sort();
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
       assert.ok(err.message.includes("unit draft-gate-holistic"), err.message);
       return true;
@@ -9768,11 +9676,11 @@ test("an abbreviated head on the no-sentinel body-only path refuses with the ful
   const abbreviated = BODY_RERUN_SHA.slice(0, 12);
   const input = (prBody) => ({ ...bodyRerunInput(prBody), headSha: abbreviated });
   try {
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: abbreviated }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(reviews, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "clean", headSha: abbreviated, findings: [] }), "utf8");
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*FULL 40- or 64-char head SHA.*--head-sha/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*FULL 40- or 64-char head SHA.*--head-sha/s);
     assert.ok(existsSync(path.join(reviews, "pr-description.json")), "a refusal moves no file");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9783,17 +9691,24 @@ test("a PR-body spec edit under live sentinels refuses and moves nothing", async
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-"));
   const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "none" });
   try {
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
     assert.deepEqual(await snapshot(), before);
-    // The same edit passes when a linked issue carries the spec.
-    const linked = await writeWithPlan({ ...bodyRerunInput("Edited"), acceptanceCriteriaSource: "linked-issue" }, { repoRoot });
-    assert.ok(linked.bodyOnlyRerun);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
+  }
+  // The same edit passes when a linked issue carries the spec (its body is part of the evidence, so the whole sequence runs linked).
+  const linkedRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-linked-"));
+  try {
+    await runMain(bodyRerunInput("Original"), { repoRoot: linkedRoot });
+    await seedCompleteBodyRound(linkedRoot);
+    const linked = await runMain(bodyRerunInput("Edited"), { repoRoot: linkedRoot });
+    assert.ok(linked.bodyOnlyRerun);
+  } finally {
+    await rm(linkedRoot, { recursive: true, force: true });
   }
 });
 
@@ -9827,12 +9742,12 @@ test("a body-only rebuild with a --known-findings capture that gained a thread i
 test("a body-only rebuild refuses while a non-body unit is in flight and moves nothing", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-nonbody-inflight-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await rm(path.join(reviews, "holistic.json"));
     const snapshot = async () => [...(await readdir(path.join(repoRoot, "tmp"))).sort(), ...(await readdir(reviews)).sort()];
     const before = await snapshot();
-    await assert.rejects(writeWithPlan(bodyRerunInput("Edited"), { repoRoot }), (err) => {
+    await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), (err) => {
       assert.match(err.message, /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
       assert.ok(err.message.includes(bodyRerunUnits.holistic), err.message);
       return true;
@@ -9847,9 +9762,9 @@ test("a PR-body spec edit refuses when hasClosingIssue is false on the fetch pat
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-fetch-"));
   const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", hasClosingIssue: false });
   try {
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -9863,9 +9778,9 @@ test("a PR-body spec edit refuses when the caller supplied an acceptance-criteri
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-spec-provided-"));
   const input = (prBody) => ({ ...bodyRerunInput(prBody), acceptanceCriteriaSource: "provided", bodyNamesClosingIssue: false });
   try {
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     await seedCompleteBodyRound(repoRoot);
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*spec of record.*Retire the round/s);
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -9924,11 +9839,11 @@ test("a body-only rebuild refuses a unit whose artifact is truncated or names an
     ]) {
       const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-invalid-artifact-"));
       try {
-        await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+        await runMain(bodyRerunInput("Original"), { repoRoot });
         const reviews = await seedCompleteBodyRound(repoRoot);
         await writeFile(path.join(reviews, `${angle}.json`), content, "utf8");
         const before = (await readdir(path.join(repoRoot, "tmp"))).sort();
-        await assert.rejects(writeWithPlan(bodyRerunInput("Edited"), { repoRoot }), new RegExp(`GATE-EXEC-BODY-ONLY-RERUN.*unit ${unit} is in flight`, "s"), `${angle} ${label}`);
+        await assert.rejects(runMain(bodyRerunInput("Edited"), { repoRoot }), new RegExp(`GATE-EXEC-BODY-ONLY-RERUN.*unit ${unit} is in flight`, "s"), `${angle} ${label}`);
         assert.deepEqual((await readdir(path.join(repoRoot, "tmp"))).sort(), before, `${angle} ${label}: no sentinel retired`);
       } finally {
         await rm(repoRoot, { recursive: true, force: true });
@@ -9947,13 +9862,13 @@ test("a body-only rebuild retires a unit whose body-reading angle round 1 carrie
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["scope"] };
     };
     // The first build records the sticky baseline; the second keeps the carried body-reading angle against it.
-    await writeWithPlan(input("Original"), { repoRoot });
-    assert.deepEqual((await writeWithPlan(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
+    await runMain(input("Original"), { repoRoot });
+    assert.deepEqual((await runMain(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["srp", "ocp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    const edited = await writeWithPlan(input("Edited"), { repoRoot });
+    const edited = await runMain(input("Edited"), { repoRoot });
     assert.deepEqual(edited.bodyOnlyRerun.scopes, ["draft-gate-group-design"], "the unit retires instead of refusing as in flight");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9969,14 +9884,14 @@ test("a body-only rebuild treats a blocked reviewer artifact as a finished unit 
       config.gates.fanout = { groups: [{ name: "design", angles: ["scope", "srp", "ocp"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["scope", "srp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
     // emit-reviewer-blocked.mjs writes verdict "blocked" with no findings.
     await writeFile(path.join(reviews, "ocp.json"), JSON.stringify({ angle: "ocp", verdict: "blocked", headSha: BODY_RERUN_SHA, findings: [], unreviewedAngles: ["ocp"], reason: "budget" }), "utf8");
-    const edited = await writeWithPlan(input("Edited"), { repoRoot });
+    const edited = await runMain(input("Edited"), { repoRoot });
     assert.deepEqual(edited.bodyOnlyRerun.scopes, ["draft-gate-group-design"], "the finished blocked unit retires instead of refusing as in flight");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -9993,12 +9908,12 @@ test("a body-only rebuild derives the in-flight membership after the carry filte
       config.gates.fanout = { groups: [{ name: "design-solid", angles: solid }, { name: "scope-input", angles: ["scope"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["soc"] };
     };
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     await writeFile(path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-solid-${BODY_RERUN_SHA}.json`), "{}\n", "utf8");
     for (const angle of ["srp", "ocp"]) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await writeWithPlan(input("Edited"), { repoRoot });
+    await runMain(input("Edited"), { repoRoot });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -10013,12 +9928,12 @@ test("a body-only rebuild looks up the sentinel of the dispatched membership and
       config.gates.fanout = { groups: [{ name: "design", angles: ["scope", "srp"] }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, carriedAngles: ["scope"] };
     };
-    await writeWithPlan(input("Original"), { repoRoot });
-    assert.deepEqual((await writeWithPlan(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
+    await runMain(input("Original"), { repoRoot });
+    assert.deepEqual((await runMain(input("Original"), { repoRoot })).artifact.fanout.preflight.carriedAngles, ["scope"]);
     // Round 1 dispatched only srp, so its live sentinel is keyed by the angle, not by the group; no srp artifact exists yet.
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-srp-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-srp is in flight/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-srp is in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10035,14 +9950,14 @@ test("a body-only rebuild refuses when one delta-suffixed angle's artifact is st
       config.gates.fanout = { groups: [{ name: "design", angles }] };
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody };
     };
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
     const reviews = path.resolve(repoRoot, buildGateReviewsDir({ repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA }));
     await mkdir(reviews, { recursive: true });
     // Both artifacts name the A angle: B's file must not count as finished on A's say-so (both collapse to base "scope").
     for (const angle of angles) await writeFile(path.join(reviews, `${angle}.json`), JSON.stringify({ angle: angles[0], verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await assert.rejects(writeWithPlan(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
+    await assert.rejects(runMain(input("Edited"), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10059,11 +9974,11 @@ test("a body-only rebuild checks the dispatched group membership when the rebuil
       return { config, gate: "draft_gate", diff: null, repo: "owner/repo", pr: 90, headSha: BODY_RERUN_SHA, prBody, ...(carriedAngles ? { carriedAngles } : {}) };
     };
     // Round 1 carries nothing and dispatches the whole group, so its live sentinel is the group's.
-    await writeWithPlan(input("Original"), { repoRoot });
+    await runMain(input("Original"), { repoRoot });
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-group-design-${BODY_RERUN_SHA}.json`);
     await writeFile(sentinel, "{}\n", "utf8");
     // The rebuild carries ocp: the current set would look up draft-gate-srp and miss the live group sentinel.
-    await assert.rejects(writeWithPlan(input("Edited", ["ocp"]), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
+    await assert.rejects(runMain(input("Edited", ["ocp"]), { repoRoot }), /GATE-EXEC-BODY-ONLY-RERUN.*unit draft-gate-group-design is in flight/s);
     assert.ok(existsSync(sentinel), "the live sentinel stays");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -10132,11 +10047,11 @@ test("the sticky pr-body baseline survives a failed context write (issue 3080 AC
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-sticky-"));
   try {
     const id = { repo: "owner/repo", pr: 90, gate: "draft_gate", headSha: BODY_RERUN_SHA };
-    const first = await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    const first = await runMain(bodyRerunInput("Original"), { repoRoot });
     const original = first.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     // The failure path removes the context file before the retry runs.
     await rm(path.join(repoRoot, buildGateContextPath(id)), { force: true });
-    const retry = await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    const retry = await runMain(bodyRerunInput("Edited"), { repoRoot });
     const edited = retry.artifact.requiredReads.find((r) => r.kind === "pr-body").sha256;
     assert.notEqual(edited, original);
     const config = bodyRerunInput("").config;
@@ -10179,10 +10094,10 @@ test("readsPrBody recognises every PR-body phrasing in an angle prompt (issue 30
 test("a body-only rebuild accepts an artifact whose angle differs only by case or whitespace (issue 3080)", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-body-angle-norm-"));
   try {
-    await writeWithPlan(bodyRerunInput("Original"), { repoRoot });
+    await runMain(bodyRerunInput("Original"), { repoRoot });
     const reviews = await seedCompleteBodyRound(repoRoot);
     await writeFile(path.join(reviews, "holistic.json"), JSON.stringify({ angle: " Holistic ", verdict: "clean", headSha: BODY_RERUN_SHA, findings: [] }), "utf8");
-    await writeWithPlan(bodyRerunInput("Edited"), { repoRoot });
+    await runMain(bodyRerunInput("Edited"), { repoRoot });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }

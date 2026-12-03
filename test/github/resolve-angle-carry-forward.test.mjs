@@ -17,7 +17,7 @@ import {
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
 import { buildLogPath, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
-import { buildCarryForwardPlanPath, main as writeGateContextMain, rationaleFromResolver, readFullLabel, readGateContext, resolveFanoutDispatch, resolveHeadAngles, resolveReviewGateAngles, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
+import { buildCarryForwardPlanPath, main as writeGateContextMain, readFullLabel, readGateContext, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
 // Scrub inherited global/system git config and any leaked GIT_DIR/GIT_WORK_TREE
 // so host-side commit signing, hooks, templates, or an exported repo pointer
@@ -1816,16 +1816,8 @@ for (const [fileClass, opts, want] of [
 // Issue 3647: the dispatch set is the head-resolved angles plus every mustRerun angle of the keyed plan.
 const planId = { repo: "owner/repo", pr: 12, gate: "draft_gate", headSha: "abc1234567890" };
 const orphanRow = [{ angle: "orphan-angle", reason: "no_perangle_row" }];
-// The head angles, the must-rerun union and the fan-out plan, through the seams main() runs (resolveHeadAngles or resolveReviewGateAngles, unionMustRerunAngles, resolveFanoutDispatch).
-async function unionAt(input, repoRoot) {
-  const { gate, config } = input;
-  const head = gate === "review"
-    ? rationaleFromResolver(resolveReviewGateAngles(config, {}))
-    : rationaleFromResolver(await resolveHeadAngles(config, gate, { fullLabel: true, seamInput: input }, repoRoot));
-  const union = await unionMustRerunAngles(head.resolvedAngles, input, { repoRoot, config });
-  const resolvedAngles = union.angles;
-  return { resolvedAngles, rationale: unionRationale(head.rationale, union), fanout: resolveFanoutDispatch(config, gate === "review" ? "draft" : gate === "draft_gate" ? "draft" : "preApproval", resolvedAngles, { fullLabel: true, singleWave: gate !== "review" }) };
-}
+// The union of the literal head angles (every fixture resolves only "correctness") and the keyed plan's mustRerun angles.
+const unionAt = (input, repoRoot) => unionMustRerunAngles(["correctness"], input, { repoRoot, config: input.config });
 
 async function withPlanContext(plan, gate, fn, orphanEntry = { name: "orphan-angle", persona: "review", prompt: "p" }) {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-"));
@@ -1839,8 +1831,8 @@ async function withPlanContext(plan, gate, fn, orphanEntry = { name: "orphan-ang
         await mkdir(path.dirname(planPath), { recursive: true });
         await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], ...plan }));
       },
-      build: async () => (await unionAt(input, repoRoot)).resolvedAngles,
-      buildArtifact: () => unionAt(input, repoRoot),
+      build: async () => (await unionAt(input, repoRoot)).angles,
+      buildUnion: () => unionAt(input, repoRoot),
     });
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -1855,26 +1847,23 @@ test("the mustRerun union adds a mustRerun orphan angle only on the rebuild afte
   });
 });
 
-test("the mustRerun union records an added rationale row for a union-added angle and a skipped row for an unconfigured one", async () => {
+test("the mustRerun union names a union-added angle as added and an unconfigured one as skipped", async () => {
   const plan = { mustRerun: [...orphanRow, { angle: "ghost-angle", reason: "x" }] };
-  await withPlanContext(plan, "draft_gate", async ({ writePlan, buildArtifact }) => {
+  await withPlanContext(plan, "draft_gate", async ({ writePlan, buildUnion }) => {
     await writePlan();
-    const artifact = await buildArtifact();
-    assert.deepEqual(artifact.resolvedAngles, ["correctness", "orphan-angle"]);
-    assert.deepEqual(artifact.rationale.filter((r) => r.angle !== "correctness"), [
-      { angle: "orphan-angle", action: "added", reason: "carry_forward_must_rerun" },
-      { angle: "ghost-angle", action: "dropped", reason: "skipped: no_resolvable_prompt_or_disabled_entry" },
-    ]);
-    assert.ok(artifact.fanout.preflight.pendingGroups.some((g) => JSON.stringify(g).includes("orphan-angle")));
+    const union = await buildUnion();
+    assert.deepEqual(union.angles, ["correctness", "orphan-angle"]);
+    assert.deepEqual(union.added, ["orphan-angle"]);
+    assert.deepEqual(union.skipped, ["ghost-angle"]);
   });
 });
 
 test("the mustRerun union skips an angle whose only config entry is enabled false", async () => {
-  await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, buildArtifact }) => {
+  await withPlanContext({ mustRerun: orphanRow }, "draft_gate", async ({ writePlan, buildUnion }) => {
     await writePlan();
-    const artifact = await buildArtifact();
-    assert.deepEqual(artifact.resolvedAngles, ["correctness"]);
-    assert.ok(artifact.rationale.some((r) => r.angle === "orphan-angle" && r.reason.startsWith("skipped:")));
+    const union = await buildUnion();
+    assert.deepEqual(union.angles, ["correctness"]);
+    assert.deepEqual(union.skipped, ["orphan-angle"]);
   }, { name: "orphan-angle", persona: "review", prompt: "p", enabled: false });
 });
 
@@ -1886,8 +1875,8 @@ test("the mustRerun union matches angle names case-insensitively across gates", 
     const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
     await mkdir(path.dirname(planPath), { recursive: true });
     await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "foo", reason: "x" }] }));
-    const artifact = await unionAt({ config, ...id }, repoRoot);
-    assert.ok(artifact.resolvedAngles.map((a) => a.toLowerCase()).includes("foo"));
+    const union = await unionAt({ config, ...id }, repoRoot);
+    assert.ok(union.angles.map((a) => a.toLowerCase()).includes("foo"));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1905,14 +1894,18 @@ test("write-gate-context main() adds the mustRerun orphan angle from the keyed p
     await writeFile(path.join(repoRoot, ".devloops.yaml"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: correctness\n  spike:\n    angles:\n      - name: orphan-angle\n        persona: review\n        prompt: p\n", "utf8");
     const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
     await mkdir(path.dirname(planPath), { recursive: true });
-    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: orphanRow }));
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [...orphanRow, { angle: "ghost-angle", reason: "x" }] }));
     const run = async (_command, args) => (args[0] === "pr" && args[1] === "view"
       ? { code: 0, stdout: JSON.stringify({ body: "b", closingIssuesReferences: [], baseRefName: "main", labels: [{ name: "gate:full" }] }), stderr: "" }
       : { code: 0, stdout: JSON.stringify({ body: "b" }), stderr: "" });
     await writeGateContextMain(["--repo", id.repo, "--pr", String(id.pr), "--gate", id.gate, "--head-sha", id.headSha], { repoRoot, run, checkBaseFreshness: async () => ({ ok: true, status: "base_current", base: "main" }) });
     const artifact = await readGateContext(id, { repoRoot });
     assert.ok(artifact.resolvedAngles.includes("orphan-angle"));
-    assert.ok(artifact.rationale.some((r) => r.angle === "orphan-angle" && r.action === "added"));
+    assert.deepEqual(artifact.rationale.filter((r) => ["orphan-angle", "ghost-angle"].includes(r.angle)), [
+      { angle: "orphan-angle", action: "added", reason: "carry_forward_must_rerun" },
+      { angle: "ghost-angle", action: "dropped", reason: "skipped: no_resolvable_prompt_or_disabled_entry" },
+    ]);
+    assert.ok(artifact.fanout.preflight.pendingGroups.some((g) => JSON.stringify(g).includes("orphan-angle")));
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
