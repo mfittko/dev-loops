@@ -101,7 +101,7 @@ export function readBaseValidation(repoRoot) {
   return { validation: resolveValidationConfig({ validation: parsed.data }), absent };
 }
 
-export const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode or validation.fullCommand in .devloops.";
+const NOT_CONFIGURED_WARNING = "validation not performed: no validation is configured and the PR head has no CI checks. Set validation.mode or validation.fullCommand in .devloops.";
 
 // The checkout's own `.devloops` family file (loader order, first existing file
 // wins), so both sides of the comparison read the same layer: the merged loader
@@ -249,14 +249,16 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
       const ciStatus = ci.headSha?.toLowerCase() === options.headSha ? deriveLoopCiStatusFromRollup(ci.rollup).status : "wrong-head";
       if (ciStatus === "wrong-head") return incomplete(`PR head ${ci.headSha} differs from requested head`);
       // An absent base block with no CI check beyond the loop-derived ones is an unconfigured repo: validation was not performed, which is not a pass.
-      if (base.absent && Array.isArray(ci.rollup) && partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest.length === 0) {
+      const rest = partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest;
+      if (base.absent && Array.isArray(ci.rollup) && rest.length === 0) {
         artifact = { ok: true, status: "not_configured", allPassed: false, warning: NOT_CONFIGURED_WARNING, repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
-      } else if (ciStatus !== "success" && ciStatus !== "failure") return incomplete(`current-head CI is ${ciStatus}`);
-      // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
-      const ranSuite = partitionEntriesByCheckName(ci.rollup, LOOP_DERIVED_CI_CHECK_NAMES).rest
-        .some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
-      if (!artifact && ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
-      artifact ??= { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
+      } else {
+        if (ciStatus !== "success" && ciStatus !== "failure") return incomplete(`current-head CI is ${ciStatus}`);
+        // SKIPPED and NEUTRAL count as success in the shared rollup status, but a rollup with no SUCCESS entry ran no suite.
+        const ranSuite = rest.some((entry) => String(entry?.conclusion ?? "").toUpperCase() === "SUCCESS" || String(entry?.state ?? "").toUpperCase() === "SUCCESS");
+        if (ciStatus === "success" && !ranSuite) return incomplete("current-head CI ran no checks");
+        artifact = { ok: ciStatus === "success", status: ciStatus === "success" ? "complete" : "failed", allPassed: ciStatus === "success", ...(ciStatus === "success" ? { authority: "ci-authoritative" } : { reason: "current-head CI is failure" }), repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, profile: runOptions.profile, generatedAt: new Date().toISOString(), suites: [] };
+      }
     } else if (declared) {
       artifact = { ...await runDeclaredFullCommand(declared, runOptions, { repoRoot, env }), profile: runOptions.profile };
     } else {

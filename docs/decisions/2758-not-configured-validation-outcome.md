@@ -20,4 +20,4 @@ An explicit block keeps today's behavior in every mode. This repository sets an 
 
 ## Consequences
 
-An unconfigured consumer with no CI stops paying a false gate-evidence finding on every round. The new status value costs one reader guidance line and one runbook phrase. A later issue can key stop and retry routes on `not_configured`.
+An unconfigured consumer with no CI stops paying a false gate-evidence finding on every round. The new status value costs one reader guidance line and one runbook phrase. A later issue can key stop and retry routes on `not_configured`. A consumer with CI but no validation block can resolve `not_configured` when the gate reads the rollup before check runs register on a fresh push. Independent CI and merge requirements are unchanged, and a stronger no-CI signal needs an operator decision.

@@ -195,7 +195,7 @@ flowchart TD
 
 Type: `flowchart`
 
-How `gate resolve-validation` produces full-repository evidence. A dirty worktree or a stale base resolves `incomplete` first. The gate reads the `validation` block from the default branch, never from the PR head. A PR whose checkout block differs in anything other than `paths` resolves `incomplete` and runs nothing (ADR 0192 admits a paths-only difference). In `ci-only` mode, which this repo uses, current-head CI is the only authority and no local suite runs. In `local` mode, the gate runs the declared `fullCommand`, or else checks the Bun pin and runs the `package.json` suites, reusing another lifecycle gate's passing artifact for the same head when one matches. Derived from `scripts/loop/resolve-validation.mjs`, `skills/docs/validation-policy.md` (`VALIDATE-TARGETED-FIRST`) and the `validation:` block of `.devloops`.
+How `gate resolve-validation` produces full-repository evidence. A dirty worktree or a stale base resolves `incomplete` first. The gate reads the `validation` block from the default branch, never from the PR head. A PR whose checkout block differs in anything other than `paths` resolves `incomplete` and runs nothing (ADR 0192 admits a paths-only difference). In `ci-only` mode, which this repo uses, current-head CI is the only authority and no local suite runs. An absent base `validation` block with no CI check beyond the loop-derived ones resolves `not_configured`, which means validation was not performed and does not block. In `local` mode, the gate runs the declared `fullCommand`, or else checks the Bun pin and runs the `package.json` suites, reusing another lifecycle gate's passing artifact for the same head when one matches. Derived from `scripts/loop/resolve-validation.mjs`, `skills/docs/validation-policy.md` (`VALIDATE-TARGETED-FIRST`) and the `validation:` block of `.devloops`.
 
 ```mermaid
 flowchart TD
@@ -206,7 +206,9 @@ flowchart TD
   d -- yes --> inc["incomplete: config-source change"]
   d -- no --> m{"base mode"}
   m -- "ci-only" --> h{"CI rollup at requested head?"}
-  h -- "wrong head or pending" --> inc2["incomplete"]
+  h -- "wrong head" --> inc2["incomplete"]
+  h -- "absent base block and no non-loop check" --> nc["not_configured (validation not performed, nonblocking)"]
+  h -- pending --> inc2
   h -- failure --> f["failed"]
   h -- success --> r{"any SUCCESS check ran?"}
   r -- no --> inc3["incomplete: CI ran no checks"]
