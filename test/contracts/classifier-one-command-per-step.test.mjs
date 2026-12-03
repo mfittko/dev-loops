@@ -24,6 +24,7 @@ test("the owner doc states the one-command form, the read forms and the ask-driv
     "the hand-back also names the exact denied command",
     "`Re-dispatch`",
     "`Operator runs it`",
+    "the documented known gap under `PURPOSE-OPERATOR-ANSWERS-ONLY`, logged as a blocker in the issue that owns the stopping tool",
     "`Stop the lane`",
     "`MAIN-AGENT-OPERATOR-QUESTION-SCOPE`",
     "`MAIN-AGENT-ASK-NOT-BLOCK-LANES`",
