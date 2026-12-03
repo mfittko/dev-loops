@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
-import { describeRunnerLiveness } from "../../scripts/loop/_stale-runner-detection.mjs";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
 // Facts consumed by planReconcile. An open linked PR with no live claim.
 const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: false };
@@ -342,7 +342,7 @@ describe("reconcile-queue main (#1069)", () => {
   describe("claim-aware In Progress to Next Up", () => {
     const HOUR = 60 * 60 * 1000;
     const noGh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: {} } }), stderr: "" });
-    const prItem = (n, status = "In Progress") => ({ itemId: `P_${n}`, issueNumber: null, prNumber: n, status, contentState: "OPEN" });
+    const prItem = (n, status = "In Progress") => ({ itemId: `P_${n}`, issueNumber: null, prNumber: n, status, contentState: "OPEN", url: `https://github.com/O/R/pull/${n}` });
     const claim = (cwd, pr, now) => claimRunnerOwnership({ repo: "o/r", pr, runId: `run-${pr}`, cwd, now });
 
     async function reconcile(items, cwd, runChild = noGh) {
@@ -362,7 +362,7 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal((await claim(cwd, 4)).ok, true);
       for (const pr of [2, 3]) {
         const { state } = await loadRunnerCoordinationState({ repo: "o/r", pr, cwd });
-        assert.equal(describeRunnerLiveness(state).stale, true);
+        assert.equal(describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, {}) }).stale, true);
       }
       const { result, moveCalls } = await reconcile([prItem(1), prItem(2), prItem(3), prItem(4)], cwd);
       assert.deepEqual(

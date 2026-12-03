@@ -132,6 +132,7 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     // An unread claim leaves `liveClaim` undefined so planReconcile cannot move the card.
     if (inProgressColumn == null || item.status !== inProgressColumn) return {};
     // Local claim records cover only this repo; another repo's card is not read.
+    // An item without a parseable github.com url keeps the claim read (fail-open).
     const itemRepo = /^https:\/\/github\.com\/([^/]+\/[^/]+)\//iu.exec(item.url ?? "")?.[1];
     if (itemRepo && itemRepo.toLowerCase() !== String(repo).toLowerCase()) return {};
     try {

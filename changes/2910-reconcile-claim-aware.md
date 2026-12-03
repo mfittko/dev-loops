@@ -1,3 +1,3 @@
 ### Fixed
 
-- Reconcile no longer moves a card with an idle open PR into In Progress, and moves an In Progress card to Next Up when its open PR has no live runner claim (#2910)
+- Reconcile no longer moves an idle open-PR card into In Progress; only an explicit `queue reconcile` run moves an In Progress card with no live runner claim to Next Up (#2910)

@@ -396,14 +396,14 @@ stateDiagram-v2
 
 Type: `stateDiagram-v2`
 
-The board has 4 logical columns: `next_up`, `in_progress`, `ready_for_review` and `done`. Backlog is not a logical column. It is the default non-success column (`nonSuccessStatus`), and the queue driver moves an item there when its run throws. Display names come from config, and `ready_for_review` resolves to "In Progress" unless the board configures it. Reconcile moves an item to `done` when the PR merges or the issue closes. It moves an In Progress item to `next_up` when its open PR has no live runner claim. An open PR alone never moves an item into `in_progress`; a running lane moves its own card. Otherwise reconcile leaves the item untouched. The state-to-column map is stateless, so a PR demoted to draft maps back to `in_progress`. Pickup reads only Next Up and never falls back to Backlog. Derived from `deriveReconcileColumn` and `nonSuccessBoardColumn` in `packages/core/src/loop/queue-board-sync.mjs`, `packages/core/src/loop/queue-driver.mjs` and `scripts/projects/resolve-active-board-item.mjs`.
+The board has 4 logical columns: `next_up`, `in_progress`, `ready_for_review` and `done`. Backlog is not a logical column. It is the default non-success column (`nonSuccessStatus`), and the queue driver moves an item there when its run throws. Display names come from config, and `ready_for_review` resolves to "In Progress" unless the board configures it. Reconcile moves an item to `done` when the PR merges or the issue closes. Only an explicit `queue reconcile` run moves an In Progress item to `next_up`, when its open PR has no live runner claim. The loop-startup self-heal keeps the `done` moves and skips that move. An open PR alone never moves an item into `in_progress`; a running lane moves its own card. Otherwise reconcile leaves the item untouched. The state-to-column map is stateless, so a PR demoted to draft maps back to `in_progress`. Pickup reads only Next Up and never falls back to Backlog. Derived from `deriveReconcileColumn` and `nonSuccessBoardColumn` in `packages/core/src/loop/queue-board-sync.mjs`, `packages/core/src/loop/queue-driver.mjs` and `scripts/projects/resolve-active-board-item.mjs`.
 
 ```mermaid
 stateDiagram-v2
   [*] --> Backlog
   Backlog --> next_up: operator prioritizes
   next_up --> in_progress: a running lane claims the item
-  in_progress --> next_up: reconcile, open PR without live claim
+  in_progress --> next_up: queue reconcile run only, open PR without live claim
   in_progress --> ready_for_review: pre_approval_gate
   ready_for_review --> in_progress: draft again
   in_progress --> done: PR merged or issue closed
