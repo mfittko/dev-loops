@@ -108,7 +108,7 @@ function parseCliArgs(argv) {
 // record records a `gap` reason that planReconcile reports. `liveClaim` is true
 // when the open PR has a claim record with an active, non-stale run in the store
 // under `cwd`. No per-item gh call is made.
-export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, cwd = process.cwd() } = {}) {
+export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, inProgressColumn, cwd = process.cwd() } = {}) {
   const eligible = items.filter((item) => {
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
     if (number == null || item.itemId == null) return false;
@@ -126,7 +126,10 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     ? await detectLinkedIssuePrs({ repo, issues: openIssues }, { env, runChild })
     : new Map();
 
-  const claimFacts = async (pr) => {
+  // Only an In Progress card consults the claim record; any other card cannot be
+  // moved by it, so an unreadable record there is neither read nor a gap.
+  const claimFacts = async (pr, item) => {
+    if (inProgressColumn != null && item.status !== inProgressColumn) return { liveClaim: false };
     try {
       const { state } = await loadRunnerCoordinationState({ repo, pr, cwd });
       const live = state?.activeRun?.runId && !describeRunnerLiveness(state).stale;
@@ -142,14 +145,14 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
     if (!state) return [item.itemId, { ...base, gap: "item state missing from the board listing" }];
     if (item.prNumber != null) {
       const facts = { ...base, prState: state };
-      return [item.itemId, state === "OPEN" ? { ...facts, ...await claimFacts(item.prNumber) } : facts];
+      return [item.itemId, state === "OPEN" ? { ...facts, ...await claimFacts(item.prNumber, item) } : facts];
     }
     if (state === "CLOSED") return [item.itemId, { ...base, issueState: "CLOSED" }];
     const facts = { ...base, issueState: "OPEN" };
     if (!isOpenIssue(item)) return [item.itemId, facts];
     if (!linked.has(item.issueNumber)) return [item.itemId, { ...facts, gap: "issue missing from the linked-PR result" }];
     const pr = linked.get(item.issueNumber);
-    return [item.itemId, pr == null ? facts : { ...facts, prState: "OPEN", ...await claimFacts(pr) }];
+    return [item.itemId, pr == null ? facts : { ...facts, prState: "OPEN", ...await claimFacts(pr, item) }];
   })));
 }
 
@@ -175,7 +178,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   const factsByItemId = await (gatherFacts ?? ((its, repo, o) => gatherLiveFacts(its, repo, o)))(
     items,
     args.repo,
-    { env, runChild, doneColumn, cwd },
+    { env, runChild, doneColumn, inProgressColumn: columnNames[LOGICAL_COLUMN.IN_PROGRESS], cwd },
   );
 
   const { moves, unchanged, gaps } = planReconcile(items, factsByItemId, columnNames);

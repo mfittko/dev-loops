@@ -425,5 +425,16 @@ describe("reconcile-queue main (#1069)", () => {
       assert.equal("to" in gap, false);
       assert.equal(result.unchanged, 0);
     });
+
+    it("a Backlog card with an unreadable claim record stays unchanged with no gap", async () => {
+      const cwd = tmp();
+      const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{ not json");
+      const { result, moveCalls } = await reconcile([prItem(2, "Backlog")], cwd);
+      assert.deepEqual(result.reconciled, []);
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.unchanged, 1);
+    });
   });
 });
