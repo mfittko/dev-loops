@@ -227,9 +227,9 @@ function literalPaths(text, values, docsDir) {
     .replaceAll('"dev-loops:judge"', `"${gateAgentType("judge", W)}"`);
   // A double-quoted word with no other expansion becomes one single-quoted literal. A placeholder opening a word that has one becomes a single-quoted literal joined to the rest. A bare one (prose) is replaced as is.
   const single = (p) => `'${p.replaceAll("'", `'\\''`)}'`;
-  return text
-    .replace(/"\$(CONTRACT|[WGFAD])((?:\/[^"$`\\]*)?)"/g, (_, name, suffix) => single(paths[name] + suffix))
-    .replace(/(")?\$(CONTRACT|[WGFAD])(?!\w)/g, (_, quote, name) => (quote ? `${single(paths[name])}"` : paths[name]));
+  // One pass, so an inserted path is never rescanned for placeholders.
+  return text.replace(/"\$(CONTRACT|[WGFAD])((?:\/[^"$`\\]*)?)"|(")?\$(CONTRACT|[WGFAD])(?!\w)/g, (_, name, suffix, quote, bare) =>
+    name ? single(paths[name] + suffix) : quote ? `${single(paths[bare])}"` : paths[bare]);
 }
 
 export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {

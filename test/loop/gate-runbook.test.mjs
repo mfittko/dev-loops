@@ -33,7 +33,7 @@ const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
 const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"\$W"|'(?:[^']|'\\'')*') /;
 
 function run(args, options = {}) {
-  return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", ...options });
+  return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", timeout: 30_000, ...options });
 }
 
 // Every backticked command in the runbook (launcher form and prefixless `gate <sub>` form), in text order.
@@ -52,12 +52,12 @@ function runbookCommands(text = runbook) {
 
 const commandOf = (name, predicate = () => true) => runbookCommands().find((c) => c.name === name && c.span.startsWith(LAUNCHER) && predicate(c.span));
 const usageOf = (script) => {
-  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8" });
+  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8", timeout: 30_000 });
   return { status: result.status, text: `${result.stdout}${result.stderr}` };
 };
 // Whether a shell line leaves an expansion outside double quotes, where a spaced path or a JSON array would split.
 const hasUnquotedExpansion = (span) => /\$[A-Za-z{(]/.test(span.replace(/"[^"]*"/g, '""'));
-const shellArgs = (snippet, env) => spawnSync("sh", ["-c", `printf '%s\\n' ${snippet}`], { encoding: "utf8", env }).stdout.split("\n").slice(0, -1);
+const shellArgs = (snippet, env) => spawnSync("sh", ["-c", `printf '%s\\n' ${snippet}`], { encoding: "utf8", timeout: 30_000, env }).stdout.split("\n").slice(0, -1);
 
 // The AC2 scan: a contract link is a procedure link unless it cites a rule or section and names no round procedure or the coordinator rule.
 const CONTRACT_LINK = /\]\([^)]*gate-review-sub-loop-contract/;
@@ -348,11 +348,11 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
     assert.doesNotMatch(text, /follow its `recovery` field/);
   }
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
-  const probe = spawnSync("git", ["-C", ROOT, "ls-files", ".codex", ".pi/agents", "codex"], { encoding: "utf8", env: gitEnvNoDirOverrides() });
+  const probe = spawnSync("git", ["-C", ROOT, "ls-files", ".codex", ".pi/agents", "codex"], { encoding: "utf8", timeout: 30_000, env: gitEnvNoDirOverrides() });
   assert.equal(probe.status, 0, `git ls-files failed: ${probe.stderr}`);
   assert.doesNotMatch(probe.stdout, /gate-coordinator/, "a generated Pi or Codex gate-coordinator asset is now tracked: assert it here");
   assert.doesNotMatch(runbook, /--harness claude/);
-  const cli = spawnSync(process.execPath, [path.join(ROOT, "cli/index.mjs"), "gate", "runbook"], { encoding: "utf8", cwd: ROOT, env: { ...process.env, DEVLOOPS_CHECKOUT_DELEGATED: undefined } });
+  const cli = spawnSync(process.execPath, [path.join(ROOT, "cli/index.mjs"), "gate", "runbook"], { encoding: "utf8", timeout: 30_000, cwd: ROOT, env: { ...process.env, DEVLOOPS_CHECKOUT_DELEGATED: undefined } });
   assert.equal(cli.stdout, runbook);
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
   assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
@@ -377,12 +377,13 @@ test("issue 3723: the round-result block returns questions from judge-pass", () 
 
 // issue 3745: round mode renders literal absolute paths so the Bash gate hook resolves every redirect target.
 const ROUND = ["--repo", "o/r-x", "--pr", "7", "--gate", "draft_gate", "--head-sha", "a".repeat(40)];
+const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)(?![A-Za-z0-9_])/;
 const writeTargets = (text) => runbookCommands(text).flatMap((c) => shellWriteTargets(c.span)).filter((t) => t.op === "write" && (t.unresolvable || t.path.startsWith("/"))); // the classifier also reads a `write-*` script's flags as relative writes; a redirect target is absolute or unresolvable
 
 test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", () => {
   const W = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
   try {
-    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
+    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
     const result = run(ROUND, { cwd: W });
     assert.equal(result.status, 0, result.stderr);
     const targets = writeTargets(result.stdout);
@@ -414,7 +415,7 @@ test("issue 3745: shell-significant checkout names stay literal inside the doubl
   const W = path.join(base, 'review-$HOME-"q"');
   try {
     mkdirSync(W);
-    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
+    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
     const result = run(ROUND, { cwd: W });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.stdout.includes(`'${W.replaceAll("'", `'\\''`)}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${"a".repeat(40)}/findings.json'`));
@@ -424,6 +425,22 @@ test("issue 3745: shell-significant checkout names stay literal inside the doubl
       assert.equal(t.unresolvable, false, JSON.stringify(t));
       assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
     }
+  } finally { rmSync(base, { recursive: true, force: true }); }
+});
+
+test("issue 3745: a checkout named with a quote and a placeholder is substituted in one pass", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
+  const W = path.join(base, "q'x $F");
+  try {
+    mkdirSync(W);
+    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
+    const result = run(ROUND, { cwd: W });
+    assert.equal(result.status, 0, result.stderr);
+    const targets = writeTargets(result.stdout);
+    assert.ok(targets.length >= 9);
+    // The classifier flags a literal `$F` in single quotes as unresolvable, so check the parsed path only.
+    for (const t of targets) assert.ok(t.path.startsWith(`${W}/tmp/`), t.path);
+    assert.ok(result.stdout.includes(`dev-loops-run --repo-root '${W.replaceAll("'", `'\\''`)}' `));
   } finally { rmSync(base, { recursive: true, force: true }); }
 });
 
@@ -461,7 +478,6 @@ test("issue 3590: one FOCUS file feeds steps 3, 7 and 11", () => {
 
 // round mode prints every round value literally, so the coordinator runs the text verbatim.
 const HOOK = path.join(ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
-const ROUND_VARIABLE = /\$\{?(?:W|R|N|GATE|H|SLUG|G|F|A|D|CONTRACT)(?![A-Za-z0-9_])/;
 const roundRender = (cwd, env = process.env) => {
   const result = run(ROUND, { cwd, env });
   assert.equal(result.status, 0, result.stderr);
@@ -474,7 +490,7 @@ const hookLines = (text) => {
 };
 const tempCheckout = (source) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
-  spawnSync("git", ["init", "-q", dir], { env: gitEnvNoDirOverrides() });
+  spawnSync("git", ["init", "-q", dir], { timeout: 30_000, env: gitEnvNoDirOverrides() });
   if (source) {
     writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
     mkdirSync(path.join(dir, "scripts"));
@@ -487,7 +503,9 @@ test("every round command and Variables line passes the coordinator Bash hook", 
   const lines = hookLines(roundRender(ROOT));
   assert.ok(lines.length >= 30, String(lines.length));
   for (const command of lines) {
-    const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
+    const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", timeout: 30_000, input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stdout, "", command);
     assert.doesNotMatch(result.stdout, /"permissionDecision":"deny"/, command);
   }
 });
@@ -512,8 +530,12 @@ test("step 1 creates the round directories as its own command before any write",
 });
 
 test("with the review and judge overrides the round dispatch types pass the agent hook", () => {
-  const text = roundRender(ROOT, { ...process.env, DEVLOOPS_AGENT_OVERRIDES: "review,judge" });
-  const types = [...text.matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
+  const dir = tempCheckout(false);
+  let types;
+  try {
+    const text = roundRender(dir, { ...process.env, DEVLOOPS_AGENT_OVERRIDES: "review,judge" });
+    types = [...text.matchAll(/subagent_type: "([^"]+)"/g)].map((m) => m[1]);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
   assert.deepEqual(types, ["review", "judge"]);
   for (const [type, id] of [["review", "r1-abcdef01"], ["judge", "j1-abcdef01"]]) {
     const prompt = `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${id}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
