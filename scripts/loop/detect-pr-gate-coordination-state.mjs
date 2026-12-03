@@ -582,7 +582,7 @@ async function resolveNoIssueRefinementArtifact(body, expectedIssue) {
 // The ready-PR path reuses the SAME evaluated results to surface the
 // spec-of-record's AC data (acItems/uncheckedAcItems) for the pre_approval_gate
 // unticked-AC check without re-deriving it.
-async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild }) {
+async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies }) {
   const { detectIssueRefinementArtifact } = await import("@dev-loops/core/loop/issue-refinement-artifact");
   // Anchor linked refinement doc resolution to the repo root, never the
   // ambient cwd — cwd is untrusted in this script (children run with
@@ -596,6 +596,7 @@ async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand
       evaluated.push({ issue, artifact: null });
       continue;
     }
+    issueBodies?.set(issue, body);
     // A linked refinement doc satisfies the artifact check only when it
     // actually resolves. Paths follow the `tmp/refinement/*.md` convention,
     // anchored to the repo root (see docAnchor above).
@@ -621,7 +622,7 @@ async function evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand
   return { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor };
 }
 
-export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
+export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, prMerged, expectedIssue = null, issueBodies }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const linkedIssues = resolveLinkedIssuesFromPr(prData);
   if (linkedIssues.length === 0) {
     if (prDraft || (!prClosed && !prMerged)) {
@@ -653,7 +654,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     // remain, reading exactly this field. `_onlyEnforcedWhenDraft: false`
     // keeps the draft-gate missing-enforcement off for ready PRs.
     const { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor } =
-      await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild });
+      await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies });
     const base = {
       status: "unknown",
       linkedIssue: linkedIssues.length === 1 ? linkedIssues[0] : null,
@@ -727,7 +728,7 @@ export async function loadRefinementArtifact({ repo, prData, prDraft, prClosed, 
     };
   }
   const { evaluated, refinedIssues, firstPresent, firstFetched, allFailed, forecastReadFor } =
-    await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild });
+    await evaluateLinkedIssueArtifacts(linkedIssues, { repo, env, ghCommand, runChild, issueBodies });
 
   if (firstPresent) {
     const a = firstPresent.artifact;
@@ -1300,10 +1301,13 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
   const isDraft = Boolean(prData?.isDraft);
   const isClosed = String(prData?.state || "").toUpperCase() === "CLOSED";
   const isMerged = String(prData?.state || "").toUpperCase() === "MERGED";
+  const issueBodies = new Map();
   const refinementArtifact = await loadRefinementArtifact(
-    { repo: options.repo, prData, prDraft: isDraft, prClosed: isClosed, prMerged: isMerged, expectedIssue: options.expectedIssue },
+    { repo: options.repo, prData, prDraft: isDraft, prClosed: isClosed, prMerged: isMerged, expectedIssue: options.expectedIssue, issueBodies },
     runtime,
   );
+  // ADR-TRIPWIRE-EARLY-SURFACE: the body feeds the matrix check only when the PR links exactly one issue.
+  const linkedIssueBody = issueBodies.size === 1 && resolveLinkedIssuesFromPr(prData).length === 1 ? [...issueBodies.values()][0] : undefined;
   // postConvergenceReviewSuppressed comes from the shared
   // _copilot-convergence-carry.mjs resolvers (operator marker path, then
   // carried convergence) with the same request-status and thread facts the
@@ -1365,6 +1369,7 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     disposition,
     copilotBodyConvergence,
     refinementArtifact,
+    ...(linkedIssueBody === undefined ? {} : { linkedIssueBody }),
     refinementConfig: interpreterRefinementConfig,
     postConvergenceReviewSuppressed,
     carriedConvergence,
@@ -1771,6 +1776,7 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
         baseRefName: prBaseRefName,
         head: context.currentHeadSha,
         prBody: typeof context.prData?.body === "string" ? context.prData.body : "",
+        ...(typeof context.linkedIssueBody === "string" ? { issueBody: context.linkedIssueBody } : {}),
         repoRoot,
       });
   // GATE-EXEC-CAP-BRAKES: the round after the scoped final round is refused unless the operator cleared it; round cap+1 is the scoped round.

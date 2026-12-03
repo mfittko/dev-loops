@@ -897,7 +897,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [] }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const headSha = "abc1234567";
@@ -912,7 +912,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
           headRefOid: headSha,
           mergeStateStatus: "CLEAN",
           body: "## Objective\n\nShip.\n\n## In scope\n\n- x\n\n## Explicit non-goals\n\n- y\n\n## Acceptance criteria\n\n- [ ] x\n\n## Definition of done\n\n- [ ] tests pass\n\n## Open questions/risks\n\n- none\n",
-          closingIssuesReferences: [],
+          closingIssuesReferences: linkedIssues.map(({ number }) => ({ number })),
           reviews: [],
           statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS" }],
         }) + "\n",
@@ -923,6 +923,7 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
       { stdout: jsonLine([[{ id: 11, body: cleanDraftGateBody, html_url: "https://example.test/comment/11", updated_at: "2026-05-31T20:00:00Z" }]]) },
       { stdout: "[]\n" },
       { stdout: "\n" },
+      ...linkedIssues.map(({ body }) => ({ stdout: JSON.stringify({ body }) + "\n" })),
     ]);
     return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface }));
   } finally {
@@ -962,6 +963,35 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
   assert.equal(received.baseRefName, "main");
   assert.equal(received.head, "abc1234567");
   assert.match(received.prBody, /## Objective\n\nShip\./u);
+});
+
+const LINKED_ISSUE_BODY = "## Problem\n\nX.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of `skills/docs/a-contract.md` is in the diff. |\n\n## Non-goals\n\n- none\n";
+const blockWithList = async (args) => ({
+  adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+});
+
+test("ADR-TRIPWIRE-EARLY-SURFACE: one linked issue passes its body to the evaluator and carries the list, nextAction unchanged", async () => {
+  let received;
+  const result = await runEarlySurfaceFixture({
+    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }],
+    evaluateEarlySurface: async (args) => { received = args; return blockWithList(args); },
+  });
+  assert.equal(received.issueBody, LINKED_ISSUE_BODY);
+  assert.deepEqual(result.adrTripwire.unnamedContractDocs, ["skills/docs/b-contract.md"]);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
+  assert.equal(JSON.stringify(result).includes(JSON.stringify(LINKED_ISSUE_BODY)), false);
+  assert.equal(JSON.stringify(result).includes("linkedIssueBody"), false);
+});
+
+test("ADR-TRIPWIRE-EARLY-SURFACE: two linked issues pass no issueBody and carry no list", async () => {
+  let received;
+  const result = await runEarlySurfaceFixture({
+    isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: LINKED_ISSUE_BODY }, { number: 6, body: LINKED_ISSUE_BODY }],
+    evaluateEarlySurface: async (args) => { received = args; return blockWithList(args); },
+  });
+  assert.equal("issueBody" in received && received.issueBody !== undefined, false);
+  assert.equal("unnamedContractDocs" in result.adrTripwire, false);
 });
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: a non-draft PR never evaluates the early surface", async () => {
