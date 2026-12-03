@@ -642,7 +642,7 @@ test("planReconcile: a fact gap is reported with a reason and is not counted as 
   const { moves, unchanged, gaps } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
   assert.deepEqual(moves, []);
   assert.equal(unchanged, 0);
-  assert.deepEqual(gaps, [{ number: 1, ok: false, error: "no contentState" }]);
+  assert.deepEqual(gaps, [{ number: 1, error: "no contentState" }]);
 });
 
 test("planReconcile: idempotent — items already in derived column produce no moves", () => {

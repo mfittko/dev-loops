@@ -190,7 +190,7 @@ async function main(args, { env = process.env, runChild, cwd = process.cwd(), li
   const { moves, unchanged, gaps } = planReconcile(items, factsByItemId, columnNames);
 
   const move = moveItem ?? ((a, o) => moveQueueItem(a, o));
-  const reconciled = [...gaps];
+  const reconciled = gaps.map((g) => ({ ...g, ok: false }));
   let moved = 0;
   for (const m of moves) {
     try {

@@ -149,7 +149,7 @@ export function deriveReconcileColumn(facts = {}) {
  *
  * A card in the In Progress column whose open PR has no live claim
  * (`liveClaim: false`) moves to Next Up. A fact gap (`facts.gap`, a reason
- * string) is returned in `gaps` as { number, ok: false, error } and is not
+ * string) is returned in `gaps` as { number, error } and is not
  * counted in `unchanged`.
  */
 export function planReconcile(items = [], factsByItemId = new Map(), columnNames = {}) {
@@ -160,7 +160,7 @@ export function planReconcile(items = [], factsByItemId = new Map(), columnNames
     const facts = factsByItemId.get(item.itemId);
     // `number` is kept only for reporting; the move is applied by node id.
     const number = item.prNumber != null ? item.prNumber : item.issueNumber;
-    if (facts?.gap) { gaps.push({ number, ok: false, error: facts.gap }); continue; }
+    if (facts?.gap) { gaps.push({ number, error: facts.gap }); continue; }
     let logical = facts ? deriveReconcileColumn(facts) : null;
     if (logical == null && facts?.prState === "OPEN" && facts.liveClaim === false
       && item.status === columnNames[LOGICAL_COLUMN.IN_PROGRESS]) {
