@@ -1268,7 +1268,7 @@ function renderOptionalReadFieldsSection() {
     "",
     "Query an optional read by field with `jq`; never run `jq keys` to discover its shape.",
     "- `context` (JSON): `resolvedAngles`, `angleScopes`, `scope.diffPath`, `scope.diffSource`, `scope.changedFiles`, `adjacentCode.files[]` (`path`, `role`, `relatedTo`, `bytes`; an index, no file contents: read a file by its path), `adjacentCode.stripped`, `adjacentCode.missing`, `adjacentCode.truncated` (always empty), `adjacentCode.expansion.files`, `adjacentCode.expansion.dropped`, `requiredReads`, `fanout`.",
-    "- `validation` (JSON): `allPassed`, `status`, `authority`, `headSha`, `suites[]` (`name`, `command`, `exitCode`, `outputTail`, `outputPath`).",
+    "- `validation` (JSON): `allPassed`, `status`, `authority`, `warning`, `reason`, `headSha`, `suites[]` (`name`, `command`, `exitCode`, `outputTail`, `outputPath`).",
     "- `raw-diff`: the unfiltered unified diff; grep it, never read it whole.",
   ].join("\n");
 }
@@ -1309,7 +1309,9 @@ function renderValidationResultsSection(validationResultsPath, headSha) {
     "already records is outside a read-only angle review's scope. A record with",
     "`status: \"incomplete\"` ran no suite; it is incomplete evidence, never a pass. A record with",
     "`status: \"complete\"` and `authority: \"ci-authoritative\"` ran no local suite by design: current-head CI",
-    "is its evidence, so it satisfies gate evidence. If the record",
+    "is its evidence, so it satisfies gate evidence. A record with `status: \"not_configured\"` means validation",
+    "not performed: the repo configures no validation and the head has no CI checks. It is nonblocking and never a",
+    "pass. Report its `warning` once as a note and raise no gate-evidence finding for it. If the record",
     `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, say so`,
     "as a gate-evidence finding instead of substituting your own run.",
   ];
