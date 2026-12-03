@@ -380,7 +380,9 @@ test("decideBashGate denies raw gh issue edit and create with a non-target --rep
     for (const command of ["gh issue edit 5 --repo other/repo --body-file x", "gh issue create --repo other/repo --title x"]) {
       const d = decideBashGate({ command, repoSlug: TARGET, inManagedContext: true, managedRepoSlug: TARGET, agentType });
       assert.equal(d.decision, "deny", `${agentType} ${command}`);
-      assert.match(d.reason, /RAW-GH-WRAPPER-ONLY/);
+      // A subagent's raw issue create stops terminally for every repo.
+      const expected = agentType && command.startsWith("gh issue create") ? /SUBAGENT_EXTERNAL_WRITE/ : /RAW-GH-WRAPPER-ONLY/;
+      assert.match(d.reason, expected);
     }
   }
 });

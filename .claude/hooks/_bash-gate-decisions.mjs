@@ -319,7 +319,7 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *     wrappers; the MAIN AGENT / operator (role null) retains direct access to these two.
  *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
  *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
- *     is checked first by the subagent external-write deny and keeps its terminal stop; role null gets the marker.
+ *     is checked first by the subagent external-write deny and keeps its terminal stop for every `--repo`; role null gets the marker.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
  *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
@@ -589,7 +589,7 @@ function decideBashGateDenyUnmarked(facts) {
   // target repo from a subagent, so external writes flow through the sanctioned node wrappers. The main-agent/operator
   // path (role null) is unaffected. A subagent's raw `gh issue create` is checked here, before RAW-GH-WRAPPER-ONLY, so it
   // keeps this terminal stop (issue creation is orchestrator-owned); every other raw form is checked after that rule.
-  const subagentExternalWriteDeny = () => {
+  const subagentExternalWriteDeny = (anyRepo = false) => {
     if (typeof role !== "string" || !commandContainsRawExternalWrite(command)) return null;
     // The cwd repo IS the managed/target repo exactly when inManagedRepo.
     const cwdTargets = inManagedRepo;
@@ -598,7 +598,7 @@ function decideBashGateDenyUnmarked(facts) {
     // PROVEN foreign (managedSlug resolves and differs) passes through; otherwise (managedSlug
     // unresolvable) we cannot prove the explicit repo is foreign, so a managed context fails closed
     // (in scope). DENY if ANY external-write segment is in scope.
-    const anyWriteInScope = extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
+    const anyWriteInScope = anyRepo || extractRepoFlagsFromExternalWriteSegments(command).some((seg) =>
       seg.explicitRepo == null
         ? cwdTargets
         : managedSlug !== null
@@ -619,7 +619,7 @@ function decideBashGateDenyUnmarked(facts) {
   };
   if (typeof role === "string" && inManagedContext
     && ["create", "new"].some((verb) => commandContainsGhSubcmdVerb(command, "issue", verb))) {
-    const denied = subagentExternalWriteDeny();
+    const denied = subagentExternalWriteDeny(true);
     if (denied) return denied;
   }
   // RAW-GH-WRAPPER-ONLY: every actor, any `--repo`, because each wrapper takes `--repo`. It reads no role.

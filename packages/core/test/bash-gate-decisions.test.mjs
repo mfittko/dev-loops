@@ -526,8 +526,8 @@ test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wra
     const variants = [command, `${command} --repo other/repo`, `echo ok && ${command}`];
     for (const role of [null, "developer"]) {
       for (const variant of variants) {
-        // A subagent's in-scope raw `gh issue create` keeps the terminal stop (see the test below).
-        if (role && command.startsWith("gh issue create") && !variant.includes("--repo")) continue;
+        // A subagent's raw `gh issue create` keeps the terminal stop for every repo (see the test below).
+        if (role && command.startsWith("gh issue create")) continue;
         const decision = decideBashGateDeny({ ...BASE, role, command: variant });
         assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${variant}`);
         assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
@@ -546,6 +546,11 @@ test("a subagent's raw `gh issue create` keeps the terminal SUBAGENT_EXTERNAL_WR
     const orchestrator = decideBashGateDeny({ ...BASE, role: null, command });
     assert.equal(orchestrator?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
     assert.equal(orchestrator.reason.split("\n").at(-1), "policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run scripts/github/create-issue.mjs");
+  }
+  // The stop holds for every `--repo`, including a foreign one.
+  for (const command of ["gh issue create --repo other/repo --title x", "gh issue new -R other/repo --title x"]) {
+    const foreign = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.match(foreign?.reason ?? "", /stop: escalate; SUBAGENT_EXTERNAL_WRITE/, command);
   }
   // Only create moves: a subagent's `gh issue edit` still gets the recoverable wrapper marker.
   assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "gh issue edit 5 --body-file b.md" })?.ruleId, "RAW-GH-WRAPPER-ONLY");
