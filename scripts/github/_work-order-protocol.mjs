@@ -22,6 +22,16 @@ export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrde
 
 export const materializationHash = sha256Hex;
 
+// The one source of the worker rule block (issue 3098): the fixer, judge, reviewer and coordinator work orders and the implementation brief render it verbatim.
+export const WORKER_RULE_BLOCK = `## Worker rules
+
+- Parse JSON with \`jq\` (when your role's Bash allowlist permits it) or a tool's \`--jq\` flag. Never run an inline interpreter (\`node -e\`, \`python3 -c\`, a heredoc interpreter). A scratch \`.mjs\`, \`.py\` or \`.sh\` script run in place of a denied command counts as an inline interpreter (\`OPS-NO-INLINE-INTERPRETER\`).
+- Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
+- Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
+- Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
+- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the dev-loops package root. Never search for them with \`find /\`.
+- On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
+
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
 export const DELIVERY_WAIT_SECONDS = 540;
 

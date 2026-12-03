@@ -7,6 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { parse as parseYaml } from "yaml";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
+import { WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
 import {
   buildGateBriefingPrefixPath,
   buildGateDiffPath,
@@ -113,6 +114,17 @@ test("work order: the emitted prompt carries no PR/issue body, diff body, or adj
         assert.ok(prompt.includes(path.resolve(repoRoot, read.path)), `prompt names ${read.kind} at its worktree-absolute path`);
         if (read.sha256) assert.ok(prompt.includes(read.sha256), `prompt binds ${read.kind} sha256`);
       }
+    }
+  });
+});
+
+test("work order: every reviewer prompt carries the worker rule block and stays under the ceiling (issue 3098)", async () => {
+  await withTmpDir(async (repoRoot) => {
+    await writeRound(repoRoot);
+    for (const unit of runEmit(repoRoot).units) {
+      const prompt = await readFile(unit.promptPath, "utf8");
+      assert.ok(prompt.includes(WORKER_RULE_BLOCK));
+      assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES);
     }
   });
 });

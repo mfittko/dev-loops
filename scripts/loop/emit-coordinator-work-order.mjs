@@ -17,7 +17,7 @@ import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-or
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { WorkOrderRefusal, buildDispatchPointer, executionIndexPath, materializationHash, registerWorkOrderRole, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, executionIndexPath, materializationHash, registerWorkOrderRole, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
@@ -50,7 +50,9 @@ const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinato
 export function renderCoordinatorWorkOrder(workOrder) {
   return `# Coordinator work order (ADR 0106)
 
-Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners.
+Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.
+
+${WORKER_RULE_BLOCK}
 
 \`\`\`json
 ${JSON.stringify(workOrder, null, 2)}

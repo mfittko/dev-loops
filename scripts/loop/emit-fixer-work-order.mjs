@@ -19,7 +19,7 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { DELIVERY_WAIT_SECONDS, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { DELIVERY_WAIT_SECONDS, WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
@@ -79,7 +79,7 @@ const PLAN_FILE = "fixer-emit-plan.json";
 // Pinned fixer contracts: the work order digest changes when one changes.
 const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
-const VALIDATION_RULE = "Run targeted checks via resolveTargetedValidation(changedPaths) per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST; a local full-repository run goes only through `dev-loops gate resolve-validation`";
+const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path, replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `dev-loops gate resolve-validation`; a local full-repository run goes only through `dev-loops gate resolve-validation`";
 // The mirror trees are the generator output; other .claude/ paths are hand-edited and stay outside this rule.
 // The recoverable half of the denial split, shared by the delivery-only task text and the full work order (issue 3519).
 export const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
@@ -255,6 +255,8 @@ A permission or classifier denial, or any denial without a \`policy-hook:\` mark
 ${task}
 The output is immutable evidence: never clobber it or replay an earlier execution's report. A receipt alone is not completion.
 
+${WORKER_RULE_BLOCK}
+
 ${renderOperatorFocusSection(workOrder.operatorFocus)}## Required reads
 
 ${workOrder.requiredReads.map((read) => renderRequiredReadLine(read, "/")).join("\n")}
@@ -279,6 +281,8 @@ ${task}
 Read every \`required\` entry below IN FULL before any change. If one is missing, unreadable, or its sha256 differs, stop and report which read failed.
 Mutation authority: branch ${JSON.stringify(branch)}, paths ${allowedPaths.map((p) => JSON.stringify(p)).join(", ")}. ${workOrder.executionRules.mutation}.
 Validation: ${workOrder.executionRules.validation}.${workOrder.executionRules.regenerate ? `\nRegenerate: ${workOrder.executionRules.regenerate}.` : ""}
+
+${WORKER_RULE_BLOCK}
 
 ${renderOperatorFocusSection(workOrder.operatorFocus)}## Required reads
 

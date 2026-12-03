@@ -2,12 +2,15 @@ import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readdir, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { afterEach, test } from "bun:test";
 
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { runCli } from "../../cli/index.mjs";
+import { renderCommitMsgGuardHook } from "../../packages/core/src/loop/commit-msg-guard.mjs";
+import { WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
 import { runGitFixture } from "../_helpers.mjs";
 import { buildImplementationBrief, main } from "../../scripts/loop/implementation-brief.mjs";
 import { resolveSelfCheckAngles } from "../../scripts/loop/_self-check-items.mjs";
@@ -1247,4 +1250,43 @@ test("a relative --copilot-file resolves against --repo-root, not the process cw
   await writeFile(path.join(root, "threads.jsonl"), `${JSON.stringify({ author: "Copilot", body: "Add a test." })}\n`);
   const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, copilotFile: "threads.jsonl" });
   assert.equal(brief.selfCheck.copilotClasses[0]?.class, "tests");
+});
+
+test("the brief carries the worker rule block and a commit form with its rules", async () => {
+  const root = await fixtureRepo();
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
+  assert.equal(brief.workerRules, WORKER_RULE_BLOCK);
+  assert.match(brief.commit.template, /^<type>\(<scope>\): <summary>\n/u);
+  assert.match(brief.commit.template, /Refs #<issue>/u);
+  assert.match(brief.commit.template, /Co-Authored-By: Claude <model> <noreply@anthropic\.com>/u);
+  assert.match(brief.commit.template, /Claude-Session: <session-url>/u);
+  const rules = brief.commit.rules.join("\n");
+  for (const fragment of ["feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build", "Closes, Fixes or Refs", "(#N)", "Co-Authored-By: Codex <model> <noreply@openai.com>", "PRE-PR-BEFORE-FIRST-PUSH", "commit locally and do not push before the pre-PR review record covers the head", "LOCAL-TEST-FIRST-COVERAGE"]) {
+    assert.ok(rules.includes(fragment), `commit.rules names ${fragment}`);
+  }
+  const usage = await run(io(), ["--help"]);
+  assert.match(usage.stdout, /"workerRules"/u);
+  assert.match(usage.stdout, /"commit": \{ "template"/u);
+});
+
+test("a commit message filled from commit.template passes the real commit-msg guard and a (#N) subject is refused", async () => {
+  const root = await fixtureRepo();
+  const { commit } = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
+  const types = commit.rules.join("\n").match(/accepted types are ([a-z, ]+)\./u)[1].split(", ");
+  assert.ok(types.length > 1);
+  const fill = (summary, type = "fix") => commit.template
+    .replace("<type>", type).replace("<scope>", "roles").replace("<summary>", summary)
+    .replace("<body>", "Explain the change.").replace("<issue>", "3098")
+    .replace("<model>", "Opus 5.5").replace("<session-url>", "https://claude.ai/code/session_abc123");
+  const guard = path.join(root, "commit-msg-guard.mjs");
+  await writeFile(guard, renderCommitMsgGuardHook({ requireClaudeSession: true }));
+  const check = async (message) => {
+    const file = path.join(root, "COMMIT_MSG");
+    await writeFile(file, message);
+    return spawnSync(process.execPath, [guard, file], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1", CODEX_THREAD_ID: "", OMPCODE: "" }, timeout: 20000 });
+  };
+  for (const type of types) assert.equal((await check(fill("add the rule block", type))).status, 0, type);
+  const refused = await check(fill("add the rule block (#3098)"));
+  assert.equal(refused.status, 1);
+  assert.match(refused.stderr, /bare #<digits> reference/u);
 });

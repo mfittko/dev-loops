@@ -18,7 +18,7 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, specCriterionIds, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { WorkOrderRefusal, buildDispatchPointer, materializationHash, registerWorkOrderRole, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, materializationHash, registerWorkOrderRole, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath } from "../github/_gate-artifact-paths.mjs";
 import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, renderPrBodyRead } from "../github/write-gate-context.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -132,6 +132,8 @@ On Claude Code, Bash search is available. Search with read-only \`grep -n\`, \`r
 Write exactly two artifacts: the relevance verdict to \`${verdictPath}\` and the spec-authority verdict to \`${specVerdictPath}\`.
 Validate with: \`dev-loops-run scripts/loop/check-judge-decision.mjs --file ${specVerdictPath}\`. It validates the spec-authority verdict only, and prints \`{"ok":true,"checked":N}\` on success. Run it after you write that file. If it reports a decision or field, fix each one and run it again until it passes; the \`outputSchemas\` examples show a valid verdict.
 Widening: ${workOrder.executionRules?.widening ?? JUDGE_WIDENING_RULE}.
+
+${WORKER_RULE_BLOCK}
 
 ${typeof workOrder.sliceLinkage === "string" ? `## Slice linkage\n\nThe \`sliceLinkage\` and \`sliceLinkageIssues\` fields in the work order JSON below state the rule. A remedy that changes Closes to Refs for this PR is never act.\n\n` : ""}${renderOperatorFocusSection(workOrder.operatorFocus)}${renderCitedRules(workOrder.citedRules)}## Required reads
 

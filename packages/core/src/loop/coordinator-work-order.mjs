@@ -22,6 +22,7 @@ export const RULE_REFERENCES = {
     `${WORKTREE_DOC}#WORKTREE-NONINTERACTIVE-FILE-OPS`,
     "skills/docs/copilot-loop-operations.md#OPS-NO-INLINE-INTERPRETER",
     "skills/docs/validation-policy.md#VALIDATE-TARGETED-FIRST",
+    "skills/docs/pre-pr-review-contract.md#PRE-PR-BEFORE-FIRST-PUSH",
   ],
   // The order carries no head SHA or ledger path: state comes from loop startup and gate-coordination.
   stateDerivation: ["skills/docs/main-agent-contract.md#COORDINATOR-ROUND-BOUNDARY-HANDBACK"],
