@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { test } from "bun:test";
 import { rethrowParseArgsError } from "../../packages/core/src/cli/primitives.mjs";
+import { ensureOriginHead } from "../_helpers.mjs";
 
 // Issue 3436 (ac:2): an unknown-flag refusal of a round step names its recovery (RECOVERY-COMMAND-REQUIRED).
 const ROUND_STEPS = [
@@ -21,6 +22,7 @@ const ROUND_STEPS = [
 const ROOT = new URL("../../", import.meta.url).pathname;
 
 function run(script, args) {
+  ensureOriginHead(ROOT); // the trust-config load runs before the parse, and a pull_request checkout has no origin/HEAD
   const result = spawnSync("node", [script, ...args], { encoding: "utf8", cwd: ROOT, timeout: 60000 });
   const payloads = `${result.stdout}\n${result.stderr}`.split("\n").filter((line) => line.startsWith("{")).map((line) => JSON.parse(line));
   return { status: result.status, payloads, stdout: result.stdout };
