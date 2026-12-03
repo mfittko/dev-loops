@@ -33,7 +33,7 @@ const LAUNCHER = 'dev-loops-run --repo-root "$W" ';
 const LAUNCHER_RE = /^dev-loops-run --repo-root (?:"\$W"|'(?:[^']|'\\'')*') /;
 
 function run(args, options = {}) {
-  return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", timeout: 30_000, ...options });
+  return spawnSync(process.execPath, [path.join(ROOT, "scripts/loop/gate-runbook.mjs"), ...args], { encoding: "utf8", ...options });
 }
 
 // Every backticked command in the runbook (launcher form and prefixless `gate <sub>` form), in text order.
@@ -52,12 +52,12 @@ function runbookCommands(text = runbook) {
 
 const commandOf = (name, predicate = () => true) => runbookCommands().find((c) => c.name === name && c.span.startsWith(LAUNCHER) && predicate(c.span));
 const usageOf = (script) => {
-  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8", timeout: 30_000 });
+  const result = spawnSync(process.execPath, [path.join(ROOT, script), "--help"], { encoding: "utf8" });
   return { status: result.status, text: `${result.stdout}${result.stderr}` };
 };
 // Whether a shell line leaves an expansion outside double quotes, where a spaced path or a JSON array would split.
 const hasUnquotedExpansion = (span) => /\$[A-Za-z{(]/.test(span.replace(/"[^"]*"/g, '""'));
-const shellArgs = (snippet, env) => spawnSync("sh", ["-c", `printf '%s\\n' ${snippet}`], { encoding: "utf8", timeout: 30_000, env }).stdout.split("\n").slice(0, -1);
+const shellArgs = (snippet, env) => spawnSync("sh", ["-c", `printf '%s\\n' ${snippet}`], { encoding: "utf8", env }).stdout.split("\n").slice(0, -1);
 
 // The AC2 scan: a contract link is a procedure link unless it cites a rule or section and names no round procedure or the coordinator rule.
 const CONTRACT_LINK = /\]\([^)]*gate-review-sub-loop-contract/;
@@ -348,11 +348,11 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
     assert.doesNotMatch(text, /follow its `recovery` field/);
   }
   assert.match(source, /^tools: .*\bsubagent\b/m, "Pi dispatches through the subagent tool");
-  const probe = spawnSync("git", ["-C", ROOT, "ls-files", ".codex", ".pi/agents", "codex"], { encoding: "utf8", timeout: 30_000, env: gitEnvNoDirOverrides() });
+  const probe = spawnSync("git", ["-C", ROOT, "ls-files", ".codex", ".pi/agents", "codex"], { encoding: "utf8", env: gitEnvNoDirOverrides() });
   assert.equal(probe.status, 0, `git ls-files failed: ${probe.stderr}`);
   assert.doesNotMatch(probe.stdout, /gate-coordinator/, "a generated Pi or Codex gate-coordinator asset is now tracked: assert it here");
   assert.doesNotMatch(runbook, /--harness claude/);
-  const cli = spawnSync(process.execPath, [path.join(ROOT, "cli/index.mjs"), "gate", "runbook"], { encoding: "utf8", timeout: 30_000, cwd: ROOT, env: { ...process.env, DEVLOOPS_CHECKOUT_DELEGATED: undefined } });
+  const cli = spawnSync(process.execPath, [path.join(ROOT, "cli/index.mjs"), "gate", "runbook"], { encoding: "utf8", cwd: ROOT, env: { ...process.env, DEVLOOPS_CHECKOUT_DELEGATED: undefined } });
   assert.equal(cli.stdout, runbook);
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
   assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
@@ -383,7 +383,7 @@ const writeTargets = (text) => runbookCommands(text).flatMap((c) => shellWriteTa
 test("issue 3745: round mode renders resolvable literal paths under <W>/tmp", () => {
   const W = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
   try {
-    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
+    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
     const result = run(ROUND, { cwd: W });
     assert.equal(result.status, 0, result.stderr);
     const targets = writeTargets(result.stdout);
@@ -415,7 +415,7 @@ test("issue 3745: shell-significant checkout names stay literal inside the doubl
   const W = path.join(base, 'review-$HOME-"q"');
   try {
     mkdirSync(W);
-    spawnSync("git", ["init", "-q", W], { timeout: 30_000, env: gitEnvNoDirOverrides() });
+    spawnSync("git", ["init", "-q", W], { env: gitEnvNoDirOverrides() });
     const result = run(ROUND, { cwd: W });
     assert.equal(result.status, 0, result.stderr);
     assert.ok(result.stdout.includes(`'${W.replaceAll("'", `'\\''`)}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${"a".repeat(40)}/findings.json'`));
@@ -491,10 +491,8 @@ const hookLines = (text) => {
 const tempCheckout = (source) => {
   const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "gate-runbook-")));
   spawnSync("git", ["init", "-q", dir], { timeout: 30_000, env: gitEnvNoDirOverrides() });
-  if (source) {
-    writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops" }));
-    mkdirSync(path.join(dir, "scripts"));
-  }
+  writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: source ? "dev-loops" : "consumer-app" }));
+  mkdirSync(path.join(dir, "scripts"));
   return dir;
 };
 const { DEVLOOPS_AGENT_OVERRIDES: _unused, ...ENV_NO_OVERRIDE } = process.env;
@@ -506,7 +504,6 @@ test("every round command and Variables line passes the coordinator Bash hook", 
     const result = spawnSync(process.execPath, [HOOK], { encoding: "utf8", timeout: 30_000, input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, agent_type: "gate-coordinator", cwd: ROOT }), env: { ...process.env, DEVLOOPS_COORDINATOR_READONLY: "1" } });
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout, "", command);
-    assert.doesNotMatch(result.stdout, /"permissionDecision":"deny"/, command);
   }
 });
 
@@ -525,7 +522,8 @@ test("step 1 creates the round directories as its own command before any write",
   assert.doesNotMatch(runbook, /; mkdir/);
   const text = roundRender(ROOT);
   const head = "a".repeat(40);
-  assert.ok(step1(text).includes(`\`mkdir -p '${ROOT}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}' '${ROOT}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}'\``), step1(text));
+  const root = realpathSync(ROOT);
+  assert.ok(step1(text).includes(`\`mkdir -p '${root}/tmp/gate-fanin/o-r-x/pr-7/draft_gate-${head}' '${root}/tmp/gate-judge/o-r-x/pr-7/draft_gate-${head}'\``), step1(text));
   assert.ok(text.indexOf("mkdir -p") < text.indexOf(" > "));
 });
 

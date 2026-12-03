@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { isDevLoopsCheckout, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
 Print the gate coordinator round runbook, a pinned projection of skills/docs/gate-review-sub-loop-contract.md.
@@ -200,9 +200,7 @@ function validateRound(values) {
 /** The subagent_type for a gate child: the bare role when the override lists it or the checkout is a dev-loops source checkout, else the plugin-namespaced type. */
 function gateAgentType(role, root) {
   if ((process.env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((r) => r.trim()).includes(role)) return role;
-  try {
-    if (existsSync(path.join(root, "scripts")) && JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name === "dev-loops") return role;
-  } catch { /* no readable package.json: not a source checkout */ }
+  if (isDevLoopsCheckout(root)) return role;
   return `dev-loops:${role}`;
 }
 
