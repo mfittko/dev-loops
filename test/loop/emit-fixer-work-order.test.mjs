@@ -2627,6 +2627,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
       assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder));
       assert.ok(renderWorkOrder(unit.workOrder).includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only task carries the shared denial split");
+      assert.ok(renderWorkOrder(unit.workOrder).includes(WORKER_RULE_BLOCK), "the delivery-only order carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);
       assert.equal(pull(unit, fx.wt).status, 0, "the unchanged consumer admission accepts the order");
       assert.equal(refusal(pull(old, fx.wt)), "stale_dispatch");
@@ -2726,7 +2727,7 @@ test("3098: the fixer order carries the worker rule block and states validation 
     const text = renderWorkOrder(workOrder);
     assert.ok(text.includes(WORKER_RULE_BLOCK));
     assert.ok(!text.includes("resolveTargetedValidation("));
-    assert.ok(text.includes("read the `validation.paths` map of the `.devloops` file with the Read tool and run the commands of the first rule that matches each changed path"));
+    assert.ok(text.includes("read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path"));
     assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
     assert.ok(text.includes("only through `dev-loops gate resolve-validation`"));
   });

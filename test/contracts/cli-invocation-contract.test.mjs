@@ -112,9 +112,9 @@ test("no unversioned `npx dev-loops` in the consumer-facing docs/CLI/tooling sur
 });
 
 // #2145: the pi-only resolver ladder must give a live source checkout precedence as candidate #1,
-// mirroring `.claude/bin/dev-loops-run`'s `isCheckout`/`findCheckout` — so a stale `~/.pi` (or
-// global) install never silently shadows the checkout's own CLI. Both prose sites are duplicate
-// ladders and must carry the identical self-contained walk-up snippet (node: builtins only).
+// so a stale `~/.pi` (or global) install never silently shadows the checkout's own CLI. Both prose
+// sites are duplicate ladders: they probe the git top level of cwd with `git` and `jq` (issue 3098)
+// and apply the launcher's predicate (package name `dev-loops` plus a sibling `scripts/`).
 
 const LADDER_SOURCE_FILES = ["skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"];
 
@@ -126,6 +126,7 @@ test("both pi ladders carry the checkout walk-up as candidate #1 with the shared
       `${rel} must probe the git top level of cwd`,
     );
     assert.ok(raw.includes("jq -r .name"), `${rel} must read the package name with jq`);
+    assert.ok(raw.includes("<toplevel>/scripts/"), `${rel} must require a sibling scripts/ dir`);
     assert.match(raw, /no version comparison/i, `${rel} must assert "checkout wins, no version comparison"`);
     // Candidate #1 must be the checkout probe (it appears before the Pi user-agent npm root candidate).
     const walkupAt = raw.indexOf("Live source checkout");
@@ -142,7 +143,7 @@ test("the `.claude/bin/dev-loops-run` launcher shares the checkout-wins-no-versi
   assert.ok(launcher.includes("function isCheckout") && launcher.includes("function findCheckout"),
     "dev-loops-run must define the isCheckout/findCheckout predicate the pi ladder mirrors");
   // Lock the predicate PARITY, not just its presence: the launcher's isCheckout must key on the
-  // same two conditions the pi walk-up snippet does — a sibling `scripts` dir AND
+  // same two conditions the pi ladder prose states — a sibling `scripts` dir AND
   // package.json name === "dev-loops". If a future launcher change drops either condition, this
   // fails so the pi prose ladder cannot silently diverge (AC: predicate uniform across harnesses).
   const isCheckoutBody = launcher.slice(launcher.indexOf("function isCheckout"), launcher.indexOf("function findCheckout"));

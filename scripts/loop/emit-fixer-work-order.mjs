@@ -79,7 +79,7 @@ const PLAN_FILE = "fixer-emit-plan.json";
 // Pinned fixer contracts: the work order digest changes when one changes.
 const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
-const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file with the Read tool and run the commands of the first rule that matches each changed path; a local full-repository run goes only through `dev-loops gate resolve-validation`";
+const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path; a local full-repository run goes only through `dev-loops gate resolve-validation`";
 // The mirror trees are the generator output; other .claude/ paths are hand-edited and stay outside this rule.
 // The recoverable half of the denial split, shared by the delivery-only task text and the full work order (issue 3519).
 export const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
@@ -254,6 +254,8 @@ The emitting toolchain root is ${JSON.stringify(root)}, derived only by removing
 A permission or classifier denial, or any denial without a \`policy-hook:\` marker line, stops this actor immediately: no subsequent read, verification or alternate-command attempt; report the exact denial. ${POLICY_HOOK_DENIAL_SPLIT} Codex uses actual managed permissions, requesting normal resource approval up front for authorized commands needing protected shared Git metadata or sockets. Claude Write/Edit and loaded Pi hooks guard their supported tool surfaces; none provides universal Bash enforcement or broader authority.
 ${task}
 The output is immutable evidence: never clobber it or replay an earlier execution's report. A receipt alone is not completion.
+
+${WORKER_RULE_BLOCK}
 
 ${renderOperatorFocusSection(workOrder.operatorFocus)}## Required reads
 

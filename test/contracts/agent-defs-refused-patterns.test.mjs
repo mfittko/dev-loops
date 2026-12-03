@@ -11,8 +11,9 @@ const REFUSED_SPAN_RE = /`(?:node (?:-e|--eval)|bun -e|python3 -c|sed -i|perl -p
 
 test("the refused-pattern scan matches the old package-root probe and skips a prohibition sentence", () => {
   assert.match("Probe: `node -e 'const fs=require(\"node:fs\")'` prints the root.", REFUSED_SPAN_RE);
-  assert.match("`node -e \"try{}catch{}\"` resolves it.", REFUSED_SPAN_RE);
-  assert.match("`sed -i 's/a/b/' file`", REFUSED_SPAN_RE);
+  for (const form of ["node -e", "node --eval", "bun -e", "python3 -c", "sed -i", "perl -pi -e"]) {
+    for (const quote of ["'", "\""]) assert.match(`Run \`${form} ${quote}script${quote}\` now.`, REFUSED_SPAN_RE, `${form} with ${quote}`);
+  }
   assert.doesNotMatch("Never run `node -e`, `python3 -c` or `sed -i`.", REFUSED_SPAN_RE);
 });
 

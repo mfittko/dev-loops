@@ -182,7 +182,7 @@ const COMMIT = Object.freeze({
     "Write `#<digits>` only in a Closes, Fixes or Refs reference. Never put `(#N)` in the subject.",
     "Under Codex the trailer is `Co-Authored-By: Codex <model> <noreply@openai.com>`, with no Claude-Session line.",
     "Under `PRE-PR-BEFORE-FIRST-PUSH` in skills/docs/pre-pr-review-contract.md, commit locally and do not push before the pre-PR review record covers the head.",
-    "Write the failing test first for non-trivial logic and record its name (`LOCAL-TEST-FIRST-COVERAGE`).",
+    "Write the failing test first for non-trivial logic (`LOCAL-TEST-FIRST-COVERAGE`).",
   ]),
 });
 const ADR_NEED_UNSTATED = "unstated";

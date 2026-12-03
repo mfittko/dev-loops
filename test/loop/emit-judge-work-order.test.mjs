@@ -121,6 +121,8 @@ test("the judge work order carries the worker rule block for every harness (issu
     for (const harness of ["claude", "codex"]) {
       const text = await readFile((await emitJudgeWorkOrder({ ...(await seed(root)), harness })).promptPath, "utf8");
       assert.ok(text.includes(WORKER_RULE_BLOCK), harness);
+      // The block yields to a command the order spells out, so the bare check line stays beside it.
+      assert.ok(text.includes("Validate with: `dev-loops-run scripts/loop/check-judge-decision.mjs --file "), harness);
     }
   });
 });

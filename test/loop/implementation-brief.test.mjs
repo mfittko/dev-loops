@@ -1272,8 +1272,10 @@ test("the brief carries the worker rule block and a commit form with its rules",
 test("a commit message filled from commit.template passes the real commit-msg guard and a (#N) subject is refused", async () => {
   const root = await fixtureRepo();
   const { commit } = await buildImplementationBrief({ body: MATRIX, repoRoot: root });
-  const fill = (summary) => commit.template
-    .replace("<type>", "fix").replace("<scope>", "roles").replace("<summary>", summary)
+  const types = commit.rules.join("\n").match(/accepted types are ([a-z, ]+)\./u)[1].split(", ");
+  assert.ok(types.length > 1);
+  const fill = (summary, type = "fix") => commit.template
+    .replace("<type>", type).replace("<scope>", "roles").replace("<summary>", summary)
     .replace("<body>", "Explain the change.").replace("<issue>", "3098")
     .replace("<model>", "Opus 5.5").replace("<session-url>", "https://claude.ai/code/session_abc123");
   const guard = path.join(root, "commit-msg-guard.mjs");
@@ -1283,7 +1285,7 @@ test("a commit message filled from commit.template passes the real commit-msg gu
     await writeFile(file, message);
     return spawnSync(process.execPath, [guard, file], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1", CODEX_THREAD_ID: "", OMPCODE: "" }, timeout: 20000 });
   };
-  assert.equal((await check(fill("add the rule block"))).status, 0);
+  for (const type of types) assert.equal((await check(fill("add the rule block", type))).status, 0, type);
   const refused = await check(fill("add the rule block (#3098)"));
   assert.equal(refused.status, 1);
   assert.match(refused.stderr, /bare #<digits> reference/u);
