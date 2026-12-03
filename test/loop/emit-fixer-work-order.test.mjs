@@ -2729,6 +2729,7 @@ test("3098: the fixer order carries the worker rule block and states validation 
     assert.ok(!text.includes("resolveTargetedValidation("));
     assert.ok(text.includes("read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path"));
     assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
+    assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, or a path with a segment that starts with a dash needs the full run through `dev-loops gate resolve-validation`"));
     assert.ok(text.includes("only through `dev-loops gate resolve-validation`"));
   });
 });

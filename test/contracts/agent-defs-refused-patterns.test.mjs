@@ -3,8 +3,11 @@
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 import { flatDir, walkByExt } from "./_walk-helpers.mjs";
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
 // A backticked span that starts an inline interpreter or in-place edit with a quoted script.
 const REFUSED_SPAN_RE = /`(?:node (?:-e|--eval)|bun -e|python3 -c|sed -i|perl -pi -e) ['"]/u;
@@ -19,14 +22,14 @@ test("the refused-pattern scan matches the old package-root probe and skips a pr
 
 test("no agent definition or SKILL.md holds a backticked inline-interpreter or in-place-edit command with a quoted script", () => {
   const files = [
-    ...flatDir("agents", ".agent.md", []),
-    ...walkByExt("skills", ["SKILL.md"], []),
+    ...flatDir(path.join(REPO_ROOT, "agents"), ".agent.md", []),
+    ...walkByExt(path.join(REPO_ROOT, "skills"), ["SKILL.md"], []),
   ];
   assert.ok(files.length > 0);
   const hits = [];
   for (const file of files) {
     fs.readFileSync(file, "utf8").split("\n").forEach((line, i) => {
-      if (REFUSED_SPAN_RE.test(line)) hits.push(`${path.relative(".", file)}:${i + 1}`);
+      if (REFUSED_SPAN_RE.test(line)) hits.push(`${path.relative(REPO_ROOT, file)}:${i + 1}`);
     });
   }
   assert.deepEqual(hits, []);

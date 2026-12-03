@@ -79,7 +79,7 @@ const PLAN_FILE = "fixer-emit-plan.json";
 // Pinned fixer contracts: the work order digest changes when one changes.
 const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
-const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path; a local full-repository run goes only through `dev-loops gate resolve-validation`";
+const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path, replacing `{path}` with the changed path; an unmatched path, a rule with no command, or a path with a segment that starts with a dash needs the full run through `dev-loops gate resolve-validation`; a local full-repository run goes only through `dev-loops gate resolve-validation`";
 // The mirror trees are the generator output; other .claude/ paths are hand-edited and stay outside this rule.
 // The recoverable half of the denial split, shared by the delivery-only task text and the full work order (issue 3519).
 export const POLICY_HOOK_DENIAL_SPLIT = "A denial whose text ends with the `policy-hook:` marker line means run the named compliant form once and report it; a second denial stops (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).";
