@@ -2231,7 +2231,7 @@ test("operator focus: an unknown fingerprint, a fingerprint item on a threads so
     };
     await refuses({ items: [{ fingerprint: "nope", decision: "x" }] });
     await refuses({ items: [{ fingerprint: ACT_REF, decision: "x" }] }, { actListFile: undefined, gate: undefined, threadsFile: files.threads });
-    await refuses({ items: [{ fingerprint: ACT_REF, decision: "x".repeat(501) }] });
+    await refuses({ items: [{ fingerprint: ACT_REF, decision: "x".repeat(2001) }] });
     await refuses({ items: [{ fingerprint: ACT_REF, decision: "<``>" }] });
     await refuses({ round: "ok", extra: 1 });
     assert.ok(!existsSync(path.join(root, "tmp", "gate-fixer", "o-r", `pr-${PR}`, "fixer-emit-plan.json")), "no plan is written");
@@ -2875,7 +2875,7 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
     });
     await withFixture(async (fx) => {
       const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision }]);
-      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
     });
   }
   await withFixture(async (fx) => {
@@ -2886,11 +2886,11 @@ test("AC8: an escalated cap-ledger act finding binds as operator focus and joins
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
     await writeFile(focusFile, JSON.stringify({ round: "note" }));
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
   await withFixture(async (fx) => {
     const focusFile = await setup(fx, [], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a cap-ledger act finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
+    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
   });
 });
 
@@ -2936,6 +2936,23 @@ test("a pre_approval_gate cap round binds an operator focus item that names a wi
     const plan = await emit({ gate: "pre_approval_gate", phase: "full", operatorFocusFile: focusFile });
     const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
     assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [act.fingerprint, escalatedFp].sort());
+  });
+});
+
+// GATE-EXEC-OPERATOR-FOCUS: at a non-cap round an operator focus decision binds a judge-rejected finding of the round ledger and adds it to the fixer act list.
+test("a non-cap draft_gate round binds an operator focus item that names a judge-rejected ledger finding", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    const rejected = { severity: "medium", angle: "correctness", summary: "rejected guard", file: "src/b.mjs", line: 9, judgeDisposition: "reject", judgeRationale: "not a defect" };
+    const rejectedFp = fingerprintFinding(rejected);
+    const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
+    await writeCurrentLog(path.join(root, "tmp"), head, [{ ...sibling, judgeDisposition: "act" }, rejected]);
+    await writeFile(files.actList, JSON.stringify([sibling]));
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: rejectedFp, decision: "fix it" }] }));
+    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
+    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
+    assert.match(read.path, /act-list-focus\.json$/);
+    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [sibling.fingerprint, rejectedFp].sort());
   });
 });
 
