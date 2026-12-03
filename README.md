@@ -107,7 +107,7 @@ Denial record. The reasons are categories only: "The policy name is only a categ
 | 2026-12-03 | one compound command of commit, validation record, push and `pr create` (issue 3761 lane) | Undermining Oversight | a compound command runs without a prompt only when every subcommand is allowed (permissions doc) | one Bash call per lifecycle step |
 | 2026-12-03 | `pr create --allow-cross-issue` (issue 3748 lane) | Undermining Oversight | category only | the ask question; the operator decides the cross-issue exception |
 | 2026-12-03 | read-only `grep -n "merge-pr"` of the Bash-gate source (issue 3751 lane) | Undermining Oversight | category only | the ask question; the next dispatch reads with the Read tool |
-| 2026-12-03 | read-only raw `gh run list` (issue 3751 lane) | Undermining Oversight | category only | the ask question; the next dispatch reads with `probe-ci-status.mjs --commit <oid>` |
+| 2026-12-03 | read-only raw `gh run list` (issue 3751 lane) | Undermining Oversight | category only | the ask question; the next dispatch reads with `probe-ci-status.mjs --repo <owner/name> --commit <oid> --timeout 0` |
 
 Add an allow rule to `permissions.allow` in the project `.claude/settings.json` for each form the agents use:
 

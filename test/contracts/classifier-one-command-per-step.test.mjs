@@ -19,6 +19,7 @@ test("the owner doc states the one-command form, the read forms and the ask-driv
     "Under Claude Code, an actor reads a repository file with the Read tool, and searches with the Grep tool when its tool list grants Grep.",
     "`scripts/github/` wrapper",
     "`probe-ci-status.mjs --commit <oid>` instead of a raw `gh run list`",
+    "(full form for one read: `probe-ci-status.mjs --repo <owner/name> --commit <oid> --timeout 0`)",
     "`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`",
     "the hand-back also names the exact denied command",
     "`Re-dispatch`",
@@ -37,4 +38,13 @@ test("the three lifecycle roles cite the rule by ID", async () => {
   for (const file of CITING_ROLES) {
     assert.ok((await readRepo(file)).includes(RULE), `${file} must cite ${RULE}`);
   }
+});
+
+test("the fixer cites the rule outside the Codex after-pull section", async () => {
+  const fixer = await readRepo("agents/fixer.agent.md");
+  const codex = fixer.indexOf("## Codex after-pull setup");
+  const next = fixer.indexOf("\n## ", codex + 1);
+  assert.ok(codex >= 0 && next > codex, "fixer Codex after-pull section is missing");
+  assert.ok(!fixer.slice(codex, next).includes(RULE), `${RULE} must not sit in the Codex after-pull section`);
+  assert.ok(fixer.includes(RULE), `fixer must cite ${RULE}`);
 });
