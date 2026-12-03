@@ -669,7 +669,7 @@ async function emitPlan({
   if (badFingerprint) {
     throw new Refusal(`act list ${guardFile} has an act item (${JSON.stringify(badFingerprint.summary)}) whose fingerprint is ${badFingerprint.fingerprint === undefined ? "missing" : "not the canonical fingerprintFinding value"}; re-run judge-pass to regenerate it`);
   }
-  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition) binds,
+  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds,
   // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint in no finding of that ledger still refuses at the binding below.
   if (actListFile && operatorFocusRaw?.items) {
     const listed = new Set(source.parsed.map((item) => item.fingerprint));
@@ -679,7 +679,8 @@ async function emitPlan({
     if (unlisted.length > 0) {
       let ledgerFile = ledgerPath(capRoundHead);
       if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
-      if (existsSync(ledgerFile)) roundLedger = (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(m) })).findings;
+      const ledgerRecovery = "restore the round ledger (re-run judge-pass at the PR head), then re-run emit-fixer-work-order.mjs with the same --operator-focus-file";
+      if (existsSync(ledgerFile)) roundLedger = (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(`GATE-EXEC-OPERATOR-FOCUS: round ledger ${ledgerFile} is unreadable or malformed: ${m}`, "operator_focus_ledger_unreadable", ledgerRecovery) })).findings;
     }
     const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
     if (extra.length > 0) {

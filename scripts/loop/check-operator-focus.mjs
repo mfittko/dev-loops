@@ -9,7 +9,7 @@ const USAGE = `Usage: check-operator-focus.mjs --operator-focus-file <path> [--j
 
 Read-only. Runs the operator focus reader (GATE-EXEC-OPERATOR-FOCUS) on the file the orchestrator wrote.
 Exit 0 and print { "ok": true } when the file passes. Otherwise exit 1 and print { ok: false, error, recovery }
-with the reader's refusal. The act-list binding is checked later, by the fixer emitter.
+with the refusal. Every refusal goes to stdout. The act-list binding is checked later, by the fixer emitter.
 
 ${JQ_OUTPUT_USAGE}`;
 
@@ -24,7 +24,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
       else matchJqOutputToken(token, args);
     }
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: "run with --help for the usage" })}\n`);
+    stdout.write(`${JSON.stringify({ ok: false, error: error.message, recovery: "run with --help for the usage" })}\n`);
     process.exitCode = 1;
     return;
   }
@@ -33,7 +33,7 @@ export async function main(argv = process.argv.slice(2), { stdout = process.stdo
     return;
   }
   if (!args.file) {
-    stderr.write(`${JSON.stringify({ ok: false, error: "--operator-focus-file is required", recovery: "pass --operator-focus-file <path>" })}\n`);
+    stdout.write(`${JSON.stringify({ ok: false, error: "--operator-focus-file is required", recovery: "pass --operator-focus-file <path>" })}\n`);
     process.exitCode = 1;
     return;
   }
