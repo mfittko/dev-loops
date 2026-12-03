@@ -1064,6 +1064,11 @@ test("a prior passing artifact is not reused at another head", async () => {
     await resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readPrTitle });
     git(repoRoot, "commit", "-q", "--allow-empty", "-m", "next head");
     const nextHead = headOf(repoRoot);
+    // Put the prior passing artifact where the next head's draft_gate artifact lives, so the headSha comparison decides.
+    const priorPath = path.resolve(repoRoot, buildValidationResultsPath({ ...parseResolveValidationArgs(args(headSha)), gate: "draft_gate" }));
+    const nextPath = path.resolve(repoRoot, buildValidationResultsPath({ ...parseResolveValidationArgs(args(nextHead)), gate: "draft_gate" }));
+    await mkdir(path.dirname(nextPath), { recursive: true });
+    await writeFile(nextPath, await readFile(priorPath, "utf8"));
     const approval = await resolveValidation({ ...parseResolveValidationArgs(args(nextHead)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
     assert.equal(approval.artifact.reusedFrom, undefined);
     assert.equal(await runs(), 2);
@@ -1075,8 +1080,9 @@ const git = (repoRoot, ...a) => execFileSync("git", ["-c", "user.name=Test", "-c
 const docsOnlyRules = (mode) => `version: 1\nvalidation:\n  mode: ${mode}\n  paths:\n    - match: "docs/**"\n      surface: docs\n      commands: [bun run test:docs]\n      gateSuites: [test:docs]\n`;
 
 // Publishes a base with the docs rule, then commits `change` on top as the PR head.
-async function autoFixture(change, mode = "local") {
+async function autoFixture(change, mode = "local", prepare = async () => {}) {
   const f = await fixture();
+  await prepare(f.repoRoot);
   await mkdir(path.join(f.repoRoot, "docs"));
   await writeFile(path.join(f.repoRoot, "docs", "old.md"), "old\n");
   await writeFile(path.join(f.repoRoot, ".devloops"), docsOnlyRules(mode));
@@ -1086,7 +1092,7 @@ async function autoFixture(change, mode = "local") {
   git(f.repoRoot, "fetch", "-q", "origin");
   await change(f.repoRoot);
   git(f.repoRoot, "add", "-A");
-  git(f.repoRoot, "commit", "-qm", "pr change");
+  git(f.repoRoot, "commit", "-q", "--allow-empty", "-m", "pr change");
   return { ...f, headSha: headOf(f.repoRoot) };
 }
 
@@ -1124,11 +1130,50 @@ test("--profile auto with a --suite is refused at parse time", () => {
 });
 
 test("--profile auto in ci-only mode records the selected profile and runs no suite", async () => {
-  const { repoRoot, headSha } = await autoFixture((r) => writeFile(path.join(r, "docs", "new.md"), "n\n"), "ci-only");
+  const counter = (r) => `${r}-runs.log`;
+  // The base counts every run of the docs suite and of verify; the PR changes only docs/new.md.
+  const { repoRoot, headSha } = await autoFixture((r) => writeFile(path.join(r, "docs", "new.md"), "n\n"), "ci-only", async (r) => {
+    for (const script of ["docs/validate-decision-records", "verify"]) {
+      await writeFile(path.join(r, "scripts", `${script}.mjs`), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(counter(r))}, "run\\n");`);
+    }
+  });
   try {
     const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot, readCi: ciReader(headSha, "SUCCESS") });
     assert.equal(result.status, "complete");
     assert.equal(result.artifact.profile, "targeted");
     assert.deepEqual(result.artifact.suites, []);
+    assert.equal(await readFile(counter(repoRoot), "utf8").catch(() => ""), "");
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
+
+// A counting verify script: one line appended outside the tree per local full run.
+const countVerify = (r) => writeFile(path.join(r, "scripts", "verify.mjs"), `import { appendFileSync } from "node:fs"; appendFileSync(${JSON.stringify(`${r}-runs.log`)}, "run\\n");`);
+
+test("--profile auto at one head runs the suite once across both lifecycle gates", async () => {
+  const { repoRoot, headSha } = await autoFixture(async (r) => { await countVerify(r); await writeFile(path.join(r, "other.txt"), "x\n"); });
+  try {
+    const readPrTitle = async () => "feat: x";
+    const draft = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot, readPrTitle });
+    const approval = await resolveValidation({ ...parseResolveValidationArgs(autoArgs(headSha)), gate: "pre_approval_gate" }, { repoRoot, readPrTitle });
+    assert.equal(draft.status, "complete");
+    assert.equal(approval.status, "complete");
+    assert.equal((await readFile(`${repoRoot}-runs.log`, "utf8")).split("\n").filter(Boolean).length, 1);
+    assert.equal(approval.artifact.reusedFrom, "draft_gate");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); await rm(`${repoRoot}-runs.log`, { force: true }); }
+});
+
+for (const [name, change] of [
+  ["an empty diff", async () => {}],
+  ["a rename (a deleted path under --no-renames)", async (r) => git(r, "mv", "docs/old.md", "docs/renamed.md")],
+  ["an unresolvable diff (no merge base with origin/HEAD)", async (r) => git(r, "checkout", "-q", "--orphan", "orphan")],
+]) {
+  test(`--profile auto with ${name} runs the full-repository profile, never incomplete`, async () => {
+    const { repoRoot, headSha } = await autoFixture(change);
+    try {
+      const result = await resolveValidation(parseResolveValidationArgs(autoArgs(headSha)), { repoRoot });
+      assert.equal(result.status, "complete");
+      assert.equal(result.profile, "full-repository");
+      assert.deepEqual(result.artifact.suites.map((s) => s.name), ["verify"]);
+    } finally { await rm(repoRoot, { recursive: true, force: true }); }
+  });
+}

@@ -215,9 +215,16 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const auto = options.profile === "auto";
     if (auto || (mode === "local" && options.profile === "targeted" && existsSync(path.join(repoRoot, "package.json")) && JSON.stringify(checkout.validation.paths) !== JSON.stringify(base.validation.paths))) {
       const diff = (...extra) => execFileSync("git", ["diff", "--name-only", "--no-renames", "-z", ...extra, `origin/HEAD...${options.headSha}`], { cwd: repoRoot, encoding: "utf8", env: gitEnv, stdio: ["ignore", "pipe", "ignore"] }).split("\0").filter(Boolean).sort();
-      const changed = diff();
-      // A deleted path selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
-      const selected = auto && diff("--diff-filter=D").length > 0 ? { profile: "full-repository", gateSuites: [] } : resolveTargetedValidation(changed, base.validation.paths);
+      let selected;
+      try {
+        const changed = diff();
+        // A deleted path (a rename counts as one under --no-renames) selects full-repository validation (ADR 0165); the explicit-targeted path keeps its behavior.
+        selected = auto && diff("--diff-filter=D").length > 0 ? { profile: "full-repository", gateSuites: [] } : resolveTargetedValidation(changed, base.validation.paths);
+      } catch (error) {
+        // ADR 0165: auto falls back to full validation when the diff is unresolvable (no origin/HEAD, no merge base).
+        if (!auto) throw error;
+        selected = { profile: "full-repository", gateSuites: [] };
+      }
       runOptions = selected.profile === "targeted" && selected.gateSuites.length > 0 ? { ...options, profile: "targeted", suites: selected.gateSuites } : { ...options, profile: "full-repository", suites: ["verify"] };
     }
     // A declared command also serves a targeted request in a repo without package.json.
