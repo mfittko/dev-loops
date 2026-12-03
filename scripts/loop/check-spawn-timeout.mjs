@@ -2,8 +2,8 @@
 /**
  * check-spawn-timeout (checklist I1, input-validation angle)
  *
- * Diff-scoped lint: flags an added `runChild(`, `spawnSync(` or `execFileSync(`
- * call in a changed non-test file under `scripts/` or `packages/` whose
+ * Diff-scoped lint: flags an added runChild, spawnSync or execFileSync call
+ * in a changed non-test file under `scripts/` or `packages/` whose
  * arguments name no timeout option. Reads local git only; no GitHub call.
  * Exempt a call with `spawn-timeout:allow <reason>` on its first line.
  */
@@ -20,6 +20,7 @@ export const ESCAPE_MARKER = "spawn-timeout:allow";
 const GIT_TIMEOUT_MS = 30_000;
 const TIMEOUT_OPTION = { runChild: /\btimeoutMs\b/u, spawnSync: /\btimeout\b/u, execFileSync: /\btimeout\b/u };
 const CALL_RE = /(?<![.\w])(runChild|spawnSync|execFileSync)\(/gu;
+const ALLOW_RE = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u");
 const IN_SCOPE_RE = /^(scripts|packages)\/.*\.(mjs|cjs|js|ts)$/u;
 const TEST_FILE_RE = /(^|\/)test\/|\.test\.[^/]*$/u;
 const RECOVERY = `Add the timeout option (timeoutMs for runChild, timeout for spawnSync and execFileSync) to each listed call, or add \`${ESCAPE_MARKER} <reason>\` on the call's first line.`;
@@ -53,7 +54,7 @@ function callText(lines, startIdx, startCol) {
     }
     text += "\n";
   }
-  return text;
+  return "";
 }
 
 /**
@@ -65,9 +66,9 @@ export function computeSpawnTimeout({ diffOutput = "", readHead }) {
     const lines = readHead(file).split("\n");
     for (const n of addedLines) {
       const first = lines[n - 1] ?? "";
-      if (/\bfunction\s+\w+\($/u.test(first.slice(0, first.indexOf("(") + 1))) continue;
       for (const m of first.matchAll(CALL_RE)) {
-        const reasoned = new RegExp(`${ESCAPE_MARKER}\\s+\\S`, "u").test(first);
+        if (/\bfunction\s+$/u.test(first.slice(0, m.index))) continue;
+        const reasoned = ALLOW_RE.test(first);
         if (!reasoned && !TIMEOUT_OPTION[m[1]].test(callText(lines, n - 1, m.index))) findings.push({ file, line: n, callee: m[1] });
       }
     }
@@ -80,7 +81,7 @@ export async function evaluateSpawnTimeout({ base, head = "HEAD", repoRoot = pro
   assertPlausibleRef(base, "--base");
   assertPlausibleRef(head, "--head");
   const git = (args) => execFileSync("git", [...DIFF_ISOLATION_FLAGS, ...args], {
-    cwd: repoRoot, env: gitEnvNoDirOverrides(env), maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "ignore"],
+    cwd: repoRoot, env: gitEnvNoDirOverrides(env), maxBuffer: 64 * 1024 * 1024, timeout: GIT_TIMEOUT_MS, stdio: ["ignore", "pipe", "pipe"],
   }).toString();
   const diffOutput = git(["diff", "--no-ext-diff", "--unified=0", "--no-color", `${base}...${head}`]);
   return computeSpawnTimeout({ diffOutput, readHead: (file) => git(["show", `${head}:${file}`]) });

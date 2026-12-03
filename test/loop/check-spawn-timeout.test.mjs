@@ -48,6 +48,9 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
     'execFileSync("b", []);',
     'runChild("c", [], { timeout: 5 });',
     'runChild("d", []);',
+    "function sh(c) { return spawnSync(c); }",
+    'execFileSync("e", [',
+    "  timeout: 1,",
   ].join("\n");
   const { status, out, ghCalled } = await lint({ head: { [F]: `${text}\n` } });
   assert.equal(status, 1);
@@ -58,6 +61,8 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
     { file: F, line: 2, callee: "execFileSync" },
     { file: F, line: 3, callee: "runChild" },
     { file: F, line: 4, callee: "runChild" },
+    { file: F, line: 5, callee: "spawnSync" },
+    { file: F, line: 6, callee: "execFileSync" },
   ]);
   assert.match(out.recovery, /timeoutMs/u);
   assert.match(out.recovery, /spawn-timeout:allow/u);
@@ -65,7 +70,7 @@ test("ac:1 blocks each callee without a timeout, with file, line, callee and rec
 });
 
 test("ac:1 passes calls with timeout, timeoutMs and multi-line options", async () => {
-  const text = 'spawnSync("a", [], { timeout: 1 });\nexecFileSync("b", [], { timeout: 1 });\nrunChild("c", [], {\n  cwd,\n  timeoutMs: 1,\n});\n';
+  const text = 'spawnSync("a", [], { timeout: 1 });\nexecFileSync("b", [], { timeout: 1 });\nrunChild("c", [], {\n  cwd,\n  timeoutMs: 1,\n});\nfunction runChild(cmd, args) {\n}\n';
   const { status, out } = await lint({ head: { [F]: text } });
   assert.equal(status, 0);
   assert.equal(out.outcome, "pass");
@@ -75,7 +80,7 @@ test("ac:1 passes calls with timeout, timeoutMs and multi-line options", async (
 test("ac:1 ignores test files and files outside scripts/ and packages/", async () => {
   const call = 'spawnSync("a");\n';
   const { status, out } = await lint({
-    head: { "test/loop/x.mjs": call, "scripts/loop/x.test.mjs": call, "docs/x.mjs": call },
+    head: { "packages/core/test/x.mjs": call, "scripts/loop/x.test.mjs": call, "docs/x.mjs": call },
   });
   assert.equal(status, 0);
   assert.equal(out.outcome, "pass");
