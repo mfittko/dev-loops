@@ -87,7 +87,7 @@ test("an empty lock refuses without the flag and is reclaimed with it", async ()
 });
 
 test("a record with an unsafe execution identity refuses without the flag and removes no file", async () => {
-  await withLock(record({ pid: 1, executionIdentity: "../x" }), async (dir, lock) => {
+  await withLock(record({ pid: await deadPid(), executionIdentity: "../x" }), async (dir, lock) => {
     const victim = path.join(dir, "fixer-emit-plan.json.tmp-..", "x");
     await mkdir(path.dirname(victim), { recursive: true });
     await writeFile(victim, "keep");
@@ -105,8 +105,28 @@ test("a directory at the lock path refuses with a typed refusal and recovery", a
   await withTempDir(async (dir) => {
     await mkdir(path.join(dir, ".fixer-emission.lock"));
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
-    assert.ok(error.recovery);
+    assert.equal(error.recovery, `operator: remove the non-file at ${path.join(dir, ".fixer-emission.lock")} and re-run the emit command`);
   }, { prefix: "fixer-lock-" });
+});
+
+test("a FIFO at the lock path refuses without blocking", { skip: process.platform === "win32" || spawnSync("mkfifo", ["--help"]).error !== undefined }, async () => {
+  await withTempDir(async (dir) => {
+    const lock = path.join(dir, ".fixer-emission.lock");
+    assert.equal(spawnSync("mkfifo", [lock]).status, 0);
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.equal(error.recovery, `operator: remove the non-file at ${lock} and re-run the emit command`);
+  }, { prefix: "fixer-lock-" });
+});
+
+test("an empty host takes the invalid-record flag path", async () => {
+  await withLock(record({ host: "", pid: await deadPid() }), async (dir) => {
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.match(error.recovery, /--reclaim-stale-lock/);
+    if (!hasLsof) return;
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true });
+    assert.equal(capture.staleLockReclaimed.owner.host, "");
+    await capture.release();
+  });
 });
 
 test("a live-pid lock with no holder is reclaimed with the flag", { skip: !hasLsof }, async () => {
@@ -132,7 +152,7 @@ test("a lock another process holds open refuses with the flag", { skip: !hasLsof
 test("without lsof the flag refuses and leaves the lock unchanged", async () => {
   await withLock("", async (dir, lock) => {
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true, env: { PATH: dir } }));
-    assert.equal(error.recovery, `operator: install lsof or fix the hung lsof run, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
+    assert.equal(error.recovery, `operator: install lsof, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
     assert.equal(await readFile(lock, "utf8"), "");
   });
 });
