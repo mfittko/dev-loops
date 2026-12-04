@@ -22,6 +22,7 @@ import {
   renderStructuredFindings,
   summarizeCheckpointVerdictText,
   summarizeExistingComment,
+  main as mainUnderTest,
   upsertCheckpointVerdict as upsertWithCap,
 } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { formatCliError } from "../../scripts/lib/format-cli-error.mjs";
@@ -7023,6 +7024,61 @@ test("upsert-checkpoint-verdict posts a withheld fanout_fanin verdict whose --fi
     }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
     assert.equal(result.action, "created");
   }, { prefix: "dev-loops-upsert-withheld-pool-only-vacuous-" });
+});
+
+// #3573: drive the real exported main() (argv + runtime seam) so the warning order and the
+// ledger-promoted mode are exercised end to end, not through the harness copy.
+async function runMain(argv, runtime) {
+  const stderrChunks = [];
+  const originalErr = process.stderr.write;
+  const originalOut = process.stdout.write;
+  const originalExitCode = process.exitCode;
+  process.stderr.write = (chunk) => { stderrChunks.push(String(chunk)); return true; };
+  process.stdout.write = () => true;
+  try {
+    await mainUnderTest(argv, runtime);
+  } finally {
+    process.stderr.write = originalErr;
+    process.stdout.write = originalOut;
+  }
+  const exitCode = process.exitCode;
+  process.exitCode = originalExitCode;
+  return { exitCode, stderr: stderrChunks.join("") };
+}
+
+async function postViaMain(tempDir, { ledgerOverrides, extraArgs }) {
+  const ledgerPath = await writeSingleSurfaceLedger(tempDir, [{ severity: "worth-fixing-now", angle: "coverage", summary: "inconsistent casing in constants", judgeDisposition: "defer" }], { overallVerdict: "clean", ...ledgerOverrides });
+  await stageDurableLedger(tempDir, { headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present" });
+  const { runChild } = makeGhMock([
+    ...singleSurfaceLeadingEntries(),
+    {
+      assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+      stdout: '{"id":701,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-701"}\n',
+    },
+  ]);
+  return runMain([
+    "--repo", "owner/repo", "--pr", "17", "--gate", "draft_gate",
+    "--head-sha", SINGLE_SURFACE_HEAD, "--verdict", "clean",
+    "--findings-summary", "round too large to render per-angle; see ledger",
+    "--findings-ledger", ledgerPath, "--next-action", "fix then re-gate",
+    ...extraArgs,
+  ], { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+}
+
+test("main() prints no inline warning for a fanout_fanin ledger post with no --execution-mode (#3573)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { exitCode, stderr } = await postViaMain(tempDir, { ledgerOverrides: { executionMode: "fanout_fanin", provenance: { distinctReviewers: 1, perAngle: [{ angle: "pr-description", reviewer: "agent-a" }, { angle: "holistic", reviewer: "agent-a" }] } }, extraArgs: [] });
+    assert.ok(!exitCode, stderr);
+    assert.doesNotMatch(stderr, /WARNING: gate ran inline_single_agent/);
+  }, { prefix: "dev-loops-upsert-main-fanout-ledger-" });
+});
+
+test("main() still prints the inline warning with its reason for an inline ledger post (#3573)", async () => {
+  await withTempDir(async (tempDir) => {
+    const { exitCode, stderr } = await postViaMain(tempDir, { ledgerOverrides: {}, extraArgs: ["--inline-reason", "tiny doc change"] });
+    assert.ok(!exitCode, stderr);
+    assert.match(stderr, /WARNING: gate ran inline_single_agent .*Reason: tiny doc change/);
+  }, { prefix: "dev-loops-upsert-main-inline-ledger-" });
 });
 
 test("upsert-checkpoint-verdict refuses a withheld fanout_fanin verdict whose --findings-ledger provenance names a foreign angle on a gate with a pool but no mandatory angle", async () => {

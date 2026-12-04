@@ -105,7 +105,7 @@ Inputs:
                                (recurrence escalation, below).
   --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift,
                                escalations? } to this path as JSON; overallVerdictBasis is
-                               "severity" (the pre-judge value); the optional
+                               "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the optional
                                escalations[] lists each escalated surface as
                                { surfaceKey, rounds, heads, fingerprint, summary,
                                clusterFingerprints } (clusterFingerprints is [] when

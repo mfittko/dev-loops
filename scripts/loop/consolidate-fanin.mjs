@@ -7,7 +7,7 @@
  * "findingsJson"/--out is the NESTED per-angle shape (one section per source
  * artifact, clean angles included with an empty findings array); the stdout
  * "findings" result is the FLAT per-finding bare array, and --ledger-out
- * writes that same flat array wrapped as { overallVerdict, findings, verifiedItems?, provenance? } (provenance only with --emit-plan).
+ * writes that same flat array wrapped as { overallVerdict, overallVerdictBasis, findings, verifiedItems?, provenance? } (provenance only with --emit-plan).
  *
  * Per-angle findings artifact shape (one *.json file per angle in --findings-dir):
  *   {
@@ -114,7 +114,7 @@ Optional:
   --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, provenance? } wrapper (provenance? is present only with --emit-plan) to this path as
                                  JSON — overallVerdict is this CLI's computed verdict (the same
                                  value reported on stdout), overallVerdictBasis is "severity"
-                                 (the pre-judge value; the findings log and the posted verdict
+                                 (the severity verdict, before composition with the judge act list (ADR 0089); the findings log and the posted verdict
                                  are the authoritative records), findings is the flat per-finding shape
                                  (the exact --findings-file input write-gate-findings-log.mjs and
                                  post-gate-findings.mjs accept). Embedding overallVerdict here
@@ -279,7 +279,7 @@ Optional:
                                  the root the plan was emitted under.
   --spec-authority <path>        JSON { specDigest, headSha, contentDigest, checkedCriteria }
                                  (issue 2008 / ADR 0061 AC1). When supplied, stamps the
-                                 --ledger-out { overallVerdict, findings } object with the pinned
+                                 --ledger-out { overallVerdict, overallVerdictBasis, findings } object with the pinned
                                  revision identity via the ONE shared stamp helper. Pure no-op
                                  (byte-identical --ledger-out) when absent.
 Output (stdout, JSON):
@@ -1584,7 +1584,7 @@ export async function consolidateGateFanin(options) {
   // fan-in ledger); the --out alias guard below checks --out against all of them.
   const ledgerTargets = [];
   if (options.ledgerOut !== undefined || emitPlan !== undefined) {
-    // Write `{ overallVerdict, findings }` rather than a bare array so the
+    // Write `{ overallVerdict, overallVerdictBasis, findings }` rather than a bare array so the
     // consolidator's computed verdict flows downstream to the durable ledger
     // (write-gate-findings-log.mjs, via `--findings-file`) without an
     // orchestrator hand-off that could re-type a contradicting `--verdict`.
