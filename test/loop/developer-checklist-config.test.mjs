@@ -48,3 +48,10 @@ test("resolveChecklistItems splits id and text and marks only the final-step ids
   assert.equal(c1.angle, "coverage");
   assert.match(c1.check, /^For every new if, throw/);
 });
+
+test("checklist line P2 names the changelog validator, keeps its id and stays within 200 characters", async () => {
+  const { config } = await loadDevLoopConfig({ repoRoot: emptyRoot() });
+  const line = config.gates.draft.angles.find((a) => a.name === "pr-description")["developer-checklist"].find((l) => l.startsWith("P2:"));
+  assert.match(line, /validate-changelog-completeness\.mjs/u);
+  assert.ok(line.length <= 200, `${line.length}`);
+});

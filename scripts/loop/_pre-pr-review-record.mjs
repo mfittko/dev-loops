@@ -4,7 +4,7 @@
  * `dev-loops loop pre-pr-review` and checked by `pr create`. The writer reads the
  * head from git. The `integrity` field is a digest of head, verdict and disposition,
  * so a hand-built file without it fails validation. `selfCheck` is self-reported and
- * not integrity-bound (ADR 0304).
+ * not integrity-bound (ADR 0304); the same holds for `rationale` (issue 3788).
  */
 import { createHash } from "node:crypto";
 import { execFileSync } from "node:child_process";
@@ -17,7 +17,7 @@ import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveRepoRoot } fro
 export const PRE_PR_REVIEW_VERDICTS = Object.freeze(["clean", "findings_fixed"]);
 export const PRE_PR_REVIEW_DISPOSITIONS = Object.freeze(["none", "all_applied", "rationale_recorded"]);
 export const PRE_PR_REVIEW_MISSING = "pre_pr_review_missing";
-export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) --self-check-file <file>";
+export const RECORD_COMMAND = "dev-loops loop pre-pr-review --verdict <clean|findings_fixed> --disposition <none|all_applied|rationale_recorded> (--body-file <file> --issue <n> | --no-linked-issue) --self-check-file <file> [--rationale-file <file>, required with rationale_recorded]";
 
 const git = (cwd, args) => execFileSync("git", args, { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides() }).trim();
 const recordDir = (cwd) => path.join(resolveGateArtifactTmpRoot(cwd), "pre-pr-review");
@@ -64,12 +64,12 @@ export function readSelfCheckFile(file, requiredIds) {
 }
 
 /** Write the record for the current git HEAD of `cwd`. Returns the record and its path. */
-export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, disposition, selfCheck, expectedHead }) {
+export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, disposition, selfCheck, rationale, expectedHead }) {
   if (!PRE_PR_REVIEW_VERDICTS.includes(verdict)) throw new Error(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`);
   if (!PRE_PR_REVIEW_DISPOSITIONS.includes(disposition)) throw new Error(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
   const head = git(cwd, ["rev-parse", "HEAD"]);
   if (expectedHead && head !== expectedHead) throw Object.assign(new Error(`${PRE_PR_SELF_CHECK_MISSING}: HEAD moved from ${expectedHead} to ${head} while the self-check ids were derived (PRE-PR-DEVELOPER-SELF-CHECK)`), { code: PRE_PR_SELF_CHECK_MISSING });
-  const record = { head, verdict, disposition, ...(selfCheck ? { selfCheck } : {}), integrity: integrityOf({ head, verdict, disposition }) };
+  const record = { head, verdict, disposition, ...(selfCheck ? { selfCheck } : {}), ...(rationale ? { rationale } : {}), integrity: integrityOf({ head, verdict, disposition }) };
   const file = path.join(recordDir(cwd), `${head}.json`);
   mkdirSync(path.dirname(file), { recursive: true });
   const temp = `${file}.tmp-${process.pid}`;
