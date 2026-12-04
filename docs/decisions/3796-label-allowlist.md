@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-04 ([issue 3796](https://github.com/mfittko/dev-loops/issues/3796)).
 
+Amends [3761](3761-raw-gh-wrapper-only-bash-gate-rule.md): its decision lists only the `gh issue` verbs and `gh pr view`. Record 3761 stays unedited.
+
 ## Context
 
 No sanctioned wrapper could add or remove a label on an existing issue, so the operator ran raw `gh issue edit --add-label` and `--remove-label` four times on 2026-12-03 and 2026-12-04. The wrappers that do write labels accepted any value: `create-issue.mjs --label` passed any string to `gh issue create`, and `create-label.mjs` created any label in the repository. An agent could therefore add or create arbitrary labels.
@@ -16,7 +18,7 @@ The `.devloops` key `workflow.labelAllowlist` holds the label names that agent-r
 
 Three wrappers call the check: `edit-issue.mjs --add-label` (new, repeatable, with `--remove-label`), `create-issue.mjs --label` and `create-label.mjs --name`. `--remove-label` is not checked. A config key keeps consumer repositories able to list their own labels without a code change.
 
-The last commit of the same change adds `gh label create` to `RAW_GH_WRAPPERS`, so the Bash gate denies the raw form for every actor and names `create-label.mjs --name`.
+The last commit of the same change adds `gh label create` to `RAW_GH_WRAPPERS`, so the Bash gate denies the raw form for every actor and names `create-label.mjs --name`. The `RAW_GH_WRAPPERS` table that ADR 3761 introduced now also holds `gh label create`.
 
 ## Consequences
 
