@@ -407,9 +407,10 @@ async function runLive(fixture, extraArgs, stub) {
   const write = process.stdout.write;
   const errWrite = process.stderr.write;
   let out = "";
+  let err = "";
   process.chdir(fixture);
   process.stdout.write = (chunk) => { out += chunk; return true; };
-  process.stderr.write = () => true;
+  process.stderr.write = (chunk) => { err += chunk; return true; };
   process.exitCode = undefined;
   try {
     await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub });
@@ -420,21 +421,25 @@ async function runLive(fixture, extraArgs, stub) {
   }
   const exitCode = process.exitCode;
   process.exitCode = undefined;
-  return { result: out.trim() ? JSON.parse(out.trim()) : null, exitCode };
+  return { result: out.trim() ? JSON.parse(out.trim()) : null, exitCode, stderr: err };
 }
 
 const labelsStub = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
 
-for (const [title, stub, mode, reason] of [
-  ["a live gate:full label read via --repo and --pr resolves full_fanout for an under-threshold diff", labelsStub([{ name: "gate:full" }]), "full_fanout", "gate_full_label"],
-  ["a failed live label read resolves full_fanout", async () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); }, "full_fanout", "gate_full_label"],
-  ["a live read without gate:full keeps an under-threshold diff inline", labelsStub([]), "inline", "under_threshold"],
+for (const [title, stub, mode, reason, warning] of [
+  ["a live gate:full label read via --repo and --pr resolves full_fanout for an under-threshold diff", labelsStub([{ name: "gate:full" }]), "full_fanout", "gate_full_label", false],
+  ["a failed live label read resolves full_fanout and warns on stderr", async () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); }, "full_fanout", "gate_full_label", true],
+  ["a live read without gate:full keeps an under-threshold diff inline", labelsStub([]), "inline", "under_threshold", false],
 ]) {
   test(title, async () => {
     const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
     try {
-      const { result } = await runLive(fixture, ["--repo", "o/n", "--pr", "7"], stub);
+      let calls = 0;
+      const { result, stderr } = await runLive(fixture, ["--repo", "o/n", "--pr", "7"], async (...a) => { calls += 1; return stub(...a); });
       assert.deepEqual([result.mode, result.reason], [mode, reason]);
+      assert.equal(calls, 1);
+      if (warning) assert.match(stderr, /\[resolve-gate-dispatch\] warning: could not read PR labels to check for gate:full \(.*spawn gh ENOENT.*\); failing closed to full_fanout\./);
+      else assert.equal(stderr, "");
     } finally {
       await rm(tmp, { recursive: true, force: true });
     }
@@ -448,6 +453,22 @@ test("a lone --repo or --pr is a usage error", async () => {
       const { result, exitCode } = await runLive(fixture, args, labelsStub([]));
       assert.equal(result, null);
       assert.equal(exitCode, 1);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("a non-numeric --pr and an empty --repo are usage errors", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
+  try {
+    for (const args of [["--repo", "o/n", "--pr", "abc"], ["--repo", "", "--pr", "7"]]) {
+      let calls = 0;
+      const { result, exitCode, stderr } = await runLive(fixture, args, async () => { calls += 1; return { code: 0, stdout: "{}", stderr: "" }; });
+      assert.equal(result, null);
+      assert.equal(exitCode, 1);
+      assert.match(stderr, /--pr|--repo/);
+      assert.equal(calls, 0);
     }
   } finally {
     await rm(tmp, { recursive: true, force: true });

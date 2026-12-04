@@ -1,3 +1,3 @@
 ### Fixed
 
-- `resolve-gate-dispatch.mjs` reads the live `gate:full` label through `--repo` and `--pr`, and runbook step 2b passes both (#3688)
+- A gate round on a PR labelled `gate:full` resolves full fan-out without a manual flag, so the post step no longer refuses its inline verdict (#3688)

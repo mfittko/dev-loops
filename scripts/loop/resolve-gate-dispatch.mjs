@@ -3,7 +3,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
-import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
+import { parsePrNumber, rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfigStrict,
   resolveReviewProportionality,
@@ -110,10 +110,12 @@ function parseCliArgs(argv) {
   if ((values.repo == null) !== (values.pr == null)) {
     throw new Error("--repo and --pr must be passed together");
   }
+  if (values.repo != null && values.repo.trim() === "") throw new Error("--repo must not be empty");
+  const pr = values.pr != null ? parsePrNumber(values.pr) : null;
   const labels = parseSeverities(values.labels) ?? [];
   return {
     repo: values.repo ?? null,
-    pr: values.pr ?? null,
+    pr,
     gate: values.gate,
     base: values.base ?? null,
     head: values.head ?? null,
@@ -196,7 +198,13 @@ export async function run(argv, { run: runner } = {}) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
     // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
     if (!opts.hasFullLabel && opts.repo != null) {
-      opts.hasFullLabel = (await readFullLabel({ repo: opts.repo, pr: opts.pr }, runner ? { run: runner } : {})).fullLabel;
+      const { fullLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, runner ? { run: runner } : {});
+      opts.hasFullLabel = fullLabel;
+      if (error) {
+        process.stderr.write(
+          `[resolve-gate-dispatch] warning: could not read PR labels to check for ${GATE_FULL_LABEL} (${error?.message ?? error}); failing closed to full_fanout.\n`,
+        );
+      }
     }
     const scope = detectScope({ base: opts.base, head: opts.head });
     // Fail CLOSED on unmeasurable scope: a broken/failed diff must route to the

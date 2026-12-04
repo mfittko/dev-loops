@@ -105,7 +105,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.match(commandOf("resolve-gate-dispatch").span, /--base "origin\/\$BASE"/);
   // The resolver reads the live gate:full label itself (#3688); no manual flag.
   assert.match(commandOf("resolve-gate-dispatch").span, /--repo "\$R" --pr "\$N"/);
-  assert.doesNotMatch(runbook, /Add `--full-label` on `gate:full`\.\n/);
+  assert.doesNotMatch(runbook, /Add `--full-label` on `gate:full`\./);
   assert.match(commandOf("write-gate-context").span, /--base "\$BASE"/);
   // Spec identity precedes the resolver, which stamps it on the carry-forward plan.
   assert.ok(names.indexOf("spec-context") < names.indexOf("resolve-angle-carry-forward"));
