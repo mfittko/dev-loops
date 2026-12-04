@@ -439,23 +439,30 @@ function describeAcceptedCiState(ciStatus, preApprovalRequireCi) {
 const COPILOT_UNAVAILABLE_REASON = "request_not_observable";
 
 // Shared remedy text for a capped (or Copilot-unavailable) PR with zero threads and failing or unconfirmed required CI.
-function buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable = false }) {
+// The thread claim every round-cap text makes; the stale-only grant leaves open stale gate act threads out.
+function describeCapThreads(staleGateThreadsLeftOut, unresolvedThreadCount) {
+  return staleGateThreadsLeftOut
+    ? `only ${unresolvedThreadCount} open stale gate act thread(s), which the round-cap grant leaves out,`
+    : "zero unresolved threads";
+}
+
+function buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, copilotUnavailable = false, staleGateThreadsLeftOut = false, unresolvedThreadCount = 0 }) {
   const prefix = copilotUnavailable
     ? `copilot_unavailable (${COPILOT_UNAVAILABLE_REASON})`
     : `round_cap_reached at ${copilotReviewRoundCount}/${maxCopilotRounds}`;
-  const head = `at head ${currentHeadSha ?? "unknown"} and zero unresolved threads`;
+  const head = `at head ${currentHeadSha ?? "unknown"} and ${describeCapThreads(staleGateThreadsLeftOut, unresolvedThreadCount)}`;
   return ciStatus === "failure"
     ? `${prefix} with failing CI (required) ${head}: fix the failing required check at the head and push, then re-run gate-coordination.`
     : `${prefix} with required CI only credibly green (unconfirmed) ${head}: run wait-pr-checks.mjs for the head to confirm CI, then re-run gate-coordination.`;
 }
 
-function buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi, ciDescriptor }) {
+function buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciStatus, preApprovalRequireCi, ciDescriptor, staleGateThreadsLeftOut = false, unresolvedThreadCount = 0 }) {
   // One rule serves both the reason string and this note. A branch whose CI
   // acceptance differs from describeAcceptedCiState (the strict-green grant
   // rejects crediblyGreen as a basis) passes its own descriptor explicitly so
   // reason and note can never disagree.
   const descriptor = ciDescriptor ?? describeAcceptedCiState(ciStatus, preApprovalRequireCi);
-  return `Copilot review rounds exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}); current head has zero unresolved threads and ${descriptor}, so pre_approval_gate fallback is allowed without another Copilot re-request.`;
+  return `Copilot review rounds exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}); current head has ${describeCapThreads(staleGateThreadsLeftOut, unresolvedThreadCount)} and ${descriptor}, so pre_approval_gate fallback is allowed without another Copilot re-request.`;
 }
 
 /**
@@ -1891,11 +1898,13 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // predicate and zero unresolved threads hold, the interpreter has already
   // classified the snapshot ROUND_CAP_CLEAN_FALLBACK, never ROUND_CAP_REACHED
   // (see the equivalence test in pr-gate-coordination.test.mjs). The grant
-  // sub-branch below (zero threads plus confirmed-green CI) is therefore
-  // unreachable through the shipped callers — it is pure
-  // defense-in-depth, demanded by the corrected AC so the three
-  // fields can never disagree if a future caller hands the evaluator a
-  // round_cap_reached label alongside facts that satisfy the grant. The
+  // sub-branch below (zero threads plus confirmed-green CI) is unreachable
+  // through the shipped callers with a plain thread count, but the gate
+  // detector reaches it in the stale-only case at the cap
+  // (staleGateRoundThreadsOnly: open stale gate act threads are left out of
+  // the grant). It also keeps the three fields from disagreeing if a future
+  // caller hands the evaluator a round_cap_reached label alongside facts
+  // that satisfy the grant. The
   // predicate intentionally mirrors every other pre-approval CI boundary in
   // this file (success, or CI not required) — `crediblyGreen` is unconfirmed
   // CI and stays blocked here exactly as it does everywhere else. Any
@@ -1920,7 +1929,11 @@ function evaluatePrGateCoordinationCore(input = {}) {
     // GATE-EXEC-COPILOT-BODY-TO-JUDGE routes that finding to the judge.
     const absentReviewFallback = currentHeadSha !== null && input.copilotReviewOnCurrentHead === false
       && input.copilotPriorHeadBodyFeedbackUnresolved === false;
-    if (unresolvedThreadCount === 0 && ciConfirmedGreen && (copilotConvergenceOk || absentReviewFallback)) {
+    // Stale gate act threads alone do not hold the cap grant; a clean current-head
+    // pre_approval_gate keeps them counted so the final-approval boundary still waits.
+    const staleGateThreadsLeftOut = input.staleGateRoundThreadsOnly === true && unresolvedThreadCount > 0 && !preApprovalGate.currentHeadClean;
+    const capThreadCount = staleGateThreadsLeftOut ? 0 : unresolvedThreadCount;
+    if (capThreadCount === 0 && ciConfirmedGreen && (copilotConvergenceOk || absentReviewFallback)) {
       if (preApprovalGate.currentHeadClean) {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL]);
         pushUnique(forbiddenActions, [
@@ -1951,8 +1964,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: loopDisposition ?? DISPOSITION.CLEAN_CONVERGED,
         gateBoundary: PR_CHECKPOINT.PRE_APPROVAL_GATE_WINDOW,
         nextAction: PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE,
-        reason: `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has zero unresolved threads and ${ciClause}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
-        gateEvidenceNote: buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciDescriptor: ciClause }),
+        reason: `The Copilot round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}), and the current head has ${describeCapThreads(staleGateThreadsLeftOut, unresolvedThreadCount)} and ${ciClause}, so \`pre_approval_gate\` fallback is now the next legal boundary (it reviews the current post-cap head; no further Copilot re-request is permitted).`,
+        gateEvidenceNote: buildRoundExhaustionGateEvidenceNote({ copilotReviewRoundCount, maxCopilotRounds, ciDescriptor: ciClause, staleGateThreadsLeftOut, unresolvedThreadCount }),
       });
     }
 
@@ -1961,7 +1974,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
     // report_blocked. Pending CI waits; unresolved threads go through the
     // fix/reply-resolve route. No new Copilot cycle is legal past the cap.
     // Unresolved threads take precedence; wait_for_ci stays allowed alongside them.
-    const capThreads = unresolvedThreadCount > 0;
+    const capThreads = capThreadCount > 0;
     const ciUnsettled = preApprovalRequireCi && (ciStatus === "pending" || ciStatus === "none");
     const capPending = !capThreads && ciUnsettled;
     if (capPending || capThreads) {
@@ -1977,14 +1990,14 @@ function evaluatePrGateCoordinationCore(input = {}) {
         gateBoundary: capPending ? PR_CHECKPOINT.POST_DRAFT_EXTERNAL_REVIEW : PR_CHECKPOINT.FEEDBACK_RESOLUTION,
         nextAction: capActions[0],
         reason: capPending
-          ? `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) and CI at head ${currentHeadSha ?? "unknown"} is ${ciStatus}; wait for CI to settle, then re-run gate-coordination (zero unresolved threads, green CI and Copilot convergence, or no current-head Copilot review, open the \`run_pre_approval_gate\` route).`
-          : `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) with ${unresolvedThreadCount} unresolved thread(s); no new Copilot cycle is legal past the cap. Address the feedback and reply/resolve the threads, then re-run gate-coordination${ciStatus === "success" ? " (resolved threads, green CI and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route)" : !preApprovalRequireCi ? " (resolved threads and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route; CI is not required)" :` (CI at the head is ${ciStatus ?? "unknown"}; it must also be green before \`run_pre_approval_gate\`)`}.`,
+          ? `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) and CI at head ${currentHeadSha ?? "unknown"} is ${ciStatus}; wait for CI to settle, then re-run gate-coordination (${staleGateThreadsLeftOut ? "only left-out stale gate act threads" : "zero unresolved threads"}, green CI and Copilot convergence, or no current-head Copilot review, open the \`run_pre_approval_gate\` route).`
+          : `GATE-EXEC-ROUND-CAP-THREAD-ROUTE refuses a new Copilot cycle: the round limit is exhausted (${copilotReviewRoundCount}/${maxCopilotRounds}) with ${capThreadCount} unresolved thread(s); no new Copilot cycle is legal past the cap. Address the feedback and reply/resolve the threads, then re-run gate-coordination${ciStatus === "success" ? " (resolved threads, green CI and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route)" : !preApprovalRequireCi ? " (resolved threads and Copilot convergence, or no current-head Copilot review, open the `run_pre_approval_gate` route; CI is not required)" :` (CI at the head is ${ciStatus ?? "unknown"}; it must also be green before \`run_pre_approval_gate\`)`}.`,
       });
     }
 
     // Zero threads with failing or unconfirmed required CI: keep report_blocked
     // but name the fact-matched remedy (a bare re-resolve would loop).
-    if (preApprovalRequireCi && unresolvedThreadCount === 0 && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
+    if (preApprovalRequireCi && capThreadCount === 0 && (ciStatus === "failure" || ciStatus === "crediblyGreen")) {
       pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
       pushUnique(forbiddenActions, postDraftForbidden);
       pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE]);
@@ -1993,7 +2006,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         loopDisposition: loopDisposition ?? DISPOSITION.BLOCKED,
         gateBoundary: PR_CHECKPOINT.BLOCKED,
         nextAction: PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
-        reason: buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha }),
+        reason: buildRoundCapCiRemedyReason({ ciStatus, copilotReviewRoundCount, maxCopilotRounds, currentHeadSha, staleGateThreadsLeftOut, unresolvedThreadCount }),
       });
     }
   }

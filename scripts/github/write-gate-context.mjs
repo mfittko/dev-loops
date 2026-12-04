@@ -726,7 +726,7 @@ export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "
 // or foreign-keyed plan adds nothing. An added angle takes the configured angle's canonical casing; one with
 // no resolvable prompt is skipped, because emit-fanout-dispatch refuses the whole round for it.
 // Returns { angles, added, skipped }: the dispatch set and the base names the union added or skipped.
-export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp" }, { repoRoot = process.cwd(), config } = {}) {
+export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp", ledgerTmpRoot }, { repoRoot = process.cwd(), config } = {}) {
   const none = { angles: resolvedAngles, added: [], skipped: [] };
   if (gate === "review") return none;
   let plan;
@@ -743,6 +743,15 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
+  // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
+  const actAngles = new Set();
+  if (plan.mustRerun.length > 0) {
+    try {
+      // `ledgerTmpRoot` is the caller's raw --tmp-root; undefined keeps the main-anchored default (resolveGateArtifactTmpRoot). `tmpRoot` above is for the carry-plan path only.
+      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot })).at(-1);
+      for (const f of listOpenActItems(latest?.findings)) actAngles.add(baseAngleName(String(f.angle ?? "").trim()).toLowerCase());
+    } catch { /* fail soft */ }
+  }
   const added = [];
   const skipped = [];
   for (const m of plan.mustRerun) {
@@ -751,7 +760,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;
-    (typeof prompt === "string" && prompt.trim().length > 0 && !isDisabled(base) ? added : skipped).push(base);
+    (typeof prompt === "string" && prompt.trim().length > 0 && (!isDisabled(base) || actAngles.has(base.toLowerCase())) ? added : skipped).push(base);
   }
   return { angles: [...resolvedAngles, ...added], added, skipped };
 }
@@ -4465,7 +4474,7 @@ export async function main(
       // shared writer every entry point routes through), so it covers this
       // dynamic-resolution path AND the review gate's verbatim `--angles`
       // override AND the programmatic callers — one guard, one message.
-      const union = await unionMustRerunAngles(resolvedAngles, { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot, config });
+      const union = await unionMustRerunAngles(resolvedAngles, { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", ledgerTmpRoot: options.tmpRoot }, { repoRoot, config });
       options.angles = union.angles;
       const rationale = unionRationale(resolverRationale, union);
       // Resolver-derived rationale is authoritative: it reflects whatever the
