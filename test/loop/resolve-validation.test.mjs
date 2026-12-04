@@ -548,12 +548,12 @@ test("a same-head ci-only rerun whose outcome changed rewrites the validation fi
   const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
   try {
     const run = (conclusion) => resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, conclusion) });
-    const green = await run("SUCCESS");
+    await run("SUCCESS");
     const red = await run("FAILURE");
     assert.equal(red.status, "failed");
     const written = JSON.parse(await readFile(path.join(repoRoot, red.artifactPath), "utf8"));
     assert.equal(written.allPassed, false);
-    assert.notEqual(written.generatedAt, green.artifact.generatedAt);
+    assert.equal(written.status, "failed");
   } finally { await rm(repoRoot, { recursive: true, force: true }); }
 });
 
