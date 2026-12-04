@@ -13,16 +13,16 @@
  * work silently.
  *
  * The guard uses one allowlist of editing roles (`developer`, `fixer`, `docs`, `quality`,
- * `general-purpose`, `dev-loop`; a `dev-loops:` prefix normalizes away) and fails closed on a
- * missing agent type. Every other role (judge, review, refiner, Explore, ...) gets an advisory
- * allow, so a role that cannot commit never loops with no exit (#3792). The hook is registered once,
+ * `general-purpose`, `dev-loop`; a plugin prefix such as `dev-loops:` normalizes away) and fails
+ * closed on a missing or empty agent type. Every other role (judge, review, refiner, Explore, ...)
+ * gets an advisory allow, so a role that cannot commit never loops with no exit. The hook is registered once,
  * in `.claude/hooks/hooks.json`, not in `.claude/settings.json`.
  *
  * Interactive sessions awaiting commit authorization set `DEVLOOPS_COMMIT_AUTH_PENDING=1` (an
  * opt-in operator/coordination-path signal, like `DEVLOOPS_MAIN_AGENT_READONLY`) and are
  * exempt — they legitimately hold uncommitted work while waiting for the operator.
  *
- * Editing roles (`developer`/`fixer`/`docs`/`quality`) stay fully enforced: an editing
+ * The editing roles in `EDITING_SUBAGENT_ROLES` stay fully enforced: an editing
  * sub-delegate commits its own work before exit, so a dirty exit is a real defect. There is no
  * "LOCAL EDITS ONLY: no commit" orchestrator-owned-commit split — that pattern deadlocked an
  * editing subagent under a task-scoped no-commit instruction when the orchestrator could not set a
@@ -51,7 +51,7 @@ export function evaluateSubagentStop(input, {
 } = {}) {
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : cwdFallback;
   // Claude exposes `agent_type` inside a subagent (null in the main agent). Only an editing role or a
-  // null agent type is blocked (#3792) — see decideSubagentStopGuard.
+  // null agent type is blocked — see decideSubagentStopGuard.
   const agentType = typeof input?.agent_type === "string" ? input.agent_type : null;
   const pendingCommitAuthorization = env[DEVLOOPS_COMMIT_AUTH_PENDING_VAR] === "1";
 

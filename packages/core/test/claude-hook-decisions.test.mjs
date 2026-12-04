@@ -873,9 +873,7 @@ for (const role of ["judge", "review", "gate-coordinator", "dev-loops:judge", "d
   });
 }
 
-// Non-goal anchor (#1925) + deadlock-resolution pin (#1936): editing roles and the orchestrator
-// stay enforced (the read-only exemption must not regress into a blanket agentType-based allow),
-// AND the block resolves without a denied-commit deadlock because the actionable escape is to
+// Editing roles stay enforced (the allowlist, not a blanket agentType-based allow), AND the block resolves without a denied-commit deadlock because the actionable escape is to
 // commit the role's OWN work — never a task-scoped no-commit instruction the session then denies.
 for (const role of ["developer", "fixer", "docs", "quality", "general-purpose", "dev-loop", "dev-loops:developer", "dev-loops:fixer", "dev-loops:docs", "dev-loops:quality", "dev-loops:dev-loop"]) {
   test(`decideSubagentStopGuard blocks an editing "${role}" role with a dirty worktree and points it at self-commit (#1925 non-goal, #1936)`, () => {
@@ -884,7 +882,16 @@ for (const role of ["developer", "fixer", "docs", "quality", "general-purpose", 
     assert.match(d.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
     // The resolution is deadlock-free: commit your own work (no orchestrator-owned-commit split).
     assert.match(d.reason, /Commit your work before stopping/);
+    assert.match(d.reason, /exit\. Committing prevents data loss/);
     assert.doesNotMatch(d.reason, /cleanup-worktree\.mjs runs/);
+  });
+}
+
+// An empty or prefix-only agent type fails closed like null.
+for (const role of ["", " ", "dev-loops:"]) {
+  test(`decideSubagentStopGuard blocks an empty agentType ${JSON.stringify(role)} with a dirty worktree`, () => {
+    const d = decideSubagentStopGuard({ cwd: WT, porcelain: " M src/x.mjs", agentType: role });
+    assert.equal(d.decision, "block");
   });
 }
 

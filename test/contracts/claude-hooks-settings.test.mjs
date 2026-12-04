@@ -65,7 +65,7 @@ test(".claude/settings.json enables DEVLOOPS_COORDINATOR_READONLY — the only t
   assert.equal(settings.env?.DEVLOOPS_COORDINATOR_READONLY, "1", "DEVLOOPS_COORDINATOR_READONLY must be set to \"1\" in this repo's own .claude/settings.json env");
 });
 
-test(".claude/settings.json is valid JSON and wires the four dev-loop hook registrations", () => {
+test(".claude/settings.json is valid JSON and wires the three dev-loop hook registrations", () => {
   const raw = fs.readFileSync(path.join(repoRoot, ".claude", "settings.json"), "utf8");
   const settings = JSON.parse(raw);
   const pre = settings.hooks.PreToolUse;
@@ -90,11 +90,11 @@ test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} 
   const writeGuard = hooks.PreToolUse.find((h) => h.matcher === "Edit|Write");
   const postMerge = hooks.PostToolUse.find((h) => h.matcher === "Bash");
   const subagentStop = hooks.SubagentStop?.find((h) => h.matcher === "*");
-  assert.equal(hooks.SubagentStop.length, 1);
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/pre-tool-use-write-guard\.mjs/);
   assert.match(postMerge.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/post-tool-use-merge\.mjs/);
   assert.ok(subagentStop, "SubagentStop matcher must be registered in hooks.json");
+  assert.equal(hooks.SubagentStop.length, 1);
   assert.match(subagentStop.hooks[0].command, /\$\{CLAUDE_PLUGIN_ROOT\}\/hooks\/subagent-stop-uncommitted-guard\.mjs/);
 });
 
