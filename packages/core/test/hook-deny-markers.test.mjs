@@ -244,6 +244,9 @@ test("the approval guard ends a record-directory hit with the escalate marker an
     const records = path.join(home, "records");
     const relative = hook("pre-tool-use-approval-guard.mjs", { tool_name: "Read", tool_input: { file_path: "records/x" }, cwd: home }, { ...env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: records });
     assert.equal(relative.split("\n").at(-1), stop);
+    // Only the approvalDir(env) substring branch classifies a Bash command that names the overridden directory.
+    const bashOverride = hook("pre-tool-use-approval-guard.mjs", { tool_name: "Bash", tool_input: { command: `cat ${records}/x` }, cwd: home }, { ...env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: records });
+    assert.equal(bashOverride.split("\n").at(-1), stop);
     for (const reason of [
       run("Bash", { command: "rg writeApprovalRecord packages/core/src" }),
       run("Bash", { command: "rg merge-approvals skills/docs" }),

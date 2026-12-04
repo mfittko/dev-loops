@@ -61,7 +61,6 @@ try {
   // The fact covers every scanned string, whichever one hits first (the default directory sits under the parent name).
   const args = stringArgs(input?.tool_input);
   const namesRecordDir = (s) => isApprovalPath(path.resolve(cwd, s), env) || [APPROVAL_PARENT_NAME, approvalDir(env)].some((n) => n && fold(s).includes(fold(n)));
-  const inRecordDir = args.some(namesRecordDir);
   if (hit === null) {
     for (const s of args) {
       hit = approvalNameHit(s, env) ?? (namesRecordDir(s) ? s : null);
@@ -69,6 +68,7 @@ try {
     }
   }
   if (hit !== null) {
+    const inRecordDir = args.some(namesRecordDir);
     emitDeny(withHookMarker(inRecordDir ? "MERGE-ASK-APPROVAL" : "MERGE_ASK_APPROVAL_NAME_HIT", `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness hook only. No agent tool reads, writes or names it. The call names \`${hit.slice(0, 80).replace(/\s+/g, " ")}\`; rephrase it without that name or path. ${ASK_APPROVAL_RECOVERY}`));
   }
 } catch (error) {
