@@ -443,10 +443,10 @@ test("rationale_recorded without --rationale-file, with an unreadable file or wi
     const sc = selfCheckFile(dir);
     const blank = path.join(dir, "blank.txt");
     writeFileSync(blank, " \n\t\n");
-    for (const extra of [[], ["--rationale-file", path.join(dir, "missing.txt")], ["--rationale-file", blank]]) {
+    for (const [extra, pattern] of [[[], /requires --rationale-file/u], [["--rationale-file", path.join(dir, "missing.txt")], /cannot read --rationale-file/u], [["--rationale-file", blank], /is empty/u]]) {
       const r = await cli(dir, [...recordArgs.map((a) => (a === "main" ? "no-such-ref" : a)), "--self-check-file", sc, ...extra]);
       assert.equal(r.code, 1);
-      assert.match(r.err.error, /rationale/u);
+      assert.match(r.err.error, pattern);
       assert.match(r.err.recovery, /--rationale-file/u);
     }
   } finally { rmSync(dir, { recursive: true, force: true }); }

@@ -55,9 +55,9 @@ async function defaultBase(cwd) {
   return `origin/${resolveBaseBranch(config, { cwd })}`;
 }
 
-// A detached HEAD (git exits non-zero) means no branch, so no issue slug.
+// A detached HEAD (`symbolic-ref -q` exits 1) means no branch, so no issue slug. Any other git failure rethrows so the guard never fails open.
 function currentBranch(cwd) {
-  try { return execFileSync("git", ["symbolic-ref", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim(); } catch { return null; }
+  try { return execFileSync("git", ["symbolic-ref", "-q", "--short", "HEAD"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"], env: gitEnvNoDirOverrides(), timeout: 30_000 }).trim(); } catch (error) { if (error?.status === 1) return null; throw error; }
 }
 
 const refuse = (message, recovery) => Object.assign(parseError(message), { recovery });
