@@ -58,7 +58,7 @@ function flagValueTrue(token) {
 }
 
 const USAGE = `Usage: merge-pr.mjs --repo <owner/name> --pr <number> [--human-approved-by <github-login>]
-                   [--method squash|merge|rebase] [--stable-release] [--lightweight] [--check]
+                   [--standing-authorization] [--method squash|merge|rebase] [--stable-release] [--lightweight] [--check]
 
 Sanctioned dev-loops merge wrapper (issue #1939). Runs the FULL merge-precondition
 set fail-closed, then performs the merge. Raw \`gh pr merge\` is forbidden — route
@@ -1033,14 +1033,6 @@ export async function mergePr(options, runtime = {}) {
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
-  const failures = (lightweightRemedy
-    ? verdict.failures.map((f) => (f.precondition === "copilot_convergence"
-      ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
-      : f))
-    : verdict.failures
-  ).map((f) => (askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-    ? { ...f, reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
-    : f));
   // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
   const approval = {
     ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
@@ -1049,6 +1041,21 @@ export async function mergePr(options, runtime = {}) {
       ? { sizeClass: null, ...(options.stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
       : {}),
   };
+  const failures = (lightweightRemedy
+    ? verdict.failures.map((f) => (f.precondition === "copilot_convergence"
+      ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
+      : f))
+    : verdict.failures
+  ).map((f) => ({
+    ...f,
+    ...(askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+      ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
+      : {}),
+    // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
+    ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
+      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
+      : {}),
+  }));
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED ? approval : { mergeClass: approval.mergeClass };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
