@@ -1867,6 +1867,37 @@ test("the mustRerun union skips an angle whose only config entry is enabled fals
   }, { name: "orphan-angle", persona: "review", prompt: "p", enabled: false });
 });
 
+// Issue 3817: a disabled mustRerun angle that holds an open act item in the latest closed round log is selected again.
+async function disabledUnionWithPriorLog(findings) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-act-"));
+  const id = { ...planId, gate: "pre_approval_gate" };
+  const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "threat-model", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
+  try {
+    const planPath = path.resolve(repoRoot, buildCarryForwardPlanPath(id));
+    await mkdir(path.dirname(planPath), { recursive: true });
+    await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "threat-model", reason: "x" }] }));
+    const priorHead = "d".repeat(40);
+    const logPath = path.resolve(repoRoot, buildLogPath({ ...id, headSha: priorHead, tmpRoot: "tmp" }));
+    await mkdir(path.dirname(logPath), { recursive: true });
+    await writeFile(logPath, JSON.stringify({ repo: id.repo, pr: id.pr, gate: id.gate, headSha: priorHead, verdict: "findings_present", findings }), "utf8");
+    return await unionAt({ config, ...id }, repoRoot);
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+}
+
+test("the mustRerun union adds a disabled angle that holds an open act item in the latest closed round log", async () => {
+  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "threat-model", summary: "s", judgeDisposition: "act" }]);
+  assert.deepEqual(union.added, ["threat-model"]);
+  assert.deepEqual(union.skipped, []);
+});
+
+test("the mustRerun union keeps a disabled angle skipped when the latest closed round log has no act item of it", async () => {
+  const union = await disabledUnionWithPriorLog([]);
+  assert.deepEqual(union.added, []);
+  assert.deepEqual(union.skipped, ["threat-model"]);
+});
+
 test("the mustRerun union matches angle names case-insensitively across gates", async () => {
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-case-"));
   const id = { ...planId, gate: "draft_gate" };

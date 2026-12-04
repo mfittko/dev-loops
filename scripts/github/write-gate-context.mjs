@@ -743,6 +743,14 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const isDisabled = (n) => { const own = configured.filter((c) => same(c, n)).map((c) => findAngleEntry(config, c)); return own.length > 0 && own.every((e) => e?.enabled === false); };
   // A sibling name (`<angle>-delta-at-<sha>`) maps to its base angle; the synthetic `copilot-body` is no reviewer.
   const known = new Set(resolvedAngles.map((a) => a.trim().toLowerCase()));
+  // A disabled angle still reruns when the latest closed round of this gate holds an open act item of it (issue 3817), so the fixed-act close can resolve its thread. A read failure keeps the skip.
+  const actAngles = new Set();
+  if (plan.mustRerun.length > 0) {
+    try {
+      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot })).at(-1);
+      for (const f of listOpenActItems(latest?.findings)) actAngles.add(String(f.angle ?? "").trim().toLowerCase());
+    } catch { /* fail soft */ }
+  }
   const added = [];
   const skipped = [];
   for (const m of plan.mustRerun) {
@@ -751,7 +759,7 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
     known.add(raw.toLowerCase());
     const base = configured.find((n) => same(n, raw)) ?? raw;
     const prompt = resolveReviewerRole(config, base).prompt;
-    (typeof prompt === "string" && prompt.trim().length > 0 && !isDisabled(base) ? added : skipped).push(base);
+    (typeof prompt === "string" && prompt.trim().length > 0 && (!isDisabled(base) || actAngles.has(base.toLowerCase())) ? added : skipped).push(base);
   }
   return { angles: [...resolvedAngles, ...added], added, skipped };
 }
