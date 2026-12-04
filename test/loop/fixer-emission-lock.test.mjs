@@ -149,6 +149,18 @@ test("a lock another process holds open refuses with the flag", { skip: !hasLsof
   });
 });
 
+test("an lsof status error (exit 1 with stderr) refuses with the flag and leaves the lock unchanged", { skip: process.platform === "win32" }, async () => {
+  await withLock(record(), async (dir, lock) => {
+    const bin = path.join(dir, "bin");
+    await mkdir(bin);
+    await writeFile(path.join(bin, "lsof"), "#!/bin/sh\necho 'lsof: status error on lock: Permission denied' >&2\nexit 1\n", { mode: 0o755 });
+    const before = await readFile(lock, "utf8");
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true, env: { PATH: bin } }));
+    assert.equal(error.recovery, `operator: install lsof, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
+    assert.equal(await readFile(lock, "utf8"), before);
+  });
+});
+
 test("without lsof the flag refuses and leaves the lock unchanged", async () => {
   await withLock("", async (dir, lock) => {
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true, env: { PATH: dir } }));

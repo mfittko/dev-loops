@@ -44,10 +44,10 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
 const LOCK_IDENTITY = /^f\d+-[a-f0-9]{8}$/;
 const lockHeld = (message, recovery) => Object.assign(new Error(message), { refusal: "emission_lock_held", recovery });
 const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; } };
-// Pids of processes holding the file open, or null when lsof cannot run (exit 1 with no output means no holder).
+// Pids of processes holding the file open, or null when lsof cannot run (exit 1 with no output and no stderr means no holder; exit 1 with stderr is a status error).
 const lockHolders = (lockPath, env) => {
   const run = spawnSync("lsof", ["-t", "--", lockPath], { encoding: "utf8", env, timeout: 10_000 });
-  return run.error || ![0, 1].includes(run.status) ? null : run.stdout.split("\n").filter(Boolean);
+  return run.error || ![0, 1].includes(run.status) || (run.status === 1 && run.stderr) ? null : run.stdout.split("\n").filter(Boolean);
 };
 
 // Takes the lock, reclaiming a dead or (with the flag) unheld owner's lock first. Returns the handle and the reclaimed owner.
