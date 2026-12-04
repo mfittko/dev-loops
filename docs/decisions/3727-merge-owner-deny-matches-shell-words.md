@@ -4,7 +4,7 @@
 
 Accepted — 2026-11-30 ([issue 3727](https://github.com/mfittko/dev-loops/issues/3727)). Amends [ADR 0331](0331-merge-owner-deny-matches-run-position.md).
 
-Amended by [3812](3812-merge-owner-deny-allows-sed-print.md): the exact `sed -n <range>p <file>` form is read-only.
+Amended by [3812](3812-merge-owner-deny-names-read-tool.md): the denial names the Read tool as its compliant form.
 
 ## Context
 
