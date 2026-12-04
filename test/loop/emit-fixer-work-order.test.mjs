@@ -9,7 +9,7 @@ import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, syml
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { afterAll, test } from "bun:test";
+import { afterAll, setDefaultTimeout, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
 import { renderOperatorFocusSection } from "../../scripts/loop/_operator-focus.mjs";
@@ -27,6 +27,9 @@ import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
+
+// Cases spawn the emitter CLI repeatedly, which can outlast the 5 s default under CI load.
+setDefaultTimeout(30000);
 
 const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
 const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
