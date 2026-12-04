@@ -270,7 +270,7 @@ export function parseEditIssueCliArgs(argv) {
 const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
 
 export async function editIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
-  // #3796: refuse a label outside workflow.labelAllowlist before any gh call.
+  // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
   if ((options.addLabels ?? []).length > 0) assertLabelsAllowed(options.addLabels, await loadAllowlist());
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an

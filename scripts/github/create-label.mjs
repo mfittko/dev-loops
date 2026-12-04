@@ -125,7 +125,7 @@ export async function run(
   }
   let result;
   try {
-    // #3796: refuse a name outside workflow.labelAllowlist before any gh call.
+    // Refuse a name outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
     assertLabelsAllowed([options.name], await loadAllowlist());
     result = createLabel(options, { ghCommand, exec });
   } catch (error) {

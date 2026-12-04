@@ -165,7 +165,7 @@ export function parseCreateIssueCliArgs(argv) {
 }
 
 export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), loadAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd) }) } = {}) {
-  // #3796: refuse a label outside workflow.labelAllowlist before any gh call.
+  // Refuse a label outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
   if ((options.labels ?? []).length > 0) assertLabelsAllowed(options.labels, await loadAllowlist());
   return coreCreateIssue(options, { env, ghCommand, run });
 }

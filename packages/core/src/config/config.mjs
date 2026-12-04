@@ -1063,7 +1063,7 @@ export const DevLoopConfigSchema = z.strictObject({
 // Built-in defaults — frozen canonical single source of truth
 // ============================================================================
 
-/** Default `workflow.labelAllowlist` (#3796). */
+/** Default `workflow.labelAllowlist` (docs/decisions/3796-label-allowlist.md). */
 export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
   "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
   "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
@@ -1088,7 +1088,7 @@ export async function loadLabelAllowlist({ repoRoot }) {
 }
 
 /**
- * Refuse a label outside the allowlist (#3796), before any `gh` call.
+ * Refuse a label outside `workflow.labelAllowlist`, before any `gh` call.
  * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
  */
 export function assertLabelsAllowed(labels, allowlist) {
