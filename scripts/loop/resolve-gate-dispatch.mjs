@@ -198,7 +198,7 @@ export async function run(argv, { run: runner } = {}) {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
     // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
     if (!opts.hasFullLabel && opts.repo != null) {
-      const { fullLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, runner ? { run: runner } : {});
+      const { fullLabel, error } = await readFullLabel({ repo: opts.repo, pr: opts.pr }, { run: runner });
       opts.hasFullLabel = fullLabel;
       if (error) {
         process.stderr.write(
