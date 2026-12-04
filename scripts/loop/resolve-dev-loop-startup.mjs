@@ -1511,6 +1511,7 @@ function worktreeIsolationRefusal({ cwd, env, issue, baseFlag }) {
       env,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
+      timeout: 10000,
     });
     const mainPath = parseMainWorktreePath(worktreeOutput);
     const allPaths = parseAllWorktreePaths(worktreeOutput);
