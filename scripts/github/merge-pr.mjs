@@ -1033,6 +1033,14 @@ export async function mergePr(options, runtime = {}) {
     && verdict.copilotConvergenceState === COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW
     && options.lightweight !== true
     && resolveEffectiveCopilotRoundCap(capConfig, { lightweight: true }) < resolveEffectiveCopilotRoundCap(capConfig);
+  // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
+  const approval = {
+    ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
+    // A missing size outcome or a missing T1 fact also leaves the class unknown, and the approval path with it: nothing is confirmed as standing_authorization or drain.
+    ...(evidenceHeadMismatch || !evidence.sizeOutcome || typeof evidence.touchesT1 !== "boolean"
+      ? { sizeClass: null, ...(options.stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
+      : {}),
+  };
   const failures = (lightweightRemedy
     ? verdict.failures.map((f) => (f.precondition === "copilot_convergence"
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
@@ -1043,18 +1051,11 @@ export async function mergePr(options, runtime = {}) {
     ...(askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
       ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
       : {}),
-    ...(f.precondition === "merge_approval" && verdict.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
-      ? { recovery: "Only when a standing merge authorization is recorded for this repo: re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
+    // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
+    ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
+      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (ADR 0050): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
       : {}),
   }));
-  // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
-  const approval = {
-    ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
-    // A missing size outcome or a missing T1 fact also leaves the class unknown, and the approval path with it: nothing is confirmed as standing_authorization or drain.
-    ...(evidenceHeadMismatch || !evidence.sizeOutcome || typeof evidence.touchesT1 !== "boolean"
-      ? { sizeClass: null, ...(options.stableRelease === true ? {} : { mergeClass: null, approvalPath: null, approveMergeLine: null }) }
-      : {}),
-  };
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED ? approval : { mergeClass: approval.mergeClass };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.

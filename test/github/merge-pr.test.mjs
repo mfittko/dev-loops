@@ -871,7 +871,7 @@ test("a drain merge without --standing-authorization requires a fresh operator a
   assert.equal(result.approvalVia, "comment_marker");
 });
 
-const STANDING_HINT = /only when a standing merge authorization is recorded.*--standing-authorization.*MERGE-ASK-APPROVAL/i;
+const STANDING_HINT = /only when a standing merge authorization is recorded for this repo in an accepted decision record \(ADR 0050\).*--standing-authorization.*MERGE-ASK-APPROVAL/i;
 
 test("the drain refusal names --standing-authorization in recovery and keeps the reason text (#3775)", async () => {
   const threw = await mergePr(baseOptions({ standingAuthorization: false }), makeRuntime().runtime).catch((e) => e);
@@ -889,7 +889,17 @@ test("--check on a drain merge without the flag names --standing-authorization i
 
 test("--check under humanMergeOnly gives no --standing-authorization hint (#3775)", async () => {
   const result = await mergePr(baseOptions({ check: true, standingAuthorization: false }), makeRuntime({ humanMergeOnly: true }).runtime);
+  assert.ok(result.failures.some((f) => f.precondition === "merge_approval"));
+  assert.ok(result.failures.some((f) => f.precondition === "human_merge_only"));
   assert.ok(result.failures.every((f) => f.recovery === undefined || !/standing-authorization/.test(f.recovery)));
+});
+
+test("--check with an unknown merge class (no size outcome) gives no --standing-authorization hint (#3775)", async () => {
+  const evidence = { ok: false, sizeOutcome: null, touchesT1: false, failures: ["gate evidence unreadable"] };
+  const result = await mergePr(baseOptions({ check: true, standingAuthorization: false, humanApprovedBy: undefined }), makeRuntime({ evidence }).runtime);
+  const failure = result.failures.find((f) => f.precondition === "merge_approval");
+  assert.ok(failure);
+  assert.ok(!failure.recovery || !/standing-authorization/.test(failure.recovery));
 });
 
 test("an escalated merge refusal gives no --standing-authorization hint (#3775)", async () => {
@@ -900,9 +910,9 @@ test("an escalated merge refusal gives no --standing-authorization hint (#3775)"
 });
 
 test("the usage line lists --standing-authorization (#3775)", async () => {
-  const text = await Bun.file(new URL("../../scripts/github/merge-pr.mjs", import.meta.url)).text();
-  const usageLines = text.match(/const USAGE = `([^`]*)`/)[1].split("\n").slice(0, 2).join("\n");
-  assert.match(usageLines, /\[--standing-authorization\]/);
+  const out = [];
+  assert.equal(await main(["--help"], { stdout: { write: (s) => out.push(s) } }), 0);
+  assert.match(out.join("").split("\n").slice(0, 2).join("\n"), /\[--standing-authorization\]/);
 });
 
 test("stable-release merge with only a standing authorization is refused", async () => {
