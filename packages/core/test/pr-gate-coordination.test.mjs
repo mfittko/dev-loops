@@ -4071,17 +4071,24 @@ test("round_cap_reached with threads resolved and green CI allows run_pre_approv
 test("round_cap_reached with only stale gate act threads and green CI allows run_pre_approval_gate", () => {
   const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "success", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: true, copilotConvergenceOk: true });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert(!result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  assert.doesNotMatch(result.reason, /zero unresolved threads/);
+  assert.doesNotMatch(result.gateEvidenceNote, /zero unresolved threads/);
+  assert.match(result.gateEvidenceNote, /only 2 open stale gate act thread\(s\)/);
 });
 
 test("round_cap_reached with only stale gate act threads and failing CI keeps the failing-CI remedy", () => {
   const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "failure", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: true });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /failing CI/);
+  assert.doesNotMatch(result.reason, /zero unresolved threads/);
+  assert.match(result.reason, /only 2 open stale gate act thread\(s\)/);
 });
 
 test("round_cap_reached with threads that are not only stale gate act threads routes to feedback fix", () => {
   const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "success", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: false, copilotConvergenceOk: true });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
 });
 
 test("round_cap_reached with stale gate act threads still blocks await_final_human_approval on a clean current-head pre_approval_gate", () => {
