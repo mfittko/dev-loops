@@ -37,7 +37,7 @@ export function validateCoordinatorHandback(handback) {
       refusal: "missing_fields",
       missing,
       message: `Hand-back refused: missing or invalid ${missing.join(", ")} (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
-      recovery: `Set ${missing.join(", ")} in the packet. A pre-PR decision stop omits both pr and head and uses a non-round-boundary status (not ${ROUND_BOUNDARY_STATUSES.join(", ")}). Then run validate-coordinator-handback.mjs again.`,
+      recovery: `Set ${missing.join(", ")} in the packet. A pre-PR decision stop omits both pr and head and uses a non-round-boundary status (not ${ROUND_BOUNDARY_STATUSES.join(", ")}). Then run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path>\` again.`,
     };
   }
   if (handback.workerRunning) {
