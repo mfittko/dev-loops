@@ -256,7 +256,7 @@ Optional:
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
                                  per-repo ledger location); an explicit path pins both.
 Prior dispositions (no flag): every closed prior round of this gate on this PR (a findings-log ledger at any other head) contributes its reject/defer-disposed findings; the latest disposition of a finding wins. The cumulative list, scoped to angles re-running this round (not in --carried-angles), is written in full to <gate>-<headSha>.prior-dispositions.json and hash-bound as a required \`prior-dispositions\` read (a "do not re-raise" hint, skills/docs/gate-review-sub-loop-contract.md). A ledger that is unreadable, malformed, of a foreign identity, or not clean/findings_present contributes nothing; no usable ledger omits the read.
-Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }); a failure after that retirement carries the same key on stderr. A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
+Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }). An unchanged-prefix rebuild after a spec-decision stop with a changed spec retires nothing and adds "rejudge" ({ pinnedDigest }): the judge re-runs on the existing fan-in ledger (runbook step 3). A failure after that retirement carries the same key on stderr. A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -3339,6 +3339,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
   let rebuildWarning = null;
   let retiredRound = null;
+  let rejudge = null;
   if (readError !== null) {
     rebuildWarning = `Could not read the existing briefing prefix (${readError.code ?? readError.message}) before overwriting it — if the new bytes differ and reviewer sentinels of ${options.gate} exist for head ${options.headSha}, every one of them now fails closed. Retire the round explicitly before re-fanning: ${retireCommand}`;
     process.stderr.write(`WARNING: ${rebuildWarning}\n`);
@@ -3371,14 +3372,11 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // No live round remains (already retired, undispatched or never fanned out). AC3: a rebuild after the round has
     // completed is unaffected — proceed to overwrite the frozen artifact.
   } else if (existingBytes !== null) {
-    // Same prefix bytes: only a round that stopped for a spec decision and whose spec changed retires; any other round is untouched.
+    // Same prefix bytes: a round that stopped for a spec decision and whose spec changed stays in place and reports `rejudge`; any other round is untouched.
     const digests = loadedSpecDigests(options);
     if (digests.currentSpecDigest !== null) {
-      // retireStaleRound swallows only probe errors here; once the stop is known a failed move or a live-sentinel refusal surfaces.
-      const stale = await retireStaleRound({ ...staleRoundArgs, ...digests, specDecisionOnly: true });
-      if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
-      retiredRound = stale.retiredRound;
-      state.retiredRound = retiredRound;
+      // retireStaleRound swallows probe errors here; a spec-decision stop retires nothing.
+      rejudge = (await retireStaleRound({ ...staleRoundArgs, ...digests, specDecisionOnly: true })).rejudge ?? null;
     }
   }
   const prefixHash = createHash("sha256").update(prefixBytes).digest("hex");
@@ -3765,6 +3763,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     ...(rebuildWarning ? { warning: rebuildWarning } : {}),
     ...(bodyOnlyRerun ? { bodyOnlyRerun } : {}),
     ...(retiredRound ? { retiredRound } : {}),
+    ...(rejudge ? { rejudge } : {}),
   };
 }
 

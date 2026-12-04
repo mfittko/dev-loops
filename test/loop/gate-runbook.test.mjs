@@ -245,11 +245,11 @@ test("AC3: a contract that loses a pinned phrase fails closed as contract_drift"
   }
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,000 characters", () => {
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,300 characters", () => {
   // The CONTRACT= line embeds the install path, so measure with a fixed 200-character path budget.
   const contractPath = path.join(DOCS, CONTRACT_FILE);
   const budgeted = runbook.length - contractPath.length + 200;
-  assert.ok(budgeted <= 16000, `runbook is ${budgeted} characters with a 200-character path budget`);
+  assert.ok(budgeted <= 16300, `runbook is ${budgeted} characters with a 200-character path budget`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();

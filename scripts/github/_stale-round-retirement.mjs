@@ -61,11 +61,12 @@ export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null,
  * `recordsTmpRoot` (default `tmpRoot`) is the root the emitter wrote the dispatch records under (--tmp-root). `liveOnly` counts a
  * round as live only when it has sentinels or dispatch records, so a findings directory alone is left in place.
  * `currentSpecDigest` is the digest of the spec the builder just loaded (null when no single spec source exists): with it, a
- * round that stopped for a human spec decision (see findSpecDecisionStop) retires. The stop also needs the
+ * round that stopped for a human spec decision (see findSpecDecisionStop) retires on a full call. The stop also needs the
  * judge plan newer than every sentinel and dispatch record of the round, and the pinned digest to differ from the issue body and
  * the PR body digest (`currentSpecDigest` and `otherSpecDigests`); the retirement reason names every candidate as the new digest. `specDecisionOnly`
- * returns `{ retiredRound: null }` for every other round, so an unchanged rebuild never refuses on an ordinary posted verdict.
- * Returns `{ retiredRound }` (null when nothing was live) or `{ refusal: { error, recovery } }`.
+ * (the unchanged-prefix rebuild) retires nothing: a proven stop returns `{ retiredRound: null, rejudge: { pinnedDigest } }` and the judge re-runs
+ * on the kept round, and every other round returns `{ retiredRound: null }`, so an unchanged rebuild never refuses on an ordinary posted verdict.
+ * Returns `{ retiredRound }` (null when nothing was live), `{ retiredRound: null, rejudge }` or `{ refusal: { error, recovery } }`.
  */
 export async function retireStaleRound(args) {
   // A probe error proves nothing for a specDecisionOnly caller (an unchanged-byte rebuild never needed the scan), so it means no retirement.
@@ -128,6 +129,8 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   ];
   const stopped = currentSpecDigest ? await findSpecDecisionStop({ repo, pr, gate, head, verdictRoots, specDigests: [currentSpecDigest, ...otherSpecDigests], roundFiles }) : null;
   if (specDecisionOnly && !stopped) return { retiredRound: null };
+  // A proven stop under specDecisionOnly keeps the round: the judge re-runs on the existing fan-in ledger (ADR 3531).
+  if (specDecisionOnly) return { retiredRound: null, rejudge: { pinnedDigest: stopped.pinnedDigest } };
   state.stopped = stopped !== null;
   const supersededBodies = [];
   const seenMarkers = new Set();

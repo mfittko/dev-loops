@@ -4,8 +4,7 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import fsp from "node:fs/promises";
-import { mock, test } from "bun:test";
+import { test } from "bun:test";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
@@ -382,10 +381,12 @@ test("a plan written at the same instant as a sentinel is stale: the tie counts 
   });
 });
 
-test("a stopped round with a live sentinel refuses with its recovery even for specDecisionOnly", async () => {
+test("a stopped round reports rejudge under specDecisionOnly, retires nothing and still refuses a live sentinel on a full call", async () => {
   await withStoppedRound(async (tmpRoot) => {
+    assert.deepEqual(await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true }), { retiredRound: null, rejudge: { pinnedDigest: OLD_DIGEST } });
+    assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true);
     await rm(path.join(buildGateReviewsDir({ ...KEY, tmpRoot }), "coverage.json"));
-    const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true });
+    const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided });
     assert.match(result.refusal.error, /may still be running/);
   });
 });
@@ -416,6 +417,7 @@ test("an unchanged or missing digest, a missing or unparsable plan or verdict, o
     await withStoppedRound(async (tmpRoot) => {
       const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, ...opts, specDecisionOnly: true });
       assert.deepEqual(result, { retiredRound: null }, name);
+      assert.equal(result.rejudge, undefined, name);
       assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true, name);
     }, setup);
   }
@@ -478,22 +480,22 @@ async function leaveStoppedRound({ key, head, body, guard, prefixHash, pinnedDig
   await later(planFile, 10);
 }
 
-test("builder: identical prefix bytes after a spec-decision stop retire the round, the guard sentinel moves and the next reviewer is fresh", async () => {
+test("builder: identical prefix bytes after a spec-decision stop keep the round and report rejudge with the pinned digest", async () => {
   await withLaneWorktree(async ({ repoRoot, head, key, build, guard }) => {
     const first = await build("a");
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const record = path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`);
     await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
     assert.equal(existsSync(sentinel), true, "the sentinel the guard created is in the builder scan root");
     const rebuilt = await build("a, edited after the decision");
     assert.equal(rebuilt.prefixHash, first.prefixHash, "the prefix bytes are identical");
-    assert.equal(rebuilt.retiredRound.retired, 1);
-    assert.equal(existsSync(sentinel), false);
-    const dir = rebuilt.retiredRound.retirementDir;
-    assert.equal(existsSync(path.join(dir, path.basename(sentinel))), true);
-    assert.equal(existsSync(path.join(dir, `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`)), true);
-    assert.match(JSON.parse(await readFile(path.join(dir, "retirement.json"), "utf8")).reason, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT/);
-    assert.equal(path.dirname(path.dirname(dir)), path.join(repoRoot, "tmp", "retired-gate-rounds"));
-    assert.equal(guard(first.prefixHash).fresh, true);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("a")) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(record), true);
+    assert.equal(existsSync(path.join(buildGateReviewsDir(key), "scope.json")), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+    assert.equal(existsSync(path.join(repoRoot, "tmp", "retired-gate-rounds")), false);
   });
 });
 
@@ -508,6 +510,7 @@ test("builder: changed prefix bytes after a spec-decision stop with a ledger and
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
     await writeFile(path.join(repoRoot, "prefix.md"), "a different briefing prefix\n");
     const rebuilt = await build(newPrBody);
+    assert.equal(rebuilt.rejudge, undefined);
     assert.equal(rebuilt.retiredRound.retired, 1);
     assert.equal(existsSync(sentinel), false);
     const dir = rebuilt.retiredRound.retirementDir;
@@ -533,40 +536,32 @@ test("builder: a pinned digest equal to the PR body digest keeps the refusal eve
   });
 });
 
-test("builder: a crash during the retirement is finished by the next rebuild, a second stop retires again and a findings log refuses", async () => {
+test("builder: a second stop reports rejudge again on the same round and a findings log reports none", async () => {
   await withLaneWorktree(async ({ repoRoot, head, key, build, guard }) => {
     const first = await build("a");
     await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
-    // Fail the second move (the dispatch record), after the sentinel moved.
-    const real = fsp.rename;
-    let calls = 0;
-    mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, rename: (...args) => (++calls === 2 ? Promise.reject(new Error("injected move failure")) : real(...args)) }));
-    try {
-      await assert.rejects(build("b"), /injected move failure/);
-    } finally {
-      mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, rename: real }));
-    }
-    assert.ok(calls >= 2, "the injected failure fired");
-    const record = path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`);
-    assert.equal(existsSync(record), true, "the record is still in place after the crash");
-    const finished = await build("b");
-    assert.ok(finished.retiredRound.dispatchPromptRecords.length >= 1);
-    assert.equal(existsSync(record), false);
-    // A second rebuild is a no-op and never refuses on the ledger left in place.
-    assert.equal((await build("b")).retiredRound ?? null, null);
-    // A second stop and spec edit at the same head retires again.
-    await leaveStoppedRound({ key, head, body: "b", guard, prefixHash: first.prefixHash });
-    assert.ok((await build("c")).retiredRound.retired >= 1);
-    // A findings log from the new round is a posted verdict.
-    await leaveStoppedRound({ key, head, body: "c", guard, prefixHash: first.prefixHash });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    assert.equal((await build("b")).rejudge.pinnedDigest, specDigestFromBody(SPEC_BODY("a")));
+    // The re-judge pinned the digest of "b" and stopped again: the next spec edit reports rejudge with the newer digest on the same ledger.
+    const planFile = path.join(buildGateArtifactPath({ ...key, dir: "gate-judge" }), "judge-emit-plan.json");
+    const plan = JSON.parse(await readFile(planFile, "utf8"));
+    plan.workOrder.authority.specDigest = specDigestFromBody(SPEC_BODY("b"));
+    await writeFile(planFile, JSON.stringify(plan));
+    await later(planFile, 20);
+    const again = await build("c");
+    assert.deepEqual(again.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("b")) });
+    assert.equal(again.retiredRound ?? null, null);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+    // A findings log from the re-judged round is a posted verdict: no rejudge, no retirement, no refusal.
     const log = buildLogPath(key);
     await mkdir(path.dirname(log), { recursive: true });
     await writeFile(log, "{}");
-    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
-    // With identical prefix bytes a posted verdict is left alone (no retirement, no refusal) ...
-    assert.equal((await build("d")).retiredRound ?? null, null);
+    const posted = await build("d");
+    assert.equal(posted.retiredRound ?? null, null);
+    assert.equal(posted.rejudge, undefined);
     assert.equal(existsSync(sentinel), true);
-    // ... and a changed prefix reaches the refusal with its operator recovery.
+    // A changed prefix reaches the refusal with its operator recovery.
     await writeFile(path.join(repoRoot, "prefix.md"), "a different briefing prefix\n");
     await assert.rejects(build("d"), (err) => /a verdict is already recorded/.test(err.message) && /^operator: /.test(err.recovery));
   });
