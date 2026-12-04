@@ -8,7 +8,8 @@ import { test } from "bun:test";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
-import { parseWriteGateContextCliArgs, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -735,5 +736,57 @@ test("a judge plan older than a sentinel of a newer fan-out is stale: the new ro
     const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true });
     assert.deepEqual(result, { retiredRound: null });
     assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true);
+  });
+});
+
+// Review thread PRRT_kwDOScHU786_37dn: runbook step 3 passes the carry set (--carried-angles from the stopped round's carry plan) on the judge-only rebuild.
+// Without it the rebuild plans a different dispatch membership, rewrites the prior-dispositions read under the live sentinel and refuses before `rejudge` reaches stdout.
+test("builder: a judge-only rebuild keeps the stopped round's membership, carry metadata and disposition read only with the carry set (--carried-angles)", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key }) => {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const angles = ["scope", "coverage"];
+    const carry = ["coverage"];
+    // A closed prior round of this gate rejected one finding per angle, so the carry set decides which dispositions the read lists.
+    const prevHead = "a".repeat(40);
+    const prevLog = path.resolve(repoRoot, buildLogPath({ ...key, headSha: prevHead }));
+    await mkdir(path.dirname(prevLog), { recursive: true });
+    await writeFile(prevLog, JSON.stringify({ repo: key.repo, pr: key.pr, gate: key.gate, headSha: prevHead, verdict: "findings_present", findings: angles.map((angle) => ({ angle, severity: "low", summary: `prior ${angle} nit`, judgeDisposition: "reject" })) }), "utf8");
+    // The caller's fan-out plan, as main() derives it from the --carried-angles flag.
+    const build = (nonGoal, carried) => {
+      const argv = ["--repo", key.repo, "--pr", "9", "--gate", key.gate, "--head-sha", head, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--prefix-file", "prefix.md", "--issue-body", SPEC_BODY(nonGoal), ...(carried ? ["--carried-angles", JSON.stringify(carried)] : [])];
+      const options = parseWriteGateContextCliArgs(argv);
+      options.config = config;
+      options.fanoutDispatch = resolveFanoutDispatch(config, "draft", angles, { carriedAngles: carried ?? null, singleWave: true });
+      return writeGateContext(options, { repoRoot });
+    };
+    const first = await build("a", carry);
+    const readOf = (result, kind) => result.artifact.requiredReads.find((r) => r.kind === kind);
+    assert.deepEqual(first.artifact.fanout.preflight.carriedAngles, carry);
+    const priorRead = readOf(first, "prior-dispositions");
+    assert.equal(priorRead.entries, 1, "the carried angle contributes no disposition");
+    // The stopped round: sentinel, record, finished artifact, ledger, plan and a spec-decision verdict.
+    const guard = (prefixHash) => {
+      const result = spawnSync("node", [GUARD, "--scope", BUILDER_SCOPE, "--prefix-hash", prefixHash], { cwd: repoRoot, encoding: "utf8", timeout: 30_000, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    assert.equal(existsSync(sentinel), true);
+
+    // The pre-7fd62d7e0 command form: the rebuild drops the carry set, so the disposition read changes under the live sentinel and the guard refuses before `rejudge` is reported.
+    await assert.rejects(build("a, edited after the decision", null), /Refusing to rewrite required read\(s\)/);
+
+    // The runbook form: --carried-angles keeps the plan, the carry metadata and the read bytes, and reports rejudge.
+    const rebuilt = await build("a, edited after the decision", carry);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("a")) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.deepEqual(rebuilt.artifact.fanout, first.artifact.fanout, "the dispatch membership of the stopped round");
+    assert.deepEqual(rebuilt.artifact.fanout.preflight.carriedAngles, carry);
+    assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
   });
 });
