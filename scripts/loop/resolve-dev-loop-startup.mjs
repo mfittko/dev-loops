@@ -97,7 +97,7 @@ Required (exactly one):
   --spike <path>  Path to a spike artifact to start a spike loop locally
 Optional modifier:
   --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
-  --claim       With --issue <n> or --pr <n> only: if the target is open and unassigned,
+  --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
                  assign the current user (the only GitHub write; open targets only; it also writes the local run-context file), then start. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
@@ -1520,10 +1520,12 @@ function worktreeIsolationRefusal({ cwd, env, issue, baseFlag }) {
     // holds (its node_modules/@dev-loops/core resolves to its own packages/core).
     const decision = classifyWorktreeIsolation({ cwd, mainWorktreePath: mainPath, allWorktreePaths: allPaths });
     if (decision.ok) return null;
-    const ensure = `dev-loops-run --repo-root ${mainPath} cli/index.mjs loop ensure-worktree --repo-root ${mainPath} --issue ${issue ?? "<n>"}${baseFlag}`;
+    const root = shellWord(mainPath);
+    const ensure = `dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
+    const worktreePath = issue ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
     return {
-      main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
-      outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
+      main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
+      outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
       fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
       core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
     }[decision.detail];
@@ -1641,12 +1643,12 @@ export function buildResolveDevLoopStartupResult(input, {
       ? resolveNativeCodexContext({ env: effectiveEnv }) : null;
     const validation = validateAsyncStartContext({ env: effectiveEnv, asyncStartMode: effectiveAsyncStartMode, nativeCodexContext });
     if (validation.status === ASYNC_START_STATUS.REJECTED) {
-      return { ...buildAsyncStartRejection(validation), pendingRetrospectives };
+      return withGrillState({ ...buildAsyncStartRejection(validation), pendingRetrospectives });
     }
   }
   if (strategyKey === "local_implementation" && !planFileExempt && !worktreeBypassed(effectiveEnv)) {
     const refusal = worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue: input.currentState?.target?.issue, baseFlag: worktreeHintBaseFlag });
-    if (refusal) return buildNeedsReconcileStartupResult(bundle, refusal, pendingRetrospectives);
+    if (refusal) return withGrillState(buildNeedsReconcileStartupResult(bundle, refusal, pendingRetrospectives));
   }
   // Draft-start and ready-start routes: only the plain PR follow-up route carries them.
   const prFollowup = ["copilot_pr_followup", "external_pr_followup"].includes(strategyKey);
@@ -1706,9 +1708,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const repoRoot = adapter.getRepoRoot();
   if (options.repo !== undefined) {
     const detected = detectRepoSlug(repoRoot);
+    if (detected === null) {
+      throw Object.assign(new Error("cannot resolve the repository slug from origin"), {
+        recovery: "Re-run `loop startup` without --repo.",
+      });
+    }
     if (!repoSlugEquals(options.repo, detected)) {
       throw Object.assign(new Error(`--repo ${options.repo} does not match the resolved repository ${detected}`), {
-        recovery: "Re-run `loop startup` with --repo set to the resolved repository slug, or drop --repo; it only confirms the repository and never selects another one.",
+        recovery: `Re-run \`loop startup\` with \`--repo ${detected}\` or without --repo.`,
       });
     }
   }
