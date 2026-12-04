@@ -1241,6 +1241,54 @@ test("judgePassCli fails closed when a finding needs a human spec decision", asy
   assert.deepEqual(payload.specAuthority.humanDecisionIndices, [0]);
 });
 
+// A spec-authority verdict for one finding, pinned to `spec`.
+async function specVerdictFor(spec, outcome) {
+  const { computeSpecDigest, computeContentDigest, specCriterionIds } = await import("@dev-loops/core/loop/spec-authority");
+  const specDigest = computeSpecDigest(spec);
+  const contentDigest = computeContentDigest("reviewed-impl");
+  const decision = outcome === "spec_cannot_decide"
+    ? { outcome, rationale: "spec is internally contradictory on voice vs dedup" }
+    : { outcome, rationale: "ok", authorizedRemediation: "x", defectClass: "c", siteQuery: "q" };
+  return { contentDigest, specDigest, body: JSON.stringify({ specDigest, headSha: HEAD, contentDigest, decisions: [{ index: 0, specDigest, headSha: HEAD, contentDigest, checkedCriteria: specCriterionIds(spec), ...decision }] }) };
+}
+
+test("judgePassCli re-judges the unchanged fan-in ledger against an amended spec after a spec-decision stop (ADR 3531)", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-rejudge-"));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict()));
+  const run = async (spec, outcome) => {
+    const { contentDigest, specDigest, body } = await specVerdictFor(spec, outcome);
+    await writeFile(path.join(tmpDir, "spec.json"), JSON.stringify(spec));
+    await writeFile(path.join(tmpDir, "spec-authority.json"), body);
+    const payload = await judgePassCli({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest, specAuthorityVerdict: "./spec-authority.json" }, { repoRoot: tmpDir });
+    return { payload, specDigest };
+  };
+  const stopped = await run(SPEC_FIXTURE, "spec_cannot_decide");
+  assert.equal(stopped.payload.humanDecisionRequired, true);
+  // The operator amends the spec; the same ledger file goes to judge-pass with a verdict pinned to the new digest.
+  // Each run goes through the judgePassCli helper above: it emits a judge work order on the unchanged ledger, pulls it, writes the verdict to the plan outputRef and passes judgePlan.
+  // The findings-log identity binding is covered by write-gate-findings-log.mjs.
+  const amended = { ...SPEC_FIXTURE, acceptanceCriteria: [...SPEC_FIXTURE.acceptanceCriteria, "Amended criterion"] };
+  const rejudged = await run(amended, "valid_compliant");
+  assert.equal(rejudged.payload.ok, true);
+  assert.equal(rejudged.payload.specAuthority.specDigest, rejudged.specDigest);
+  assert.notEqual(rejudged.specDigest, stopped.specDigest);
+});
+
+test("judgePassCli names runbook step 3 and rejudge when the verdict pins a stale spec digest", async () => {
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-stale-spec-"));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "findings_present", findings: [finding()] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict()));
+  const amended = { ...SPEC_FIXTURE, nonGoals: ["Do not flatten the decks' voice, amended"] };
+  const stale = await specVerdictFor(SPEC_FIXTURE, "valid_compliant");
+  await writeFile(path.join(tmpDir, "spec.json"), JSON.stringify(amended));
+  await writeFile(path.join(tmpDir, "spec-authority.json"), stale.body);
+  await assert.rejects(
+    judgePassCli({ repo: "mfittko/dev-loops", pr: "2000", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", specFile: "./spec.json", contentDigest: stale.contentDigest, specAuthorityVerdict: "./spec-authority.json" }, { repoRoot: tmpDir }),
+    /does not match the current spec digest.*runbook step 3.*rejudge/s,
+  );
+});
+
 test("judgePassCli fails closed on a supportive-only (partial) criterion citation", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-spec-partial-"));
   const { computeSpecDigest, computeContentDigest } = await import("@dev-loops/core/loop/spec-authority");

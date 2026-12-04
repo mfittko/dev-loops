@@ -4,12 +4,12 @@ import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import fsp from "node:fs/promises";
-import { mock, test } from "bun:test";
+import { test } from "bun:test";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
-import { parseWriteGateContextCliArgs, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { dropBodyReadingCarriedAngles, parseWriteGateContextCliArgs, prBodySha256, readsPrBody, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -382,10 +382,13 @@ test("a plan written at the same instant as a sentinel is stale: the tie counts 
   });
 });
 
-test("a stopped round with a live sentinel refuses with its recovery even for specDecisionOnly", async () => {
+test("a stopped round reports rejudge under specDecisionOnly, retires nothing and still refuses a live sentinel on a full call", async () => {
   await withStoppedRound(async (tmpRoot) => {
+    assert.deepEqual(await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true }), { retiredRound: null, rejudge: { pinnedDigest: OLD_DIGEST } });
+    assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true);
     await rm(path.join(buildGateReviewsDir({ ...KEY, tmpRoot }), "coverage.json"));
-    const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true });
+    assert.deepEqual(await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true }), { retiredRound: null, rejudge: { pinnedDigest: OLD_DIGEST } });
+    const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided });
     assert.match(result.refusal.error, /may still be running/);
   });
 });
@@ -416,6 +419,7 @@ test("an unchanged or missing digest, a missing or unparsable plan or verdict, o
     await withStoppedRound(async (tmpRoot) => {
       const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, ...opts, specDecisionOnly: true });
       assert.deepEqual(result, { retiredRound: null }, name);
+      assert.equal(result.rejudge, undefined, name);
       assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true, name);
     }, setup);
   }
@@ -478,22 +482,22 @@ async function leaveStoppedRound({ key, head, body, guard, prefixHash, pinnedDig
   await later(planFile, 10);
 }
 
-test("builder: identical prefix bytes after a spec-decision stop retire the round, the guard sentinel moves and the next reviewer is fresh", async () => {
+test("builder: identical prefix bytes after a spec-decision stop keep the round and report rejudge with the pinned digest", async () => {
   await withLaneWorktree(async ({ repoRoot, head, key, build, guard }) => {
     const first = await build("a");
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const record = path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`);
     await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
     assert.equal(existsSync(sentinel), true, "the sentinel the guard created is in the builder scan root");
     const rebuilt = await build("a, edited after the decision");
     assert.equal(rebuilt.prefixHash, first.prefixHash, "the prefix bytes are identical");
-    assert.equal(rebuilt.retiredRound.retired, 1);
-    assert.equal(existsSync(sentinel), false);
-    const dir = rebuilt.retiredRound.retirementDir;
-    assert.equal(existsSync(path.join(dir, path.basename(sentinel))), true);
-    assert.equal(existsSync(path.join(dir, `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`)), true);
-    assert.match(JSON.parse(await readFile(path.join(dir, "retirement.json"), "utf8")).reason, /SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT/);
-    assert.equal(path.dirname(path.dirname(dir)), path.join(repoRoot, "tmp", "retired-gate-rounds"));
-    assert.equal(guard(first.prefixHash).fresh, true);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("a")) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(record), true);
+    assert.equal(existsSync(path.join(buildGateReviewsDir(key), "scope.json")), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+    assert.equal(existsSync(path.join(repoRoot, "tmp", "retired-gate-rounds")), false);
   });
 });
 
@@ -508,6 +512,7 @@ test("builder: changed prefix bytes after a spec-decision stop with a ledger and
     const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
     await writeFile(path.join(repoRoot, "prefix.md"), "a different briefing prefix\n");
     const rebuilt = await build(newPrBody);
+    assert.equal(rebuilt.rejudge, undefined);
     assert.equal(rebuilt.retiredRound.retired, 1);
     assert.equal(existsSync(sentinel), false);
     const dir = rebuilt.retiredRound.retirementDir;
@@ -518,6 +523,50 @@ test("builder: changed prefix bytes after a spec-decision stop with a ledger and
     const short = (d) => d.replace(/^sha256:/, "").slice(0, 12);
     assert.ok(reason.includes(short(specDigestFromBody(oldPrBody, { prDescription: true }))), reason);
     assert.ok(reason.includes(short(specDigestFromBody(newPrBody, { prDescription: true }))), reason);
+  });
+});
+
+test("builder: a self-rendered rebuild where the PR body is the spec reports rejudge, keeps the sentinels and does not refuse", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key, guard }) => {
+    // No --prefix-file and no issue body: the builder reads the PR body (prBodyRead) and the planned fan-out runs the body-only block, as on the runbook path.
+    const unit = { name: "scope", angles: ["scope"] };
+    const build = async (prBody) => {
+      // resolvePrSpecContext is the main() step that marks a PR body without a closing keyword as the spec; it runs no gh call here.
+      const options = await resolvePrSpecContext(parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", head, "--angles", '["scope"]', "--acceptance-criteria", "#9", "--pr-body", prBody]));
+      options.fanoutDispatch = { groups: [unit], pendingGroups: [unit], unitBound: 5 };
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body spec");
+    const first = await build(oldPrBody);
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body spec, edited after the decision"));
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+  });
+});
+
+test("builder: under issue authority a changed PR body after a spec-decision stop reports no rejudge and retires the body-reading unit only", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key, guard }) => {
+    const unit = { name: "scope", angles: ["scope"] };
+    const issueBody = SPEC_BODY("issue body spec");
+    // No resolvePrSpecContext call, so the PR body is not the spec and the issue is the authority. The self-rendered prefix excludes the PR body, so the prefix bytes stay identical.
+    const build = async (prBody) => {
+      const options = parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", head, "--angles", '["scope"]', "--acceptance-criteria", "#9", "--issue-body", issueBody, "--pr-body", prBody]);
+      options.fanoutDispatch = { groups: [unit], pendingGroups: [unit], unitBound: 5 };
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body");
+    const first = await build(oldPrBody);
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body, edited after the decision"));
+    assert.equal(rebuilt.rejudge, undefined, "the changed PR body clears rejudge so the body-reading unit re-runs");
+    assert.equal(existsSync(sentinel), false, "the body-reading unit's sentinel retires");
+    assert.equal(existsSync(path.join(buildGateReviewsDir(key), "scope.json")), false, "its findings artifact retires");
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true, "the body-only rerun keeps the fan-in ledger; the judge re-runs after the next fan-in");
   });
 });
 
@@ -533,40 +582,32 @@ test("builder: a pinned digest equal to the PR body digest keeps the refusal eve
   });
 });
 
-test("builder: a crash during the retirement is finished by the next rebuild, a second stop retires again and a findings log refuses", async () => {
+test("builder: a second stop reports rejudge again on the same round and a findings log reports none", async () => {
   await withLaneWorktree(async ({ repoRoot, head, key, build, guard }) => {
     const first = await build("a");
     await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
-    // Fail the second move (the dispatch record), after the sentinel moved.
-    const real = fsp.rename;
-    let calls = 0;
-    mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, rename: (...args) => (++calls === 2 ? Promise.reject(new Error("injected move failure")) : real(...args)) }));
-    try {
-      await assert.rejects(build("b"), /injected move failure/);
-    } finally {
-      mock.module("node:fs/promises", () => ({ ...fsp, default: fsp, rename: real }));
-    }
-    assert.ok(calls >= 2, "the injected failure fired");
-    const record = path.join(repoRoot, "tmp", `checkpoint-dispatch-prompt-${BUILDER_SCOPE}-${head}.json`);
-    assert.equal(existsSync(record), true, "the record is still in place after the crash");
-    const finished = await build("b");
-    assert.ok(finished.retiredRound.dispatchPromptRecords.length >= 1);
-    assert.equal(existsSync(record), false);
-    // A second rebuild is a no-op and never refuses on the ledger left in place.
-    assert.equal((await build("b")).retiredRound ?? null, null);
-    // A second stop and spec edit at the same head retires again.
-    await leaveStoppedRound({ key, head, body: "b", guard, prefixHash: first.prefixHash });
-    assert.ok((await build("c")).retiredRound.retired >= 1);
-    // A findings log from the new round is a posted verdict.
-    await leaveStoppedRound({ key, head, body: "c", guard, prefixHash: first.prefixHash });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    assert.equal((await build("b")).rejudge.pinnedDigest, specDigestFromBody(SPEC_BODY("a")));
+    // The re-judge pinned the digest of "b" and stopped again: the next spec edit reports rejudge with the newer digest on the same ledger.
+    const planFile = path.join(buildGateArtifactPath({ ...key, dir: "gate-judge" }), "judge-emit-plan.json");
+    const plan = JSON.parse(await readFile(planFile, "utf8"));
+    plan.workOrder.authority.specDigest = specDigestFromBody(SPEC_BODY("b"));
+    await writeFile(planFile, JSON.stringify(plan));
+    await later(planFile, 20);
+    const again = await build("c");
+    assert.deepEqual(again.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("b")) });
+    assert.equal(again.retiredRound ?? null, null);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+    // A findings log from the re-judged round is a posted verdict: no rejudge, no retirement, no refusal.
     const log = buildLogPath(key);
     await mkdir(path.dirname(log), { recursive: true });
     await writeFile(log, "{}");
-    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
-    // With identical prefix bytes a posted verdict is left alone (no retirement, no refusal) ...
-    assert.equal((await build("d")).retiredRound ?? null, null);
+    const posted = await build("d");
+    assert.equal(posted.retiredRound ?? null, null);
+    assert.equal(posted.rejudge, undefined);
     assert.equal(existsSync(sentinel), true);
-    // ... and a changed prefix reaches the refusal with its operator recovery.
+    // A changed prefix reaches the refusal with its operator recovery.
     await writeFile(path.join(repoRoot, "prefix.md"), "a different briefing prefix\n");
     await assert.rejects(build("d"), (err) => /a verdict is already recorded/.test(err.message) && /^operator: /.test(err.recovery));
   });
@@ -717,5 +758,103 @@ test("a judge plan older than a sentinel of a newer fan-out is stale: the new ro
     const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true });
     assert.deepEqual(result, { retiredRound: null });
     assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true);
+  });
+});
+
+// Review thread PRRT_kwDOScHU786_37dn: runbook step 3 passes the carry set (--carried-angles from the stopped round's carry plan) on the judge-only rebuild.
+// Without it the rebuild plans a different dispatch membership, rewrites the prior-dispositions read under the live sentinel and refuses before `rejudge` reaches stdout.
+test("builder: a judge-only rebuild keeps the stopped round's membership, carry metadata and disposition read only with the carry set (--carried-angles)", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key }) => {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const angles = ["scope", "coverage"];
+    const carry = ["coverage"];
+    // A closed prior round of this gate rejected one finding per angle, so the carry set decides which dispositions the read lists.
+    const prevHead = "a".repeat(40);
+    const prevLog = path.resolve(repoRoot, buildLogPath({ ...key, headSha: prevHead }));
+    await mkdir(path.dirname(prevLog), { recursive: true });
+    await writeFile(prevLog, JSON.stringify({ repo: key.repo, pr: key.pr, gate: key.gate, headSha: prevHead, verdict: "findings_present", findings: angles.map((angle) => ({ angle, severity: "low", summary: `prior ${angle} nit`, judgeDisposition: "reject" })) }), "utf8");
+    // The caller's fan-out plan, as main() derives it from the --carried-angles flag.
+    const build = (nonGoal, carried) => {
+      const argv = ["--repo", key.repo, "--pr", "9", "--gate", key.gate, "--head-sha", head, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--prefix-file", "prefix.md", "--issue-body", SPEC_BODY(nonGoal), ...(carried ? ["--carried-angles", JSON.stringify(carried)] : [])];
+      const options = parseWriteGateContextCliArgs(argv);
+      options.config = config;
+      options.fanoutDispatch = resolveFanoutDispatch(config, "draft", angles, { carriedAngles: carried ?? null, singleWave: true });
+      return writeGateContext(options, { repoRoot });
+    };
+    const first = await build("a", carry);
+    const readOf = (result, kind) => result.artifact.requiredReads.find((r) => r.kind === kind);
+    assert.deepEqual(first.artifact.fanout.preflight.carriedAngles, carry);
+    const priorRead = readOf(first, "prior-dispositions");
+    assert.equal(priorRead.entries, 1, "the carried angle contributes no disposition");
+    // The stopped round: sentinel, record, finished artifact, ledger, plan and a spec-decision verdict.
+    const guard = (prefixHash) => {
+      const result = spawnSync("node", [GUARD, "--scope", BUILDER_SCOPE, "--prefix-hash", prefixHash], { cwd: repoRoot, encoding: "utf8", timeout: 30_000, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    await leaveStoppedRound({ key, head, body: "a", guard, prefixHash: first.prefixHash });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    assert.equal(existsSync(sentinel), true);
+
+    // The pre-7fd62d7e0 command form: the rebuild drops the carry set, so the disposition read changes under the live sentinel and the guard refuses before `rejudge` is reported.
+    await assert.rejects(build("a, edited after the decision", null), /Refusing to rewrite required read\(s\)/);
+
+    // The runbook form: --carried-angles keeps the plan, the carry metadata and the read bytes, and reports rejudge.
+    const rebuilt = await build("a, edited after the decision", carry);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(SPEC_BODY("a")) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.deepEqual(rebuilt.artifact.fanout, first.artifact.fanout, "the dispatch membership of the stopped round");
+    assert.deepEqual(rebuilt.artifact.fanout.preflight.carriedAngles, carry);
+    assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+  });
+});
+
+// Gate round 2 (ac:5): under pr_body authority main() drops a carried body-reading angle on a PR body edit; the rejudge rebuild must still keep the stopped round's disposition read.
+test("builder: a pr_body rejudge rebuild keeps the prior-dispositions read when the body edit drops a carried body-reading angle", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key }) => {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const angles = ["scope", "coverage"];
+    const carry = ["scope"];
+    assert.equal(readsPrBody("scope", config), true, "the carried angle reads the PR body");
+    const prevHead = "a".repeat(40);
+    const prevLog = path.resolve(repoRoot, buildLogPath({ ...key, headSha: prevHead }));
+    await mkdir(path.dirname(prevLog), { recursive: true });
+    await writeFile(prevLog, JSON.stringify({ repo: key.repo, pr: key.pr, gate: key.gate, headSha: prevHead, verdict: "findings_present", findings: angles.map((angle) => ({ angle, severity: "low", summary: `prior ${angle} nit`, judgeDisposition: "reject" })) }), "utf8");
+    // main(): resolvePrSpecContext, then the body-aware carry drop, then the fan-out plan over the adjusted carry set.
+    // The first build has no baseline yet, so it keeps the carry set the way the stopped round did; the rebuild drops it.
+    const build = async (prBody, drop) => {
+      const options = await resolvePrSpecContext(parseWriteGateContextCliArgs(["--repo", key.repo, "--pr", "9", "--gate", key.gate, "--head-sha", head, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--pr-body", prBody, "--carried-angles", JSON.stringify(carry)]));
+      options.config = config;
+      if (drop) options.carriedAngles = await dropBodyReadingCarriedAngles(options.carriedAngles, { repo: key.repo, pr: key.pr, gate: key.gate, headSha: head, tmpRoot: key.tmpRoot, prBodySha256: prBodySha256(prBody) }, { repoRoot, config });
+      options.fanoutDispatch = resolveFanoutDispatch(config, "draft", angles, { carriedAngles: options.carriedAngles, singleWave: true });
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body spec");
+    const first = await build(oldPrBody);
+    const readOf = (result, kind) => result.artifact.requiredReads.find((r) => r.kind === kind);
+    const priorRead = readOf(first, "prior-dispositions");
+    assert.equal(priorRead.entries, 1, "the carried angle contributes no disposition");
+    const guard = (prefixHash) => {
+      const result = spawnSync("node", [GUARD, "--scope", BUILDER_SCOPE, "--prefix-hash", prefixHash], { cwd: repoRoot, encoding: "utf8", timeout: 30_000, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body spec, edited after the decision"), true);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
+    assert.equal(existsSync(sentinel), true);
+    // A second rebuild at the same head, before the judge re-emission, starts from the same stopped carry set.
+    const again = await build(SPEC_BODY("pr body spec, edited again after the decision"), true);
+    assert.deepEqual(again.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.deepEqual(readOf(again, "prior-dispositions"), priorRead);
   });
 });
