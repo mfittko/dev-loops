@@ -381,3 +381,26 @@ test("both input modes together fail closed", async () => {
 test("neither input mode fails closed", async () => {
   await assert.rejects(runDetect([]), /exactly one input source/);
 });
+
+test("3578: the CLI prints detail beside reason and accepts a singular count", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "grill-detect-3578-"));
+  try {
+    const bodyPath = path.join(tempDir, "body.md");
+    const commentsPath = path.join(tempDir, "comments.json");
+    await writeFile(bodyPath, REFINED_BODY, "utf8");
+    const detect = async (line) => {
+      const body = NO_GAPS_COMMENT.replace("simplicity-review: 0 findings, 0 corrected, 0 rejected", line);
+      await writeFile(commentsPath, JSON.stringify([{ body, createdAt: "2026-11-06T10:00:00Z" }]), "utf8");
+      return JSON.parse((await runDetect(["--body-file", bodyPath, "--comments-file", commentsPath])).stdout);
+    };
+    const ok = await detect("simplicity-review: 1 finding, 1 corrected, 0 rejected");
+    assert.deepEqual([ok.state, ok.detail], ["grill_clean", null]);
+    const line = "simplicity-review: 2 findings, 1 corrected, 0 rejected";
+    const mismatch = await detect(line);
+    assert.deepEqual([mismatch.state, mismatch.reason, mismatch.detail], ["detect_gaps", "simplicity_review_counts_mismatch", { line }]);
+    const bad = await detect("simplicity-review: 1 finding, 1 corrected");
+    assert.deepEqual([bad.reason, bad.detail], ["simplicity_review_malformed", { line: "simplicity-review: 1 finding, 1 corrected" }]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
