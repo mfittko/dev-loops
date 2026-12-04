@@ -877,13 +877,25 @@ for (const role of ["judge", "review", "gate-coordinator", "dev-loops:judge", "d
 // stay enforced (the read-only exemption must not regress into a blanket agentType-based allow),
 // AND the block resolves without a denied-commit deadlock because the actionable escape is to
 // commit the role's OWN work — never a task-scoped no-commit instruction the session then denies.
-for (const role of ["developer", "fixer", "docs", "quality", "dev-loops:developer", "dev-loops:fixer", "dev-loops:docs", "dev-loops:quality"]) {
+for (const role of ["developer", "fixer", "docs", "quality", "general-purpose", "dev-loop", "dev-loops:developer", "dev-loops:fixer", "dev-loops:docs", "dev-loops:quality", "dev-loops:dev-loop"]) {
   test(`decideSubagentStopGuard blocks an editing "${role}" role with a dirty worktree and points it at self-commit (#1925 non-goal, #1936)`, () => {
     const d = decideSubagentStopGuard({ cwd: WT, porcelain: " M src/x.mjs", agentType: role });
     assert.equal(d.decision, "block");
     assert.match(d.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
     // The resolution is deadlock-free: commit your own work (no orchestrator-owned-commit split).
     assert.match(d.reason, /Commit your work before stopping/);
+    assert.doesNotMatch(d.reason, /cleanup-worktree\.mjs runs/);
+  });
+}
+
+// Allowlist (#3792): a role in neither list gets the advisory allow, so it cannot loop with no exit.
+for (const role of ["refiner", "Explore", "Plan", "claude-code-guide", "dev-loops:refiner"]) {
+  test(`decideSubagentStopGuard allows a non-editing "${role}" role with a dirty worktree and an advisory (#3792)`, () => {
+    const d = decideSubagentStopGuard({ cwd: WT, porcelain: " M src/x.mjs", agentType: role });
+    assert.equal(d.decision, "allow");
+    assert.equal(d.advisory, true);
+    assert.match(d.reason, new RegExp(role));
+    assert.doesNotMatch(d.reason, /Commit your work before stopping/);
   });
 }
 

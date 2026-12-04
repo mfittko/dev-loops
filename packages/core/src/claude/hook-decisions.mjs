@@ -470,17 +470,17 @@ export const DEVLOOPS_COMMIT_AUTH_PENDING_VAR = "DEVLOOPS_COMMIT_AUTH_PENDING";
  */
 export const READONLY_SUBAGENT_ROLES = Object.freeze(["judge", "review", "gate-coordinator"]);
 
-/** Whether `agentType` (Claude `agent_type` from the SubagentStop payload) is a read-only role. */
-export function isReadOnlySubagentRole(agentType) {
-  return typeof agentType === "string" && READONLY_SUBAGENT_ROLES.includes(normalizeAgentType(agentType));
-}
+/** Editing roles that must commit their own work before exit; every other string agent type gets the advisory allow (#3792). */
+const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "quality", "general-purpose", "dev-loop"]);
 
 /**
  * Decide whether a SubagentStop must be blocked because the subagent's worktree has
  * uncommitted changes.
  *
- * `scripts/loop/cleanup-worktree.mjs` runs `git worktree remove --force` after a merge, so
- * uncommitted changes in a worktree are destroyed with no warning. `LOCAL-COMMIT-BEFORE-EXIT`
+ * `scripts/loop/cleanup-worktree.mjs` removes a worktree with `git worktree remove --force` for its
+ * `--issue`, `--pr` and `--path` selectors, so uncommitted changes are destroyed with no warning.
+ * The `--branch` path that `merge-pr.mjs` uses does not force, and git skips a dirty worktree there.
+ * `LOCAL-COMMIT-BEFORE-EXIT`
  * existed only as prose. This decider makes it mechanical: refuse the subagent stop when the
  * cwd is under `tmp/worktrees/` and `git status --porcelain` is non-empty, unless the session
  * is an interactive one awaiting commit authorization (exempt). A clean worktree, a cwd
@@ -509,9 +509,9 @@ export function isReadOnlySubagentRole(agentType) {
  *   awaiting commit authorization (exempt) — derived by the hook script from the
  *   `DEVLOOPS_COMMIT_AUTH_PENDING=1` opt-in env signal.
  * @param {string|null} [params.agentType] - Claude `agent_type` from the SubagentStop payload;
- *   a read-only role (`judge`/`review`/`gate-coordinator`, per `READONLY_SUBAGENT_ROLES`) is exempt — its
- *   contract forbids commits, so any dirty tracked edit in its worktree is foreign
- *   (orchestrator-owned) and must not be pinned on it.
+ *   only an editing role (`EDITING_SUBAGENT_ROLES`) or a null/missing value is blocked; any other
+ *   string role (judge, review, refiner, Explore, ...) gets the advisory allow, because a role that
+ *   cannot or must not commit would otherwise loop with no exit.
  * @returns {HookDecision}
  */
 export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null }) {
@@ -524,18 +524,17 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
   if (typeof porcelain !== "string" || porcelain.trim() === "") {
     return ALLOW;
   }
-  // Read-only role exemption: the worktree is dirty, but a `judge`/`review`/`gate-coordinator` subagent's
-  // contract forbids commits, so this pending tracked edit is foreign — it belongs to the
-  // orchestrator that dispatched this pass. Do not force a verdict-only role to commit it; allow
-  // the stop with an advisory naming the orchestrator as the actor responsible for the edit. The
-  // data-loss guard still fires against the orchestrator on its own (editing) stop.
-  if (isReadOnlySubagentRole(agentType)) {
+  // Allowlist: only an editing role (or a null/missing agentType, fail closed) is blocked. Any other
+  // string role cannot or must not commit, so this pending edit is foreign — the ORCHESTRATOR that
+  // dispatched the pass owns it. Allow the stop with an advisory; the guard still fires on the
+  // orchestrator's own (editing) stop.
+  if (typeof agentType === "string" && !EDITING_SUBAGENT_ROLES.includes(normalizeAgentType(agentType))) {
     return {
       decision: "allow",
       advisory: true,
       reason:
-        `LOCAL-COMMIT-BEFORE-EXIT exempt for read-only role "${String(agentType).replace(/\s+/g, " ")}": the worktree has ` +
-        "uncommitted changes, but a verdict-only role must not author a commit of work it did not " +
+        `LOCAL-COMMIT-BEFORE-EXIT exempt for non-editing role "${String(agentType).replace(/\s+/g, " ")}": the worktree has ` +
+        "uncommitted changes, but this role does not author commits for work it did not " +
         "create. This pending edit is foreign — the ORCHESTRATOR that dispatched this pass owns it " +
         "and is responsible for committing it before its own stop.",
     };
@@ -559,8 +558,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
       "LOCAL-COMMIT-BEFORE-EXIT: the worktree has uncommitted changes — refusing subagent exit " +
-      "to prevent silent data loss from post-merge worktree cleanup (cleanup-worktree.mjs runs " +
-      "`git worktree remove --force`). Commit your work before stopping. " +
+      "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
       `Dirty paths (${dirty.length}):\n` +
       listed.join("\n")),
   };

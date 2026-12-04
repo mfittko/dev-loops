@@ -16,7 +16,7 @@ dev-loops enforces its workflow contracts at the tool-call boundary, before a co
 
 Type: `flowchart`
 
-Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. Both registrations point at the same scripts: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The two PostToolUse scripts never block. The Bash one calls the `syncMainCheckout` helper in `_main-checkout-ff.mjs`. The AskUserQuestion one records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs`, `.claude/hooks/post-tool-use-merge.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
+Shows which harness event and tool matcher fires each hook script, and which pure decider each script calls. The other hook registrations point at the same scripts in both files: the project registration uses `${CLAUDE_PROJECT_DIR}` and the plugin registration uses `${CLAUDE_PLUGIN_ROOT}`. The SubagentStop guard is registered once, in `.claude/hooks/hooks.json`. The insight: each PreToolUse and SubagentStop script only gathers facts at the edge, and every allow or deny comes from a decider in `_hook-decisions.mjs`, `_bash-gate-decisions.mjs` or `_ask-merge-approval.mjs`. The two PostToolUse scripts never block. The Bash one calls the `syncMainCheckout` helper in `_main-checkout-ff.mjs`. The AskUserQuestion one records a yes answer to the merge approval question. Derived from `.claude/settings.json`, `.claude/hooks/hooks.json`, `.claude/hooks/pre-tool-use-approval-guard.mjs`, `.claude/hooks/pre-tool-use-ask-answers-guard.mjs`, `.claude/hooks/post-tool-use-ask-approval.mjs`, `.claude/hooks/pre-tool-use-bash-gate.mjs`, `.claude/hooks/pre-tool-use-write-guard.mjs`, `.claude/hooks/pre-tool-use-agent-guard.mjs`, `.claude/hooks/post-tool-use-merge.mjs` and `.claude/hooks/subagent-stop-uncommitted-guard.mjs`.
 
 ```mermaid
 flowchart LR
@@ -302,7 +302,7 @@ flowchart TD
 
 Type: `stateDiagram-v2`
 
-Shows the outcomes of `decideSubagentStopGuard` when a subagent stops. The insight: only a subagent whose cwd is under a dev-loop worktree and whose `git status --porcelain` output is not empty is blocked. The block uses exit 2 and lists at most 50 dirty paths. Read-only roles (`judge`, `review`, `gate-coordinator`) get an advisory allow instead, because the dirty edit belongs to the orchestrator. A `git status` failure or timeout (5 s) allows the stop. Derived from `.claude/hooks/subagent-stop-uncommitted-guard.mjs` and `.claude/hooks/_hook-decisions.mjs`.
+Shows the outcomes of `decideSubagentStopGuard` when a subagent stops. The insight: only a subagent whose cwd is under a dev-loop worktree and whose `git status --porcelain` output is not empty is blocked. The block uses exit 2 and lists at most 50 dirty paths. Only an editing role (`developer`, `fixer`, `docs`, `quality`, `general-purpose`, `dev-loop`) or a missing agent type is blocked. Every other role (`judge`, `review`, `refiner`, `Explore`) gets an advisory allow instead, because the dirty edit belongs to the orchestrator. A `git status` failure or timeout (5 s) allows the stop. Derived from `.claude/hooks/subagent-stop-uncommitted-guard.mjs` and `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 stateDiagram-v2
@@ -313,8 +313,8 @@ stateDiagram-v2
   CheckAuth --> Porcelain: no pending auth
   Porcelain --> Allow: clean, or git failed
   Porcelain --> RoleCheck: dirty paths
-  RoleCheck --> Advisory: read-only role
-  RoleCheck --> Block: editing role
+  RoleCheck --> Advisory: other role
+  RoleCheck --> Block: editing role or no role
   Advisory --> [*]: exit 0, advisory on stderr
   Allow --> [*]: exit 0
   Block --> [*]: exit 2, LOCAL-COMMIT-BEFORE-EXIT

@@ -2,15 +2,21 @@
 /**
  * SubagentStop uncommitted-work guard (#1619).
  *
- * `scripts/loop/cleanup-worktree.mjs` runs `git worktree remove --force` after a merge, so
- * uncommitted changes in a worktree are destroyed with no warning — the only data-loss gap in
- * the enforcement audit. `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose; this hook makes it
+ * `scripts/loop/cleanup-worktree.mjs` runs `git worktree remove --force` for its `--issue`, `--pr`
+ * and `--path` selectors, so uncommitted changes in a worktree are destroyed with no warning — the
+ * only data-loss gap in the enforcement audit. `LOCAL-COMMIT-BEFORE-EXIT` existed only as prose; this hook makes it
  * mechanical: when a subagent stops with a dirty worktree under `tmp/worktrees/`, refuse the
  * stop (exit code 2 + plain-text stderr naming `LOCAL-COMMIT-BEFORE-EXIT`; a `Dirty paths (N):` header
  * with the full dirty count, up to 50 listed paths, and — when there are more than 50 — a
  * trailing `… and X more` line with the remaining count) so the subagent commits before
  * exiting. Post-merge cleanup that force-removes worktrees can no longer destroy uncommitted
  * work silently.
+ *
+ * The guard uses one allowlist of editing roles (`developer`, `fixer`, `docs`, `quality`,
+ * `general-purpose`, `dev-loop`; a `dev-loops:` prefix normalizes away) and fails closed on a
+ * missing agent type. Every other role (judge, review, refiner, Explore, ...) gets an advisory
+ * allow, so a role that cannot commit never loops with no exit (#3792). The hook is registered once,
+ * in `.claude/hooks/hooks.json`, not in `.claude/settings.json`.
  *
  * Interactive sessions awaiting commit authorization set `DEVLOOPS_COMMIT_AUTH_PENDING=1` (an
  * opt-in operator/coordination-path signal, like `DEVLOOPS_MAIN_AGENT_READONLY`) and are
@@ -44,8 +50,8 @@ export function evaluateSubagentStop(input, {
   execFileSyncImpl = execFileSync,
 } = {}) {
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : cwdFallback;
-  // Claude exposes `agent_type` inside a subagent (null in the main agent). A read-only role
-  // (judge/review) is exempt (#1925) — see decideSubagentStopGuard / READONLY_SUBAGENT_ROLES.
+  // Claude exposes `agent_type` inside a subagent (null in the main agent). Only an editing role or a
+  // null agent type is blocked (#3792) — see decideSubagentStopGuard.
   const agentType = typeof input?.agent_type === "string" ? input.agent_type : null;
   const pendingCommitAuthorization = env[DEVLOOPS_COMMIT_AUTH_PENDING_VAR] === "1";
 
