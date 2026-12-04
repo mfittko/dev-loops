@@ -4520,7 +4520,7 @@ export function buildInlineExecutionWarning(result, options) {
   const base = "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop).";
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
 }
-export async function main(argv = process.argv.slice(2), runtime = undefined) {
+export async function main(argv = process.argv.slice(2), runtime) {
   let options;
   try {
     options = parseUpsertCheckpointVerdictCliArgs(argv);
@@ -4543,7 +4543,7 @@ export async function main(argv = process.argv.slice(2), runtime = undefined) {
     return;
   }
   try {
-    const result = await upsertCheckpointVerdict(options, runtime ?? {});
+    const result = await upsertCheckpointVerdict(options, runtime);
     const inlineWarning = buildInlineExecutionWarning(result, options);
     // Emit the inline-execution warning only on success so the JSON error
     // envelope on stderr stays clean and machine-parseable on failures.
