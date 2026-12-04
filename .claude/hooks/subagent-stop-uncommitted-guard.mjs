@@ -52,7 +52,7 @@ import {
   DEVLOOPS_COMMIT_AUTH_PENDING_VAR,
 } from "./_hook-decisions.mjs";
 import { readHookInput } from "./_hook-io.mjs";
-import { isUnderWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot } from "./_worktree-guard.mjs";
+import { isUnderWorktreePath, parseAllWorktreePaths, realpathNearestExisting, resolveContainingWorktreeRoot } from "./_worktree-guard.mjs";
 
 export function evaluateSubagentStop(input, {
   env = process.env,
@@ -122,7 +122,8 @@ function collectEditedDirty(transcriptPath, cwd, execFileSyncImpl) {
     const roots = parseAllWorktreePaths(execFileSyncImpl("git", ["worktree", "list"], { ...gitOptions, cwd }));
     const cwdRoot = resolveContainingWorktreeRoot(cwd, roots);
     const byRoot = new Map();
-    for (const file of edited) {
+    // One realpath-normalized path picks the root and is the git pathspec: git does not follow an in-tree symlinked directory.
+    for (const file of new Set([...edited].map((p) => realpathNearestExisting(p)))) {
       const root = resolveContainingWorktreeRoot(file, roots);
       if (root === null || root === cwdRoot) continue;
       byRoot.set(root, [...(byRoot.get(root) ?? []), file]);

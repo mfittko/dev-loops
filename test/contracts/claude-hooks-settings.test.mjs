@@ -822,6 +822,24 @@ test("SubagentStop hook ignores an errored edit call, and matches edited paths l
   });
 });
 
+test("SubagentStop hook blocks an edit made through an in-tree symlinked directory (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.mkdirSync(path.join(wt, "skills", "a"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "skills", "a", "f.md"), "x\n", "utf8");
+    fs.symlinkSync("skills", path.join(wt, ".pi"));
+    runGitFixture(wt, ["add", "."]);
+    runGitFixture(wt, ["commit", "-q", "-m", "base"]);
+    fs.writeFileSync(path.join(wt, "skills", "a", "f.md"), "y\n", "utf8");
+    // Accepted forms: the real path and the path through the symlinked directory.
+    for (const edited of [path.join(wt, "skills", "a", "f.md"), path.join(wt, ".pi", "a", "f.md")]) {
+      writeTranscript(edited);
+      const decision = evaluateSubagentStop(input);
+      assert.equal(decision.decision, "block", edited);
+      assert.match(decision.reason, /f\.md/);
+    }
+  });
+});
+
 test("SubagentStop hook keeps a root's dirt when git status fails for another edited root (#3801)", () => {
   withEditedWorktree(({ main, wt, input, writeTranscript }) => {
     const wt2 = path.join(main, "tmp", "worktrees", "issue-2");
