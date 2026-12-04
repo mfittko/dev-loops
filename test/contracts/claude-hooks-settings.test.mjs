@@ -74,14 +74,13 @@ test(".claude/settings.json is valid JSON and wires the three dev-loop hook regi
   const bashGate = pre.find((h) => h.matcher === "Bash");
   const writeGuard = pre.find((h) => h.matcher === "Edit|Write");
   const postMerge = post.find((h) => h.matcher === "Bash");
-  const subagentStop = settings.hooks.SubagentStop?.find((h) => h.matcher === "*");
 
   // Project hooks reference the scripts under .claude/hooks via ${CLAUDE_PROJECT_DIR} (#824).
   assert.match(bashGate.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/pre-tool-use-bash-gate\.mjs/);
   assert.match(writeGuard.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/pre-tool-use-write-guard\.mjs/);
   assert.match(postMerge.hooks[0].command, /\$\{CLAUDE_PROJECT_DIR\}\/\.claude\/hooks\/post-tool-use-merge\.mjs/);
   // The SubagentStop guard is registered once, in hooks.json (#3792): both files fire when the plugin is enabled.
-  assert.equal(subagentStop, undefined, "SubagentStop must not be registered in settings.json");
+  assert.equal(settings.hooks.SubagentStop, undefined, "SubagentStop must not be registered in settings.json");
 });
 
 test(".claude/hooks/hooks.json wires the plugin hooks via ${CLAUDE_PLUGIN_ROOT} (#824)", () => {
