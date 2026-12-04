@@ -41,6 +41,7 @@ import {
 import { baseAngleName, ledgerAngleNames, orderAnglesByCatalog, resolveGateAngleCatalogKey } from "@dev-loops/core/loop/gate-fanin";
 
 import { parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { captureMainRelativeChangedFilesSince, runGitCommand } from "../lib/git-delta.mjs";
 export { runGitCommand } from "../lib/git-delta.mjs";
@@ -137,7 +138,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
     rerunAngles: [],
   };
   for (const token of tokens) {
-    if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
+    if (token.kind === "positional") throw unknownArgumentError(token.value, parseError, { help: true });
     if (token.kind !== "option") continue;
     if (token.name === "help") return { help: true };
     if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
@@ -180,7 +181,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
     if (token.name === "rerun-angle") { options.rerunAngles.push(requireTokenValue(token, parseError).trim()); continue; }
     if (token.name === "spec-authority") { options.specAuthority = requireTokenValue(token, parseError).trim(); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   const missing = ["repo", "pr", "gate", "prevHead", "headSha"].filter((k) => options[k] === undefined);
   if (missing.length > 0) throw parseError(`Missing required arguments: ${missing.join(", ")}`);

@@ -45,6 +45,7 @@ import { execFileSync } from "node:child_process";
 import path from "node:path";
 import { isDeepStrictEqual, parseArgs } from "node:util";
 import { requireTokenValue } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 import { GATE_NAMES, gateScopePrefix } from "../github/_gate-names.mjs";
@@ -163,9 +164,8 @@ Optional:
                                  the carry-forward plan's own "carried" list — refusing to manufacture
                                  GitHub-visible "reviewed at this head" evidence for an angle nothing
                                  actually proved was carried.
-  --carry-forward-plan-file <absolute path>  the same plan read from a file (the keyed <gate>-<headSha>.carry-forward-plan.json),
-                                 so carried finding text stays off the command line; mutually exclusive with --carry-forward-plan
-  --carry-forward-plan <json>    resolve-angle-carry-forward.mjs's own JSON result, any object with its
+  --carry-forward-plan-file <absolute path>  a file (the keyed <gate>-<headSha>.carry-forward-plan.json), so carried finding
+                                 text stays off the command line, holding resolve-angle-carry-forward.mjs's own JSON result, any object with its
                                  "carried" field, or a bare JSON array of carried entries:
                                  [{ angle, carriedFromHead, reason?, reviewer?, dispatchId?, model?,
                                  prevVerdict?, findings? }] — the proof --carried-angles is checked against.
@@ -603,7 +603,6 @@ export function parseConsolidateFaninCliArgs(argv) {
       "ledger-out": { type: "string" },
       "pr-checklist": { type: "string" },
       "carried-angles": { type: "string" },
-      "carry-forward-plan": { type: "string" },
       "carry-forward-plan-file": { type: "string" },
       "resolved-angles": { type: "string" },
       "repo-root": { type: "string" },
@@ -618,11 +617,11 @@ export function parseConsolidateFaninCliArgs(argv) {
     strict: false,
     tokens: true,
   });
-  let planFlagSeen = null;
+  let planFlagSeen = false;
   let planFileObject = null;
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") {
       continue;
@@ -681,43 +680,36 @@ export function parseConsolidateFaninCliArgs(argv) {
       options.carriedAngles = parseCarriedAnglesJsonArray(requireTokenValue(token, parseError), parseError);
       continue;
     }
-    if (token.name === "carry-forward-plan" || token.name === "carry-forward-plan-file") {
-      if (planFlagSeen !== null) {
-        throw parseError(planFlagSeen === token.name
-          ? `--${token.name} was given more than once. Recovery: pass it once, preferably --carry-forward-plan-file <absolute keyed carry-forward-plan.json path>`
-          : "--carry-forward-plan and --carry-forward-plan-file are mutually exclusive. Recovery: pass only --carry-forward-plan-file <absolute keyed carry-forward-plan.json path>");
+    if (token.name === "carry-forward-plan-file") {
+      if (planFlagSeen) {
+        throw parseError("--carry-forward-plan-file was given more than once. Recovery: pass it once, with the absolute keyed carry-forward-plan.json path");
       }
-      planFlagSeen = token.name;
+      planFlagSeen = true;
       let raw = requireTokenValue(token, parseError);
-      const planFileRecovery = token.name === "carry-forward-plan-file"
-        ? ". Recovery: re-run resolve-angle-carry-forward.mjs at this head to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path"
-        : "";
-      if (token.name === "carry-forward-plan-file") {
-        try {
-          requireAbsolutePlanFilePath(raw);
-        } catch (err) {
-          throw parseError(err.message);
-        }
-        try {
-          raw = readFileSync(raw, "utf8");
-        } catch (err) {
-          throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs`);
-        }
+      const planFileRecovery = ". Recovery: re-run resolve-angle-carry-forward.mjs at this head to rewrite the keyed <gate>-<headSha>.carry-forward-plan.json, then pass its absolute path";
+      try {
+        requireAbsolutePlanFilePath(raw);
+      } catch (err) {
+        throw parseError(err.message);
+      }
+      try {
+        raw = readFileSync(raw, "utf8");
+      } catch (err) {
+        throw parseError(`--carry-forward-plan-file could not be read: ${err.message}. Recovery: pass the keyed <gate>-<headSha>.carry-forward-plan.json path written by resolve-angle-carry-forward.mjs`);
       }
       let parsed;
       try {
         parsed = JSON.parse(raw);
       } catch {
-        throw parseError(`--${token.name} must be JSON${planFileRecovery}`);
+        throw parseError(`--carry-forward-plan-file must be JSON${planFileRecovery}`);
       }
       try {
         options.carryForwardPlan = validateCarryForwardPlanShape(parsed);
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err);
-        // Name the flag the caller passed, not the inline one the shape check words its errors with.
-        throw parseError(`${token.name === "carry-forward-plan-file" ? message.replace(/^--carry-forward-plan(?=\s)/, "--carry-forward-plan-file") : message}${planFileRecovery}`);
+        throw parseError(`${message}${planFileRecovery}`);
       }
-      if (token.name === "carry-forward-plan-file") planFileObject = parsed;
+      planFileObject = parsed;
       continue;
     }
     if (token.name === "resolved-angles") {
@@ -787,7 +779,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (!options.findingsDir) {
     throw parseError("Missing required argument: --findings-dir <dir>");
@@ -799,7 +791,7 @@ export function parseConsolidateFaninCliArgs(argv) {
   // paths; callers must honor the non-zero exit rather than path existence.
   // --carried-angles is proof-carrying, not a bare trust-me list: a mandatory
   // angle or a fabricated name could otherwise mint a clean per-angle entry
-  // with no reviewer ever having run. It requires --carry-forward-plan (the
+  // with no reviewer ever having run. It requires --carry-forward-plan-file (the
   // evidence it is checked against, below) and --gate (so the gate's
   // configured mandatory angles can be rejected) — fail closed here, at parse
   // time, rather than deep inside consolidateGateFanin.
@@ -811,10 +803,10 @@ export function parseConsolidateFaninCliArgs(argv) {
     }
   }
   if (options.carriedAngles !== undefined && options.carryForwardPlan === undefined) {
-    throw parseError("--carried-angles requires --carry-forward-plan-file (or --carry-forward-plan) (resolve-angle-carry-forward.mjs's own result) as proof — refusing to mint a carried entry from a bare name with no cross-check");
+    throw parseError("--carried-angles requires --carry-forward-plan-file (resolve-angle-carry-forward.mjs's own result) as proof — refusing to mint a carried entry from a bare name with no cross-check");
   }
   if (options.carryForwardPlan !== undefined && options.carriedAngles === undefined) {
-    throw parseError("--carry-forward-plan-file (or --carry-forward-plan) was given without --carried-angles — nothing to check it against");
+    throw parseError("--carry-forward-plan-file was given without --carried-angles — nothing to check it against");
   }
   if (options.carriedAngles !== undefined && options.gate === undefined) {
     throw parseError("--carried-angles requires --gate — the gate's configured mandatory angles must be checked before any angle is carried");
@@ -1168,7 +1160,7 @@ export async function consolidateGateFanin(options) {
         throw new Error(`"${filePath}": angle "${angle}" has no valid "headSha" stamp (unknown provenance) — required when consolidating with --head-sha ${options.headSha}, unless the angle is declared in --carried-angles`);
       }
       if (stamp !== options.headSha) {
-        throw new Error(`"${filePath}": angle "${angle}" is stamped for head ${stamp} but this round consolidates head ${options.headSha} — a stale artifact must not pass as a fresh verdict; re-run the angle or declare it carried forward via --carried-angles and the carry-forward plan (--carry-forward-plan-file or --carry-forward-plan)`);
+        throw new Error(`"${filePath}": angle "${angle}" is stamped for head ${stamp} but this round consolidates head ${options.headSha} — a stale artifact must not pass as a fresh verdict; re-run the angle or declare it carried forward via --carried-angles and the carry-forward plan (--carry-forward-plan-file)`);
       }
     }
     if (!angleSourceFiles.has(angle)) angleSourceFiles.set(angle, []);
@@ -1400,7 +1392,7 @@ export async function consolidateGateFanin(options) {
     }
     const planCarried = Array.isArray(options.carryForwardPlan) ? options.carryForwardPlan : null;
     if (!planCarried) {
-      throw new Error("--carried-angles requires --carry-forward-plan-file (or --carry-forward-plan) (resolve-angle-carry-forward.mjs's own result) as proof — refusing to mint a carried entry from a bare name with no cross-check (fail-closed)");
+      throw new Error("--carried-angles requires --carry-forward-plan-file (resolve-angle-carry-forward.mjs's own result) as proof — refusing to mint a carried entry from a bare name with no cross-check (fail-closed)");
     }
     // Re-validate entry shape here too, not just presence of the array — a
     // programmatic caller of consolidateGateFanin bypasses
@@ -1439,7 +1431,7 @@ export async function consolidateGateFanin(options) {
       }
       const planEntry = planByName.get(trimmedAngle);
       if (!planEntry) {
-        throw new Error(`--carried-angles names "${angle}", which is not present in the carry-forward plan's (--carry-forward-plan-file or --carry-forward-plan) "carried" list — refusing to mint a carried entry with no proof it was ever carried (fail-closed)`);
+        throw new Error(`--carried-angles names "${angle}", which is not present in the carry-forward plan's (--carry-forward-plan-file) "carried" list — refusing to mint a carried entry with no proof it was ever carried (fail-closed)`);
       }
       if (realAngleKeys.has(key) || seenCarriedNames.has(trimmedAngle)) {
         // A declared carried angle that already has a prior-head artifact keeps that artifact's
@@ -1574,7 +1566,7 @@ export async function consolidateGateFanin(options) {
     if (missingAngles.length > 0) {
       const misplaced = await detectMisplacedFindingsDiagnostic(options.findingsDir, options.repoRoot ?? process.cwd());
       throw new Error(
-        `GATE-EXEC-RESOLVED-ANGLE-EVIDENCE: fan-in computed a "clean" verdict but --resolved-angles names angle(s) with no evidence at all: ${missingAngles.join(", ")} — each expected either a per-angle findings artifact in --findings-dir or a proven carried-forward entry in --carried-angles and the carry-forward plan (--carry-forward-plan-file or --carry-forward-plan); neither was found${misplaced}`,
+        `GATE-EXEC-RESOLVED-ANGLE-EVIDENCE: fan-in computed a "clean" verdict but --resolved-angles names angle(s) with no evidence at all: ${missingAngles.join(", ")} — each expected either a per-angle findings artifact in --findings-dir or a proven carried-forward entry in --carried-angles and the carry-forward plan (--carry-forward-plan-file); neither was found${misplaced}`,
       );
     }
   }
