@@ -27,7 +27,7 @@ const POLICY_KEYS = [
   "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT",
 ];
 const STOP_KEYS = [
-  "UNRESOLVE_OWNER", "MERGE_PR_OWNER", "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "GATE-COMMENT-DRAFT-REQUIREMENTS",
+  "UNRESOLVE_OWNER", "MERGE_PR_OWNER", "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
   "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
 ];
 
@@ -95,6 +95,7 @@ const FIXTURES = {
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "WORKTREE-SUBAGENT-PUSH-GUARD": () => bash("git push --force origin b", { agentType: "developer" }),
+  "MAIN-AGENT-ORCHESTRATOR-PUSH": () => bash("DEVLOOPS_ALLOW_MAIN=1 git push origin main"),
   "GATE-COMMENT-DRAFT-REQUIREMENTS": () => bash("gh pr ready 5"),
   SUBAGENT_EXTERNAL_WRITE: () => bash("gh issue comment 5 --body hi", { agentType: "developer" }),
   MAIN_AGENT_READONLY_BOUNDARY: () => decideWriteGuard({ filePath: "a", isRepoMutation: true, enforce: true }).reason,
@@ -124,7 +125,7 @@ test("the deny-site count is pinned, so a new deny site must join the fixture ta
     ...hookFiles, ".claude/hooks/subagent-stop-uncommitted-guard.mjs",
   ]), 28);
   // The shared deny set returns `{ ruleId, reason }`: every such site has a ruleId line.
-  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 22);
+  assert.equal((read("packages/core/src/loop/bash-gate-decisions.mjs").match(/^\s+ruleId: /gm) ?? []).length, 23);
 });
 
 test("a deny with missing facts ends with the HOOK_GUARD_FAILED stop marker", () => {

@@ -1330,8 +1330,10 @@ export function commandRunsMergeScript(command) {
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
-const DELETE_OR_NO_VERIFY_SRC = "--(?:de(?:l(?:e(?:te?)?)?)?|no-v(?:e(?:r(?:i(?:fy?)?)?)?)?)";
-const GUARDED_PUSH_OPTION_RE = new RegExp(`^(?:--force.*|${DELETE_OR_NO_VERIFY_SRC}|-[^-]*[fd].*)$`);
+const DELETE_SRC = "--de(?:l(?:e(?:te?)?)?)?";
+const NO_VERIFY_SRC = "--no-v(?:e(?:r(?:i(?:fy?)?)?)?)?";
+const HISTORY_PUSH_OPTION_RE = new RegExp(`^(?:--force.*|${DELETE_SRC}|-[^-]*[fd].*)$`);
+const NO_VERIFY_OPTION_RE = new RegExp(`^${NO_VERIFY_SRC}$`);
 // `git -c core.hooksPath=<dir>` (also attached, `-ccore.hooksPath=<dir>`) swaps the pre-push hook for another directory.
 const HOOKS_PATH_CONFIG_RE = /^(?:-c)?core\.hookspath=/i;
 /**
@@ -1356,9 +1358,29 @@ function resolveCommandHead(words) {
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardedGitPush(command) {
+  return scanGitPush(command, { bypass: true, history: true });
+}
+
+/**
+ * MAIN-AGENT-ORCHESTRATOR-PUSH: whether the command runs a `git push` that bypasses the default-branch guard
+ * (a `DEVLOOPS_ALLOW_MAIN=` assignment, a `git -c core.hooksPath=<dir>` override, `--no-verify` or a unique prefix of it).
+ * Same tokenizer walk, recursion, fail-closed raw-text path and documented limits as `commandContainsGuardedGitPush`; a force, delete or `+`/`:` refspec alone does not match.
+ * @param {string} command @returns {boolean}
+ */
+export function commandContainsGuardBypassGitPush(command) {
+  return scanGitPush(command, { bypass: true, history: false });
+}
+
+/** Shared walk of `commandContainsGuardedGitPush` and `commandContainsGuardBypassGitPush`: `bypass` and `history` pick the predicates that count. */
+function scanGitPush(command, { bypass, history }) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) {
-    return new RegExp(`\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*(?:\\s--force|\\s${DELETE_OR_NO_VERIFY_SRC}(?![\\w-])|\\s-[^-\\s]*[fd]|\\s[+:]\\S)|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`, "i").test(command);
+    const pushed = "\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*";
+    const raw = [
+      bypass && `${pushed}\\s${NO_VERIFY_SRC}(?![\\w-])|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`,
+      history && `${pushed}(?:\\s--force|\\s${DELETE_SRC}(?![\\w-])|\\s-[^-\\s]*[fd]|\\s[+:]\\S)`,
+    ].filter(Boolean).join("|");
+    return new RegExp(raw, "i").test(command);
   }
   const guarded = (words) => {
     const { ws, i: head } = resolveCommandHead(words);
@@ -1372,10 +1394,13 @@ export function commandContainsGuardedGitPush(command) {
       i += /^-[Cc]$/.test(ws[i].value) ? 2 : 1;
     }
     if (ws[i]?.value !== "push") return false;
-    return allowMain || hooksPath || ws.slice(i + 1).some((w) => GUARDED_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
+    const rest = ws.slice(i + 1);
+    const isBypass = allowMain || hooksPath || rest.some((w) => NO_VERIFY_OPTION_RE.test(w.value));
+    const isHistory = rest.some((w) => HISTORY_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
+    return (bypass && isBypass) || (history && isHistory);
   };
   const walk = (segments) => segments.some((seg) => guarded(seg.words) || seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))));
-  return tok.ticks.some((t) => commandContainsGuardedGitPush(t.slice(1, -1))) || walk(tok.segments);
+  return tok.ticks.some((t) => scanGitPush(t.slice(1, -1), { bypass, history })) || walk(tok.segments);
 }
 
 /**

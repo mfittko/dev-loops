@@ -45,6 +45,9 @@ subagent routes them to the orchestrator:
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
 - ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`dev-loops-run cli/index.mjs pr waive-adr-tripwire`).
 
+<!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent runs two `git push` forms and no others. The first is `git -C <worktree> push --force-with-lease origin <lane-branch>` after a rebase reconciliation (step 9 of the copilot-pr-followup skill). It targets a lane branch, never the default branch, and uses `--force-with-lease` only. The second is the release tag push of step 2 of the [release runbook](release-runbook.md) and the tag re-cut forms under its "Failure modes". Every other main agent `git push` stays forbidden. Neither form needs a default-branch guard bypass. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and `WORKTREE-DEFAULT-BRANCH-GUARD` refuses every other push to the default branch. The gate cannot tell a branch name from a tag name, so the `--force-with-lease` limit on a lane branch stays a contract rule.
+
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
 <!-- rule: RAW-GH-WRAPPER-ONLY -->
