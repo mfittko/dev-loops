@@ -926,6 +926,13 @@ const MERGE_RUN_FORMS = [
   `sed -n "1,20p;w /tmp/x" ${MERGE_PATH}`,
   `sed 1,20p ${MERGE_PATH}`,
   `sed --in-place -n 1p ${MERGE_PATH}`,
+  // An operand that expands at run time can supply `-i` (GNU sed permutes it): only plain literal operands pass.
+  `sed -n 1p ${MERGE_PATH} $X`,
+  `sed -n 1p ${MERGE_PATH} \${X}`,
+  `sed -n 1p ${MERGE_PATH} $(printf -- -i)`,
+  `sed -n 1p ${MERGE_PATH} \`printf -- -i\``,
+  `sed -n 1p ${MERGE_PATH} {-i,}`,
+  `sed -n 1p ${MERGE_PATH} [-]i`,
   // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
   `git -C /w add ${MERGE_PATH}`,
   `git add ${MERGE_PATH}`,
