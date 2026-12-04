@@ -561,7 +561,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
       "LOCAL-COMMIT-BEFORE-EXIT: the worktree has uncommitted changes — refusing subagent exit. " +
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
-      "Move a scratch file you created under tmp/ out of the worktree or delete it. " +
+      "Move a scratch file you created into tmp/ or delete it." +
       `Dirty paths (${dirty.length}):\n` +
       listed.join("\n")),
   };
