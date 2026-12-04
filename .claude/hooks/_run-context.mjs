@@ -465,6 +465,8 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
       fs.linkSync(tmp, file);
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
+      // A symlink planted after the first check must not be adopted as the winner's file.
+      assertNoRedirectedRunContext(file, fs);
       const winner = readRunContext({ root, fs })?.runId ?? null;
       if (winner !== null && FILE_RUN_ID_PATTERN.test(winner)) return null;
       fs.renameSync(tmp, file); // the file is unusable: replace it
@@ -571,8 +573,9 @@ export function ensureRunId({ env = process.env, root, mintedAt, atomic = false,
  * @param {string} params.cwd
  * @param {string} [params.mintedAt]
  * @param {typeof import("node:fs")} [params.fs]
- * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} Null on native
- *   Codex, in the main checkout, or outside a checkout.
+ * @returns {{ runId: string, minted: boolean, statePath: string|null }|null} `statePath` is the
+ *   run-context file path when that file holds the id (minted, persisted or reused), else null.
+ *   The result is null on native Codex, in the main checkout, or outside a checkout.
  */
 export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fsDefault } = {}) {
   if (resolveRuntimeHarness(env) === "codex") return null;
@@ -581,9 +584,13 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   if (existing) {
     // An env-supplied id is persisted so later env-free writers share the coordinator's identity.
     const envId = RUN_ID_MARKERS.map((marker) => env?.[marker]?.trim?.()).find(Boolean);
-    if (root === null || envId !== existing || !FILE_RUN_ID_PATTERN.test(existing) || readRunContext({ root, fs })?.runId === existing) {
-      return { runId: existing, minted: false, statePath: null };
+    if (root === null) return { runId: existing, minted: false, statePath: null };
+    // Reuse of the id the lane file holds reports that file, so a repeat startup shows the reuse.
+    if (readRunContext({ root, fs })?.runId === existing) {
+      assertNoRedirectedRunContext(runContextPath(root), fs);
+      return { runId: existing, minted: false, statePath: runContextPath(root) };
     }
+    if (envId !== existing || !FILE_RUN_ID_PATTERN.test(existing)) return { runId: existing, minted: false, statePath: null };
     const statePath = writeRunContext({ runId: existing, root, mintedAt, fs });
     excludeRunContextFile(root, fs);
     return { runId: existing, minted: false, statePath };
@@ -592,7 +599,8 @@ export function ensureLaneRunContext({ env = process.env, cwd, mintedAt, fs = fs
   // Mint through ensureRunId with an atomic publish: a concurrent startup's winner id is reused.
   const result = ensureRunId({ env, root, mintedAt, atomic: true, fs });
   if (result.minted) excludeRunContextFile(root, fs);
-  return result;
+  // A lost race reports no path, but the winner's file holds the id.
+  return result.statePath === null ? { ...result, statePath: runContextPath(root) } : result;
 }
 
 // Keep the lane file out of `git add` in a consumer repo with no ignore entry: one line in the common git dir's info/exclude.

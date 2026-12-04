@@ -256,7 +256,7 @@ Optional:
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
                                  per-repo ledger location); an explicit path pins both.
 Prior dispositions (no flag): every closed prior round of this gate on this PR (a findings-log ledger at any other head) contributes its reject/defer-disposed findings; the latest disposition of a finding wins. The cumulative list, scoped to angles re-running this round (not in --carried-angles), is written in full to <gate>-<headSha>.prior-dispositions.json and hash-bound as a required \`prior-dispositions\` read (a "do not re-raise" hint, skills/docs/gate-review-sub-loop-contract.md). A ledger that is unreadable, malformed, of a foreign identity, or not clean/findings_present contributes nothing; no usable ledger omits the read.
-Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }); a failure after that retirement carries the same key on stderr. A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
+Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }). A failure after that retirement carries the same key on stderr. An unchanged-prefix rebuild after a spec-decision stop with a changed spec retires nothing and adds "rejudge" ({ pinnedDigest }): the judge re-runs on the existing fan-in ledger (runbook step 3). A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -1252,8 +1252,8 @@ function renderTokenDisciplineSection(contextPath) {
   return [
     "## Reviewer token discipline",
     "",
-    "- Never `cat`/`head` dev-loops tool or artifact JSON: a dev-loops CLI takes its own `--jq`/`--silent` flags; an on-disk artifact file is read with plain `jq '<filter>' <path>`.",
-    `- Read the gate-context artifact that way, e.g. \`jq '{resolvedAngles, scope}' "${contextPathDisplay}"\`.`,
+    "- A dev-loops CLI takes its own `--jq`/`--silent` flags; read an on-disk artifact file with `jq '<filter>' <path>`.",
+    `- Read the gate-context artifact with \`jq\`, e.g. \`jq '{resolvedAngles, scope}' "${contextPathDisplay}"\`.`,
     "- The diff under review lives in this round's required reads (listed in the briefing prefix's `## Required reads`) — never re-read a hunk interior you already read there. Open a source file to widen past a hunk's edges only when your angle needs it, except the files the context artifact's `.adjacentCode.expansion.files` lists (importers and sibling functions of a changed exported function, state writer or guard): reading those files is expected, and the evidence file names any the cap dropped.",
     "- Width-cap prose greps (`grep ... | cut -c1-200` or equivalent) — a line-count cap alone does not bound a single over-long prose line.",
     "- List in `contextWidened` only the files that actually moved your judgment, never every file opened — absence means \"not consulted\", never \"consulted and clean\" (skills/docs/gate-review-sub-loop-contract.md).",
@@ -1313,7 +1313,7 @@ function renderValidationResultsSection(validationResultsPath, headSha) {
     "The gate preamble ran this round's validation suites once and recorded them here:",
     `  ${validationResultsPath}`,
     "",
-    `Read a field directly (never \`cat\`/\`head\` the whole file): \`jq '.allPassed' "${validationResultsPath}"\`.`,
+    `Read a field directly: \`jq '.allPassed' "${validationResultsPath}"\`.`,
     "",
     "Read that record for suite status, exit codes, and output tails. Executing a suite it",
     "already records is outside a read-only angle review's scope. A record with",
@@ -1345,7 +1345,7 @@ function renderRequiredReadsSection(requiredReads, worktreeRoot) {
   return [
     "## Required reads",
     "",
-    "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`, never `cat`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
+    "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
     "",
     ...(reads.length > 0 ? reads.map((read) => renderRequiredReadLine(read, worktreeRoot)) : ["- (no required reads recorded)"]),
     // Not a `- ` line, so the manifest verifier ignores it.
@@ -3348,6 +3348,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   const staleRoundArgs = { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: scanRoot, findingsTmpRoot: findingsRoot, verdictRoots: [findingsRoot, scanRoot, resolveGateArtifactTmpRoot(repoRoot)], liveOnly: true };
   let rebuildWarning = null;
   let retiredRound = null;
+  let rejudge = null;
   if (readError !== null) {
     rebuildWarning = `Could not read the existing briefing prefix (${readError.code ?? readError.message}) before overwriting it — if the new bytes differ and reviewer sentinels of ${options.gate} exist for head ${options.headSha}, every one of them now fails closed. Retire the round explicitly before re-fanning: ${retireCommand}`;
     process.stderr.write(`WARNING: ${rebuildWarning}\n`);
@@ -3380,14 +3381,11 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // No live round remains (already retired, undispatched or never fanned out). AC3: a rebuild after the round has
     // completed is unaffected — proceed to overwrite the frozen artifact.
   } else if (existingBytes !== null) {
-    // Same prefix bytes: only a round that stopped for a spec decision and whose spec changed retires; any other round is untouched.
+    // Same prefix bytes: a round that stopped for a spec decision and whose spec changed stays in place and reports `rejudge`; any other round is untouched.
     const digests = loadedSpecDigests(options);
     if (digests.currentSpecDigest !== null) {
-      // retireStaleRound swallows only probe errors here; once the stop is known a failed move or a live-sentinel refusal surfaces.
-      const stale = await retireStaleRound({ ...staleRoundArgs, ...digests, specDecisionOnly: true });
-      if (stale.refusal) throw Object.assign(new Error(`${stale.refusal.error} recovery: ${stale.refusal.recovery}`), { recovery: stale.refusal.recovery });
-      retiredRound = stale.retiredRound;
-      state.retiredRound = retiredRound;
+      // retireStaleRound swallows probe errors here; a spec-decision stop retires nothing.
+      rejudge = (await retireStaleRound({ ...staleRoundArgs, ...digests, specDecisionOnly: true })).rejudge ?? null;
     }
   }
   const prefixHash = createHash("sha256").update(prefixBytes).digest("hex");
@@ -3469,8 +3467,16 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // reject/defer dispositions of every closed prior round of this gate.
   // Never suppresses a finding, never converts a reject into an approval —
   // see {@link resolvePriorDispositions}.
+  // Under pr_body authority a rejudge keeps the stopped round's reads, so the body-aware carry drop in main() must not change the disposition scope: use the stopped round's recorded carried set.
+  const stoppedCarried = rejudge && (options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false)
+    ? (options.carriedPriorGroups !== undefined ? options.carriedPriorCarriedAngles : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout?.preflight?.carriedAngles)
+    : null;
+  // The rewritten context records the stopped carry set, so a later rebuild at this head starts from the same set.
+  if (Array.isArray(stoppedCarried) && options.fanoutDispatch?.preflight) {
+    options = { ...options, fanoutDispatch: { ...options.fanoutDispatch, preflight: { ...options.fanoutDispatch.preflight, carriedAngles: stoppedCarried } } };
+  }
   const carriedSet = new Set(
-    (Array.isArray(options.carriedAngles) ? options.carriedAngles : [])
+    (Array.isArray(stoppedCarried) ? stoppedCarried : Array.isArray(options.carriedAngles) ? options.carriedAngles : [])
       .filter((a) => typeof a === "string")
       .map((a) => a.trim().toLowerCase()),
   );
@@ -3598,14 +3604,17 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // Groups from the current fanout take the current bound; groups from a prior context take that context's recorded bound.
     const priorUnitBound = Array.isArray(priorFanout?.groups) ? priorFanout.unitBound : options.fanoutDispatch.unitBound;
     priorBodyState = { priorBodySha256, priorCarriedAngles, priorGroups, priorUnitBound };
-    if (priorBodySha256 !== prBodyRead.sha256) {
+    // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit.
+    const bodyIsSpec = options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false;
+    // ADR 3531: a rejudge keeps the round and only the judge re-runs. Under issue authority a changed PR body clears rejudge: the body-only rerun below retires and re-runs the body-reading units, keeps the other units, and the judge re-runs after the next fan-in.
+    if (rejudge && priorBodySha256 !== prBodyRead.sha256 && !bodyIsSpec) rejudge = null;
+    if (priorBodySha256 !== prBodyRead.sha256 && !rejudge) {
       const { names: liveSentinels, scanError } = await scanLiveSentinels();
       if (scanError !== null) {
         throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the live-sentinel scan failed (${scanError.code ?? scanError.message}), so an in-flight fan-out cannot be ruled out; retire the round: ${retireCommand}`);
       }
-      // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit: every angle was
-      // reviewed against the old spec, so a rerun of the body units alone is not enough (AC3, existing spec-digest refusal).
-      if ((options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false) && priorBodySha256 !== null && liveSentinels.length > 0) {
+      // Every angle was reviewed against the old spec, so a rerun of the body units alone is not enough (AC3, existing spec-digest refusal).
+      if (bodyIsSpec && priorBodySha256 !== null && liveSentinels.length > 0) {
         throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the PR body is the spec of record (the PR closes no issue, or on the all-flags path the body has no Closes, Fixes or Resolves keyword, so the rebuild fails closed) and its digest changed from ${priorBodySha256.slice(0, 12)} to ${prBodyRead.sha256.slice(0, 12)} while ${liveSentinels.length} reviewer sentinel(s) are live, so every angle was reviewed against the old spec. Retire the round explicitly before rebuilding: ${retireCommand}`);
       }
       const fullSha = (name) => name.slice(0, -".json".length).split("-").at(-1);
@@ -3774,6 +3783,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     ...(rebuildWarning ? { warning: rebuildWarning } : {}),
     ...(bodyOnlyRerun ? { bodyOnlyRerun } : {}),
     ...(retiredRound ? { retiredRound } : {}),
+    ...(rejudge ? { rejudge } : {}),
   };
 }
 

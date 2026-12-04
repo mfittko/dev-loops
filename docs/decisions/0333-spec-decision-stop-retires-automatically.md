@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-26 ([issue 3612](https://github.com/mfittko/dev-loops/issues/3612)).
 
+Amended by [3531](./3531-spec-decision-stop-rejudges-on-the-same-fan-in.md): with unchanged prefix bytes the stop reports `rejudge` and keeps the round.
+
 Amends [0314](./0314-gate-rebuild-retires-the-stale-round.md): a fan-in ledger without a findings log is no posted verdict when the round stopped at the human-spec-decision state and the spec digest changed. The rest of that record stays unedited.
 
 ## Context

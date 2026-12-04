@@ -3063,7 +3063,7 @@ test("renderBriefingPrefix: carries the Reviewer token discipline section, befor
   const readsIdx = text.indexOf("\n## Required reads");
   assert.ok(disciplineIdx >= 0 && disciplineIdx < readsIdx);
   assert.match(text, /`--jq`\/`--silent`/);
-  assert.match(text, /[Nn]ever `cat`\/`head`/);
+  assert.doesNotMatch(text, /[Nn]ever `cat`/);
   assert.match(text, /jq '\{resolvedAngles, scope}' "tmp\/gate-context\/owner-repo\/pr-9\/draft_gate-abc1234567890\.json"/);
   assert.match(text, /never re-read a hunk interior/);
   assert.match(text, /cut -c1-200/);
@@ -3081,6 +3081,7 @@ test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token d
   };
   const fullSection = extractSection(fullText);
   assert.ok(fullSection.startsWith("## Reviewer token discipline"), "full prefix section is non-empty");
+  assert.doesNotMatch(fullText, /[Nn]ever `cat`/);
   for (const scope of GATE_ANGLE_SCOPES.filter((s) => s !== "full")) {
     const { text } = renderScopedBriefingVariant(scope, {
       repo: "owner/repo", pr: 1, gate: "draft_gate", headSha: "abc1234",
@@ -3088,6 +3089,7 @@ test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token d
       contextPath: renderInput().contextPath,
       diffOutput: "diff --git a/docs/a.md b/docs/a.md\nindex 111..222 100644\n--- a/docs/a.md\n+++ b/docs/a.md\n@@ -1 +1 @@\n-old\n+new\n",
     });
+    assert.doesNotMatch(text, /[Nn]ever `cat`/);
     assert.equal(extractSection(text), fullSection, `${scope}: section text matches the full prefix`);
   }
 });
@@ -4105,8 +4107,8 @@ test("writeGateContext: omitted --prefix-file renders the same bytes as before (
       "",
       "## Reviewer token discipline",
       "",
-      "- Never `cat`/`head` dev-loops tool or artifact JSON: a dev-loops CLI takes its own `--jq`/`--silent` flags; an on-disk artifact file is read with plain `jq '<filter>' <path>`.",
-      "- Read the gate-context artifact that way, e.g. `jq '{resolvedAngles, scope}' \"tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json\"`.",
+      "- A dev-loops CLI takes its own `--jq`/`--silent` flags; read an on-disk artifact file with `jq '<filter>' <path>`.",
+      "- Read the gate-context artifact with `jq`, e.g. `jq '{resolvedAngles, scope}' \"tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json\"`.",
       "- The diff under review lives in this round's required reads (listed in the briefing prefix's `## Required reads`) — never re-read a hunk interior you already read there. Open a source file to widen past a hunk's edges only when your angle needs it, except the files the context artifact's `.adjacentCode.expansion.files` lists (importers and sibling functions of a changed exported function, state writer or guard): reading those files is expected, and the evidence file names any the cap dropped.",
       "- Width-cap prose greps (`grep ... | cut -c1-200` or equivalent) — a line-count cap alone does not bound a single over-long prose line.",
       "- List in `contextWidened` only the files that actually moved your judgment, never every file opened — absence means \"not consulted\", never \"consulted and clean\" (skills/docs/gate-review-sub-loop-contract.md).",
@@ -4124,7 +4126,7 @@ test("writeGateContext: omitted --prefix-file renders the same bytes as before (
       "",
       "## Required reads",
       "",
-      "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`, never `cat`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
+      "This prefix does not inline the review evidence. Every bulk artifact of this round is listed below by worktree-absolute path. Before any judgment, read every `required` entry IN FULL; page a large file with offset/limit until end of file. A summary, an excerpt, or a clipped view never substitutes for a required read. The sha256 and byte count bind each entry to this round, and the mandatory sentinel above re-checks them. If a required read is missing, unreadable, or its sha256 differs, stop: run `dev-loops-run scripts/github/emit-reviewer-blocked.mjs` as the bounded reviewer contract below names, omit `--completed-angles`, and never report clean. The `context` entry's `.adjacentCode` is an optional navigation aid, never a required full read: query it on demand with `jq '.adjacentCode' <path>`. Every `optional` entry is for widening only. The `diff` entries are the filtered diff, split at file and hunk boundaries so each fits one Read; read them in order. The filtered diff excludes lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths; the optional `raw-diff` entry is the unfiltered `.diff`. Your angle section may name a scoped evidence read that replaces the shared `evidence` read for your unit.",
       "",
       `- required evidence: \`${path.resolve(repoRoot)}/tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.briefing-evidence.txt\` (sha256 ${evidenceSha}, ${Buffer.byteLength(expectedEvidence)} bytes)`, // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
       `- optional context: \`${path.resolve(repoRoot)}/tmp/gate-context/owner-repo/pr-80/draft_gate-abc1234567890def.json\``, // secret-scan:allow fixture head SHA in briefing snapshot (not a secret)
@@ -4254,7 +4256,7 @@ test("renderBriefingEvidence: validationResultsPath present appends the section 
     "The gate preamble ran this round's validation suites once and recorded them here:",
     "  /abs/tmp/gate-context/owner-repo/pr-1/draft_gate-abc1234.validation.json",
     "",
-    "Read a field directly (never `cat`/`head` the whole file): `jq '.allPassed' \"/abs/tmp/gate-context/owner-repo/pr-1/draft_gate-abc1234.validation.json\"`.",
+    "Read a field directly: `jq '.allPassed' \"/abs/tmp/gate-context/owner-repo/pr-1/draft_gate-abc1234.validation.json\"`.",
     "",
     "Read that record for suite status, exit codes, and output tails. Executing a suite it",
     "already records is outside a read-only angle review's scope. A record with",

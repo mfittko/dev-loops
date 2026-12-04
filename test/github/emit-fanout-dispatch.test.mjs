@@ -3254,3 +3254,40 @@ test("a --pending emit whose keyed-plan restore fails returns the structured ref
     assert.match(refusal.recovery, /\.prior sidecar/);
   });
 });
+
+// Review thread PRRT_kwDOScHU786_37ek: after a crash between judge re-emission and the findings-log write, the rebuild reports no `rejudge` and every angle has a completed artifact.
+// Runbook step 7 emits that round without --pending (the full emission retires it); --pending resolves zero pending units and refuses.
+test("emitter re-entry at a head where every angle is completed and no rejudge is reported: the full emission succeeds, --pending refuses with zero units", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const gate = "draft_gate";
+    const angles = ["scope", "determinism"];
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { draft: { angles: [{ name: "holistic", enabled: false }, { name: "pr-description", enabled: false }] }, fanout: { groups: [{ name: "process", angles: ["scope"] }, { name: "design-input", angles: ["determinism"] }] } } }), "utf8");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const id = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA };
+    const prBody = "## Summary\nA body.";
+    const build = async () => {
+      const completedAngles = await readCompletedAnglesForHead({ ...id, tmpRoot: "tmp", prBodySha256: createHash("sha256").update(renderPrBodyRead(prBody)).digest("hex") }, { repoRoot, config });
+      const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(angles), "--pr-body", prBody]);
+      return writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", angles, { completedAngles }) }, { repoRoot });
+    };
+    const emit = (extra) => runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, ...extra], { cwd: repoRoot });
+    const first = await build();
+    assert.equal(first.rejudge, undefined);
+    const findingsDir = buildGateReviewsDir({ ...id, tmpRoot: path.join(repoRoot, "tmp") });
+    await mkdir(findingsDir, { recursive: true });
+    for (const angle of angles) await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
+    // The crash resume rebuilds the context: every angle is completed, so nothing is pending and no rejudge is reported.
+    const rebuilt = await build();
+    assert.equal(rebuilt.rejudge, undefined);
+    assert.deepEqual(rebuilt.artifact.fanout.pendingGroups, []);
+    const pending = emit(["--pending"]);
+    assert.equal(pending.status, 1, pending.stdout);
+    assert.match(pending.stdout, /resolves zero units/);
+    const full = emit([]);
+    assert.equal(full.status, 0, full.stderr || full.stdout);
+    const payload = JSON.parse(full.stdout);
+    assert.equal(payload.count, 2);
+    assert.deepEqual(payload.units.map((unit) => unit.angles).sort(), [["determinism"], ["scope"]]);
+  });
+});
