@@ -734,6 +734,64 @@ test("SubagentStop hook blocks a subagent stop with a dirty worktree under tmp/w
   }
 });
 
+// Edited-path source (#3801): the cwd is a main checkout outside tmp/worktrees/; the edits sit in a linked worktree.
+function withEditedWorktree(fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-stop-edited-"));
+  try {
+    const main = path.join(root, "main");
+    fs.mkdirSync(main);
+    initGitFixture(main, { branch: "main" });
+    const wt = path.join(main, "tmp", "worktrees", "issue-1");
+    runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-1", wt]);
+    const transcript = path.join(root, "transcript.jsonl");
+    const writeTranscript = (...files) => fs.writeFileSync(
+      transcript,
+      "not json\n" + files.map((f) => JSON.stringify({ message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: f } }] } })).join("\n") + "\n",
+      "utf8",
+    );
+    const input = { cwd: main, agent_type: "developer", agent_transcript_path: transcript };
+    fn({ main, wt, input, writeTranscript });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("SubagentStop hook blocks an editing subagent with an uncommitted edit in a worktree outside its cwd (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    const decision = evaluateSubagentStop(input);
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
+    assert.match(decision.reason, /issue-1/);
+    assert.match(decision.reason, /a\.txt/);
+    // A second stop in the same sequence is allowed with an advisory.
+    assert.equal(evaluateSubagentStop({ ...input, stop_hook_active: true }).decision, "allow");
+  });
+});
+
+test("SubagentStop hook allows an editing subagent that committed its edit, and ignores dirt it did not edit (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "other.txt"), "y\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    runGitFixture(wt, ["add", "a.txt"]);
+    runGitFixture(wt, ["commit", "-q", "-m", "a"]);
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
+});
+
+test("SubagentStop hook falls back to the cwd-only result for a missing, empty or non-edit transcript (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    assert.equal(evaluateSubagentStop({ ...input, agent_transcript_path: path.join(wt, "missing.jsonl") }).decision, "allow");
+    writeTranscript();
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+    writeTranscript("/not/under/a/listed/worktree.txt");
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
+});
+
 test("SubagentStop hook allows a clean worktree under tmp/worktrees/ (#1619)", () => {
   const dir = makeWorktree("clean", false);
   try {

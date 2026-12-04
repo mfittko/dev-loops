@@ -500,16 +500,22 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   only an editing role (`EDITING_SUBAGENT_ROLES`) or a null, missing or empty value is blocked; any other
  *   string role (judge, review, refiner, Explore, ...) gets the advisory allow, because a role that
  *   cannot or must not commit would otherwise loop with no exit.
+ * @param {string[]} [params.editedDirty] - Dirty lines (each carrying its worktree root) of the paths the
+ *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (#3801).
+ * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; a second stop with only
+ *   `editedDirty` is allowed with an advisory.
  * @returns {HookDecision}
  */
-export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null }) {
-  if (typeof cwd !== "string" || !isUnderWorktreePath(cwd)) {
-    return ALLOW;
-  }
+export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null, editedDirty = [], stopHookActive = false }) {
   if (pendingCommitAuthorization) {
     return ALLOW;
   }
-  if (typeof porcelain !== "string" || porcelain.trim() === "") {
+  const toLines = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  // The cwd scope gates only the cwd porcelain; `editedDirty` holds dirty lines (each with its worktree root)
+  // of the paths the subagent edited through absolute paths (#3801).
+  const cwdDirty = typeof cwd === "string" && isUnderWorktreePath(cwd) && typeof porcelain === "string" ? toLines(porcelain) : [];
+  const edited = Array.isArray(editedDirty) ? editedDirty.filter((l) => typeof l === "string" && l.trim() !== "") : [];
+  if (cwdDirty.length === 0 && edited.length === 0) {
     return ALLOW;
   }
   // Allowlist: only an editing role (or a null, missing or empty agentType, fail closed) is blocked. Any other
@@ -528,10 +534,17 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
         "and is responsible for committing it before its own stop.",
     };
   }
-  const dirty = porcelain
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
+  // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
+  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (#3801).
+  if (cwdDirty.length === 0 && stopHookActive === true) {
+    return {
+      decision: "allow",
+      advisory: true,
+      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain after the first refusal; allowing this stop. Dirty paths (${edited.length}):\n` +
+        edited.slice(0, 50).map((p) => "  " + p).join("\n"),
+    };
+  }
+  const dirty = [...cwdDirty, ...edited];
   // The reason is fed back to the stopping subagent as context, so the path
   // enumeration is capped: an unbounded list on a very dirty worktree produces a
   // multi-megabyte reason that consumers truncate or choke on, burying the one
@@ -548,6 +561,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
       "LOCAL-COMMIT-BEFORE-EXIT: the worktree has uncommitted changes — refusing subagent exit. " +
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
+      "Move a scratch file you created under tmp/ out of the worktree or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
       listed.join("\n")),
   };
