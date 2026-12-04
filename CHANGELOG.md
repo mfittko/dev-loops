@@ -53,6 +53,7 @@ All notable changes to this project will be documented in this file.
 - The SubagentStop guard blocks only editing roles and registers once, so refiner and Explore no longer loop on a dirty worktree (#3792)
 - Removed the export `isReadOnlySubagentRole` of `@dev-loops/core/claude/hook-decisions`; a consumer that imports it fails at module load (#3792)
 - The SubagentStop guard also blocks once on uncommitted edits in worktrees the subagent edited by absolute path from another cwd (#3801)
+- The main agent can force-push a lane branch with `--force-with-lease` and push release tags, and the Bash gate denies a main agent push that bypasses the default-branch guard (#3806)
 
 ## 1.0.13
 
