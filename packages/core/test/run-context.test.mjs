@@ -520,11 +520,13 @@ test("ensureLaneRunContext mints into the worktree once and then reuses the file
   assert.equal(minted.minted, true);
   assert.equal(minted.statePath, runContextPath(root));
   assert.equal(readRunContext({ root }).runId, minted.runId);
-  assert.deepEqual(ensureLaneRunContext({ env: {}, cwd: root }), { runId: minted.runId, minted: false, statePath: null });
+  assert.deepEqual(ensureLaneRunContext({ env: {}, cwd: root }), { runId: minted.runId, minted: false, statePath: runContextPath(root) });
   // An env run id keeps precedence and is persisted for later env-free writers, without minting.
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
   assert.equal(readRunContext({ root }).runId, "env-run");
-  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: null });
+  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
+  // An env id with no linked-worktree file holding it reports no file.
+  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { runId: "bad id", minted: false, statePath: null });
   const fresh = laneWorktree(null);
   ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fresh.nested });
   assert.equal(readRunContext({ root: fresh.root }).runId, "env-run");
