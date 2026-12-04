@@ -41,7 +41,7 @@ import { loadCommentTrustConfigOrExit } from "../github/_comment-trust-config.mj
 import { findHeadCiRun, isRerunnableAttempt, isSmokeOnly, isSmokeTimeoutOnlyRun } from "../github/rerun-failed-ci.mjs";
 import { readPrViewOnce } from "../github/_pr-view-memo.mjs";
 
-const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--allowed-path <repo-relative path>]... [--operator-focus-file <path>] [--tmp-root <path>]
+const USAGE = `Usage: emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo <owner/name> --pr <n> --head-sha <sha> --phase full (--act-list-file <path> --gate <draft_gate|pre_approval_gate> | --threads-file <path> | --review-id <review node id> | --ci-file <path> [--act-list-file <path> --gate <draft_gate|pre_approval_gate>]) [--completion-only] [--reclaim-stale-lock] [--allowed-path <repo-relative path>]... [--operator-focus-file <path>] [--tmp-root <path>]
 Derives the fixer's work order from typed sources: the gate act list (judge-pass --out)
 or the unresolved review threads (capture-review-threads.mjs --repo --pr --unresolved --bodies --output <path>, a github-sourced capture bound to --repo and --pr).
 --review-id <node id> takes the body of one PR
@@ -60,7 +60,8 @@ An --act-list-file of only PR-body items refuses with delta_body_only_act_set (n
 It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef }.
-A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
+A dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.
+A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 Each run supersedes the previous emission for this PR. Dispatch the printed
 dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
@@ -423,7 +424,7 @@ async function readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot
 async function emitPlan({
   repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, allowedPaths = [], operatorFocusFile, cwd = process.cwd(), tmpRoot,
   fetchPr = defaultFetchPr, fetchVerdictMarkers = defaultFetchVerdictMarkers, fetchReview = defaultFetchReview, executionIdentity = `f${Date.now()}-${randomBytes(4).toString("hex")}`,
-  env = process.env, ghCommand = "gh", runChild, renderEnv,
+  env = process.env, ghCommand = "gh", runChild, renderEnv, reclaimStaleLock = false,
 }) {
   if (!/^([0-9a-f]{40}|[0-9a-f]{64})$/.test(headSha)) throw new Refusal(`--head-sha must be a full 40- or 64-char lowercase SHA, got ${headSha}`);
   if (!FIXER_PHASES.includes(phase)) throw new Refusal(`--phase must be one of ${FIXER_PHASES.join(", ")}, got ${phase}`);
@@ -440,7 +441,8 @@ async function emitPlan({
   const dir = path.resolve(buildFixerDir({ repo, pr, tmpRoot }));
   const paths = [...new Set((allowedPaths.length > 0 ? allowedPaths : ["."]).map(normalizeAllowedPath))].sort();
   const abs = (p) => path.resolve(cwd, p);
-  const capture = await beginFixerEmission(dir);
+  const capture = await beginFixerEmission(dir, { executionIdentity, reclaimStaleLock, env }).catch((error) => { throw error.refusal ? new Refusal(error.message, error.refusal, error.recovery) : error; });
+  const reclaimed = capture.staleLockReclaimed ? { staleLockReclaimed: capture.staleLockReclaimed } : {};
   // The two baseRefName reads share one gh read; the mutation-authority read below stays live.
   const prViewMemo = new Map();
   // One PR reviews read per run: the cap-round checks and the default verdict-marker read share it.
@@ -459,7 +461,7 @@ async function emitPlan({
     const sourceKind = actListFile ? "act-list" : "threads";
     const completion = await emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRoot, cwd, repo, pr, headSha, sourceKind, gate,
       source: await readSource(sourceKind, abs(actListFile ?? threadsFile), capture), prState: await fetchPr({ repo, pr }), executionIdentity });
-    return { ...completion, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+    return { ...completion, ...reclaimed, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   }
   await capture.preserve(planPath, path.resolve(tmpRoot), resolveGateArtifactTmpRoot(cwd));
 
@@ -779,7 +781,7 @@ async function emitPlan({
   await rename(tempPath, planPath);
   // The coordinator's gate wait-for-units --artifact path: the fixer's join report (published last), else the hand-back itself.
   // fixerModel is returned, not persisted in the plan: the Claude Agent `model` from the config validated above.
-  return { ...plan, planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
+  return { ...plan, ...reclaimed, planPath, joinRef: reviewId ? fixerReportPath(outputRef) : outputRef, fixerModel: resolveRoleModel(config, { role: "fixer", harness: "claude" }) };
   } finally { await capture.release(); }
 }
 
@@ -947,7 +949,7 @@ registerWorkOrderRole("fixer", {
 
 const CLI_OPTIONS = {
   repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, phase: { type: "string" },
-  "act-list-file": { type: "string" }, gate: { type: "string" }, "threads-file": { type: "string" }, "review-id": { type: "string" }, "ci-file": { type: "string" }, "completion-only": { type: "boolean" },
+  "act-list-file": { type: "string" }, gate: { type: "string" }, "threads-file": { type: "string" }, "review-id": { type: "string" }, "ci-file": { type: "string" }, "completion-only": { type: "boolean" }, "reclaim-stale-lock": { type: "boolean" },
   "operator-focus-file": { type: "string" }, "allowed-path": { type: "string", multiple: true },
   "tmp-root": { type: "string" }, harness: { type: "string" }, help: { type: "boolean", short: "h" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -976,17 +978,17 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     fixerDispatchAdapter(values.harness); // refuse an unknown harness before emitting
     const plan = await emitFixerWorkOrder({
       harness: values.harness, repo: values.repo, pr: values.pr, headSha: values["head-sha"].toLowerCase(), phase: values.phase,
-      actListFile: values["act-list-file"], gate: values.gate, threadsFile: values["threads-file"], reviewId: values["review-id"], ciFile: values["ci-file"], completionOnly: values["completion-only"] === true,
+      actListFile: values["act-list-file"], gate: values.gate, threadsFile: values["threads-file"], reviewId: values["review-id"], ciFile: values["ci-file"], completionOnly: values["completion-only"] === true, reclaimStaleLock: values["reclaim-stale-lock"] === true,
       ...(values["operator-focus-file"] ? { operatorFocusFile: values["operator-focus-file"] } : {}), allowedPaths: values["allowed-path"] ?? [], cwd,
       ...(values["tmp-root"] ? { tmpRoot: path.resolve(cwd, values["tmp-root"]) } : {}),
       ...(fetchPr ? { fetchPr } : {}),
       ...(fetchReview ? { fetchReview } : {}),
     });
-    const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath, joinRef, fixerModel } = plan;
+    const { workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, planPath, joinRef, fixerModel, staleLockReclaimed } = plan;
     // The Claude Agent `model` is the config-resolved fixer model; the frontmatter stays the fallback.
     const model = values.harness === "claude" ? fixerModel : null;
     const dispatchPayload = buildFixerDispatchPayload({ harness: values.harness, plan, cwd, model });
-    return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef });
+    return emit({ ok: true, workOrderRef, workOrderDigest: digest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef, ...(staleLockReclaimed ? { staleLockReclaimed } : {}) });
   } catch (err) {
     if (!(err instanceof Refusal || err instanceof WorkOrderRefusal || err instanceof OperatorFocusRefusal)) throw err;
     return emit({ ok: false, ...(err.refusal ? { refusal: err.refusal } : {}), error: err.message, ...(err.recovery ? { recovery: err.recovery } : {}) });
