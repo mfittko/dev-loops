@@ -632,7 +632,7 @@ async function enforceSpecAuthority(options, findings, resolvedRoot, order) {
   }
   if (validated.specDigest !== specDigest) {
     throw new Error(
-      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate runbook step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs`,
+      `spec-authority verdict.specDigest ${JSON.stringify(validated.specDigest)} does not match the current spec digest ${JSON.stringify(specDigest)} — re-judge against the current spec (fail closed). Recovery: re-run the round from gate runbook step 3 at this head; after a spec-decision stop, step 3 reports \`rejudge\` and only the judge re-runs when the prefix bytes are unchanged (a linked-issue spec edit changes the evidence hash in the prefix and retires the round)`,
     );
   }
   if (validated.headSha !== headSha) {

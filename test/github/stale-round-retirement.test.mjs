@@ -386,6 +386,7 @@ test("a stopped round reports rejudge under specDecisionOnly, retires nothing an
     assert.deepEqual(await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true }), { retiredRound: null, rejudge: { pinnedDigest: OLD_DIGEST } });
     assert.equal(existsSync(path.join(tmpRoot, SENTINEL_FILE)), true);
     await rm(path.join(buildGateReviewsDir({ ...KEY, tmpRoot }), "coverage.json"));
+    assert.deepEqual(await retireStaleRound({ ...KEY, tmpRoot, ...decided, specDecisionOnly: true }), { retiredRound: null, rejudge: { pinnedDigest: OLD_DIGEST } });
     const result = await retireStaleRound({ ...KEY, tmpRoot, ...decided });
     assert.match(result.refusal.error, /may still be running/);
   });
