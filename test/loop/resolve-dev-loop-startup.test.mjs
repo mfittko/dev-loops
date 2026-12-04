@@ -5067,7 +5067,7 @@ test("a grill stop from the main checkout joins the worktree refusal with the re
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await grillStub(tempDir, { comments: [] });
-    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
+    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0", CLAUDECODE: "1" }) };
     const parsed = JSON.parse((await runNode(["--issue", "735"], { cwd: tempDir, env })).stdout);
     assert.equal(parsed.bundleKind, "needs_reconcile");
     assert.match(parsed.nextAction, /loop-grill 735 --auto/);
@@ -5076,6 +5076,19 @@ test("a grill stop from the main checkout joins the worktree refusal with the re
     assert.match(parsed.nextAction, /to create\+provision the worktree at \S+issue-735, then/);
     assert.doesNotMatch(parsed.nextAction, /node scripts\/loop|--issue <n>|<main>|<kind>-<n>/);
   }, { prefix: "resolve-dev-loop-joint-refusal-" });
+});
+
+test("a worktree refusal names the dev-loops binary outside the Claude harness", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await grillStub(tempDir, { comments: [] });
+    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: "0" }) };
+    delete env.CLAUDECODE;
+    const parsed = JSON.parse((await runNode(["--issue", "735"], { cwd: tempDir, env })).stdout);
+    assert.equal(parsed.bundleKind, "needs_reconcile");
+    assert.match(parsed.nextAction, /`dev-loops loop ensure-worktree --repo-root \S+ --issue 735`/);
+    assert.doesNotMatch(parsed.nextAction, /dev-loops-run/);
+  }, { prefix: "resolve-dev-loop-refusal-pi-launcher-" });
 });
 
 test("a clean-grill worktree refusal carries grillState", async () => {

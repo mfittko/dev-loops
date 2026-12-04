@@ -1528,7 +1528,9 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   if (decision.ok) return null;
   // A null mainPath (for example a bare repository) keeps placeholders: resolveWorktreePath throws without a root.
   const root = mainPath ? shellWord(mainPath) : "<main>";
-  const ensure = `dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
+  // dev-loops-run exists only under the Claude plugin; other harnesses use the registered dev-loops bin.
+  const launcher = resolveRuntimeHarness(env) === "claude" ? `dev-loops-run --repo-root ${root} cli/index.mjs` : "dev-loops";
+  const ensure = `${launcher} loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
   const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
   return {
     main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
