@@ -565,10 +565,13 @@ Optional:
                                              digest below --findings-json's own real count.
   --execution-mode <fanout_fanin|inline_single_agent>
                                             How the gate review was executed.
-                                            Defaults to inline_single_agent. Inline
-                                            runs (default or explicit) emit a stderr
+                                            Defaults to inline_single_agent. The stderr
                                             warning that the fan-out/fan-in sub-loop
-                                            was not run and REQUIRE --inline-reason.
+                                            was not run fires when the posted
+                                            executionMode resolves to inline_single_agent
+                                            (a defaulted mode that a fanout_fanin
+                                            ledger promotes does not warn). Inline
+                                            runs REQUIRE --inline-reason.
   --inline-reason <text>                    REQUIRED when executionMode resolves to
                                             inline_single_agent (the default mode):
                                             short reason recorded for why the gate
@@ -4505,18 +4508,22 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...compositionResultFields,
   };
 }
-export function buildInlineExecutionWarning(executionMode, inlineReason) {
-  if ((executionMode ?? DEFAULT_EXECUTION_MODE) !== "inline_single_agent") {
+// The post result carries the mode the posted review records (a ledger can promote it to
+// fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
+// noop the result mode is the earlier posted marker's mode (nothing is posted); with no marker mode it
+// falls back to the parsed option.
+export function buildInlineExecutionWarning(result, options) {
+  if ((result?.executionMode ?? options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "inline_single_agent") {
     return null;
   }
-  const reason = typeof inlineReason === "string" ? inlineReason.trim() : "";
+  const reason = typeof options.inlineReason === "string" ? options.inlineReason.trim() : "";
   const base = "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop).";
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
 }
-async function main() {
+export async function main(argv = process.argv.slice(2), runtime) {
   let options;
   try {
-    options = parseUpsertCheckpointVerdictCliArgs(process.argv.slice(2));
+    options = parseUpsertCheckpointVerdictCliArgs(argv);
   } catch (error) {
     process.stderr.write(`${formatCliError(error, { usage: USAGE })}\n`);
     process.exitCode = 1;
@@ -4535,9 +4542,9 @@ async function main() {
     process.exitCode = fieldsPreflightError;
     return;
   }
-  const inlineWarning = buildInlineExecutionWarning(options.executionMode, options.inlineReason);
   try {
-    const result = await upsertCheckpointVerdict(options);
+    const result = await upsertCheckpointVerdict(options, runtime);
+    const inlineWarning = buildInlineExecutionWarning(result, options);
     // Emit the inline-execution warning only on success so the JSON error
     // envelope on stderr stays clean and machine-parseable on failures.
     // Suppress it under --silent, which contracts to zero output (exit code only).

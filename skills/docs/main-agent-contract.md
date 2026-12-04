@@ -45,10 +45,13 @@ subagent routes them to the orchestrator:
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
 - ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`node <dev-loops-package-root>/cli/index.mjs pr waive-adr-tripwire`).
 
+<!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
+`MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent runs two `git push` forms and no others. The first is `git -C <worktree> push --force-with-lease origin <lane-branch>` after a rebase reconciliation (step 9 of the copilot-pr-followup skill). It targets a lane branch, never the default branch, and uses `--force-with-lease` only. The second is the release tag push of step 2 of the [release runbook](release-runbook.md) and the tag re-cut forms under its "Failure modes". Every other main agent `git push` stays forbidden. Neither form needs a default-branch guard bypass. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push. The gate cannot tell a branch name from a tag name, so the `--force-with-lease` limit on a lane branch stays a contract rule.
+
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
 <!-- rule: RAW-GH-WRAPPER-ONLY -->
-`RAW-GH-WRAPPER-ONLY`: The Bash gate denies, for every actor, each raw `gh` form that has a sanctioned wrapper: the `gh issue` verbs create, edit, close, reopen, view and list, and the `gh pr` verb view. A `--help` form passes. A subagent's raw issue creation is the exception: the subagent external-write deny checks it first and keeps the terminal `SUBAGENT_EXTERNAL_WRITE` stop for every `--repo` value, because issue creation is orchestrator-owned. The deny names the wrapper and its flags as the compliant form. The rows live in `RAW_GH_WRAPPERS` in `packages/core/src/loop/bash-gate-decisions.mjs`, and `SANCTIONED_COMMANDS.rawGh` shows the same rows. A new wrapper adds one row. Issue search for intake dedup uses `gh search issues`, which has no wrapper.
+`RAW-GH-WRAPPER-ONLY`: The Bash gate denies, for every actor, each raw `gh` form that has a sanctioned wrapper: the `gh issue` verbs create, edit, close, reopen, view and list, the `gh pr` verb view, and `gh label create`. A `--help` form passes. A subagent's raw issue creation is the exception: the subagent external-write deny checks it first and keeps the terminal `SUBAGENT_EXTERNAL_WRITE` stop for every `--repo` value, because issue creation is orchestrator-owned. The deny names the wrapper and its flags as the compliant form. The rows live in `RAW_GH_WRAPPERS` in `packages/core/src/loop/bash-gate-decisions.mjs`, and `SANCTIONED_COMMANDS.rawGh` shows the same rows. A new wrapper adds one row. Issue search for intake dedup uses `gh search issues`, which has no wrapper.
 
 Every `ok: true` result of `node <dev-loops-package-root>/cli/index.mjs loop startup` carries an `operatorBriefing` field that points
 to the index and to this section.
@@ -321,7 +324,7 @@ because "the user said yes," not because it is running from a worktree.
 ## Main agent must NEVER
 
 - `write`, `edit`, or delete any file tracked by the repo
-- `git commit`, `git push`, create branches, create worktrees
+- `git commit`, `git push` (except the two forms of `MAIN-AGENT-ORCHESTRATOR-PUSH`), create branches, create worktrees
 - Run state-changing dev-loops CLI subcommands (`gate`, any state-changing `loop` subcommand, `pr` commands — those belong inside `dev-loop`). The orchestrator-owned operations in [Sanctioned tooling](#sanctioned-tooling) are the exception.
 - Delegate implementation to any agent other than `dev-loop`
 

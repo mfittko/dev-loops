@@ -1307,6 +1307,11 @@
       "enforcementNote": "Agent discipline across harnesses; the Claude PreToolUse Bash gate additionally refuses a guarded git push from a subagent."
     },
     {
+      "id": "MAIN-AGENT-ORCHESTRATOR-PUSH",
+      "enforcement": "agent",
+      "enforcementNote": "Agent discipline across harnesses; the Claude PreToolUse Bash gate additionally denies a main agent git push that bypasses the default-branch guard."
+    },
+    {
       "id": "WORKTREE-WRONG-CHECKOUT-GUARD",
       "enforcement": "runtime"
     },

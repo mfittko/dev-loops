@@ -103,8 +103,9 @@ Inputs:
                                remedy; counts.act and actCount exclude those too) to this path as JSON. It
                                omits escalated act items and their cluster siblings
                                (recurrence escalation, below).
-  --ledger-out <path>          Write the enriched { overallVerdict, findings, scopeDrift,
-                               escalations? } to this path as JSON; the optional
+  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift,
+                               escalations? } to this path as JSON; overallVerdictBasis is
+                               "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the optional
                                escalations[] lists each escalated surface as
                                { surfaceKey, rounds, heads, fingerprint, summary,
                                clusterFingerprints } (clusterFingerprints is [] when
@@ -1088,7 +1089,7 @@ export async function judgePassCli(
     const ledgerPath = path.resolve(resolvedRoot, options.ledgerOut);
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     const ledgerRecord = {
-      overallVerdict, findings: result.enriched, scopeDrift: result.scopeDrift,
+      overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift,
       ...(escalationRecords.length > 0 ? { escalations: escalationRecords } : {}),
     };
     await writeFile(

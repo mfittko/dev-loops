@@ -164,6 +164,14 @@ export async function buildEditArgs(options) {
     args.push("--remove-assignee", u);
   }
   if ((options.removeAssignees ?? []).length > 0) edited.push("remove-assignee");
+  for (const l of options.addLabels ?? []) {
+    args.push("--add-label", l);
+  }
+  if ((options.addLabels ?? []).length > 0) edited.push("add-label");
+  for (const l of options.removeLabels ?? []) {
+    args.push("--remove-label", l);
+  }
+  if ((options.removeLabels ?? []).length > 0) edited.push("remove-label");
   if (options.milestone !== undefined) {
     args.push("--milestone", options.milestone);
     edited.push("milestone");

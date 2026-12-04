@@ -35,8 +35,11 @@ Options (body-file mode only):
                                   returns detect_gaps / spec_changed_since_grill. On an issue, a body
                                   without a "## Simplest design" section returns detect_gaps /
                                   simplest_design_missing, and a latest results comment without a
-                                  balanced "simplicity-review: <n> findings, <n> corrected, <n> rejected"
-                                  line returns detect_gaps / simplicity_review_missing
+                                  balanced "simplicity-review: <n> finding(s), <n> corrected, <n> rejected"
+                                  line returns detect_gaps / simplicity_review_missing (no line),
+                                  simplicity_review_counts_mismatch (unbalanced line) or
+                                  simplicity_review_malformed (line that does not match), the last
+                                  two with the line text in "detail"
 
 ${JQ_OUTPUT_USAGE}
 
@@ -192,6 +195,7 @@ export async function runCli(
       allowedTransitions: interpretation.allowedTransitions,
       nextAction: interpretation.nextAction,
       reason: interpretation.reason,
+      detail: interpretation.detail,
       bypass: interpretation.bypass,
     },
     { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr },

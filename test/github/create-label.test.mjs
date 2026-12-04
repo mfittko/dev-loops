@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 
-import { buildLabelArgs, createLabel, parseCreateLabelCliArgs } from "../../scripts/github/create-label.mjs";
+import { buildLabelArgs, createLabel, parseCreateLabelCliArgs, run } from "../../scripts/github/create-label.mjs";
 
 test("buildLabelArgs includes name, repo and color", () => {
   const args = buildLabelArgs({ repo: "o/n", name: "gate:full", color: "d73a4a" });
@@ -59,4 +59,39 @@ test("createLabel rethrows a generic gh failure", () => {
     () => createLabel({ repo: "o/n", name: "gate:full", color: "d73a4a", force: false }, { exec }),
     /gh label create failed: HTTP 500: something else broke/,
   );
+});
+
+// #3796: --name is restricted to workflow.labelAllowlist.
+function captureWriter() {
+  let text = "";
+  return { write: (s) => { text += s; return true; }, get: () => text };
+}
+
+test("run (#3796): a --name outside the allowlist is refused before any gh call, with a recovery", async () => {
+  const calls = [];
+  const stderr = captureWriter();
+  const code = await run(["--repo", "o/n", "--name", "rogue"], {
+    stdout: captureWriter(),
+    stderr,
+    exec: (...args) => calls.push(args),
+    loadAllowlist: async () => ["gate:full"],
+  });
+  assert.equal(code, 1);
+  const err = JSON.parse(stderr.get());
+  assert.match(err.error, /rogue.*gate:full.*workflow\.labelAllowlist/s);
+  assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.match(err.recovery, /use an allowed label/);
+  assert.equal(calls.length, 0);
+});
+
+test("run (#3796): an allowlisted --name reaches gh label create", async () => {
+  const calls = [];
+  const code = await run(["--repo", "o/n", "--name", "gate:full"], {
+    stdout: captureWriter(),
+    stderr: captureWriter(),
+    exec: (...args) => calls.push(args),
+    loadAllowlist: async () => ["gate:full"],
+  });
+  assert.equal(code, 0);
+  assert.equal(calls.length, 1);
 });
