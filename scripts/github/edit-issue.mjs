@@ -7,6 +7,8 @@ import { booleanFlagValue, parseIssueNumber, requireTokenValue, resolveBodyOrFil
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { assertWritableBody, editIssue as coreEditIssue } from "@dev-loops/core/github/issue-ops";
 import { detectGrillEmbedHeading } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { assertBodyWriteAllowed } from "./edit-pr.mjs";
 import { parseArgs } from "node:util";
 import {
@@ -18,7 +20,7 @@ import {
   preflightJqFilter,
 } from "../lib/jq-output.mjs";
 
-const USAGE = `Usage: edit-issue.mjs --repo <owner/name> --issue <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--milestone <m>] [--state <open|closed>] [--reason <completed|not_planned>]
+const USAGE = `Usage: edit-issue.mjs --repo <owner/name> --issue <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--add-label <l>] [--remove-label <l>] [--milestone <m>] [--state <open|closed>] [--reason <completed|not_planned>]
 Edit issue title/body/assignees/milestone/state. Thin wrapper over \`gh issue edit\`
 (plus \`gh issue close\`/\`gh issue reopen\` for --state) — use this instead of an
 agent-level raw \`gh issue edit\`/\`gh issue close\`/\`gh issue reopen\` so the loop's
@@ -32,6 +34,9 @@ At least one edit:
   --body-file <path>            Read the new body from a file (- reads stdin)
   --add-assignee <u>            Assignee to add (repeatable)
   --remove-assignee <u>         Assignee to remove (repeatable)
+  --add-label <l>               Label to add (repeatable); must be listed in
+                                workflow.labelAllowlist in .devloops
+  --remove-label <l>            Label to remove (repeatable); not checked
   --milestone <m>               Milestone to set (empty string clears it)
                                 (--title rejects empty or whitespace-only values;
                                 --body/--body-file accept them only with
@@ -75,6 +80,8 @@ export function parseEditIssueCliArgs(argv) {
       "body-file": { type: "string" },
       "add-assignee": { type: "string", multiple: true },
       "remove-assignee": { type: "string", multiple: true },
+      "add-label": { type: "string", multiple: true },
+      "remove-label": { type: "string", multiple: true },
       milestone: { type: "string" },
       state: { type: "string" },
       reason: { type: "string" },
@@ -96,6 +103,8 @@ export function parseEditIssueCliArgs(argv) {
     bodyFile: undefined,
     addAssignees: [],
     removeAssignees: [],
+    addLabels: [],
+    removeLabels: [],
     milestone: undefined,
     state: undefined,
     reason: undefined,
@@ -159,6 +168,18 @@ export function parseEditIssueCliArgs(argv) {
       const u = requireTokenValue(token, parseError).trim();
       if (u.length === 0) throw parseError("--remove-assignee must be a non-empty login");
       options.removeAssignees.push(u);
+      continue;
+    }
+    if (token.name === "add-label") {
+      const l = requireTokenValue(token, parseError).trim();
+      if (l.length === 0) throw parseError("--add-label must be a non-empty label");
+      options.addLabels.push(l);
+      continue;
+    }
+    if (token.name === "remove-label") {
+      const l = requireTokenValue(token, parseError).trim();
+      if (l.length === 0) throw parseError("--remove-label must be a non-empty label");
+      options.removeLabels.push(l);
       continue;
     }
     if (token.name === "milestone") {
@@ -231,10 +252,12 @@ export function parseEditIssueCliArgs(argv) {
     options.bodyFile !== undefined ||
     options.addAssignees.length > 0 ||
     options.removeAssignees.length > 0 ||
+    options.addLabels.length > 0 ||
+    options.removeLabels.length > 0 ||
     options.milestone !== undefined ||
     options.state !== undefined;
   if (!hasEdit) {
-    throw parseError("Editing an issue requires at least one of --title/--body/--body-file/--add-assignee/--remove-assignee/--milestone/--state");
+    throw parseError("Editing an issue requires at least one of --title/--body/--body-file/--add-assignee/--remove-assignee/--add-label/--remove-label/--milestone/--state");
   }
   try {
     parseRepoSlug(options.repo);
@@ -244,7 +267,11 @@ export function parseEditIssueCliArgs(argv) {
   return options;
 }
 
-export async function editIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
+
+export async function editIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
+  // #3796: refuse a label outside workflow.labelAllowlist before any gh call.
+  if ((options.addLabels ?? []).length > 0) assertLabelsAllowed(options.addLabels, await loadAllowlist());
   // ADR-TRIPWIRE-STANDING-WAIVER: a PR is also an issue, so `gh issue edit` can
   // rewrite a PR body. A body write may not add, change or remove an
   // `adr-tripwire:allow` line; fail closed when the current body is unreadable.
@@ -288,7 +315,7 @@ export async function editIssue(options, { env = process.env, ghCommand = "gh", 
 
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, loadAllowlist } = {},
 ) {
   let options;
   try {
@@ -309,8 +336,12 @@ export async function runCli(
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   let result;
   try {
-    result = await editIssue(options, { env, ghCommand, run });
+    result = await editIssue(options, { env, ghCommand, run, loadAllowlist });
   } catch (error) {
+    if (error?.recovery !== undefined) {
+      stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery })}\n`);
+      return 1;
+    }
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }

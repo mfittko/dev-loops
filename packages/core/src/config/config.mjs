@@ -652,6 +652,7 @@ const WorkflowConfig = z.strictObject({
   requireRetrospective: z.boolean().describe("Require the retrospective checkpoint to be discharged before the next merge. Startup reports pendingRetrospectives without blocking; merge-pr refuses while one is pending."),
   requireDraftFirst: z.boolean().describe("Open pull requests as drafts and promote via the draft gate."),
   devModeDefault: z.boolean().describe("Default new loops to dev mode."),
+  labelAllowlist: z.array(z.string().trim().min(1)).describe("Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, create-issue --label, create-label --name). A value replaces the default list.").optional(),
   // Agent-level stall detection: a child with no turn progress for
   // thresholdMinutes and no pending request triggers a fresh-context recovery
   // dispatch. enabled:false restores the old wait behavior.
@@ -1062,6 +1063,36 @@ export const DevLoopConfigSchema = z.strictObject({
 // Built-in defaults — frozen canonical single source of truth
 // ============================================================================
 
+/** Default `workflow.labelAllowlist` (#3796). */
+export const DEFAULT_LABEL_ALLOWLIST = Object.freeze([
+  "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
+  "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+]);
+
+/** The effective label allowlist: the configured `workflow.labelAllowlist`, else the default. */
+export function resolveLabelAllowlist(config) {
+  return config?.workflow?.labelAllowlist ?? DEFAULT_LABEL_ALLOWLIST;
+}
+
+/** Load the effective label allowlist for a checkout; a config load error throws (CONFIG-LOAD-FAIL-CLOSED). */
+export async function loadLabelAllowlist({ repoRoot }) {
+  return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
+}
+
+/**
+ * Refuse a label outside the allowlist (#3796), before any `gh` call.
+ * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
+ */
+export function assertLabelsAllowed(labels, allowlist) {
+  const refused = labels.find((label) => !allowlist.includes(label));
+  if (refused === undefined) return;
+  const error = new Error(
+    `label "${refused}" is not allowed; allowed labels: ${allowlist.join(", ")}; the allowlist is the workflow.labelAllowlist key in .devloops`,
+  );
+  error.recovery = `add "${refused}" to workflow.labelAllowlist in .devloops, or use one of the allowed labels`;
+  throw error;
+}
+
 export const BUILT_IN_DEFAULTS = Object.freeze({
   version: 1,
   strategy: "local-first",
@@ -1081,6 +1112,7 @@ export const BUILT_IN_DEFAULTS = Object.freeze({
     requireDraftFirst: false,
     devModeDefault: false,
     stallDetection: Object.freeze({ enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 }),
+    labelAllowlist: DEFAULT_LABEL_ALLOWLIST,
   }),
   localImplementation: Object.freeze({
     lightMode: Object.freeze({ enabled: false, maxFiles: 3, maxLines: 200, maxCopilotRounds: 1 }),

@@ -3,6 +3,8 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { detectRepoSlug, parseRepoSlug, repoSlugEquals } from "@dev-loops/core/github/repo-slug";
 import { createIssue as coreCreateIssue } from "@dev-loops/core/github/issue-ops";
+import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { enqueueBoardItem } from "./create-pr.mjs";
 import { parseArgs } from "node:util";
 import {
@@ -29,7 +31,8 @@ Body (exactly one):
                                 the resolved body must also be non-empty/non-whitespace)
 Optional:
   --milestone <m>               Milestone to set
-  --label <l>                   Label to add (repeatable)
+  --label <l>                   Label to add (repeatable); must be listed in
+                                workflow.labelAllowlist in .devloops
   --assignee <u>                Assignee login to add (repeatable)
 Output (stdout, JSON):
   { "ok": true, "issueNumber": 42, "url": "https://github.com/owner/repo/issues/42" }
@@ -161,13 +164,17 @@ export function parseCreateIssueCliArgs(argv) {
   return options;
 }
 
-export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
+const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
+
+export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
+  // #3796: refuse a label outside workflow.labelAllowlist before any gh call.
+  if ((options.labels ?? []).length > 0) assertLabelsAllowed(options.labels, await loadAllowlist());
   return coreCreateIssue(options, { env, ghCommand, run });
 }
 
 export async function runCli(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), detectOriginSlug = detectRepoSlug } = {},
+  { stdout = process.stdout, stderr = process.stderr, env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), detectOriginSlug = detectRepoSlug, loadAllowlist } = {},
 ) {
   let options;
   try {
@@ -190,8 +197,12 @@ export async function runCli(
   if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
-    result = await createIssue(options, { env, ghCommand, run });
+    result = await createIssue(options, { env, ghCommand, run, loadAllowlist });
   } catch (error) {
+    if (error?.recovery !== undefined) {
+      stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery })}\n`);
+      return 1;
+    }
     stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
     return 1;
   }

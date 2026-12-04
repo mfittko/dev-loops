@@ -487,3 +487,53 @@ test("editIssue: --allow-empty-body writes a `null` body-file", async () => {
   const result = await editIssue({ repo: "o/n", issue: 5, bodyFile: nullPath, allowEmptyBody: true, addAssignees: [], removeAssignees: [] }, { run });
   assert.deepEqual(result.edited, ["body"]);
 });
+
+// #3796: --add-label / --remove-label and the workflow.labelAllowlist check.
+const ALLOW = async () => ["bug", "workflow"];
+
+test("parseEditIssueCliArgs (#3796): collects repeated --add-label and --remove-label and counts them as an edit", () => {
+  const out = parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1", "--add-label", "bug", "--add-label", "workflow", "--remove-label", "x"]);
+  assert.deepEqual(out.addLabels, ["bug", "workflow"]);
+  assert.deepEqual(out.removeLabels, ["x"]);
+  assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1", "--add-label", " "]), /--add-label must be a non-empty label/);
+  assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1", "--remove-label", " "]), /--remove-label must be a non-empty label/);
+  assert.throws(() => parseEditIssueCliArgs(["--repo", "o/n", "--issue", "1"]), /--add-label\/--remove-label/);
+});
+
+test("editIssue (#3796): passes each --add-label and --remove-label to gh issue edit and names them in edited", async () => {
+  const { run, calls } = stubGh();
+  const result = await editIssue(
+    { repo: "o/n", issue: 17, addLabels: ["bug", "workflow"], removeLabels: ["x"] },
+    { run, loadAllowlist: ALLOW },
+  );
+  assert.deepEqual(result.edited, ["add-label", "remove-label"]);
+  assert.deepEqual(calls[0], ["issue", "edit", "17", "--repo", "o/n", "--add-label", "bug", "--add-label", "workflow", "--remove-label", "x"]);
+});
+
+test("editIssue (#3796): refuses an --add-label outside the allowlist before any gh call, with a recovery", async () => {
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => editIssue({ repo: "o/n", issue: 17, addLabels: ["bug", "rogue"] }, { run, loadAllowlist: ALLOW }),
+    (error) => /rogue/.test(error.message) && /bug, workflow/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery),
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("editIssue (#3796): passes a --remove-label outside the allowlist unchanged", async () => {
+  const { run, calls } = stubGh();
+  await editIssue({ repo: "o/n", issue: 17, removeLabels: ["rogue"] }, { run, loadAllowlist: ALLOW });
+  assert.deepEqual(calls[0], ["issue", "edit", "17", "--repo", "o/n", "--remove-label", "rogue"]);
+});
+
+test("runCli (#3796): a refused --add-label exits 1 with the label, the allowlist key and a recovery on stderr", async () => {
+  const { run, calls } = stubGh();
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(["--repo", "o/n", "--issue", "17", "--add-label", "rogue"], { run, stdout, stderr, loadAllowlist: ALLOW });
+  assert.equal(code, 1);
+  const err = JSON.parse(stderr.get());
+  assert.equal(err.ok, false);
+  assert.match(err.error, /rogue.*workflow\.labelAllowlist/s);
+  assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.equal(calls.length, 0);
+});

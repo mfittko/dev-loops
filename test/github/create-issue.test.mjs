@@ -249,3 +249,24 @@ test("runCli: fails closed (exit 1) on missing required args", async () => {
   const code = await runCli(["--repo", "o/n"], { run: stubGh().run, stdout: captureStream(), stderr });
   assert.equal(code, 1);
 });
+
+test("runCli (#3796): a --label outside the allowlist is refused before any gh call, with a recovery", async () => {
+  const { run, calls } = stubGh();
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(
+    ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug", "--label", "rogue"],
+    { run, stdout, stderr, detectOriginSlug: () => null, loadAllowlist: async () => ["bug"] },
+  );
+  assert.equal(code, 1);
+  const err = JSON.parse(stderr.get());
+  assert.match(err.error, /rogue.*bug.*workflow\.labelAllowlist/s);
+  assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.equal(calls.length, 0);
+});
+
+test("createIssue (#3796): an allowlisted --label reaches gh issue create", async () => {
+  const { run, calls } = stubGh();
+  await createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] });
+  assert.equal(calls[0].includes("bug"), true);
+});
