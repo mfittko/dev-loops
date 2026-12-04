@@ -1,3 +1,3 @@
 ### Fixed
 
-- The post-merge actions test in `merge-pr-post-merge.test.mjs` no longer times out under CI load (#3326)
+- CI no longer fails at random on the merge-pr post-merge test under load (#3326)

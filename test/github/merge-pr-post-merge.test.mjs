@@ -7,7 +7,7 @@ import path from "node:path";
 import { mergePr, main } from "../../scripts/github/merge-pr.mjs";
 import { captureStream, initGitFixture } from "../_helpers.mjs";
 
-// Each case builds real git repos, which can outlast Bun's 5 s default under CI load.
+// Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
 setDefaultTimeout(30000);
 
 // Post-merge steps run by merge-pr.mjs against real temp git repos (a bare
