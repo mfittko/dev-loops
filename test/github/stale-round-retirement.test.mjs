@@ -8,7 +8,7 @@ import { test } from "bun:test";
 import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
-import { parseWriteGateContextCliArgs, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { parseWriteGateContextCliArgs, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -521,6 +521,28 @@ test("builder: changed prefix bytes after a spec-decision stop with a ledger and
     const short = (d) => d.replace(/^sha256:/, "").slice(0, 12);
     assert.ok(reason.includes(short(specDigestFromBody(oldPrBody, { prDescription: true }))), reason);
     assert.ok(reason.includes(short(specDigestFromBody(newPrBody, { prDescription: true }))), reason);
+  });
+});
+
+test("builder: a self-rendered rebuild where the PR body is the spec reports rejudge, keeps the sentinels and does not refuse", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key, guard }) => {
+    // No --prefix-file and no issue body: the builder reads the PR body (prBodyRead) and the planned fan-out runs the body-only block, as on the runbook path.
+    const unit = { name: "scope", angles: ["scope"] };
+    const build = async (prBody) => {
+      // resolvePrSpecContext is the main() step that marks a PR body without a closing keyword as the spec; it runs no gh call here.
+      const options = await resolvePrSpecContext(parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", head, "--angles", '["scope"]', "--acceptance-criteria", "#9", "--pr-body", prBody]));
+      options.fanoutDispatch = { groups: [unit], pendingGroups: [unit], unitBound: 5 };
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body spec");
+    const first = await build(oldPrBody);
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body spec, edited after the decision"));
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.equal(existsSync(sentinel), true);
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
   });
 });
 

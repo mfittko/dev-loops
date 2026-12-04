@@ -69,13 +69,11 @@ export function buildRetireCommand({ gate, headSha, tmpRoot, findingsDir = null,
  * Returns `{ retiredRound }` (null when nothing was live), `{ retiredRound: null, rejudge }` or `{ refusal: { error, recovery } }`.
  */
 export async function retireStaleRound(args) {
-  // A probe error proves nothing for a specDecisionOnly caller (an unchanged-byte rebuild never needed the scan), so it means no retirement.
-  // Once the stop is known every error propagates, so a failed move surfaces and the next rebuild finishes it.
-  const state = { stopped: false };
+  // A probe error proves nothing for a specDecisionOnly caller (an unchanged-byte rebuild never needed the scan, and it moves nothing), so it means no retirement.
   try {
-    return await retireStaleRoundProbed(args, state);
+    return await retireStaleRoundProbed(args);
   } catch (err) {
-    if (args.specDecisionOnly && !state.stopped) return { retiredRound: null };
+    if (args.specDecisionOnly) return { retiredRound: null };
     throw err;
   }
 }
@@ -101,7 +99,7 @@ export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
 }
 
 // `otherSpecDigests` are further digests the spec source could have; the stop needs the pinned digest to differ from all of them and from `currentSpecDigest`.
-async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, wholeRound = false }, state) {
+async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdictRoots = [tmpRoot], findingsTmpRoot = tmpRoot, recordsTmpRoot = tmpRoot, liveOnly = false, currentSpecDigest = null, otherSpecDigests = [], specDecisionOnly = false, currentPrBodySha256 = null, bodyReadingUnits = null, wholeRound = false }) {
   const head = String(headSha).trim().toLowerCase();
   if (!FULL_SHA_RE.test(head)) return { retiredRound: null };
   const findingsDir = buildGateReviewsDir({ repo, pr, gate, headSha: head, tmpRoot: findingsTmpRoot });
@@ -131,7 +129,6 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   if (specDecisionOnly && !stopped) return { retiredRound: null };
   // A proven stop under specDecisionOnly keeps the round: the judge re-runs on the existing fan-in ledger (ADR 3531).
   if (specDecisionOnly) return { retiredRound: null, rejudge: { pinnedDigest: stopped.pinnedDigest } };
-  state.stopped = stopped !== null;
   const supersededBodies = [];
   const seenMarkers = new Set();
   for (const root of verdictRoots) {

@@ -256,7 +256,7 @@ Optional:
                                  findings-log ledgers are read from the MAIN worktree's tmp/ (the stable
                                  per-repo ledger location); an explicit path pins both.
 Prior dispositions (no flag): every closed prior round of this gate on this PR (a findings-log ledger at any other head) contributes its reject/defer-disposed findings; the latest disposition of a finding wins. The cumulative list, scoped to angles re-running this round (not in --carried-angles), is written in full to <gate>-<headSha>.prior-dispositions.json and hash-bound as a required \`prior-dispositions\` read (a "do not re-raise" hint, skills/docs/gate-review-sub-loop-contract.md). A ledger that is unreadable, malformed, of a foreign identity, or not clean/findings_present contributes nothing; no usable ledger omits the read.
-Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }). An unchanged-prefix rebuild after a spec-decision stop with a changed spec retires nothing and adds "rejudge" ({ pinnedDigest }): the judge re-runs on the existing fan-in ledger (runbook step 3). A failure after that retirement carries the same key on stderr. A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
+Output: the artifact summary on stdout. When the rebuild retired a stale round at this head it adds "retiredRound" ({ retirementDir, retired, sentinels, dispatchPromptRecords, findingsDirRetired }). A failure after that retirement carries the same key on stderr. An unchanged-prefix rebuild after a spec-decision stop with a changed spec retires nothing and adds "rejudge" ({ pinnedDigest }): the judge re-runs on the existing fan-in ledger (runbook step 3). A prefix-changing rebuild retires a posted PR-body-only round as a whole, so every unit reruns. The posted-verdict and live-round refusals of the stale-round retirement (exit 1) carry a "recovery" field with the runnable command or stop route. A round with a posted verdict, or with a live reviewer sentinel (no findings artifact newer than it), is refused, never retired.
 
 ${JQ_OUTPUT_USAGE}
 `.trim();
@@ -3587,14 +3587,17 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     // Groups from the current fanout take the current bound; groups from a prior context take that context's recorded bound.
     const priorUnitBound = Array.isArray(priorFanout?.groups) ? priorFanout.unitBound : options.fanoutDispatch.unitBound;
     priorBodyState = { priorBodySha256, priorCarriedAngles, priorGroups, priorUnitBound };
-    if (priorBodySha256 !== prBodyRead.sha256) {
+    // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit.
+    const bodyIsSpec = options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false;
+    // ADR 3531: a rejudge keeps the round and only the judge re-runs. Under issue authority a changed PR body also needs its body units re-run, so the full emission retires the round instead.
+    if (rejudge && priorBodySha256 !== prBodyRead.sha256 && !bodyIsSpec) rejudge = null;
+    if (priorBodySha256 !== prBodyRead.sha256 && !rejudge) {
       const { names: liveSentinels, scanError } = await scanLiveSentinels();
       if (scanError !== null) {
         throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the live-sentinel scan failed (${scanError.code ?? scanError.message}), so an in-flight fan-out cannot be ruled out; retire the round: ${retireCommand}`);
       }
-      // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit: every angle was
-      // reviewed against the old spec, so a rerun of the body units alone is not enough (AC3, existing spec-digest refusal).
-      if ((options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false) && priorBodySha256 !== null && liveSentinels.length > 0) {
+      // Every angle was reviewed against the old spec, so a rerun of the body units alone is not enough (AC3, existing spec-digest refusal).
+      if (bodyIsSpec && priorBodySha256 !== null && liveSentinels.length > 0) {
         throw new Error(`GATE-EXEC-BODY-ONLY-RERUN: refusing a body-only rebuild at head ${options.headSha} (${options.gate}): the PR body is the spec of record (the PR closes no issue, or on the all-flags path the body has no Closes, Fixes or Resolves keyword, so the rebuild fails closed) and its digest changed from ${priorBodySha256.slice(0, 12)} to ${prBodyRead.sha256.slice(0, 12)} while ${liveSentinels.length} reviewer sentinel(s) are live, so every angle was reviewed against the old spec. Retire the round explicitly before rebuilding: ${retireCommand}`);
       }
       const fullSha = (name) => name.slice(0, -".json".length).split("-").at(-1);

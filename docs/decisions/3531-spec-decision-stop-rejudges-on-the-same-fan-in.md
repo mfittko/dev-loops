@@ -4,7 +4,7 @@
 
 Accepted — 2026-12-04 ([issue 3531](https://github.com/mfittko/dev-loops/issues/3531)).
 
-Amends [0333](./0333-spec-decision-stop-retires-automatically.md) decisions 1 and 3 for the unchanged-prefix branch: a proven spec-decision stop no longer retires the round when the briefing prefix bytes are unchanged. The rest of that record stays unedited.
+Amends [0333](./0333-spec-decision-stop-retires-automatically.md) decisions 1, 3 and 4 for the unchanged-prefix branch: a proven spec-decision stop no longer retires the round when the briefing prefix bytes are unchanged, and that branch no longer runs the live-sentinel refusal. The rest of that record stays unedited.
 
 ## Context
 
@@ -16,7 +16,9 @@ ADR 0333 retires a stopped round automatically after the operator amends the spe
 2. Runbook step 3 reads `rejudge`. The coordinator runs step 4 (the new spec and identity), skips steps 5 to 10 and continues at step 11 with the existing `$F/ledger.json`. The existing emit, judge, `gate judge-pass` and `gate write-findings-log` steps bind the result to the new `specDigest`.
 3. The spec-digest refusal in `judge-pass.mjs` names the recovery: re-run the round from runbook step 3 at this head.
 4. A prefix-byte change, a head change or a findings log at the head keeps the behavior of ADR 0333 and `GATE-EXEC-ROUND-RETIREMENT`: the round retires or refuses and every unit re-runs.
-5. The runbook length cap in `test/loop/gate-runbook.test.mjs` rises from 16,000 to 16,300 characters for the added step 3 sentence.
+5. The live-sentinel refusal (ADR 0333 decision 4) does not run on the `rejudge` path. The refusal keeps a retirement from moving files out from under a running reviewer, and `rejudge` moves nothing. The stop needs the judge plan newer than every sentinel and dispatch record, so a reviewer of a newer fan-out cancels the stop. The re-judge reads the fixed `$F/ledger.json`, pinned by `findingsDigest`, so a late artifact cannot change the judged input.
+6. When `rejudge` is set, the builder skips the body-only rerun block for a changed PR body. Under `pr_body` authority the spec edit is the PR body edit, so only the judge re-runs. Under issue authority with a changed PR body, the builder sets `rejudge` to null: the body units must re-run against the new body, so the full emission retires the round as before.
+7. The runbook length cap in `test/loop/gate-runbook.test.mjs` rises from 16,000 to 16,300 characters for the added step 3 sentence.
 
 ## Consequences
 
