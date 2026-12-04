@@ -802,6 +802,42 @@ test("decideSubagentStopGuard blocks a subagent stop with a dirty worktree under
   assert.match(d.reason, /subagent-stop-uncommitted-guard\.mjs/);
 });
 
+// Edited-path source (#3801): the cwd is outside tmp/worktrees/, the dirty lines come from the worktrees the
+// subagent edited through absolute paths.
+const MAIN_CWD = "/Users/mfittko/github/dev-loops";
+const EDITED = [`${WT}: M  a.mjs`];
+
+test("decideSubagentStopGuard blocks an editing role on editedDirty with a cwd outside tmp/worktrees/ (#3801)", () => {
+  const d = decideSubagentStopGuard({ cwd: MAIN_CWD, porcelain: "", editedDirty: EDITED, stopHookActive: false, agentType: "developer" });
+  assert.equal(d.decision, "block");
+  assert.match(d.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
+  assert.match(d.reason, /issue-1619: M {2}a\.mjs/);
+  assert.match(d.reason, /or delete it\. Dirty paths \(1\)/);
+});
+
+test("decideSubagentStopGuard allows with an advisory on a second stop that has only editedDirty (#3801)", () => {
+  const d = decideSubagentStopGuard({ cwd: MAIN_CWD, porcelain: "", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(d.decision, "allow");
+  assert.equal(d.advisory, true);
+  assert.match(d.reason, /a\.mjs/);
+});
+
+test("decideSubagentStopGuard keeps blocking the cwd check when stopHookActive is true (#3801)", () => {
+  const d = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
+  assert.equal(d.decision, "block");
+  assert.match(d.reason, /x\.txt/);
+  assert.match(d.reason, /a\.mjs/);
+  assert.match(d.reason, /Dirty paths \(2\)/);
+});
+
+test("decideSubagentStopGuard gives a non-editing role the advisory allow on editedDirty, and honors the commit-auth exemption (#3801)", () => {
+  const judge = decideSubagentStopGuard({ cwd: MAIN_CWD, porcelain: "", editedDirty: EDITED, agentType: "judge" });
+  assert.equal(judge.decision, "allow");
+  assert.equal(judge.advisory, true);
+  assert.equal(decideSubagentStopGuard({ cwd: MAIN_CWD, porcelain: "", editedDirty: EDITED, agentType: "developer", pendingCommitAuthorization: true }).decision, "allow");
+  assert.deepEqual(decideSubagentStopGuard({ cwd: MAIN_CWD, porcelain: "", editedDirty: [], agentType: "developer" }), { decision: "allow" });
+});
+
 test("decideSubagentStopGuard allows a clean worktree (empty porcelain)", () => {
   assert.equal(decideSubagentStopGuard({ cwd: WT, porcelain: "" }).decision, "allow");
 });

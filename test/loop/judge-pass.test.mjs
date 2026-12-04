@@ -395,6 +395,9 @@ test("judgePassCli --out is deduped to one remediation per acted cluster; --ledg
   const enrichedLedger = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8"));
   // The durable ledger is NOT deduped — every acted finding is still present.
   assert.equal(enrichedLedger.findings.filter((f) => f.judgeDisposition === "act").length, 3);
+  // The ledger verdict is the pre-judge severity verdict and says so (#3573).
+  assert.equal(enrichedLedger.overallVerdict, "findings_present");
+  assert.equal(enrichedLedger.overallVerdictBasis, "severity");
 });
 
 // #2246: a "clean" consolidator verdict means no BLOCKING-severity finding

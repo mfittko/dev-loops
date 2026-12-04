@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
@@ -732,6 +732,145 @@ test("SubagentStop hook blocks a subagent stop with a dirty worktree under tmp/w
   } finally {
     fs.rmSync(dir, { recursive: true, force: true });
   }
+});
+
+// Edited-path source (#3801): the cwd is a main checkout outside tmp/worktrees/; the edits sit in a linked worktree.
+function withEditedWorktree(fn) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "subagent-stop-edited-"));
+  try {
+    const main = path.join(root, "main");
+    fs.mkdirSync(main);
+    initGitFixture(main, { branch: "main" });
+    const wt = path.join(main, "tmp", "worktrees", "issue-1");
+    runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-1", wt]);
+    const transcript = path.join(root, "transcript.jsonl");
+    const writeTranscript = (...files) => fs.writeFileSync(
+      transcript,
+      "not json\n" + files.map((f) => JSON.stringify({ message: { content: [{ type: "tool_use", name: "Edit", input: { file_path: f } }] } })).join("\n") + "\n",
+      "utf8",
+    );
+    const input = { cwd: main, agent_type: "developer", agent_transcript_path: transcript };
+    fn({ main, wt, input, writeTranscript });
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
+  }
+}
+
+test("SubagentStop hook blocks an editing subagent with an uncommitted edit in a worktree outside its cwd (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "b.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "c.ipynb"), "{}\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    // MultiEdit (file_path) and NotebookEdit (notebook_path) lines exercise both input keys.
+    const toolLine = (name, input) => JSON.stringify({ message: { content: [{ type: "tool_use", name, input }] } });
+    fs.appendFileSync(
+      input.agent_transcript_path,
+      toolLine("MultiEdit", { file_path: path.join(wt, "b.txt") }) + "\n" + toolLine("NotebookEdit", { notebook_path: path.join(wt, "c.ipynb") }) + "\n",
+      "utf8",
+    );
+    const decision = evaluateSubagentStop(input);
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
+    assert.match(decision.reason, /issue-1/);
+    assert.match(decision.reason, /a\.txt/);
+    assert.match(decision.reason, /b\.txt/);
+    assert.match(decision.reason, /c\.ipynb/);
+    // A second stop in the same sequence is allowed with an advisory.
+    assert.equal(evaluateSubagentStop({ ...input, stop_hook_active: true }).decision, "allow");
+  });
+});
+
+test("SubagentStop hook keeps blocking the cwd check on a continued stop (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    const decision = evaluateSubagentStop({ ...input, cwd: wt, stop_hook_active: true });
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /a\.txt/);
+  });
+});
+
+test("SubagentStop hook allows an editing subagent that committed its edit, and ignores dirt it did not edit (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "other.txt"), "y\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    runGitFixture(wt, ["add", "a.txt"]);
+    runGitFixture(wt, ["commit", "-q", "-m", "a"]);
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
+});
+
+test("SubagentStop hook ignores an errored edit call, and matches edited paths literally (#3801)", () => {
+  withEditedWorktree(({ wt, input }) => {
+    const line = (block) => JSON.stringify({ message: { content: [block] } });
+    const edit = (id, file) => line({ type: "tool_use", id, name: "Edit", input: { file_path: file } });
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "[ab].txt"), "x\n", "utf8");
+    runGitFixture(wt, ["add", "[ab].txt"]);
+    runGitFixture(wt, ["commit", "-q", "-m", "ab"]);
+    // The errored Edit of the dirty a.txt is no edit.
+    fs.writeFileSync(input.agent_transcript_path, [
+      edit("t1", path.join(wt, "a.txt")),
+      line({ type: "tool_result", tool_use_id: "t1", is_error: true, content: "denied" }),
+    ].join("\n") + "\n", "utf8");
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+    // The committed [ab].txt is the only edited path; the glob-matching dirty a.txt is not reported.
+    fs.writeFileSync(input.agent_transcript_path, edit("t2", path.join(wt, "[ab].txt")) + "\n", "utf8");
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
+});
+
+test("SubagentStop hook blocks an edit made through an in-tree symlinked directory (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.mkdirSync(path.join(wt, "skills", "a"), { recursive: true });
+    fs.writeFileSync(path.join(wt, "skills", "a", "f.md"), "x\n", "utf8");
+    fs.symlinkSync("skills", path.join(wt, ".pi"));
+    runGitFixture(wt, ["add", "."]);
+    runGitFixture(wt, ["commit", "-q", "-m", "base"]);
+    fs.writeFileSync(path.join(wt, "skills", "a", "f.md"), "y\n", "utf8");
+    // Accepted forms: the real path and the path through the symlinked directory.
+    for (const edited of [path.join(wt, "skills", "a", "f.md"), path.join(wt, ".pi", "a", "f.md")]) {
+      writeTranscript(edited);
+      const decision = evaluateSubagentStop(input);
+      assert.equal(decision.decision, "block", edited);
+      assert.match(decision.reason, /f\.md/);
+    }
+  });
+});
+
+test("SubagentStop hook keeps a root's dirt when git status fails for another edited root (#3801)", () => {
+  withEditedWorktree(({ main, wt, input, writeTranscript }) => {
+    const wt2 = path.join(main, "tmp", "worktrees", "issue-2");
+    runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-2", wt2]);
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt2, "b.txt"), "x\n", "utf8");
+    writeTranscript(path.join(wt2, "b.txt"), path.join(wt, "a.txt"));
+    const execFileSyncImpl = (command, args, options) => {
+      if (args.includes("status") && options.cwd.endsWith("issue-2")) throw new Error("status failed");
+      return execFileSync(command, args, options);
+    };
+    const decision = evaluateSubagentStop(input, { execFileSyncImpl });
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /a\.txt/);
+    assert.doesNotMatch(decision.reason, /b\.txt/);
+  });
+});
+
+test("SubagentStop hook falls back to the cwd-only result for a missing, empty or cwd-root-edit transcript (#3801)", () => {
+  withEditedWorktree(({ main, wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    assert.equal(evaluateSubagentStop({ ...input, agent_transcript_path: path.join(wt, "missing.jsonl") }).decision, "allow");
+    writeTranscript();
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+    // An unlisted directory under tmp/worktrees whose containing root is the cwd root (main): skipped.
+    const ghost = path.join(main, "tmp", "worktrees", "ghost", "a.txt");
+    fs.mkdirSync(path.dirname(ghost), { recursive: true });
+    fs.writeFileSync(ghost, "x\n", "utf8");
+    writeTranscript(ghost);
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
 });
 
 test("SubagentStop hook allows a clean worktree under tmp/worktrees/ (#1619)", () => {

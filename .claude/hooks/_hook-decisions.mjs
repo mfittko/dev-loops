@@ -490,8 +490,8 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  * hook (the SubagentStop contract differs from PreToolUse's `permissionDecision` form).
  *
  * @param {Object} params
- * @param {string|undefined} params.cwd - Current working directory; a non-string value is
- *   treated as out of scope (allow) — the decider is fail-safe.
+ * @param {string|undefined} params.cwd - Current working directory; a non-string value skips
+ *   only the cwd porcelain check (`editedDirty` still applies) — the decider is fail-safe.
  * @param {string|undefined} params.porcelain - Raw `git status --porcelain` output; a non-string
  *   or empty value is treated as clean (allow) — the decider is fail-safe.
  * @param {boolean} [params.pendingCommitAuthorization] - True when the interactive session is
@@ -501,16 +501,22 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   only an editing role (`EDITING_SUBAGENT_ROLES`) or a null, missing or empty value is blocked; any other
  *   string role (judge, review, refiner, Explore, ...) gets the advisory allow, because a role that
  *   cannot or must not commit would otherwise loop with no exit.
+ * @param {string[]} [params.editedDirty] - Dirty lines (each carrying its worktree root) of the paths the
+ *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (`LOCAL-COMMIT-BEFORE-EXIT`).
+ * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; a second stop with only
+ *   `editedDirty` is allowed with an advisory.
  * @returns {HookDecision}
  */
-export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null }) {
-  if (typeof cwd !== "string" || !isUnderWorktreePath(cwd)) {
-    return ALLOW;
-  }
+export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthorization = false, agentType = null, editedDirty = [], stopHookActive = false }) {
   if (pendingCommitAuthorization) {
     return ALLOW;
   }
-  if (typeof porcelain !== "string" || porcelain.trim() === "") {
+  const toLines = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean);
+  // The cwd scope gates only the cwd porcelain; `editedDirty` holds dirty lines (each with its worktree root)
+  // of the paths the subagent edited through absolute paths (`LOCAL-COMMIT-BEFORE-EXIT`).
+  const cwdDirty = typeof cwd === "string" && isUnderWorktreePath(cwd) && typeof porcelain === "string" ? toLines(porcelain) : [];
+  const edited = Array.isArray(editedDirty) ? editedDirty.filter((l) => typeof l === "string" && l.trim() !== "") : [];
+  if (cwdDirty.length === 0 && edited.length === 0) {
     return ALLOW;
   }
   // Allowlist: only an editing role (or a null, missing or empty agentType, fail closed) is blocked. Any other
@@ -529,28 +535,40 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
         "and is responsible for committing it before its own stop.",
     };
   }
-  const dirty = porcelain
-    .split("\n")
-    .map((l) => l.trim())
-    .filter(Boolean);
   // The reason is fed back to the stopping subagent as context, so the path
   // enumeration is capped: an unbounded list on a very dirty worktree produces a
   // multi-megabyte reason that consumers truncate or choke on, burying the one
-  // actionable line. The "Dirty paths (N):" header below always carries the full
+  // actionable line. The "Dirty paths (N):" header always carries the full
   // dirty count; the trailing "… and X more" line (when present) carries the
   // remaining count past the cap, not the full total.
   const MAX_LISTED_DIRTY_PATHS = 50;
-  const listed = dirty.slice(0, MAX_LISTED_DIRTY_PATHS).map((p) => "  " + p);
-  if (dirty.length > MAX_LISTED_DIRTY_PATHS) {
-    listed.push(`  … and ${dirty.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` for the full list)`);
+  const listPaths = (paths) => {
+    const lines = paths.slice(0, MAX_LISTED_DIRTY_PATHS).map((p) => "  " + p);
+    if (paths.length > MAX_LISTED_DIRTY_PATHS) {
+      lines.push(`  … and ${paths.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` in each listed worktree for the full list)`);
+    }
+    return lines.join("\n");
+  };
+  // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
+  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
+  if (cwdDirty.length === 0 && stopHookActive === true) {
+    return {
+      decision: "allow",
+      advisory: true,
+      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${edited.length}):\n` +
+        listPaths(edited),
+    };
   }
+  const dirty = [...cwdDirty, ...edited];
+  const listed = listPaths(dirty);
   return {
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
       "LOCAL-COMMIT-BEFORE-EXIT: the worktree has uncommitted changes — refusing subagent exit. " +
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
+      "Move a scratch file you created into tmp/ or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
-      listed.join("\n")),
+      listed),
   };
 }
 
