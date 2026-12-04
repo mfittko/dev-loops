@@ -501,7 +501,7 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   string role (judge, review, refiner, Explore, ...) gets the advisory allow, because a role that
  *   cannot or must not commit would otherwise loop with no exit.
  * @param {string[]} [params.editedDirty] - Dirty lines (each carrying its worktree root) of the paths the
- *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (#3801).
+ *   subagent edited through absolute paths, from the transcript; independent of the cwd scope (`LOCAL-COMMIT-BEFORE-EXIT`).
  * @param {boolean} [params.stopHookActive] - Payload `stop_hook_active`; a second stop with only
  *   `editedDirty` is allowed with an advisory.
  * @returns {HookDecision}
@@ -512,7 +512,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
   }
   const toLines = (s) => s.split("\n").map((l) => l.trim()).filter(Boolean);
   // The cwd scope gates only the cwd porcelain; `editedDirty` holds dirty lines (each with its worktree root)
-  // of the paths the subagent edited through absolute paths (#3801).
+  // of the paths the subagent edited through absolute paths (`LOCAL-COMMIT-BEFORE-EXIT`).
   const cwdDirty = typeof cwd === "string" && isUnderWorktreePath(cwd) && typeof porcelain === "string" ? toLines(porcelain) : [];
   const edited = Array.isArray(editedDirty) ? editedDirty.filter((l) => typeof l === "string" && l.trim() !== "") : [];
   if (cwdDirty.length === 0 && edited.length === 0) {
@@ -535,7 +535,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     };
   }
   // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
-  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (#3801).
+  // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
   if (cwdDirty.length === 0 && stopHookActive === true) {
     return {
       decision: "allow",

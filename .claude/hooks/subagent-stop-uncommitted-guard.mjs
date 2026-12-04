@@ -29,7 +29,7 @@
  * per-dispatch env var (#1936), so it was removed along with its `DEVLOOPS_ORCHESTRATOR_OWNS_COMMIT`
  * exemption (#1786). An orchestrator that wants one consolidated commit performs the edits itself.
  *
- * Edited-path source (#3801): most lane workers keep their cwd in the main checkout and edit a worktree
+ * Edited-path source (`LOCAL-COMMIT-BEFORE-EXIT`): most lane workers keep their cwd in the main checkout and edit a worktree
  * through absolute paths. The hook also reads the transcript at `agent_transcript_path`, collects the
  * `tmp/worktrees/` targets of `Write`, `Edit`, `MultiEdit` and `NotebookEdit` calls, and runs
  * `git status --porcelain -- <edited paths>` in each listed worktree root that does not contain the cwd.
@@ -98,7 +98,7 @@ const EDIT_PATH_KEYS = { Write: "file_path", Edit: "file_path", MultiEdit: "file
 
 /**
  * Dirty lines (each prefixed with its worktree root) of the `tmp/worktrees/` paths the subagent edited,
- * read from its transcript, for worktrees that do not contain `cwd` (#3801). Any failure adds nothing.
+ * read from its transcript, for worktrees that do not contain `cwd` (`LOCAL-COMMIT-BEFORE-EXIT`). Any failure adds nothing.
  */
 function collectEditedDirty(transcriptPath, cwd, execFileSyncImpl) {
   const gitOptions = { encoding: "utf8", timeout: 5000, maxBuffer: 10 * 1024 * 1024 };
