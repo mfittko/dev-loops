@@ -2028,9 +2028,9 @@ test("owner run heartbeats a claim past the max age without a takeover", async (
 test("the coordinator prompt resolves the gate writers' run id from the run-context file, with no env prefix", async () => {
   const prompt = await readFile(new URL("../../agents/dev-loop.agent.md", import.meta.url), "utf8");
   assert.match(prompt, /`loop startup --claim` gives your lane its run id[^\n]*`<worktree>\/\.pi\/dev-loop-run-context\.json`[^\n]*no `DEVLOOPS_RUN_ID=` prefix and no `export`/);
-  assert.match(prompt, /Run it from the lane's linked worktree\.[^\n]*`needs_reconcile`[^\n]*`loop ensure-worktree`[^\n]*A lane started without `--claim`[^\n]*resolves no run id/);
+  assert.match(prompt, /Run it from the lane's linked worktree\.[^\n]*`needs_reconcile`[^\n]*`loop ensure-worktree`[^\n]*A lane started without `--claim`[^\n]*the Pi synthesis[^\n]*startup mints no run id/);
   const doc = await readFile(new URL("../../skills/docs/copilot-loop-operations.md", import.meta.url), "utf8");
-  assert.match(doc, /`loop startup --claim` must run from the lane's linked worktree[^\n]*`loop ensure-worktree`[^\n]*A lane started without `--claim`[^\n]*resolves no run id/);
+  assert.match(doc, /`loop startup --claim` must run from the lane's linked worktree[^\n]*`loop ensure-worktree`[^\n]*A lane started without `--claim`[^\n]*the Pi synthesis[^\n]*startup mints no run id/);
 });
 
 test("the coordinator hand-back step runs the routed handoff with no --run-id", async () => {

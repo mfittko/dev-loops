@@ -598,15 +598,15 @@ test("ensureLaneRunContext excludes the run-context file when an env id is persi
 test("concurrent lane startups in a fresh worktree converge on one persisted id", async () => {
   const { root } = laneWorktree(null);
   const here = new URL("../src/loop/run-context.mjs", import.meta.url).href;
-  const code = `import { ensureLaneRunContext } from ${JSON.stringify(here)}; const r = ensureLaneRunContext({ env: {}, cwd: process.argv[1] }); console.log(r.runId + " " + r.statePath);`;
+  const code = `import { ensureLaneRunContext } from ${JSON.stringify(here)}; const r = ensureLaneRunContext({ env: {}, cwd: process.argv[1] }); console.log(JSON.stringify({ runId: r.runId, statePath: r.statePath }));`;
   const { execFile } = await import("node:child_process");
-  const run = () => new Promise((resolve, reject) => execFile(process.execPath, ["--input-type=module", "-e", code, root], (e, out) => (e ? reject(e) : resolve(out.trim()))));
+  const run = () => new Promise((resolve, reject) => execFile(process.execPath, ["--input-type=module", "-e", code, root], (e, out) => (e ? reject(e) : resolve(JSON.parse(out.trim())))));
   const results = await Promise.all(Array.from({ length: 6 }, run));
-  const ids = results.map((line) => line.split(" ")[0]);
+  const ids = results.map((r) => r.runId);
   assert.equal(new Set(ids).size, 1);
   assert.equal(readRunContext({ root }).runId, ids[0]);
   // A lost race still reports the file that holds the id.
-  for (const line of results) assert.equal(line.split(" ")[1], runContextPath(root));
+  for (const r of results) assert.equal(r.statePath, runContextPath(root));
 });
 
 test("a symlinked .pi dir or run-context file is rejected, never written through (PR 3235)", () => {
