@@ -1358,7 +1358,7 @@ function resolveCommandHead(words) {
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardedGitPush(command) {
-  return scanGitPush(command, { bypass: true, history: true });
+  return scanGitPush(command, true);
 }
 
 /**
@@ -1368,16 +1368,16 @@ export function commandContainsGuardedGitPush(command) {
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardBypassGitPush(command) {
-  return scanGitPush(command, { bypass: true, history: false });
+  return scanGitPush(command, false);
 }
 
-/** Shared walk of `commandContainsGuardedGitPush` and `commandContainsGuardBypassGitPush`: `bypass` and `history` pick the predicates that count. */
-function scanGitPush(command, { bypass, history }) {
+/** Shared walk of `commandContainsGuardedGitPush` and `commandContainsGuardBypassGitPush`: `history` adds the history-rewriting predicate to the always-counted bypass predicate. */
+function scanGitPush(command, history) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) {
     const pushed = "\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*";
     const raw = [
-      bypass && `${pushed}\\s${NO_VERIFY_SRC}(?![\\w-])|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`,
+      `${pushed}\\s${NO_VERIFY_SRC}(?![\\w-])|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`,
       history && `${pushed}(?:\\s--force|\\s${DELETE_SRC}(?![\\w-])|\\s-[^-\\s]*[fd]|\\s[+:]\\S)`,
     ].filter(Boolean).join("|");
     return new RegExp(raw, "i").test(command);
@@ -1397,10 +1397,10 @@ function scanGitPush(command, { bypass, history }) {
     const rest = ws.slice(i + 1);
     const isBypass = allowMain || hooksPath || rest.some((w) => NO_VERIFY_OPTION_RE.test(w.value));
     const isHistory = rest.some((w) => HISTORY_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
-    return (bypass && isBypass) || (history && isHistory);
+    return isBypass || (history && isHistory);
   };
   const walk = (segments) => segments.some((seg) => guarded(seg.words) || seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))));
-  return tok.ticks.some((t) => scanGitPush(t.slice(1, -1), { bypass, history })) || walk(tok.segments);
+  return tok.ticks.some((t) => scanGitPush(t.slice(1, -1), history)) || walk(tok.segments);
 }
 
 /**
