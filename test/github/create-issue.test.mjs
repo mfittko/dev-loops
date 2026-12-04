@@ -271,6 +271,15 @@ test("createIssue (#3796): an allowlisted --label reaches gh issue create", asyn
   assert.equal(calls[0].includes("bug"), true);
 });
 
+test("createIssue (#3796): refuses a comma-joined --label even when the allowlist holds it", async () => {
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug,rogue"], assignees: [] }, { run, loadAllowlist: async () => ["bug,rogue"] }),
+    /comma or double quote/,
+  );
+  assert.equal(calls.length, 0);
+});
+
 test("runCli (#3796): the allowlist is read from the injected cwd", async () => {
   const dir = mkdtempSync(join(tmpdir(), "ci-cwd-"));
   try {

@@ -1090,6 +1090,13 @@ export async function loadLabelAllowlist({ repoRoot }) {
  * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
  */
 export function assertLabelsAllowed(labels, allowlist) {
+  // gh splits label arguments as CSV lists, so a comma or quote would smuggle extra labels past the check.
+  const unsafe = labels.find((label) => /[",]/.test(label));
+  if (unsafe !== undefined) {
+    const error = new Error(`label "${unsafe}" is not allowed; label names with a comma or double quote are unsupported`);
+    error.recovery = "pass one label per flag, without a comma or double quote in the name";
+    throw error;
+  }
   // GitHub matches label names case-insensitively.
   const allowed = new Set(allowlist.map((label) => label.toLowerCase()));
   const refused = labels.find((label) => !allowed.has(label.toLowerCase()));

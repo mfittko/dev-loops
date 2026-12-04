@@ -519,6 +519,15 @@ test("editIssue (#3796): refuses an --add-label outside the allowlist before any
   assert.equal(calls.length, 0);
 });
 
+test("editIssue (#3796): refuses a comma-joined --add-label even when the allowlist holds it", async () => {
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => editIssue({ repo: "o/n", issue: 17, addLabels: ["bug,rogue"] }, { run, loadAllowlist: async () => ["bug,rogue"] }),
+    /comma or double quote/,
+  );
+  assert.equal(calls.length, 0);
+});
+
 test("editIssue (#3796): passes a --remove-label outside the allowlist unchanged", async () => {
   const { run, calls } = stubGh();
   await editIssue({ repo: "o/n", issue: 17, removeLabels: ["rogue"] }, { run, loadAllowlist: ALLOW });

@@ -980,6 +980,9 @@ describe("BUILT_IN_DEFAULTS", () => {
       await rm(dir, { recursive: true, force: true });
     }
     assert.doesNotThrow(() => assertLabelsAllowed(["bug"], ["bug"]));
+    // gh CSV-splits label arguments: a comma or quote in an allowlisted name must not pass.
+    assert.throws(() => assertLabelsAllowed(["bug,rogue"], ["bug,rogue"]), /comma or double quote/);
+    assert.throws(() => assertLabelsAllowed(['bu"g'], ['bu"g']), /comma or double quote/);
     assert.throws(
       () => assertLabelsAllowed(["bug", "rogue"], ["bug"]),
       (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery),
