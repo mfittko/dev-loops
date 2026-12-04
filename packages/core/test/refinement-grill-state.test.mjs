@@ -546,8 +546,18 @@ test("3578: a present line that does not match gives simplicity_review_malformed
   }
 });
 
-test("3578: no line still gives simplicity_review_missing with null detail, and other branches carry null detail", () => {
+test("3578: no line still gives simplicity_review_missing with null detail, and grill_clean carries null detail", () => {
   assert.deepEqual(readSimplicityReview(reviewOf("")), { reason: "simplicity_review_missing", detail: null });
+  assert.deepEqual(readSimplicityReview(reviewOf("\n".repeat(65000))), { reason: "simplicity_review_missing", detail: null });
+  assert.deepEqual(readSimplicityReview(reviewOf("\n\nsimplicity-review: x")), { reason: "simplicity_review_malformed", detail: { line: "simplicity-review: x" } });
+  const base = { loaded: true, detectRan: true, provenanceRecorded: true, simplestDesign: true, simplicityReview: false };
+  const snap = (finding) => interpretRefinementGrillState({ ...base, simplicityReviewFinding: finding });
+  const bogus = snap({ reason: "bogus", detail: { line: "x" } });
+  assert.deepEqual([bogus.reason, bogus.detail], ["simplicity_review_missing", null]);
+  const badDetail = snap({ reason: "simplicity_review_malformed", detail: "x" });
+  assert.deepEqual([badDetail.reason, badDetail.detail], ["simplicity_review_malformed", null]);
+  const goodDetail = snap({ reason: "simplicity_review_malformed", detail: { line: "x", extra: 1 } });
+  assert.deepEqual(goodDetail.detail, { line: "x" });
   assert.deepEqual(readSimplicityReview([]), { reason: "simplicity_review_missing", detail: null });
   assert.equal(stateOf({ body: REFINED, comments: reviewOf("") }).detail, null);
   assert.equal(stateOf({ body: REFINED, comments: reviewOf(REVIEW_LINE) }).detail, null);

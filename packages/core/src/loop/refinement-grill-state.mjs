@@ -304,7 +304,7 @@ function latestResultsBody(comments) {
   return latest;
 }
 
-const SIMPLICITY_REVIEW_PREFIX_RE = /^\s*simplicity-review:.*$/m;
+const SIMPLICITY_REVIEW_PREFIX_RE = /^[ \t]*simplicity-review:.*$/m;
 
 /**
  * Read the latest results comment's `simplicity-review:` line. `reason` is null
@@ -381,7 +381,7 @@ export function normalizeGrillSnapshot(raw) {
     simplicityReview: Boolean(raw.simplicityReview),
     // The refusal behind a false `simplicityReview`: only the two new reasons carry a `{ line }` detail.
     simplicityReviewFinding: SIMPLICITY_REVIEW_FINDING_REASONS.has(raw.simplicityReviewFinding?.reason)
-      ? { reason: raw.simplicityReviewFinding.reason, detail: raw.simplicityReviewFinding.detail ?? null }
+      ? { reason: raw.simplicityReviewFinding.reason, detail: typeof raw.simplicityReviewFinding.detail?.line === "string" ? { line: raw.simplicityReviewFinding.detail.line } : null }
       : null,
   };
 }
