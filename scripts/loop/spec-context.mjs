@@ -31,6 +31,7 @@ import { GRAPHQL_RATE_LIMIT_MAX_WAIT_MS } from "@dev-loops/core/loop/policy-cons
 import { setTimeout as delay } from "node:timers/promises";
 
 import { parseIssueNumber, parsePrNumber, requireTokenValue } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { captureChangedFilesBetween } from "../lib/git-delta.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
@@ -147,7 +148,7 @@ function parseExtractCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") continue;
     if (token.name === "help") {
@@ -192,7 +193,7 @@ function parseExtractCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (options.repo === undefined || options.contentFile === undefined ||
       [options.issue, options.pr, options.bodyFile].filter((value) => value !== undefined).length !== 1) {
@@ -352,7 +353,7 @@ function parseChangedPathsCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") continue;
     if (token.name === "help") {
@@ -372,7 +373,7 @@ function parseChangedPathsCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw parseError(`Unknown argument: ${token.rawName}`);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (!options.base || !options.head) {
     throw parseError("changed-paths mode requires --base <ref> and --head <ref>");

@@ -4,6 +4,8 @@
 
 Accepted
 
+Amended by [3436](./3436-one-carry-forward-input.md): the inline `--carry-forward-plan` form is deleted, and `--carry-forward-plan-file` is the one carry-forward input.
+
 ## Context
 
 Fan-in (`consolidate-fanin.mjs`) and the fan-out emitter (`emit-fanout-dispatch.mjs`) read the carry-forward plan from `--carry-forward-plan <json>`. A `findings_present` carry puts the carried finding text into that plan. The gate procedure therefore put finding text on the command line, and the PreToolUse Bash hook rejects it ([issue 3415](https://github.com/mfittko/dev-loops/issues/3415)). The resolver already records the plan as the keyed `<gate>-<headSha>.carry-forward-plan.json` artifact.

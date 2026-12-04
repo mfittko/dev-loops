@@ -1755,18 +1755,39 @@ function findingsPresentCarryForwardPlanJson(angle, findings, { carriedFromHead 
   return JSON.stringify({ carried: [{ angle, carriedFromHead, prevVerdict: "findings_present", findings, reason: "test fixture" }] });
 }
 
-test("parseConsolidateFaninCliArgs parses --carried-angles + --carry-forward-plan together", () => {
-  const result = parseConsolidateFaninCliArgs([
-    "--findings-dir", "/tmp/x",
-    "--gate", "draft_gate",
-    "--carried-angles", '["correctness","docs"]',
-    "--carry-forward-plan", carryForwardPlanJson(["correctness", "docs"]),
-  ]);
-  assert.deepEqual(result.carriedAngles, ["correctness", "docs"]);
-  assert.deepEqual(result.carryForwardPlan.map((e) => e.angle), ["correctness", "docs"]);
+// Issue 3436: --carry-forward-plan-file is the one carry-forward input; a test passes the plan through a file.
+async function withPlanFile(planJson, fn) {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "carry-plan-input-"));
+  try {
+    const planFile = path.join(dir, "plan.json");
+    await writeFile(planFile, planJson, "utf8");
+    return await fn(planFile);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+}
+
+test("parseConsolidateFaninCliArgs parses --carried-angles + --carry-forward-plan-file together", async () => {
+  await withPlanFile(carryForwardPlanJson(["correctness", "docs"]), (planFile) => {
+    const result = parseConsolidateFaninCliArgs([
+      "--findings-dir", "/tmp/x",
+      "--gate", "draft_gate",
+      "--carried-angles", '["correctness","docs"]',
+      "--carry-forward-plan-file", planFile,
+    ]);
+    assert.deepEqual(result.carriedAngles, ["correctness", "docs"]);
+    assert.deepEqual(result.carryForwardPlan.map((e) => e.angle), ["correctness", "docs"]);
+  });
 });
 
-test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file like the inline flag, with multi-finding carried text off the command line", async () => {
+test("parseConsolidateFaninCliArgs no longer accepts the inline --carry-forward-plan flag", () => {
+  assert.throws(
+    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", carryForwardPlanJson(["docs"])]),
+    (err) => /Unknown argument: --carry-forward-plan$/.test(err.message) && /--help/.test(err.recovery),
+  );
+});
+
+test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file with multi-finding carried text off the command line", async () => {
   const dir = await mkdtemp(path.join(os.tmpdir(), "carry-plan-file-"));
   try {
     const findings = [
@@ -1778,26 +1799,16 @@ test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file like the inli
     const argv = ["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carried-angles", '["config-drift"]', "--carry-forward-plan-file", planFile];
     assert.ok(!argv.join(" ").includes("backtick"));
     const fromFile = parseConsolidateFaninCliArgs(argv);
-    const inline = parseConsolidateFaninCliArgs([...argv.slice(0, -2), "--carry-forward-plan", findingsPresentCarryForwardPlanJson("config-drift", findings)]);
-    assert.deepEqual(fromFile.carryForwardPlan, inline.carryForwardPlan);
     assert.equal(fromFile.carryForwardPlan[0].findings.length, 2);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
 });
 
-test("parseConsolidateFaninCliArgs refuses both plan flags and an unreadable plan file, naming a recovery", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", carryForwardPlanJson(["docs"]), "--carry-forward-plan-file", "/tmp/x"]),
-    /mutually exclusive.*Recovery:/,
-  );
+test("parseConsolidateFaninCliArgs refuses an unreadable plan file, naming a recovery", () => {
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", "/nonexistent/plan.json"]),
     /could not be read.*Recovery:/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", carryForwardPlanJson(["docs"]), "--carry-forward-plan", carryForwardPlanJson(["docs"])]),
-    (err) => /given more than once/.test(err.message) && !/mutually exclusive/.test(err.message),
   );
 });
 
@@ -1984,31 +1995,16 @@ test("consolidateGateFanin does NOT apply --resolved-angles refusal on a finding
   });
 });
 
-test("parseConsolidateFaninCliArgs rejects a malformed --carry-forward-plan", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", "not json"]),
-    /--carry-forward-plan must be JSON/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", '["docs"]']),
-    /carried\[0\] must be an object with non-empty string "angle" and "carriedFromHead"/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", '"not-an-object-or-array"']),
-    /--carry-forward-plan must be a JSON object with a "carried" array, or a bare JSON array/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", '{"notCarried":[]}']),
-    /--carry-forward-plan must have a "carried" array/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", '{"carried":[{"angle":"docs"}]}']),
-    /carried\[0\] must be an object with non-empty string "angle" and "carriedFromHead"/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan", '{"carried":[{"angle":"docs","carriedFromHead":"not-a-sha"}]}']),
-    /carried\[0\]\.carriedFromHead must be a 7-64 char hex SHA/,
-  );
+test("parseConsolidateFaninCliArgs rejects a malformed --carry-forward-plan-file", async () => {
+  const refuse = (planJson, pattern) => withPlanFile(planJson, async (planFile) => {
+    assert.throws(() => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", planFile]), pattern);
+  });
+  await refuse("not json", /--carry-forward-plan-file must be JSON/);
+  await refuse('["docs"]', /carried\[0\] must be an object with non-empty string "angle" and "carriedFromHead"/);
+  await refuse('"not-an-object-or-array"', /--carry-forward-plan-file must be a JSON object with a "carried" array, or a bare JSON array/);
+  await refuse('{"notCarried":[]}', /--carry-forward-plan-file must have a "carried" array/);
+  await refuse('{"carried":[{"angle":"docs"}]}', /carried\[0\] must be an object with non-empty string "angle" and "carriedFromHead"/);
+  await refuse('{"carried":[{"angle":"docs","carriedFromHead":"not-a-sha"}]}', /carried\[0\]\.carriedFromHead must be a 7-64 char hex SHA/);
 });
 
 // contract-surface (worth-fixing-now): the shipped Phase 3 procedure, this
@@ -2018,30 +2014,33 @@ test("parseConsolidateFaninCliArgs rejects a malformed --carry-forward-plan", ()
 // (normalized to `{ carried: <array> }`) so that documented shorthand is true,
 // rather than rewriting four doc/error-text sites to instead demand the
 // wrapper object.
-test("parseConsolidateFaninCliArgs accepts a bare JSON array as --carry-forward-plan", () => {
-  const result = parseConsolidateFaninCliArgs([
-    "--findings-dir", "/tmp/x",
-    "--gate", "draft_gate",
-    "--carried-angles", '["docs"]',
-    "--carry-forward-plan", '[{"angle":"docs","carriedFromHead":"AAA1234"}]',
-  ]);
-  assert.deepEqual(result.carryForwardPlan, [{ angle: "docs", carriedFromHead: "aaa1234" }]);
+test("parseConsolidateFaninCliArgs accepts a bare JSON array as --carry-forward-plan-file", async () => {
+  await withPlanFile('[{"angle":"docs","carriedFromHead":"AAA1234"}]', (planFile) => {
+    const result = parseConsolidateFaninCliArgs([
+      "--findings-dir", "/tmp/x",
+      "--gate", "draft_gate",
+      "--carried-angles", '["docs"]',
+      "--carry-forward-plan-file", planFile,
+    ]);
+    assert.deepEqual(result.carryForwardPlan, [{ angle: "docs", carriedFromHead: "aaa1234" }]);
+  });
 });
 
-test("parseConsolidateFaninCliArgs rejects --carried-angles / --carry-forward-plan / --gate given without each other", () => {
-  const plan = carryForwardPlanJson(["docs"]);
+test("parseConsolidateFaninCliArgs rejects --carried-angles / --carry-forward-plan-file / --gate given without each other", async () => {
   assert.throws(
     () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carried-angles", '["docs"]']),
-    /--carried-angles requires --carry-forward-plan-file \(or --carry-forward-plan\)/,
+    /--carried-angles requires --carry-forward-plan-file \(resolve-angle-carry-forward/,
   );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carry-forward-plan", plan]),
-    /--carry-forward-plan-file \(or --carry-forward-plan\) was given without --carried-angles/,
-  );
-  assert.throws(
-    () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carried-angles", '["docs"]', "--carry-forward-plan", plan]),
-    /--carried-angles requires --gate/,
-  );
+  await withPlanFile(carryForwardPlanJson(["docs"]), (planFile) => {
+    assert.throws(
+      () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carry-forward-plan-file", planFile]),
+      /--carry-forward-plan-file was given without --carried-angles/,
+    );
+    assert.throws(
+      () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carried-angles", '["docs"]', "--carry-forward-plan-file", planFile]),
+      /--carried-angles requires --gate/,
+    );
+  });
 });
 
 test("consolidateGateFanin upserts a carriedFromHead-marked clean entry for every carried angle with no real artifact", async () => {
@@ -2257,14 +2256,14 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry with a malformed
   });
 });
 
-test("parseConsolidateFaninCliArgs rejects a malformed prevVerdict/findings on --carry-forward-plan", () => {
-  assert.throws(
-    () => parseConsolidateFaninCliArgs([
-      "--findings-dir", "/tmp/x",
-      "--carry-forward-plan", JSON.stringify({ carried: [{ angle: "docs", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present", findings: [] }] }),
-    ]),
-    /declares prevVerdict "findings_present" but has no non-empty "findings" array/,
-  );
+test("parseConsolidateFaninCliArgs rejects a malformed prevVerdict/findings on --carry-forward-plan-file", async () => {
+  const plan = JSON.stringify({ carried: [{ angle: "docs", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present", findings: [] }] });
+  await withPlanFile(plan, (planFile) => {
+    assert.throws(
+      () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", planFile]),
+      /declares prevVerdict "findings_present" but has no non-empty "findings" array/,
+    );
+  });
 });
 
 test("consolidateGateFanin never replaces a REAL artifact's findings with a --carried-angles upsert for the same angle", async () => {
@@ -2512,7 +2511,7 @@ test("consolidateGateFanin fails closed when --carried-angles is given without -
       );
       await assert.rejects(
         () => consolidateGateFanin({ findingsDir: dir, gate: "draft_gate", carriedAngles: ["correctness"] }),
-        /--carried-angles requires --carry-forward-plan-file \(or --carry-forward-plan\)/,
+        /--carried-angles requires --carry-forward-plan-file \(resolve-angle-carry-forward/,
       );
     },
   );
