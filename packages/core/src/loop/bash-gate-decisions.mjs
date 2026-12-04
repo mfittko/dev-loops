@@ -794,7 +794,7 @@ function decideBashGateDenyUnmarked(facts) {
     return {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
-        `gh pr merge is forbidden: route the merge through the sanctioned wrapper \`node scripts/github/merge-pr.mjs --repo <owner/name> --pr ${prNumber} --human-approved-by <login>\`, which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw \`gh pr merge\` bypasses those (RAW-GH-PR-MERGE-BYPASS).` +
+        `gh pr merge is forbidden: route the merge through the sanctioned wrapper \`node scripts/github/merge-pr.mjs --repo <owner/name> --pr ${prNumber} --human-approved-by <login>\` (add \`--standing-authorization\` only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md)), which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw \`gh pr merge\` bypasses those (RAW-GH-PR-MERGE-BYPASS).` +
         (gateError ? ` (pre-merge gate evidence check also failed: ${gateError})` : "") +
         (alsoWritesEvidence
           ? " This command also writes gate evidence, but hooks evaluate before the command runs — never chain an evidence write with the merge."
