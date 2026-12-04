@@ -1497,7 +1497,7 @@ plan; hold it through capture, source/decision and file/directory identity reche
 active-plan rename. `finally` releases only the invocation's owned lock. The emitter writes one
 JSON owner record into the lock right after it creates it: `pid`, `host`, `startedAt` and
 `executionIdentity`. An existing lock is judged from that record:
-- Same host, pid not alive: the emitter reclaims the lock, removes that owner's
+- Same host, pid not alive, valid record: the emitter reclaims the lock, removes that owner's
   `fixer-emit-plan.json.tmp-<executionIdentity>` temporary plan and reports `staleLockReclaimed`
   with the owner record in its JSON result.
 - Same host, pid alive: refuse with `emission_lock_held` and a `recovery` field. Wait for the pid
@@ -1505,9 +1505,12 @@ JSON owner record into the lock right after it creates it: `pid`, `host`, `start
 - Other host: refuse with `emission_lock_held`. A lock never reclaims across hosts, even with
   `--reclaim-stale-lock`. On the named host, the operator confirms with `lsof` that no process
   holds the lock, deletes it there and re-runs the emit command.
-- Empty or unparseable lock (no owner record): refuse with `emission_lock_held`.
+- Empty or unparseable lock (no owner record), or a record whose `pid`, `host` or
+  `executionIdentity` is invalid (including an identity that does not match `^f\d+-[a-f0-9]{8}$`):
+  refuse with `emission_lock_held`. Only a valid record names a temporary plan to remove; an
+  invalid record never names a file to remove.
 
-`--reclaim-stale-lock` also reclaims an empty or unparseable lock and a live-pid lock, but only
+`--reclaim-stale-lock` also reclaims an empty, unparseable or invalid-record lock and a live-pid lock, but only
 when `lsof -t -- <lock>` lists no process holding it. When `lsof` lists a holder, the emitter
 refuses and names the holder pids. When `lsof` cannot run, the emitter refuses and tells the
 operator to install it or to confirm that no emitter holds the lock. There is no timeout.

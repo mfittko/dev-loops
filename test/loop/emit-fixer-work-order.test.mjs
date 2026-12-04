@@ -3363,6 +3363,19 @@ test("main refuses a live-pid lock with a typed refusal and recovery, leaving th
   });
 });
 
+test("main with --reclaim-stale-lock reclaims an empty lock and prints staleLockReclaimed", { skip: spawnSync("lsof", ["-v"]).error !== undefined }, async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    const old = await emit({ phase: "full" });
+    await writeFile(path.join(path.dirname(old.planPath), ".fixer-emission.lock"), "");
+    await writeFile(files.threads, JSON.stringify(THREADS));
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--threads-file", files.threads, "--harness", "claude", "--tmp-root", path.join(root, "tmp"), "--reclaim-stale-lock"], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    const body = JSON.parse(stdout);
+    assert.equal(code, 0, stdout);
+    assert.equal(body.ok, true);
+    assert.deepEqual(body.staleLockReclaimed, { owner: null });
+  });
+});
+
 test("a reclaiming emission whose lock is replaced before publication refuses and keeps the active plan", async () => {
   await withFixture(async ({ head, emit }) => {
     const old = await emit({ phase: "full" });

@@ -60,8 +60,8 @@ An --act-list-file of only PR-body items refuses with delta_body_only_act_set (n
 It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N>/
 (default: the main checkout's tmp/; an explicit --tmp-root inside a linked worktree is refused) and prints
 { ok, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload, planPath, joinRef }.
-A dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty or unparseable lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.
-A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held,ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
+A dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.
+A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
 Each run supersedes the previous emission for this PR. Dispatch the printed
 dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an

@@ -53,7 +53,7 @@ test("a lock whose pid is dead on this host is reclaimed with its temporary plan
   });
 });
 
-test("a live pid on this host refuses, with and without the flag when the lock is held", async () => {
+test("a live pid on this host refuses without the flag", async () => {
   await withLock(record(), async (dir, lock) => {
     const bytes = await readFile(lock);
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
@@ -88,12 +88,25 @@ test("an empty lock refuses without the flag and is reclaimed with it", async ()
 
 test("a record with an unsafe execution identity refuses without the flag and removes no file", async () => {
   await withLock(record({ pid: 1, executionIdentity: "../x" }), async (dir, lock) => {
-    const victim = path.join(dir, "x");
-    await mkdir(path.join(dir, "fixer-emit-plan.json.tmp-.."), { recursive: true });
+    const victim = path.join(dir, "fixer-emit-plan.json.tmp-..", "x");
+    await mkdir(path.dirname(victim), { recursive: true });
     await writeFile(victim, "keep");
     await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
     assert.ok(existsSync(lock) && existsSync(victim));
+    if (!hasLsof) return;
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true });
+    assert.equal(capture.staleLockReclaimed.owner.executionIdentity, "../x");
+    assert.ok(existsSync(victim));
+    await capture.release();
   });
+});
+
+test("a directory at the lock path refuses with a typed refusal and recovery", async () => {
+  await withTempDir(async (dir) => {
+    await mkdir(path.join(dir, ".fixer-emission.lock"));
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.ok(error.recovery);
+  }, { prefix: "fixer-lock-" });
 });
 
 test("a live-pid lock with no holder is reclaimed with the flag", { skip: !hasLsof }, async () => {
@@ -119,7 +132,7 @@ test("a lock another process holds open refuses with the flag", { skip: !hasLsof
 test("without lsof the flag refuses and leaves the lock unchanged", async () => {
   await withLock("", async (dir, lock) => {
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true, env: { PATH: dir } }));
-    assert.equal(error.recovery, `operator: install lsof, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
+    assert.equal(error.recovery, `operator: install lsof or fix the hung lsof run, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
     assert.equal(await readFile(lock, "utf8"), "");
   });
 });
