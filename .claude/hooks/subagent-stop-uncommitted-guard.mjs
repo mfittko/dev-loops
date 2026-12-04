@@ -51,7 +51,7 @@ export function evaluateSubagentStop(input, {
 } = {}) {
   const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : cwdFallback;
   // Claude exposes `agent_type` inside a subagent (null in the main agent). Only an editing role or a
-  // null agent type is blocked — see decideSubagentStopGuard.
+  // null, missing or empty agent type is blocked — see decideSubagentStopGuard.
   const agentType = typeof input?.agent_type === "string" ? input.agent_type : null;
   const pendingCommitAuthorization = env[DEVLOOPS_COMMIT_AUTH_PENDING_VAR] === "1";
 

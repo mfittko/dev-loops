@@ -498,7 +498,7 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  *   awaiting commit authorization (exempt) — derived by the hook script from the
  *   `DEVLOOPS_COMMIT_AUTH_PENDING=1` opt-in env signal.
  * @param {string|null} [params.agentType] - Claude `agent_type` from the SubagentStop payload;
- *   only an editing role (`EDITING_SUBAGENT_ROLES`) or a null/missing value is blocked; any other
+ *   only an editing role (`EDITING_SUBAGENT_ROLES`) or a null, missing or empty value is blocked; any other
  *   string role (judge, review, refiner, Explore, ...) gets the advisory allow, because a role that
  *   cannot or must not commit would otherwise loop with no exit.
  * @returns {HookDecision}
@@ -513,11 +513,11 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
   if (typeof porcelain !== "string" || porcelain.trim() === "") {
     return ALLOW;
   }
-  // Allowlist: only an editing role (or a null/missing agentType, fail closed) is blocked. Any other
+  // Allowlist: only an editing role (or a null, missing or empty agentType, fail closed) is blocked. Any other
   // string role cannot or must not commit, so this pending edit is foreign — the ORCHESTRATOR that
   // dispatched the pass owns it. Allow the stop with an advisory; the guard still fires on the
   // orchestrator's own (editing) stop.
-  const role = typeof agentType === "string" ? normalizeAgentType(agentType.trim()) : "";
+  const role = typeof agentType === "string" ? normalizeAgentType(agentType).trim() : "";
   if (role !== "" && !EDITING_SUBAGENT_ROLES.includes(role)) {
     return {
       decision: "allow",
