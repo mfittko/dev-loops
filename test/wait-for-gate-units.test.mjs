@@ -423,7 +423,7 @@ test("--artifact: a file older than the --after reference is pending and reports
     const file = path.join(root, "report.json");
     const after = path.join(root, "plan.json");
     await writeFile(after, "{}");
-    await writeFile(file, JSON.stringify({ outcome: "complete" }));
+    await writeFile(file, JSON.stringify({ headSha: HEAD }));
     await setMtime(after, 2000);
     await setMtime(file, 1000);
     const stale = await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() });
@@ -513,17 +513,32 @@ test("--artifact: a JSON write with the terminal field gives all_done at once; a
   });
 });
 
+test("--artifact: a fixer handoff { headSha } newer than --after is terminal at once (#3777)", async () => {
+  await withDir(async (root) => {
+    const file = path.join(root, "handoff.json");
+    await writeFile(file, JSON.stringify({ headSha: HEAD }));
+    const after = await referenceFile(root);
+    assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "all_done");
+    await writeFile(file, JSON.stringify({ headSha: HEAD, siteCoverage: [] }));
+    assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "all_done");
+    for (const headSha of ["", 1]) {
+      await writeFile(file, JSON.stringify({ headSha }));
+      assert.equal((await waitForUnits({ artifact: file, after, timeoutMs: 0, ...fakeClock() })).outcome, "timeout", `headSha ${JSON.stringify(headSha)} is not terminal`);
+    }
+  });
+});
+
 test("--artifact: a hand-back with no terminal field is done only after it stays unchanged for 10 seconds", async () => {
   await withDir(async (root) => {
     const file = path.join(root, "record.json");
-    await writeFile(file, JSON.stringify({ headSha: HEAD, siteCoverage: [] }));
+    await writeFile(file, JSON.stringify({ candidateHead: HEAD, siteCoverage: [] }));
     const after = await referenceFile(root);
     const wait = (timeoutMs, clock = fakeClock()) => waitForUnits({ artifact: file, after, timeoutMs, ...clock });
     assert.equal((await wait(9000)).outcome, "timeout", "unchanged for under 10 seconds is pending");
     assert.equal((await wait(15000)).outcome, "all_done", "unchanged for 10 seconds is final");
     // A rewrite at t=8000 restarts the stability window, so the join is still pending at t=15000.
     let t = 0;
-    const clock = { now: () => t, delay: async (ms) => { t += ms; if (t === 8000) await writeFile(file, JSON.stringify({ headSha: HEAD, siteCoverage: [{ fingerprint: "f" }] })); } };
+    const clock = { now: () => t, delay: async (ms) => { t += ms; if (t === 8000) await writeFile(file, JSON.stringify({ candidateHead: HEAD, siteCoverage: [{ fingerprint: "f" }] })); } };
     assert.equal((await wait(15000, clock)).outcome, "timeout", "a rewrite restarts the window");
   });
 });
