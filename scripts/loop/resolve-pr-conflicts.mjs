@@ -39,7 +39,7 @@ Options:
   --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
                       base, falling back to "main").
   --repo-root <dir>   Repo working tree to operate in (default: cwd).
-  --no-verify         Skip the post-resolve verification commands.
+  --no-verify         Skip the post-merge parse check and the post-resolve verification commands.
   --push              Push the resolved branch to origin after verify.
   --json              Emit machine-readable JSON on stdout.
 
@@ -520,7 +520,7 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
     const failVerify = async (message) => {
       // Drop the unverified merge commit so a re-run repeats the merge and the verification.
       const reset = await run("git", ["reset", "--keep", preMergeHead], { cwd, env });
-      let full = message;
+      let full = `${message}; merge rolled back, branch unchanged`;
       if (reset.code !== 0) {
         const current = (await run("git", ["rev-parse", "HEAD"], { cwd, env })).stdout.trim();
         full = `${message}; ${reset.stderr.trim() || `git reset exit ${reset.code}`}; rollback failed; HEAD left at ${current}`;
@@ -531,11 +531,11 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
     };
     // Git can auto-merge two import blocks into a duplicate binding; the parse check is the only check a clean merge gets, and current-head CI stays its validation authority.
     try {
-      const changed = await run("git", ["diff", "--name-only", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+      const changed = await run("git", ["diff", "--name-only", "-z", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
       if (changed.code !== 0) await failVerify(`git diff ${preMergeHead} HEAD failed: ${changed.stderr.trim() || `exit ${changed.code}`}`);
-      for (const file of changed.stdout.split(/\r?\n/).filter((line) => line.endsWith(".mjs"))) {
-        const parse = await run("node", ["--check", file], { cwd: root, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
-        if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}; merge rolled back, branch unchanged. Run merge origin/${result.base} by hand and fix ${file}.`);
+      for (const file of changed.stdout.split("\0").filter((name) => name.endsWith(".mjs"))) {
+        const parse = await run("node", ["--check", "--", file], { cwd: root, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+        if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
       }
     } catch (error) {
       if (error.verifyFailed) throw error;

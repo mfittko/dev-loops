@@ -627,6 +627,7 @@ describe("resolvePrConflicts (real git)", () => {
           assert.match(error.message, /dup\.mjs/);
           assert.match(error.message, /merge origin\/main by hand/);
           assert.match(error.message, /rolled back/);
+          assert.match(error.message, /already been declared/);
           return true;
         });
         assert.equal(git(workDir, ["rev-parse", "HEAD"]).trim(), pre);
