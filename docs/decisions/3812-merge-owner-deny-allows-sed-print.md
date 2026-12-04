@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-12-04 ([issue 3812](https://github.com/mfittko/dev-loops/issues/3812)). Amends [3727](3727-merge-owner-deny-matches-shell-words.md) for the sed denial and the stop class.
+Accepted — 2026-12-04 ([issue 3812](https://github.com/mfittko/dev-loops/issues/3812)). Amends [3727](3727-merge-owner-deny-matches-shell-words.md) for the sed denial.
 
 ## Context
 
@@ -10,7 +10,7 @@ Issue 3812 records a draft_gate deadlock. A reviewer unit on PR 3809 died four t
 
 ## Decision
 
-`commandRunsMergeScript` treats `sed` as read-only only in the exact form `sed -n <N|N,M>p <file>...`: the words from the command word are `sed`, `-n`, a print script that matches `^\d+(,\d+)?p$`, and one or more operands, none starting with `-`. `sed` stays out of the read-only tool list.
+`commandRunsMergeScript` treats `sed` as read-only only in the exact form `sed -n <N|N,M>p <file>...`: the words from the command word are `sed`, `-n`, a print script that matches `^[1-9]\d*(,\d+)?p$`, and one or more operands, none starting with `-`. `sed` stays out of the read-only tool list.
 
 `MERGE_PR_OWNER` moves from the stop reasons to the policy-hook compliant forms. Its denial ends with `policy-hook: MERGE_PR_OWNER; compliant form: read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator`.
 

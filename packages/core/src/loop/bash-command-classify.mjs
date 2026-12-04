@@ -1307,7 +1307,7 @@ export function commandRunsMergeScript(command) {
     const readOnly = (h) => {
       const tool = vals[h].split("/").pop();
       // Only the exact print form `sed -n <N|N,M>p <file>...` is read-only; any other flag or script (`-i`, `-e`, `w`, `e`) can write or run.
-      if (tool === "sed") return vals[h + 1] === "-n" && /^\d+(,\d+)?p$/.test(vals[h + 2] ?? "") && h + 3 < vals.length && vals.slice(h + 3).every((v) => !v.startsWith("-"));
+      if (tool === "sed") return vals[h + 1] === "-n" && /^[1-9]\d*(,\d+)?p$/.test(vals[h + 2] ?? "") && h + 3 < vals.length && vals.slice(h + 3).every((v) => !v.startsWith("-"));
       if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
       // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
       let g = h + 1;
