@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import os from "node:os";
 import { fileURLToPath } from "node:url";
 import { ASYNC_CONTEXT_ENV_MARKERS } from "@dev-loops/core/loop/run-context";
@@ -802,7 +802,45 @@ test("SubagentStop hook allows an editing subagent that committed its edit, and 
   });
 });
 
-test("SubagentStop hook falls back to the cwd-only result for a missing, empty or non-edit transcript (#3801)", () => {
+test("SubagentStop hook ignores an errored edit call, and matches edited paths literally (#3801)", () => {
+  withEditedWorktree(({ wt, input }) => {
+    const line = (block) => JSON.stringify({ message: { content: [block] } });
+    const edit = (id, file) => line({ type: "tool_use", id, name: "Edit", input: { file_path: file } });
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "[ab].txt"), "x\n", "utf8");
+    runGitFixture(wt, ["add", "[ab].txt"]);
+    runGitFixture(wt, ["commit", "-q", "-m", "ab"]);
+    // The errored Edit of the dirty a.txt is no edit.
+    fs.writeFileSync(input.agent_transcript_path, [
+      edit("t1", path.join(wt, "a.txt")),
+      line({ type: "tool_result", tool_use_id: "t1", is_error: true, content: "denied" }),
+    ].join("\n") + "\n", "utf8");
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+    // The committed [ab].txt is the only edited path; the glob-matching dirty a.txt is not reported.
+    fs.writeFileSync(input.agent_transcript_path, edit("t2", path.join(wt, "[ab].txt")) + "\n", "utf8");
+    assert.equal(evaluateSubagentStop(input).decision, "allow");
+  });
+});
+
+test("SubagentStop hook keeps a root's dirt when git status fails for another edited root (#3801)", () => {
+  withEditedWorktree(({ main, wt, input, writeTranscript }) => {
+    const wt2 = path.join(main, "tmp", "worktrees", "issue-2");
+    runGitFixture(main, ["worktree", "add", "-q", "-b", "issue-2", wt2]);
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt2, "b.txt"), "x\n", "utf8");
+    writeTranscript(path.join(wt2, "b.txt"), path.join(wt, "a.txt"));
+    const execFileSyncImpl = (command, args, options) => {
+      if (args.includes("status") && options.cwd.endsWith("issue-2")) throw new Error("status failed");
+      return execFileSync(command, args, options);
+    };
+    const decision = evaluateSubagentStop(input, { execFileSyncImpl });
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /a\.txt/);
+    assert.doesNotMatch(decision.reason, /b\.txt/);
+  });
+});
+
+test("SubagentStop hook falls back to the cwd-only result for a missing, empty or cwd-root-edit transcript (#3801)", () => {
   withEditedWorktree(({ main, wt, input, writeTranscript }) => {
     fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
     assert.equal(evaluateSubagentStop({ ...input, agent_transcript_path: path.join(wt, "missing.jsonl") }).decision, "allow");

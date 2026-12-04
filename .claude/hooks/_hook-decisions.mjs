@@ -490,8 +490,8 @@ const EDITING_SUBAGENT_ROLES = Object.freeze(["developer", "fixer", "docs", "qua
  * hook (the SubagentStop contract differs from PreToolUse's `permissionDecision` form).
  *
  * @param {Object} params
- * @param {string|undefined} params.cwd - Current working directory; a non-string value is
- *   treated as out of scope (allow) — the decider is fail-safe.
+ * @param {string|undefined} params.cwd - Current working directory; a non-string value skips
+ *   only the cwd porcelain check (`editedDirty` still applies) — the decider is fail-safe.
  * @param {string|undefined} params.porcelain - Raw `git status --porcelain` output; a non-string
  *   or empty value is treated as clean (allow) — the decider is fail-safe.
  * @param {boolean} [params.pendingCommitAuthorization] - True when the interactive session is
@@ -535,6 +535,20 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
         "and is responsible for committing it before its own stop.",
     };
   }
+  // The reason is fed back to the stopping subagent as context, so the path
+  // enumeration is capped: an unbounded list on a very dirty worktree produces a
+  // multi-megabyte reason that consumers truncate or choke on, burying the one
+  // actionable line. The "Dirty paths (N):" header always carries the full
+  // dirty count; the trailing "… and X more" line (when present) carries the
+  // remaining count past the cap, not the full total.
+  const MAX_LISTED_DIRTY_PATHS = 50;
+  const listPaths = (paths) => {
+    const lines = paths.slice(0, MAX_LISTED_DIRTY_PATHS).map((p) => "  " + p);
+    if (paths.length > MAX_LISTED_DIRTY_PATHS) {
+      lines.push(`  … and ${paths.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` in each listed worktree for the full list)`);
+    }
+    return lines.join("\n");
+  };
   // The edited-path check blocks once per stop sequence: a second stop (`stop_hook_active`) with only
   // edited-path dirt is allowed with an advisory, so a denied `git commit` leaves an exit (`LOCAL-COMMIT-BEFORE-EXIT`).
   if (cwdDirty.length === 0 && stopHookActive === true) {
@@ -542,21 +556,11 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
       decision: "allow",
       advisory: true,
       reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${edited.length}):\n` +
-        edited.slice(0, 50).map((p) => "  " + p).join("\n"),
+        listPaths(edited),
     };
   }
   const dirty = [...cwdDirty, ...edited];
-  // The reason is fed back to the stopping subagent as context, so the path
-  // enumeration is capped: an unbounded list on a very dirty worktree produces a
-  // multi-megabyte reason that consumers truncate or choke on, burying the one
-  // actionable line. The "Dirty paths (N):" header below always carries the full
-  // dirty count; the trailing "… and X more" line (when present) carries the
-  // remaining count past the cap, not the full total.
-  const MAX_LISTED_DIRTY_PATHS = 50;
-  const listed = dirty.slice(0, MAX_LISTED_DIRTY_PATHS).map((p) => "  " + p);
-  if (dirty.length > MAX_LISTED_DIRTY_PATHS) {
-    listed.push(`  … and ${dirty.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` in each listed worktree for the full list)`);
-  }
+  const listed = listPaths(dirty);
   return {
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
@@ -564,7 +568,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
       "Move a scratch file you created into tmp/ or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
-      listed.join("\n")),
+      listed),
   };
 }
 

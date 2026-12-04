@@ -826,6 +826,8 @@ test("decideSubagentStopGuard keeps blocking the cwd check when stopHookActive i
   const d = decideSubagentStopGuard({ cwd: WT, porcelain: "?? x.txt", editedDirty: EDITED, stopHookActive: true, agentType: "developer" });
   assert.equal(d.decision, "block");
   assert.match(d.reason, /x\.txt/);
+  assert.match(d.reason, /a\.mjs/);
+  assert.match(d.reason, /Dirty paths \(2\)/);
 });
 
 test("decideSubagentStopGuard gives a non-editing role the advisory allow on editedDirty, and honors the commit-auth exemption (#3801)", () => {

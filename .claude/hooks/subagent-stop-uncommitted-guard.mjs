@@ -102,7 +102,8 @@ const EDIT_PATH_KEYS = { Write: "file_path", Edit: "file_path", MultiEdit: "file
  */
 function collectEditedDirty(transcriptPath, cwd, execFileSyncImpl) {
   const gitOptions = { encoding: "utf8", timeout: 5000, maxBuffer: 10 * 1024 * 1024 };
-  const edited = new Set();
+  const editCalls = new Map(); // tool_use id -> target path
+  const failedIds = new Set(); // tool_use ids whose tool_result has is_error true (a denied or failed edit is no edit)
   try {
     if (typeof transcriptPath !== "string" || !transcriptPath) return [];
     for (const line of fs.readFileSync(transcriptPath, "utf8").split("\n")) {
@@ -111,10 +112,12 @@ function collectEditedDirty(transcriptPath, cwd, execFileSyncImpl) {
       const content = entry?.message?.content;
       if (!Array.isArray(content)) continue;
       for (const block of content) {
+        if (block?.type === "tool_result" && block.is_error === true) failedIds.add(block.tool_use_id);
         const target = block?.type === "tool_use" ? block.input?.[EDIT_PATH_KEYS[block.name]] : undefined;
-        if (typeof target === "string" && path.isAbsolute(target) && isUnderWorktreePath(target)) edited.add(target);
+        if (typeof target === "string" && path.isAbsolute(target) && isUnderWorktreePath(target)) editCalls.set(block.id ?? Symbol(), target);
       }
     }
+    const edited = new Set([...editCalls].filter(([id]) => !failedIds.has(id)).map(([, target]) => target));
     if (edited.size === 0) return [];
     const roots = parseAllWorktreePaths(execFileSyncImpl("git", ["worktree", "list"], { ...gitOptions, cwd }));
     const cwdRoot = resolveContainingWorktreeRoot(cwd, roots);
@@ -127,7 +130,7 @@ function collectEditedDirty(transcriptPath, cwd, execFileSyncImpl) {
     const dirty = [];
     for (const [root, files] of byRoot) {
       try {
-        const out = execFileSyncImpl("git", ["status", "--porcelain", "--", ...files], { ...gitOptions, cwd: root });
+        const out = execFileSyncImpl("git", ["--literal-pathspecs", "status", "--porcelain", "--", ...files], { ...gitOptions, cwd: root });
         for (const l of out.split("\n")) if (l.trim()) dirty.push(`${root}: ${l.trim()}`);
       } catch {
         // A failed or timed-out status adds no dirty line (fail-safe allow).
