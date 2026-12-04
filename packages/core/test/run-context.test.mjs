@@ -635,6 +635,23 @@ test("a symlinked .pi dir or run-context file is rejected, never written through
   assert.deepEqual(fs.readdirSync(outside), ["victim.txt"]);
 });
 
+test("a symlink planted between the path check and linkSync is refused, not adopted as the winner (PR 3820)", () => {
+  const outside = makeTempRoot();
+  const target = path.join(outside, "valid.json");
+  fs.writeFileSync(target, JSON.stringify({ runId: "devloops-linked" }));
+  const { root } = laneWorktree(null);
+  const racing = {
+    ...fs,
+    linkSync(src, dest) {
+      fs.symlinkSync(target, dest);
+      return fs.linkSync(src, dest); // EEXIST: the symlink now occupies the path
+    },
+  };
+  assert.throws(() => writeRunContext({ runId: "x", root, atomic: true, fs: racing }), { code: "RUN_CONTEXT_SYMLINK" });
+  const second = laneWorktree(null).root;
+  assert.throws(() => ensureRunId({ env: {}, root: second, atomic: true, fs: racing }), { code: "RUN_CONTEXT_SYMLINK" });
+});
+
 test("refreshRunContextHeartbeat stamps lastHeartbeatAt, keeps runId and mintedAt, and leaves no temp file (issue 1963)", () => {
   const { root, nested } = laneWorktree();
   const now = new Date("2026-11-30T10:00:00.000Z");

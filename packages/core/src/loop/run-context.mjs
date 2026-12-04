@@ -464,6 +464,8 @@ export function writeRunContext({ runId, root, mintedAt, atomic = false, fs = fs
       fs.linkSync(tmp, file);
     } catch (error) {
       if (error?.code !== "EEXIST") throw error;
+      // A symlink planted after the first check must not be adopted as the winner's file.
+      assertNoRedirectedRunContext(file, fs);
       const winner = readRunContext({ root, fs })?.runId ?? null;
       if (winner !== null && FILE_RUN_ID_PATTERN.test(winner)) return null;
       fs.renameSync(tmp, file); // the file is unusable: replace it
