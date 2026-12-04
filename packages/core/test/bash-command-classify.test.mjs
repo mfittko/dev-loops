@@ -477,6 +477,8 @@ test("commandContainsGhApiMerge leaves reads and a proven-foreign repo alone", (
   for (const c of [
     "gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/reviews", "gh api graphql -f query='{ viewer { login } }'",
     "gh api repos/other/x/pulls/5/merge",
+    "gh api graphql -f query='{viewer{login}}' && rg mergePullRequest src/",
+    `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enablePullRequestAutoMerge"`,
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
 });
 

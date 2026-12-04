@@ -1110,6 +1110,8 @@ test("a gh api read, a graphql read and a proven-foreign merge path stay allowed
     "gh api repos/mfittko/dev-loops/pulls/5/reviews",
     "gh api graphql -f query='{ viewer { login } }'",
     "gh api repos/other/repo/pulls/5/merge",
+    "gh api graphql -f query='{viewer{login}}' && rg mergePullRequest src/",
+    `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enablePullRequestAutoMerge"`,
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
   }

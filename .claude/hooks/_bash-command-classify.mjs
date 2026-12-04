@@ -1366,15 +1366,29 @@ export function commandContainsGuardedGitPush(command) {
 /**
  * RAW-GH-PR-MERGE-BYPASS (`gh api` half): a `gh api` call to `pulls/<n>/merge` on the managed repo (bare path, `repos/<slug>/` path or absolute URL, any method, query ignored),
  * or a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`. A path that names a proven-foreign repo passes.
- * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) and a `bash -c` wrapper are not seen; extend when a lane shows one.
+ * Only the words of the `gh api graphql` call itself are read (quote-aware, so a multi-line query is one word); other segments of a compound command never match, and `$(...)` and backticks are searched.
+ * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) and a `bash -c` wrapper are not seen; an unterminated quote, backtick or `$(` fails closed on the whole-command regex and can over-deny a malformed command; extend when a lane shows one.
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
  */
 export function commandContainsGhApiMerge(command, managedSlug = null) {
   const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
   const re = new RegExp(`(?:repos/${owner}/|^)pulls/\\d+/merge/?$`, "i");
   const segments = extractGhApiEndpointSegments(command);
-  // A multi-line query splits into several shell segments, so test the whole command once a graphql call is present.
-  if (segments.some(({ endpoint }) => endpoint && /^graphql$/i.test(endpoint)) && /mergePullRequest|enablePullRequestAutoMerge/i.test(command)) return true;
+  const mutationRe = /mergePullRequest|enablePullRequestAutoMerge/i;
+  const tok = tokenizeShellCommand(command);
+  // Fail closed on a malformed command: test the whole text when the graphql call cannot be isolated.
+  if (tok.incomplete) {
+    if (segments.some(({ endpoint }) => endpoint && /^graphql$/i.test(endpoint)) && mutationRe.test(command)) return true;
+  } else {
+    const graphqlCallHasMutation = (segs) => segs.some((seg) => {
+      const ws = seg.words.filter((w) => !w.op);
+      let i = 0;
+      while (i < ws.length && ENV_ASSIGNMENT_WORD_RE.test(ws[i].raw)) i++;
+      const isGraphql = ws[i]?.value.split("/").pop() === "gh" && ws[i + 1]?.value === "api" && ws.slice(i + 2).some((w) => /^graphql$/i.test(w.value));
+      return (isGraphql && mutationRe.test(ws.map((w) => w.value).join(" "))) || seg.words.some((w) => graphqlCallHasMutation(w.subs.flatMap((sub) => sub.segments)));
+    });
+    if (tok.ticks.some((t) => commandContainsGhApiMerge(t.slice(1, -1), managedSlug)) || graphqlCallHasMutation(tok.segments)) return true;
+  }
   return segments.some(({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, "")));
 }
 
