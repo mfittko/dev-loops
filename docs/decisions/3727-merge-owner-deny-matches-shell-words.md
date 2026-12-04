@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-30 ([issue 3727](https://github.com/mfittko/dev-loops/issues/3727)). Amends [ADR 0331](0331-merge-owner-deny-matches-run-position.md).
 
+Amended by [3812](3812-merge-owner-deny-names-read-tool.md): the denial names the Read tool as its compliant form.
+
 ## Context
 
 ADR 0331 matches the run position of the merge script in the raw command text. Raw text treats a separator inside a quoted pattern, and a newline before the script name, as a command head. It also misses a name that quoting splits, such as `merge-""pr.mjs`.
