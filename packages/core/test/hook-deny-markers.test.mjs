@@ -235,6 +235,15 @@ test("the approval guard ends a record-directory hit with the escalate marker an
       assert.ok(reason.includes(ASK_APPROVAL_RECOVERY));
       assert.ok(!reason.includes("policy-hook:") && !reason.includes("compliant form"));
     }
+    // The record-directory fact does not depend on which argument or name hits first.
+    for (const reason of [
+      run("Grep", { pattern: "x", path: `${home}/.config/dev-loops`, glob: "**/merge-approvals/*" }),
+      run("Bash", { command: "cat ~/.config/dev-loops/merge-approvals/x; echo post-tool-use-ask-approval" }),
+    ]) assert.equal(reason.split("\n").at(-1), stop);
+    // Only the resolved-path branch classifies a relative path under the overridden record directory.
+    const records = path.join(home, "records");
+    const relative = hook("pre-tool-use-approval-guard.mjs", { tool_name: "Read", tool_input: { file_path: "records/x" }, cwd: home }, { ...env, DEVLOOPS_APPROVAL_TEST_MODE: "1", DEVLOOPS_APPROVAL_DIR: records });
+    assert.equal(relative.split("\n").at(-1), stop);
     for (const reason of [
       run("Bash", { command: "rg writeApprovalRecord packages/core/src" }),
       run("Bash", { command: "rg merge-approvals skills/docs" }),

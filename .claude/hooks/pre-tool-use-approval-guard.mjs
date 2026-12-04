@@ -58,14 +58,18 @@ try {
   const bashCommand = input?.tool_name === "Bash" ? input?.tool_input?.command : null;
   let hit = typeof bashCommand === "string" && fold(bashCommand).includes(HOOK_SCRIPT_NAME) ? HOOK_SCRIPT_NAME : null;
   // A record-directory hit (a path in the directory or its parent) escalates: a Read of it is denied again. A name-only hit keeps the Read compliant form.
-  let inRecordDir = false;
-  for (const s of hit === null ? stringArgs(input?.tool_input) : []) {
-    inRecordDir = isApprovalPath(path.resolve(cwd, s), env) || [APPROVAL_PARENT_NAME, approvalDir(env), approvalDir({})].some((n) => n && fold(s).includes(fold(n)));
-    hit = approvalNameHit(s, env) ?? (inRecordDir ? s : null);
-    if (hit !== null) break;
+  // The fact covers every scanned string, whichever one hits first (the default directory sits under the parent name).
+  const args = stringArgs(input?.tool_input);
+  const namesRecordDir = (s) => isApprovalPath(path.resolve(cwd, s), env) || [APPROVAL_PARENT_NAME, approvalDir(env)].some((n) => n && fold(s).includes(fold(n)));
+  const inRecordDir = args.some(namesRecordDir);
+  if (hit === null) {
+    for (const s of args) {
+      hit = approvalNameHit(s, env) ?? (namesRecordDir(s) ? s : null);
+      if (hit !== null) break;
+    }
   }
   if (hit !== null) {
-    emitDeny(withHookMarker(inRecordDir ? "MERGE-ASK-APPROVAL" : "MERGE_ASK_APPROVAL_NAME_HIT",`MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness hook only. No agent tool reads, writes or names it. The call names \`${hit.slice(0, 80).replace(/\s+/g, " ")}\`; rephrase it without that name or path. ${ASK_APPROVAL_RECOVERY}`));
+    emitDeny(withHookMarker(inRecordDir ? "MERGE-ASK-APPROVAL" : "MERGE_ASK_APPROVAL_NAME_HIT", `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness hook only. No agent tool reads, writes or names it. The call names \`${hit.slice(0, 80).replace(/\s+/g, " ")}\`; rephrase it without that name or path. ${ASK_APPROVAL_RECOVERY}`));
   }
 } catch (error) {
   process.stderr.write(withHookMarker("HOOK_GUARD_FAILED", `MERGE-ASK-APPROVAL: the approval guard failed (${String(error?.message ?? error).replace(/\s+/g, " ")}), so the call is denied.`) + "\n");
