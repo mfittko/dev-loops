@@ -4067,6 +4067,37 @@ test("round_cap_reached with threads resolved and green CI allows run_pre_approv
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
 });
 
+// GATE-EXEC-ROUND-CAP-THREAD-ROUTE: stale gate act threads alone leave the cap thread count.
+test("round_cap_reached with only stale gate act threads and green CI allows run_pre_approval_gate", () => {
+  const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "success", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: true, copilotConvergenceOk: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+});
+
+test("round_cap_reached with only stale gate act threads and failing CI keeps the failing-CI remedy", () => {
+  const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "failure", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.match(result.reason, /failing CI/);
+});
+
+test("round_cap_reached with threads that are not only stale gate act threads routes to feedback fix", () => {
+  const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "success", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: false, copilotConvergenceOk: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
+test("round_cap_reached with stale gate act threads still blocks await_final_human_approval on a clean current-head pre_approval_gate", () => {
+  const result = evaluatePrGateCoordination({
+    ...capBase,
+    ciStatus: "success",
+    unresolvedThreadCount: 2,
+    staleGateRoundThreadsOnly: true,
+    copilotConvergenceOk: true,
+    preApprovalGate: gate({ visible: true, headSha: "8bc050da9deadbeef", verdict: "clean" }),
+    preApprovalGateMarker: gate({ visible: true, headSha: "8bc050da9deadbeef", verdict: "clean", contractComplete: true }),
+  });
+  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
 for (const ciStatus of ["pending", "none"]) {
   test(`round_cap_reached with ${ciStatus} CI and zero threads waits for CI instead of report_blocked (#3002)`, () => {
     const result = evaluatePrGateCoordination({ ...capBase, ciStatus, unresolvedThreadCount: 0 });

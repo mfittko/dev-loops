@@ -46,3 +46,9 @@ test("the draft cap exit rule is deleted and GATE-EXEC-CAP-BRAKES names the draf
   const adr = await read("docs/decisions/0324-draft-cap-two-and-scoped-draft-exit.md");
   assert.ok(adr.includes("Amends ADR 0322, ADR 0320 and ADR 0208"));
 });
+
+test("GATE-EXEC-ROUND-CAP-THREAD-ROUTE leaves stale gate act threads out of the cap thread count", async () => {
+  const contract = await read("skills/docs/gate-review-sub-loop-contract.md");
+  const rule = contract.split("<!-- rule: GATE-EXEC-ROUND-CAP-THREAD-ROUTE -->")[1].split("\n")[1];
+  assert.ok(rule.includes("Unresolved threads that are all stale gate act threads (`staleGateRoundThreadsOnly`) are left out of the cap thread count unless the current head has clean `pre_approval_gate` evidence"));
+});

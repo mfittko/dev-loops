@@ -2355,11 +2355,11 @@ test("a prior-ledger act with remedyKind evidence_only is replied to and resolve
 const FIXED_ACT_FINDING = { severity: "worth-fixing-now", angle: "perf", summary: "stale cache not invalidated" };
 const FRESH_PERF = { perAngle: [{ angle: "perf", reviewer: "review-a" }] };
 
-async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false }, check) {
+async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false, gate = "draft_gate" }, check) {
   const thread = threads ?? [openWfnThread({ commentId: 6004, fp: fingerprintFinding(FIXED_ACT_FINDING) })];
-  await withLedgerFile(makeLedger({ gate: "draft_gate" }), (ledgerPath) => withGhStub(
+  await withLedgerFile(makeLedger({ gate }), (ledgerPath) => withGhStub(
     [
-      ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: thread }),
+      ...roundEntries({ issueComments: roundHistory(gate, 4), threads: thread }),
       ...(check.closes ? [{ ...postReplyEntry(6004, { id: 7004 }), assertStdinIncludes: ["did not raise it again"] }, resolveThreadEntry("THREAD_D")] : []),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
@@ -2367,17 +2367,17 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       const a = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
       runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
       const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate: "draft_gate", headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
+      await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
       await mkdir(findingsDir, { recursive: true });
       const headOf = { A: a, B: b, X: "c".repeat(40), none: undefined }[priorHead];
       await writeFile(
-        path.join(findingsDir, `draft_gate-${a}.json`),
-        JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: headOf, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it", ...priorFinding }], ...priorExtra }),
+        path.join(findingsDir, `${gate}-${a}.json`),
+        JSON.stringify({ repo: REPO, pr: PR, gate, headSha: headOf, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it", ...priorFinding }], ...priorExtra }),
         "utf8",
       );
       if (ambiguousSibling) {
-        await writeFile(path.join(findingsDir, `draft_gate-${a}.round-2.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: a, verdict: "findings_present", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "reject", judgeRationale: "no" }] }), "utf8");
+        await writeFile(path.join(findingsDir, `${gate}-${a}.round-2.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: a, verdict: "findings_present", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "reject", judgeRationale: "no" }] }), "utf8");
       }
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       await check.assert(result);
@@ -2389,6 +2389,10 @@ const closesWith = (closed) => ({ closes: closed === 1, assert: (result) => { as
 
 test("a prior-ledger code act at an ancestor head that the current ledger does not raise again is replied to and resolved", async () => {
   await fixedActCase({}, closesWith(1));
+});
+
+test("a prior-ledger code act of a pre_approval_gate round is replied to and resolved", async () => {
+  await fixedActCase({ gate: "pre_approval_gate" }, closesWith(1));
 });
 
 test("a prior-ledger code act at a head that is no ancestor of the current head (after a rebase) is replied to and resolved", async () => {
