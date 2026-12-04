@@ -747,7 +747,8 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const actAngles = new Set();
   if (plan.mustRerun.length > 0) {
     try {
-      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot })).at(-1);
+      // No tmpRoot: the ledger is main-anchored (resolveGateArtifactTmpRoot); `tmpRoot` above is for the carry-plan path only.
+      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha }, { repoRoot })).at(-1);
       for (const f of listOpenActItems(latest?.findings)) actAngles.add(String(f.angle ?? "").trim().toLowerCase());
     } catch { /* fail soft */ }
   }

@@ -16,6 +16,7 @@ import {
   planOverWriterUnits,
   runGitCommand,
 } from "../../scripts/github/resolve-angle-carry-forward.mjs";
+import { resolveGateArtifactTmpRoot } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { buildLogPath, parseProvenanceJson } from "../../scripts/github/write-gate-findings-log.mjs";
 import { buildCarryForwardPlanPath, main as writeGateContextMain, readFullLabel, readGateContext, unionMustRerunAngles, unionRationale } from "../../scripts/github/write-gate-context.mjs";
 
@@ -1868,8 +1869,13 @@ test("the mustRerun union skips an angle whose only config entry is enabled fals
 });
 
 // Issue 3817: a disabled mustRerun angle that holds an open act item in the latest closed round log is selected again.
+// The log sits under the main checkout's tmp while the union runs from a linked worktree, as in the routed path.
 async function disabledUnionWithPriorLog(findings) {
-  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-act-"));
+  const mainRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-mustrerun-act-"));
+  git(mainRoot, ["init", "-q"]);
+  git(mainRoot, ["-c", "user.email=t@example.com", "-c", "user.name=T", "commit", "-q", "--allow-empty", "-m", "init"]);
+  const repoRoot = path.join(mainRoot, "tmp", "worktrees", "wt");
+  git(mainRoot, ["worktree", "add", "-q", "-b", "wt", repoRoot]);
   const id = { ...planId, gate: "pre_approval_gate" };
   const config = { version: 1, gates: { draft: { angles: ["correctness"] }, preApproval: { angles: ["correctness", { name: "threat-model", persona: "review", prompt: "p", enabled: false }] }, review: { angles: ["correctness"] } } };
   try {
@@ -1877,12 +1883,12 @@ async function disabledUnionWithPriorLog(findings) {
     await mkdir(path.dirname(planPath), { recursive: true });
     await writeFile(planPath, JSON.stringify({ ok: true, ...id, prevHead: "def4567890123", carried: [], mustRerun: [{ angle: "threat-model", reason: "x" }] }));
     const priorHead = "d".repeat(40);
-    const logPath = path.resolve(repoRoot, buildLogPath({ ...id, headSha: priorHead, tmpRoot: "tmp" }));
+    const logPath = path.resolve(repoRoot, buildLogPath({ ...id, headSha: priorHead, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }));
     await mkdir(path.dirname(logPath), { recursive: true });
     await writeFile(logPath, JSON.stringify({ repo: id.repo, pr: id.pr, gate: id.gate, headSha: priorHead, verdict: "findings_present", findings }), "utf8");
     return await unionAt({ config, ...id }, repoRoot);
   } finally {
-    await rm(repoRoot, { recursive: true, force: true });
+    await rm(mainRoot, { recursive: true, force: true });
   }
 }
 
