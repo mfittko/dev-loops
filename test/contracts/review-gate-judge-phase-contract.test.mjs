@@ -1,5 +1,6 @@
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
+import { buildGateRunbook } from "../../scripts/loop/gate-runbook.mjs";
 
 const flat = (text) => text.replace(/\s+/gu, " ");
 
@@ -44,6 +45,14 @@ test("REVIEW-GATE-JUDGE-PHASE is owned by the comment contract and registered", 
   assert.ok(rules.includes("REVIEW-GATE-JUDGE-PHASE"));
   assert.match(flat(await readRepo("skills/docs/gate-review-sub-loop-contract.md")), /Phases 1, 1\.5, 2, 3 and 3\.5 with `--gate review`/);
   assert.match(flat(await readRepo("skills/docs/spec-authority-contract.md")), /`pr_scope` spec for them, naming the spec kind/);
+});
+
+test("the gate runbook routes a rejudge report from step 3 to step 4, skips steps 5 to 10 and continues at step 11 with the existing ledger", () => {
+  const { runbook } = buildGateRunbook();
+  const step3 = flat(runbook).match(/3\. Context[\s\S]*?(?= 4\. Spec identity)/)?.[0] ?? "";
+  assert.match(step3, /\.rejudge/);
+  assert.match(step3, /When `\.rejudge` below is absent and the preflight says `dispatch: false`[^.]*stop with `budget_shortfall`/);
+  assert.match(step3, /run step 4, skip steps 5 to 10 and continue at step 11 with the existing \S*\$F\/ledger\.json/);
 });
 
 test("ADR 0179 amends ADR 0060 and cites the unchanged ADRs", async () => {
