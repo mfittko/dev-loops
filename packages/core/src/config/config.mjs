@@ -1080,10 +1080,8 @@ export async function loadLabelAllowlist({ repoRoot }) {
     return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
   } catch (error) {
     if (error?.code !== "config_load_failed") throw error;
-    const wrapped = new Error(error.message);
-    wrapped.code = error.code;
-    wrapped.recovery = "fix the .devloops errors named above; workflow.labelAllowlist must be an array of non-empty label names";
-    throw wrapped;
+    error.recovery = "fix the .devloops errors named in the message";
+    throw error;
   }
 }
 

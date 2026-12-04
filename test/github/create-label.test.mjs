@@ -80,6 +80,7 @@ test("run (#3796): a --name outside the allowlist is refused before any gh call,
   const err = JSON.parse(stderr.get());
   assert.match(err.error, /rogue.*gate:full.*workflow\.labelAllowlist/s);
   assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.match(err.recovery, /use an allowed label/);
   assert.equal(calls.length, 0);
 });
 

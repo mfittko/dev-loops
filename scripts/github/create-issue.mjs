@@ -41,7 +41,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 // Matches the common stdin-device path spellings — /dev/stdin, /dev/fd/N,

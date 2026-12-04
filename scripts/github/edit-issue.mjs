@@ -21,7 +21,7 @@ import {
 } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: edit-issue.mjs --repo <owner/name> --issue <number> [--title <t>] [--body <b> | --body-file <path>] [--add-assignee <u>] [--remove-assignee <u>] [--add-label <l>] [--remove-label <l>] [--milestone <m>] [--state <open|closed>] [--reason <completed|not_planned>]
-Edit issue title/body/assignees/milestone/state. Thin wrapper over \`gh issue edit\`
+Edit issue title/body/assignees/labels/milestone/state. Thin wrapper over \`gh issue edit\`
 (plus \`gh issue close\`/\`gh issue reopen\` for --state) — use this instead of an
 agent-level raw \`gh issue edit\`/\`gh issue close\`/\`gh issue reopen\` so the loop's
 internal-tooling record stays clean (siblings: edit-pr.mjs, comment-issue.mjs).
@@ -64,7 +64,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
-  1  Argument error or gh failure
+  1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 

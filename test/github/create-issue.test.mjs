@@ -65,7 +65,7 @@ test("createIssue: builds gh issue create args and parses issueNumber + url", as
   const { run, calls } = stubGh();
   const result = await createIssue(
     { repo: "o/n", title: "New", body: "Body", milestone: "v1", labels: ["bug"], assignees: ["me"] },
-    { run },
+    { run, loadAllowlist: async () => ["bug"] },
   );
   assert.deepEqual(result, { ok: true, issueNumber: 42, url: "https://github.com/o/n/issues/42" });
   assert.deepEqual(calls[0], [
@@ -302,7 +302,8 @@ test("runCli (#3796): a broken .devloops in cwd fails the allowlist load with a 
     assert.equal(code, 1);
     const err = JSON.parse(stderr.get());
     assert.match(err.error, /config_load_failed/);
-    assert.match(err.recovery, /workflow\.labelAllowlist.*array of non-empty label names/);
+    assert.match(err.error, /labelAllowlist/);
+    assert.match(err.recovery, /fix the \.devloops errors named in the message/);
     assert.equal(calls.length, 0);
   } finally {
     rmSync(dir, { recursive: true, force: true });

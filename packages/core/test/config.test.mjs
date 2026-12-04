@@ -14,6 +14,7 @@ import {
   BLOCKING_SEVERITY_SPELLINGS,
   DEFAULT_LABEL_ALLOWLIST,
   assertLabelsAllowed,
+  loadLabelAllowlist,
   resolveLabelAllowlist,
 } from "../src/config/config.mjs";
 import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mjs";
@@ -983,6 +984,20 @@ describe("BUILT_IN_DEFAULTS", () => {
       () => assertLabelsAllowed(["bug", "rogue"], ["bug"]),
       (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery),
     );
+  });
+
+  test("loadLabelAllowlist (#3796): an unrelated invalid .devloops key rethrows the ConfigLoadFailedError with a recovery that does not blame workflow.labelAllowlist", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "label-allowlist-bad-"));
+    try {
+      await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, strategy: "bogus-strategy", workflow: { labelAllowlist: ["bug"] } }));
+      await assert.rejects(
+        loadLabelAllowlist({ repoRoot: dir }),
+        (error) => error.name === "ConfigLoadFailedError" && error.configError !== undefined
+          && /\.devloops errors named in the message/.test(error.recovery) && !/workflow\.labelAllowlist/.test(error.recovery),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   test("assertLabelsAllowed matches label names case-insensitively (#3796)", () => {

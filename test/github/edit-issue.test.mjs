@@ -535,5 +535,6 @@ test("runCli (#3796): a refused --add-label exits 1 with the label, the allowlis
   assert.equal(err.ok, false);
   assert.match(err.error, /rogue.*workflow\.labelAllowlist/s);
   assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.match(err.recovery, /use an allowed label/);
   assert.equal(calls.length, 0);
 });
