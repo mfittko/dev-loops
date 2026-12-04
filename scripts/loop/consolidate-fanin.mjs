@@ -111,9 +111,11 @@ Optional:
                                  --ledger-out is unaffected either way. A withheld round FAILS
                                  CLOSED (exit 1) when --ledger-out was not also given — a degraded
                                  round otherwise has no durable record of its findings anywhere.
-  --ledger-out <path>            Write the { overallVerdict, findings, provenance? } wrapper (provenance? is present only with --emit-plan) to this path as
+  --ledger-out <path>            Write the { overallVerdict, overallVerdictBasis, findings, provenance? } wrapper (provenance? is present only with --emit-plan) to this path as
                                  JSON — overallVerdict is this CLI's computed verdict (the same
-                                 value reported on stdout), findings is the flat per-finding shape
+                                 value reported on stdout), overallVerdictBasis is "severity"
+                                 (the pre-judge value; the findings log and the posted verdict
+                                 are the authoritative records), findings is the flat per-finding shape
                                  (the exact --findings-file input write-gate-findings-log.mjs and
                                  post-gate-findings.mjs accept). Embedding overallVerdict here
                                  lets it flow to the durable ledger (write-gate-findings-log.mjs
@@ -1608,7 +1610,7 @@ export async function consolidateGateFanin(options) {
     const verifiedItems = options.headSha === undefined ? [] : [...new Set(rawArtifacts
       .filter((a) => normalizeHeadShaValue(a.headSha) === options.headSha && Array.isArray(a.verifiedItems))
       .flatMap((a) => a.verifiedItems.map((item) => item.trim())))];
-    const ledgerWrapper = { overallVerdict: consolidated.verdict, findings };
+    const ledgerWrapper = { overallVerdict: consolidated.verdict, overallVerdictBasis: "severity", findings };
     if (verifiedItems.length > 0) ledgerWrapper.verifiedItems = verifiedItems;
     if (emitPlan !== undefined) ledgerWrapper.provenance = deriveFaninProvenance(rawArtifacts, emitPlan, options.headSha, options.carryForwardPlan);
     const ledgerRecord = stampOptionalSpecAuthority(ledgerWrapper, specAuthorityIdentity);

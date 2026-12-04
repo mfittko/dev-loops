@@ -4505,11 +4505,13 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...compositionResultFields,
   };
 }
-export function buildInlineExecutionWarning(executionMode, inlineReason) {
-  if ((executionMode ?? DEFAULT_EXECUTION_MODE) !== "inline_single_agent") {
+// The post result carries the mode the posted review records (a ledger can promote it to
+// fanout_fanin), so it wins over the parse-time default (#3573).
+export function buildInlineExecutionWarning(result, options) {
+  if ((result?.executionMode ?? options.executionMode ?? DEFAULT_EXECUTION_MODE) !== "inline_single_agent") {
     return null;
   }
-  const reason = typeof inlineReason === "string" ? inlineReason.trim() : "";
+  const reason = typeof options.inlineReason === "string" ? options.inlineReason.trim() : "";
   const base = "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop).";
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
 }
@@ -4535,9 +4537,9 @@ async function main() {
     process.exitCode = fieldsPreflightError;
     return;
   }
-  const inlineWarning = buildInlineExecutionWarning(options.executionMode, options.inlineReason);
   try {
     const result = await upsertCheckpointVerdict(options);
+    const inlineWarning = buildInlineExecutionWarning(result, options);
     // Emit the inline-execution warning only on success so the JSON error
     // envelope on stderr stays clean and machine-parseable on failures.
     // Suppress it under --silent, which contracts to zero output (exit code only).

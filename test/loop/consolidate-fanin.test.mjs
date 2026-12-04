@@ -406,7 +406,9 @@ test("consolidateGateFanin writes --ledger-out as the { overallVerdict, findings
       // alongside the flat findings, so it flows downstream to the durable
       // ledger (and upsert-checkpoint-verdict.mjs's enforcement) without an
       // orchestrator hand-off (#1616).
-      assert.deepEqual(written, { overallVerdict: result.overallVerdict, findings: result.findings });
+      // overallVerdictBasis marks the value as the pre-judge severity verdict (#3573).
+      assert.deepEqual(written, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
+      assert.equal("overallVerdictBasis" in result, false, "the stdout result does not carry the key");
       assert.equal(result.findings.length, 1);
     },
   );
@@ -3242,7 +3244,7 @@ test("a fan-in too large to render at minimum summary length withholds --out (ne
     // normalizes to the canonical output vocabulary.
     assert.deepEqual(result.severityCounts, { high: 1, medium: totalFindings - 2, low: 1, question: 0, nit: 0 });
     const writtenLedger = JSON.parse(await readFile(ledgerPath, "utf8"));
-    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, findings: result.findings });
+    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
     assert.equal(writtenLedger.findings.length, totalFindings);
     const pinnedLedgerEntry = writtenLedger.findings.find((f) => f.summary === PINNED_SUMMARY);
     assert.ok(pinnedLedgerEntry, "the ledger must carry the exact, un-shrunk original summary text");
@@ -3374,7 +3376,7 @@ test("a fan-in with far more angles than the render budget can hold even hard-tr
     // The ledger is still written in full regardless.
     const writtenLedger = JSON.parse(await readFile(ledgerPath, "utf8"));
     assert.equal(writtenLedger.findings.length, ANGLE_COUNT * FINDINGS_PER_ANGLE);
-    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, findings: result.findings });
+    assert.deepEqual(writtenLedger, { overallVerdict: result.overallVerdict, overallVerdictBasis: "severity", findings: result.findings });
   });
 });
 

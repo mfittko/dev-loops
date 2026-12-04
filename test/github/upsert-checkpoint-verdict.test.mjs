@@ -207,7 +207,7 @@ const runNode = async (args = [], options = {}) => {
       ...(options.checkpointDir ? { checkpointDir: options.checkpointDir } : {}),
     });
     process.stderr.write = originalWrite;
-    const inlineWarning = buildInlineExecutionWarning(options_.executionMode, options_.inlineReason);
+    const inlineWarning = buildInlineExecutionWarning(result, options_);
     if (inlineWarning && !options_.silent) {
       stderrChunks.push(`${inlineWarning}\n`);
     }
@@ -303,6 +303,16 @@ function buildGateComment({
     updated_at: updatedAt,
   };
 }
+
+test("buildInlineExecutionWarning reads the post result mode, not the parse-time default (#3573)", () => {
+  const inlineOptions = { executionMode: "inline_single_agent", inlineReason: "tiny doc change" };
+  assert.equal(buildInlineExecutionWarning({ executionMode: "fanout_fanin" }, inlineOptions), null);
+  assert.equal(
+    buildInlineExecutionWarning({ executionMode: "inline_single_agent" }, inlineOptions),
+    "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop). Reason: tiny doc change",
+  );
+  assert.equal(buildInlineExecutionWarning({}, { executionMode: "fanout_fanin" }), null);
+});
 
 // #1472: buildCoordinationEvaluatorInput is the exact function
 // upsertCheckpointVerdict calls to assemble evaluatePrGateCoordination's
