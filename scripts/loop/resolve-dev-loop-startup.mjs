@@ -1518,25 +1518,24 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   } catch {
     return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
   }
-  {
-    const mainPath = parseMainWorktreePath(worktreeOutput);
-    const allPaths = parseAllWorktreePaths(worktreeOutput);
-    // Shared admit/reject decision (classifyWorktreeIsolation) so this site
-    // and pre-flight-gate.mjs cannot diverge. tmp/worktrees stays the default;
-    // an outside checkout is admitted only when its core-isolation invariant
-    // holds (its node_modules/@dev-loops/core resolves to its own packages/core).
-    const decision = classifyWorktreeIsolation({ cwd, mainWorktreePath: mainPath, allWorktreePaths: allPaths });
-    if (decision.ok) return null;
-    const root = shellWord(mainPath);
-    const ensure = `dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
-    const worktreePath = issue ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
-    return {
-      main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
-      outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
-      fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
-      core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
-    }[decision.detail];
-  }
+  const mainPath = parseMainWorktreePath(worktreeOutput);
+  const allPaths = parseAllWorktreePaths(worktreeOutput);
+  // Shared admit/reject decision (classifyWorktreeIsolation) so this site
+  // and pre-flight-gate.mjs cannot diverge. tmp/worktrees stays the default;
+  // an outside checkout is admitted only when its core-isolation invariant
+  // holds (its node_modules/@dev-loops/core resolves to its own packages/core).
+  const decision = classifyWorktreeIsolation({ cwd, mainWorktreePath: mainPath, allWorktreePaths: allPaths });
+  if (decision.ok) return null;
+  // A null mainPath (for example a bare repository) keeps placeholders: resolveWorktreePath throws without a root.
+  const root = mainPath ? shellWord(mainPath) : "<main>";
+  const ensure = `dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} --issue ${issue ?? "<n>"}${baseFlag}`;
+  const worktreePath = issue && mainPath ? resolveWorktreePath({ repoRoot: mainPath, kind: "issue", number: issue }) : "tmp/worktrees/dev-loops/<kind>-<n>";
+  return {
+    main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree at ${worktreePath}, then re-run from there.`,
+    outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree at ${worktreePath}, then re-run from there.`,
+    fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
+    core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
+  }[decision.detail] ?? `Local implementation requires worktree isolation (${decision.detail}). Run \`${ensure}\` and re-run from there.`;
 }
 export function buildResolveDevLoopStartupResult(input, {
   adapter = createPiAdapter(),

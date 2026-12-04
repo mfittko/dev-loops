@@ -1136,6 +1136,36 @@ for (const [label, issue] of [["string issue", "735"], ["no issue", undefined], 
   });
 }
 
+test("worktree refusal in a bare repository returns needs_reconcile with placeholders and does not throw", () => {
+  const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-bare-"));
+  try {
+    execFileSync("git", ["init", "--bare"], { cwd: tempDir, stdio: "ignore" });
+    writeCheckpoint(tempDir, { state: "required" });
+    const { DEVLOOPS_WORKTREE_BYPASS: _bypass, ...baseEnv } = process.env;
+    const result = buildResolveDevLoopStartupResult(
+      {
+        currentState: {
+          target: { kind: "local_phase", issue: 735, phase: "issue-735" },
+          ownership: "local",
+          nextActor: "local",
+          status: "active",
+          authorization: "authorized",
+        },
+        loopState: "implementation_pending",
+        artifactState: "not_applicable",
+        issueLinkageResolution: "not_applicable",
+      },
+      { env: baseEnv, cwd: tempDir, config: RETROSPECTIVE_CONFIG },
+    );
+    assert.equal(result.bundleKind, "needs_reconcile");
+    assert.ok(result.nextAction.includes("worktree isolation"), result.nextAction);
+    assert.ok(result.nextAction.includes("--repo-root <main>"), result.nextAction);
+    assert.ok(result.nextAction.includes("<kind>-<n>"), result.nextAction);
+  } finally {
+    rmSync(tempDir, { recursive: true, force: true });
+  }
+});
+
 // ── nextAction worktree hint: workflow.baseBranch (#1368) ─────────────────
 
 test("resolver's worktree nextAction hint omits --base when workflow.baseBranch is unset (no-regression)", () => {
