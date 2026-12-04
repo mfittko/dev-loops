@@ -1494,9 +1494,26 @@ but the archive creates no receipt or completion authority and never enters pull
 
 Acquire the exclusive `<canonical-plan-dir>/.fixer-emission.lock` before reading the active
 plan; hold it through capture, source/decision and file/directory identity rechecks, atomic
-active-plan rename. Existing locks refuse immediately;
-`finally` releases only the invocation's owned lock. There is no timeout, stale takeover or
-automatic crash recovery: an interrupted owner's lock requires operator investigation.
+active-plan rename. `finally` releases only the invocation's owned lock. The emitter writes one
+JSON owner record into the lock right after it creates it: `pid`, `host`, `startedAt` and
+`executionIdentity`. An existing lock is judged from that record:
+- Same host, pid not alive, valid record: the emitter reclaims the lock, removes that owner's
+  `fixer-emit-plan.json.tmp-<executionIdentity>` temporary plan and reports `staleLockReclaimed`
+  with the owner record in its JSON result.
+- Same host, pid alive: refuse with `emission_lock_held` and a `recovery` field. Wait for the pid
+  to exit and re-run the same emit command.
+- Other host: refuse with `emission_lock_held`. A lock never reclaims across hosts, even with
+  `--reclaim-stale-lock`. On the named host, the operator confirms with `lsof` that no process
+  holds the lock, deletes it there and re-runs the emit command.
+- Empty or unparseable lock (no owner record), or a record whose `pid`, `host` or
+  `executionIdentity` is invalid (including an identity that does not match `^f\d+-[a-f0-9]{8}$`):
+  refuse with `emission_lock_held`. Only a valid record names a temporary plan to remove; an
+  invalid record never names a file to remove.
+
+`--reclaim-stale-lock` also reclaims an empty, unparseable or invalid-record lock and a live-pid lock, but only
+when `lsof -t -- <lock>` lists no process holding it. When `lsof` lists a holder, the emitter
+refuses and names the holder pids. When `lsof` cannot run, the emitter refuses and tells the
+operator to install it or to confirm that no emitter holds the lock. There is no timeout.
 Archive and new prompt/temporary-plan destinations are exclusive, execution-derived and
 accept existing bytes only when identical. Symlinks, redirected ancestors, nonregular or
 multiply-linked evidence and detected identity changes refuse before publication. Concurrent

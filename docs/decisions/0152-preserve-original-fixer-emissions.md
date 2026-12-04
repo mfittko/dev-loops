@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-15 ([PR 2791](https://github.com/mfittko/dev-loops/pull/2791)).
 
+Amended by [ADR 3417](./3417-fixer-emission-lock-reclaim.md): the emitter reclaims a dead same-host owner's lock, and the Consequences clause on a crashed emitter no longer holds.
+
 ## Context
 
 Replacing the canonical active fixer plan loses the original delivery bytes needed by

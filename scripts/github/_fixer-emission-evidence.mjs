@@ -1,4 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { constants } from "node:fs";
+import os from "node:os";
 import { lstat, mkdir, open, readFile, realpath, unlink } from "node:fs/promises";
 import path from "node:path";
 import { repoSlugFor } from "./_gate-artifact-paths.mjs";
@@ -39,8 +41,66 @@ export async function authenticateOriginalPlan({ plan, canonical, receiptTmpRoot
   return order;
 }
 
+const LOCK_IDENTITY = /^f\d+-[a-f0-9]{8}$/;
+const lockHeld = (message, recovery) => Object.assign(new Error(message), { refusal: "emission_lock_held", recovery });
+const pidAlive = (pid) => { try { process.kill(pid, 0); return true; } catch (error) { return error.code !== "ESRCH"; } };
+// Pids of processes holding the file open, or null when lsof cannot run (exit 1 with no output and no stderr means no holder; exit 1 with stderr is a status error).
+const lockHolders = (lockPath, env) => {
+  const run = spawnSync("lsof", ["-t", "--", lockPath], { encoding: "utf8", env, timeout: 10_000 });
+  return run.error || ![0, 1].includes(run.status) || (run.status === 1 && run.stderr) ? null : run.stdout.split("\n").filter(Boolean);
+};
+
+// Takes the lock, reclaiming a dead or (with the flag) unheld owner's lock first. Returns the handle and the reclaimed owner.
+async function takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, env }) {
+  const record = { pid: process.pid, host: os.hostname(), startedAt: new Date().toISOString(), executionIdentity };
+  const create = async () => {
+    const handle = await open(lockPath, "wx");
+    try { await handle.writeFile(`${JSON.stringify(record)}\n`); } catch (error) {
+      await handle.close();
+      await unlink(lockPath).catch(() => {});
+      throw error;
+    }
+    return handle;
+  };
+  try { return { lock: await create() }; } catch (error) { if (error.code !== "EEXIST") throw error; }
+  const nonFile = () => lockHeld(`emission lock ${lockPath} is not a regular file`, `operator: remove the non-file at ${lockPath} and re-run the emit command`);
+  // A finishing owner or a concurrent reclaimer after the first EEXIST is a typed refusal; a non-file at the lock path is a persistent operator refusal.
+  try { return await reclaim(); } catch (error) {
+    if (["EISDIR", "ELOOP"].includes(error.code)) throw nonFile();
+    if (["ENOENT", "EEXIST"].includes(error.code)) throw lockHeld(`emission lock ${lockPath} changed during the reclaim check`, "re-run the same emit command");
+    throw error;
+  }
+  async function reclaim() {
+    // A FIFO would block the open below, so a non-regular lock path refuses first.
+    const info = await lstat(lockPath);
+    if (!info.isFile()) throw nonFile();
+    const lockFile = await open(lockPath, constants.O_RDONLY | constants.O_NOFOLLOW);
+    const raw = await lockFile.readFile("utf8").finally(() => lockFile.close());
+    let owner = null;
+    try { const parsed = JSON.parse(raw); if (parsed && typeof parsed === "object") owner = parsed; } catch { /* an empty or garbled lock has no owner */ }
+    const hostClaim = typeof owner?.host === "string" && owner.host !== "";
+    const valid = Number.isInteger(owner?.pid) && owner.pid > 0 && hostClaim && LOCK_IDENTITY.test(owner.executionIdentity);
+    const message = `emission lock ${lockPath} is held${owner ? ` by ${JSON.stringify(owner)}` : " with no owner record"}`;
+    if (hostClaim && owner.host !== record.host) {
+      throw lockHeld(message, `operator: on host ${owner.host}, confirm with lsof that no process holds ${lockPath}, delete it there and re-run the emit command`);
+    }
+    if (!(valid && !pidAlive(owner.pid))) {
+      const probe = `when \`lsof ${lockPath}\` lists no process, re-run the emit command with --reclaim-stale-lock`;
+      if (!reclaimStaleLock) throw lockHeld(message, valid ? `wait for pid ${owner.pid} to exit and re-run the same emit command, or ${probe}` : probe);
+      const holders = lockHolders(lockPath, env);
+      if (!holders) throw lockHeld(message, `operator: install lsof, or confirm no emitter holds ${lockPath}, delete it and re-run the emit command`);
+      if (holders.length) throw lockHeld(message, `wait for pid ${holders.join(", ")} to exit and re-run the same emit command`);
+    }
+    // Concurrent reclaimers are not serialized here: the ownership recheck before publication refuses a capture whose lock another reclaimer replaced.
+    if (!same(info, await lstat(lockPath))) throw Object.assign(new Error("lock replaced"), { code: "EEXIST" });
+    if (valid) await unlink(path.join(dir, `fixer-emit-plan.json.tmp-${owner.executionIdentity}`)).catch((error) => { if (error.code !== "ENOENT") throw error; });
+    await unlink(lockPath);
+    return { lock: await create(), staleLockReclaimed: { owner } };
+  }
+}
+
 // This lock coordinates current emitters only; obsolete tools do not participate.
-export async function beginFixerEmission(dir) {
+export async function beginFixerEmission(dir, { executionIdentity, reclaimStaleLock = false, env = process.env } = {}) {
   const directories = new Map();
   const files = new Map();
   async function directory(target, create = true) {
@@ -59,7 +119,7 @@ export async function beginFixerEmission(dir) {
   }
   await directory(dir);
   const lockPath = path.join(dir, ".fixer-emission.lock");
-  const lock = await open(lockPath, "wx");
+  const { lock, staleLockReclaimed } = await takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, env });
   const owned = await lock.stat();
   async function read(file) {
     await directory(path.dirname(file), false);
@@ -78,6 +138,7 @@ export async function beginFixerEmission(dir) {
   }
   return {
     read,
+    staleLockReclaimed,
     async preserve(canonical, emissionTmpRoot, receiptTmpRoot) {
       const bytes = await read(canonical);
       if (!bytes) return;
