@@ -552,7 +552,7 @@ function buildLinkedPrBatchQueryArgs({ owner, name, issues }) {
   return ["api", "graphql", "--field", `owner=${owner}`, "--field", `name=${name}`, "--field", `query=${query}`];
 }
 
-// Batched detectLinkedIssuePr: one aliased query per 50 issues. Returns Map<issue, hasOpenLinkedPr>.
+// Batched detectLinkedIssuePr: one aliased query per 50 issues. Returns Map<issue, selected open PR number | null>.
 // An errored alias, or a chunk whose stdout carries no `data`, leaves those issues out of the map.
 export async function detectLinkedIssuePrs({ repo, issues }, { env = process.env, ghCommand = "gh", runChild = defaultRunChild } = {}) {
   const { owner, name } = parseRepoSlug(repo);
@@ -575,7 +575,7 @@ export async function detectLinkedIssuePrs({ repo, issues }, { env = process.env
       if (!connection) continue;
       if (connection.pageInfo?.hasNextPage) {
         try {
-          result.set(n, (await detectLinkedIssuePr({ repo, issue: n }, { env, ghCommand, runChild })).hasOpenLinkedPr);
+          result.set(n, (await detectLinkedIssuePr({ repo, issue: n }, { env, ghCommand, runChild })).prNumber);
         } catch {
           // Leave this issue out of the map: it stays inert.
         }
@@ -587,7 +587,7 @@ export async function detectLinkedIssuePrs({ repo, issues }, { env = process.env
         const candidate = normalized && normalizeSameRepoCandidate(normalized, repo, "OPEN");
         if (candidate) candidates.push(candidate);
       }
-      result.set(n, selectLinkedIssuePr(candidates) !== null);
+      result.set(n, selectLinkedIssuePr(candidates)?.prNumber ?? null);
     }
   }
   return result;

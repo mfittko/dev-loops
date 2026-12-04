@@ -1776,10 +1776,10 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   // so a slow or hung gh reconcile can never delay the startup result.
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   // Best-effort startup self-heal — converge the board from live GitHub
-  // state so merged→Done / ready→In Progress land deterministically. Gated on a
-  // configured board so it never shells out to gh in the no-.devloops unit tests;
-  // never writes stdout, never changes exit code, never throws. Skips
-  // --input/--plan-file/--spike modes.
+  // state: it moves merged or closed items to Done and moves nothing to In
+  // Progress or Next Up. Gated on a configured board so it never shells out to
+  // gh in the no-.devloops unit tests; never writes stdout, never changes exit
+  // code, never throws. Skips --input/--plan-file/--spike modes.
   if (shouldRunStartupReconcile(options)) {
     let reconcileRoot = sessionCwd;
     try {
