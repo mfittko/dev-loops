@@ -1,4 +1,4 @@
-import { test } from "bun:test";
+import { setDefaultTimeout, test } from "bun:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, realpathSync, renameSync, rmSync, writeFileSync } from "node:fs";
@@ -6,6 +6,9 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { mergePr, main } from "../../scripts/github/merge-pr.mjs";
 import { captureStream, initGitFixture } from "../_helpers.mjs";
+
+// Each case builds real git repos, which can outlast the shared per-test ceiling under CI load.
+setDefaultTimeout(30000);
 
 // Post-merge steps run by merge-pr.mjs against real temp git repos (a bare
 // origin, a main checkout, a linked worktree under tmp/worktrees/dev-loops/),
