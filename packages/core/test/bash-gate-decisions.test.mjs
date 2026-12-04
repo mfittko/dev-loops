@@ -933,6 +933,11 @@ const MERGE_RUN_FORMS = [
   `sed -n 1p ${MERGE_PATH} \`printf -- -i\``,
   `sed -n 1p ${MERGE_PATH} {-i,}`,
   `sed -n 1p ${MERGE_PATH} [-]i`,
+  `sed -n 1p ${MERGE_PATH} ?i`,
+  `sed -n 1p ${MERGE_PATH} *i`,
+  `sed -n 1p ${MERGE_PATH} ${MERGE_PATH}(e:'reply=-i':)`,
+  `sed -n 1p ${MERGE_PATH} @(-i)`,
+  `sed -n 1p ${MERGE_PATH} ~/x`,
   // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
   `git -C /w add ${MERGE_PATH}`,
   `git add ${MERGE_PATH}`,
