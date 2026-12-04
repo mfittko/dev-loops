@@ -42,6 +42,9 @@ const BASE = Object.freeze({
   readyGate: null,
 });
 
+const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.";
+const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` endpoint and the `mergePullRequest` and `enablePullRequestAutoMerge` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
+
 /**
  * One triggering fixture per registered rule, in EVALUATION ORDER — one entry per reason VARIANT, so
  * a rule with two actor-scoped reason texts (COORDINATOR-VERIFY-BOUNDARY) appears twice.
@@ -105,6 +108,11 @@ const RULE_FIXTURES = [
     reason: "git stash blocked: refs/stash is shared across every worktree over this repo's one .git directory, so a stash can pop into a different worktree. Use `git diff` (or `git diff --staged`), save changes to a patch file, or use a separate scratch worktree instead of stashing.",
   },
   {
+    id: "WORKTREE-SUBAGENT-PUSH-GUARD",
+    facts: { ...BASE, role: "developer", command: "git push --force origin b" },
+    reason: PUSH_REASON,
+  },
+  {
     id: "RAW-GH-WRAPPER-ONLY",
     facts: { ...BASE, command: "gh issue view 5" },
     reason: "RAW-GH-WRAPPER-ONLY: raw `gh issue view` is blocked because `scripts/github/view-issue.mjs` is the sanctioned wrapper. Run it through `dev-loops-run`; it takes `--repo`.",
@@ -124,6 +132,11 @@ const RULE_FIXTURES = [
     id: "RAW-GH-PR-MERGE-BYPASS",
     facts: { ...BASE, command: "gh pr merge 5" },
     reason: "gh pr merge is forbidden: route the merge through the sanctioned wrapper `node scripts/github/merge-pr.mjs --repo <owner/name> --pr 5 --human-approved-by <login>`, which runs the full precondition set fail-closed (mandatory approver, merge class, fresh approval) — a raw `gh pr merge` bypasses those (RAW-GH-PR-MERGE-BYPASS).",
+  },
+  {
+    id: "RAW-GH-PR-MERGE-BYPASS",
+    facts: { ...BASE, command: "gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge" },
+    reason: API_MERGE_REASON,
   },
   {
     id: "GATE-COMMENT-DRAFT-REQUIREMENTS",
@@ -350,8 +363,16 @@ const ORDER_PAIRS = [
   },
   {
     earlier: "WORKTREE-NO-STASH",
+    later: "WORKTREE-SUBAGENT-PUSH-GUARD",
+    facts: { ...BASE, role: "developer" },
+    command: "git stash && git push --force origin b",
+    laterOnly: "git push --force origin b",
+  },
+  {
+    earlier: "WORKTREE-SUBAGENT-PUSH-GUARD",
     later: "RAW-GH-WRAPPER-ONLY",
-    command: "git stash && gh issue view 5",
+    facts: { ...BASE, role: "developer" },
+    command: "git push --force origin b && gh issue view 5",
     laterOnly: "gh issue view 5",
   },
   {
@@ -1058,6 +1079,64 @@ test("a subagent command naming merge-preconditions.md is allowed (issue 2500)",
     "rg -n approve .claude/skills/docs/merge-preconditions.md",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", command }), null, command);
+  }
+});
+
+const API_MERGE_DENIED = [
+  "gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge",
+  "gh api pulls/5/merge",
+  "gh api https://api.github.com/repos/mfittko/dev-loops/pulls/5/merge",
+  "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+  "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+];
+
+test("a raw gh api merge form is denied for the main agent and a subagent with the escalate marker", () => {
+  for (const role of [null, "developer"]) {
+    for (const command of API_MERGE_DENIED) {
+      const decision = decideBashGateDeny({ ...BASE, role, command });
+      assert.equal(decision?.ruleId, "RAW-GH-PR-MERGE-BYPASS", `${role} ${command}`);
+      assert.match(decision.reason, /merge-pr\.mjs/);
+      assert.equal(decision.reason.split("\n").at(-1).startsWith("stop: escalate; RAW-GH-PR-MERGE-BYPASS"), true);
+    }
+  }
+});
+
+test("a gh api read, a graphql read and a proven-foreign merge path stay allowed", () => {
+  for (const command of [
+    "gh api repos/mfittko/dev-loops/pulls/5",
+    "gh api repos/mfittko/dev-loops/pulls/5/reviews",
+    "gh api graphql -f query='{ viewer { login } }'",
+    "gh api repos/other/repo/pulls/5/merge",
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
+});
+
+test("a guarded subagent git push is denied with the escalate marker", () => {
+  for (const command of [
+    "git push --force origin b", "git push --force-with-lease origin b", "git push -f origin b", "git push -d origin b",
+    "git push -fu origin b", "git push --delete origin b", "git push --no-verify origin b", "git push origin +b",
+    "git push origin :b", "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+  ]) {
+    const decision = decideBashGateDeny({ ...BASE, role: "developer", command });
+    assert.equal(decision?.ruleId, "WORKTREE-SUBAGENT-PUSH-GUARD", command);
+    assert.equal(decision.reason.split("\n").at(-1).startsWith("stop: escalate; WORKTREE-SUBAGENT-PUSH-GUARD"), true, command);
+  }
+});
+
+test("the legitimate subagent push and commit forms stay allowed", () => {
+  for (const command of [
+    "git push origin b", "git push -u origin b", "git push -q origin HEAD", "git push", "git -C /x push origin b",
+    "git push origin abc123:refs/heads/b", "git push origin HEAD:b", "DEVLOOPS_ALLOW_MAIN=1 git commit -m x",
+    "cat > f <<'EOF'\ngit push --force origin v1\nEOF", 'git commit -m "git push --force"',
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
+  }
+});
+
+test("the main agent keeps the release tag push and the main override", () => {
+  for (const command of ["git push origin v1.2.3", "git push origin :refs/tags/v1.2.3", "git push --force origin v1.2.3", "DEVLOOPS_ALLOW_MAIN=1 git push origin main"]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
   }
 });
 

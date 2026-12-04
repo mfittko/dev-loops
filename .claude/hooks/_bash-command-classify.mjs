@@ -310,7 +310,7 @@ const GIT_GLOBAL_OPTION_RUN =
 
 /**
  * Whether `command` contains a `git stash` invocation (any subcommand: bare,
- * `push`, `pop`, `apply`, `save`, `list`, ...) in ANY shell segment —
+ * `push`, `pop`, `apply`, `save`, ...; the read-only `list` and `show` are allowed) in ANY shell segment —
  * including behind an env-assignment/wrapper/path prefix and git global
  * options between `git` and `stash` (mirrors the `gh` classifiers' tolerance
  * in this file). Anchored per-segment, so `git stashed` or a path literal
@@ -321,7 +321,7 @@ const GIT_GLOBAL_OPTION_RUN =
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGitStash(command) {
-  const re = new RegExp(`^${SHELL_EXEC_PREFIX}git\\s+${GIT_GLOBAL_OPTION_RUN}stash(?:\\s|$)`, "i");
+  const re = new RegExp(`^${SHELL_EXEC_PREFIX}git\\s+${GIT_GLOBAL_OPTION_RUN}stash(?!\\s+(?:list|show)(?:\\s|$))(?:\\s|$)`, "i");
   return command
     .split(SHELL_SEGMENT_SEPARATOR)
     .some((segment) => re.test(segment.trim()));
@@ -1328,6 +1328,54 @@ export function commandRunsMergeScript(command) {
   });
   // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
   return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
+}
+
+const GUARDED_PUSH_OPTION_RE = /^(?:--force.*|--delete|--no-verify|-[^-]*[fd].*)$/;
+const GUARDED_PUSH_WRAPPERS = new Set(["env", "command", "exec"]);
+/**
+ * WORKTREE-SUBAGENT-PUSH-GUARD: whether the command runs a `git push` that rewrites or deletes remote history, skips hooks, or overrides the default-branch guard
+ * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
+ * Judged on shell words, so quoted text and heredoc bodies never match. Recurses into `$(...)` and backticks. The value after `git -C` or `-c` is skipped.
+ * An unterminated quote, backtick or `$(` fails closed on the raw text.
+ * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command and an earlier `export DEVLOOPS_ALLOW_MAIN=1` are not seen; extend when a lane shows one.
+ * @param {string} command @returns {boolean}
+ */
+export function commandContainsGuardedGitPush(command) {
+  const tok = tokenizeShellCommand(command);
+  if (tok.incomplete) {
+    return /\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(?:\s--force|\s--delete|\s--no-verify|\s-[^-\s]*[fd]|\s[+:]\S)|DEVLOOPS_ALLOW_MAIN=[^;&|\n]*\bgit\b[^;&|\n]*\bpush\b/.test(command);
+  }
+  const guarded = (words) => {
+    const ws = words.filter((w) => !w.op);
+    let i = 0;
+    let allowMain = false;
+    while (i < ws.length && (ENV_ASSIGNMENT_WORD_RE.test(ws[i].raw) || GUARDED_PUSH_WRAPPERS.has(ws[i].value))) {
+      allowMain ||= ws[i].value.startsWith("DEVLOOPS_ALLOW_MAIN=");
+      i++;
+    }
+    if (ws[i]?.value.split("/").pop() !== "git") return false;
+    i++;
+    while (i < ws.length && ws[i].value.startsWith("-")) i += /^-[Cc]$/.test(ws[i].value) ? 2 : 1;
+    if (ws[i]?.value !== "push") return false;
+    return allowMain || ws.slice(i + 1).some((w) => GUARDED_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
+  };
+  const walk = (segments) => segments.some((seg) => guarded(seg.words) || seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))));
+  return tok.ticks.some((t) => commandContainsGuardedGitPush(t.slice(1, -1))) || walk(tok.segments);
+}
+
+/**
+ * RAW-GH-PR-MERGE-BYPASS (`gh api` half): a `gh api` call to `pulls/<n>/merge` on the managed repo (bare path, `repos/<slug>/` path or absolute URL, any method, query ignored),
+ * or a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`. A path that names a proven-foreign repo passes.
+ * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) is not seen; extend when a lane shows one.
+ * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
+ */
+export function commandContainsGhApiMerge(command, managedSlug = null) {
+  const re = managedGhApiPathRegex(`pulls/\\d+/merge$`, managedSlug);
+  return extractGhApiEndpointSegments(command).some(({ segment, endpoint }) => {
+    if (!endpoint) return false;
+    if (/^graphql$/i.test(endpoint)) return /mergePullRequest|enablePullRequestAutoMerge/i.test(segment);
+    return re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""));
+  });
 }
 
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;

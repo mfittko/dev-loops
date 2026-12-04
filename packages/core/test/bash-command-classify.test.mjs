@@ -31,6 +31,8 @@ import {
   commandContainsRawExternalWrite,
   extractRepoFlagsFromExternalWriteSegments,
   commandContainsGitStash,
+  commandContainsGhApiMerge,
+  commandContainsGuardedGitPush,
   extractGhApiEndpointSegments,
   commandContainsSubIssueAdHocBypass,
   commandContainsReplyResolveBypass,
@@ -427,6 +429,49 @@ test("commandContainsGitStash does not false-positive on stashed/quoted/embedded
   assert.equal(commandContainsGitStash("git stashed"), false);
   assert.equal(commandContainsGitStash('git commit -m "git stash"'), false);
   assert.equal(commandContainsGitStash('echo "/tmp/git stash notes.txt"'), false);
+});
+
+test("commandContainsGitStash allows the read-only list and show, and denies every other form", () => {
+  for (const c of ["git stash list", "git stash show -p", "git -C /tmp stash list"]) assert.equal(commandContainsGitStash(c), false, c);
+  for (const c of ["git stash", "git stash push", "git stash pop", "git stash apply", "git stash drop", "git stash clear", "git stash save x"]) {
+    assert.equal(commandContainsGitStash(c), true, c);
+  }
+});
+
+test("commandContainsGuardedGitPush matches the history-rewrite, delete, hook-bypass and main-override forms", () => {
+  for (const c of [
+    "git push --force origin b", "git push --force-with-lease origin b", "git push --force-with-lease=b:abc origin b",
+    "git push --force-if-includes origin b", "git push -f origin b", "git push -d origin b", "git push -fu origin b",
+    "git push --delete origin b", "git push --no-verify origin b", "git push origin +b", "git push origin :b",
+    "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "git -C /x push --force origin b", "echo $(git push -f origin b)", "git status && git push --force origin b",
+    'git push "--force" origin b', 'git push --force "unterminated',
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+});
+
+test("commandContainsGuardedGitPush leaves the legitimate push forms and quoted text alone", () => {
+  for (const c of [
+    "git push origin b", "git push -u origin b", "git push -q origin HEAD", "git push", "git -C /x push origin b",
+    "git push origin abc123:refs/heads/b", "git push origin HEAD:b", "DEVLOOPS_ALLOW_MAIN=1 git commit -m x",
+    "cat > f <<'EOF'\ngit push --force origin v1\nEOF", 'git commit -m "git push --force"', "git -c k=-f push origin b",
+    "git log --force", "echo git push --force",
+  ]) assert.equal(commandContainsGuardedGitPush(c), false, c);
+});
+
+test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL merge mutations", () => {
+  for (const c of [
+    "gh api -X PUT repos/o/r/pulls/5/merge", "gh api pulls/5/merge", "gh api https://api.github.com/repos/o/r/pulls/5/merge",
+    "gh api repos/o/r/pulls/5/merge?x=1", "gh api graphql -f query='mutation { mergePullRequest(input:{}) { id } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{}) { id } }'",
+    "gh api graphql -f query='mutation { MERGEPULLREQUEST }'",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+});
+
+test("commandContainsGhApiMerge leaves reads and a proven-foreign repo alone", () => {
+  for (const c of [
+    "gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/reviews", "gh api graphql -f query='{ viewer { login } }'",
+    "gh api repos/other/x/pulls/5/merge",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
 });
 
 // ---------------------------------------------------------------------------

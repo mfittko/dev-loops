@@ -402,7 +402,10 @@ patch.diff`) if they need to survive a checkout, or use a separate scratch workt
 rather than stashing. The Claude Code PreToolUse Bash gate blocks `git stash` outright on this
 repo — including behind an env-assignment, a `command`/`env`/`exec` wrapper, a path to the `git`
 binary, or leading git global options (`-C`, `-c`, `--git-dir=`, `--work-tree=`) between `git` and
-`stash`.
+`stash`. The read-only `git stash list` and `git stash show` are allowed.
+
+<!-- rule: WORKTREE-SUBAGENT-PUSH-GUARD -->
+`WORKTREE-SUBAGENT-PUSH-GUARD`: A subagent MUST NOT run a `git push` with `--force*`, a single-dash option word that contains `f` or `d`, `--delete`, `--no-verify`, a `+` or `:` refspec or a `DEVLOOPS_ALLOW_MAIN=` assignment; the orchestrator runs these forms, and the main agent keeps them. The PreToolUse Bash gate denies them for a subagent on this repo and reads shell words, so quoted text and heredoc bodies never match. The guard does not see `bash -c`, `eval`, aliases, a variable-assembled command, an `export DEVLOOPS_ALLOW_MAIN=1` in an earlier segment or a GraphQL query read from a file (`-F query=@file`, `--input`).
 
 ## Stale base remedy
 

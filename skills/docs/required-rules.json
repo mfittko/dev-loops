@@ -1302,6 +1302,11 @@
       "enforcement": "doc"
     },
     {
+      "id": "WORKTREE-SUBAGENT-PUSH-GUARD",
+      "enforcement": "agent",
+      "enforcementNote": "Agent discipline across harnesses; the Claude PreToolUse Bash gate additionally refuses a guarded git push from a subagent."
+    },
+    {
       "id": "WORKTREE-WRONG-CHECKOUT-GUARD",
       "enforcement": "runtime"
     },
