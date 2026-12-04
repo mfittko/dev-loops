@@ -24,10 +24,10 @@ const POLICY_KEYS = [
   "COORDINATOR-VERIFY-BOUNDARY", "OPS-EDITOR-TOOL-WRITES", "COORDINATOR_DELEGATION_BOUNDARY", "GATE_COORDINATOR_REQUIRED", "JUDGE_READ_BOUNDARY",
   "FIXER_PULL_LINE", "JUDGE_WRITE_BOUNDARY", "WORKTREE-WRONG-CHECKOUT-GUARD", "FIXER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
-  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT",
+  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER",
 ];
 const STOP_KEYS = [
-  "UNRESOLVE_OWNER", "MERGE_PR_OWNER", "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
+  "UNRESOLVE_OWNER", "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
   "SUBAGENT_EXTERNAL_WRITE", "MAIN_AGENT_READONLY_BOUNDARY", "FIXER_MUTATION_BOUNDARY", "MERGE-ASK-APPROVAL", "HOOK_GUARD_FAILED",
 ];
 
@@ -114,6 +114,11 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
     assert.equal(lines.at(-1), expected, `${id} last line`);
     assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, `${id} carries one marker line`);
   }
+});
+
+test("the merge owner deny ends with a policy-hook line that names the Read tool (issue 3812)", () => {
+  const last = FIXTURES.MERGE_PR_OWNER().split("\n").at(-1);
+  assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator");
 });
 
 test("the deny-site count is pinned, so a new deny site must join the fixture table", () => {
