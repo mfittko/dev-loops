@@ -1,17 +1,18 @@
-import { describe, it } from "bun:test";
+import { afterAll, describe, it } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { main, gatherLiveFacts } from "../../scripts/projects/reconcile-queue.mjs";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadRunnerCoordinationState, recordExitSignalForRunner, releaseRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
+import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
-// Facts consumed by planReconcile via deriveReconcileColumn. A ready open
-// non-draft linked PR on an open issue derives → In Progress.
-const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false };
+// Facts consumed by planReconcile. An open linked PR with no live claim.
+const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: false };
+const LIVE_LINKED_PR = { ...READY_LINKED_PR, liveClaim: true };
 // Nothing to derive (no linked PR) → untouched.
 const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null };
-// An open DRAFT linked PR now derives → In Progress (a runner owns it, #2029).
-const DRAFT_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: true };
+const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null };
 
 const READY_LINKED_PR_NO_DRAFT = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: null };
 
@@ -23,6 +24,10 @@ const crossRef = (number, willCloseTarget = true) => ({
   willCloseTarget,
   source: { __typename: "PullRequest", number, state: "OPEN", url: `https://github.com/o/r/pull/${number}`, repository: { nameWithOwner: "o/r" } },
 });
+
+const tmpDirs = [];
+const tmp = () => { const d = mkdtempSync(path.join(tmpdir(), "reconcile-claims-")); tmpDirs.push(d); return d; };
+afterAll(() => { for (const d of tmpDirs) rmSync(d, { recursive: true, force: true }); });
 
 // Run main() with fully injected deps so no network / gh / .devloops is needed.
 // cwd omitted → loadStateColumnMap falls back to the AC1 default column names,
@@ -40,19 +45,16 @@ function run({ items, facts, moveCalls }) {
 }
 
 describe("reconcile-queue main (#1069)", () => {
-  it("#1057-shaped: Backlog issue with a ready linked PR → one move to In Progress by item node id", async () => {
+  it("a Backlog issue with an open linked PR and no claim stays in Backlog", async () => {
     const moveCalls = [];
     const result = await run({
       items: [{ itemId: "I_42", issueNumber: 42, prNumber: null, status: "Backlog" }],
       facts: [["I_42", READY_LINKED_PR]],
       moveCalls,
     });
-    assert.equal(result.ok, true);
-    assert.equal(result.moved, 1);
-    assert.equal(moveCalls.length, 1);
-    // Move is applied by the stable node id, not the bare number.
-    assert.deepEqual(moveCalls[0], { repo: "o/r", project: "7", projectTitle: undefined, item: "I_42", toColumn: "In Progress" });
-    assert.deepEqual(result.reconciled, [{ number: 42, from: "Backlog", to: "In Progress", ok: true }]);
+    assert.equal(result.moved, 0);
+    assert.equal(result.unchanged, 1);
+    assert.equal(moveCalls.length, 0);
   });
 
   it("multi-repo number collision: two items share number 5 but each moves by its own itemId", async () => {
@@ -64,19 +66,19 @@ describe("reconcile-queue main (#1069)", () => {
       ],
       facts: [
         ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
-        ["I_issB", READY_LINKED_PR],
+        ["I_issB", CLOSED_ISSUE],
       ],
       moveCalls,
     });
     assert.equal(result.moved, 2);
     const byItem = new Map(moveCalls.map((c) => [c.item, c.toColumn]));
     assert.equal(byItem.get("I_prA"), "Done");
-    assert.equal(byItem.get("I_issB"), "In Progress");
+    assert.equal(byItem.get("I_issB"), "Done");
   });
 
   it("idempotent: item already In Progress → no moves, and a second run also moves nothing", async () => {
     const items = [{ itemId: "I_42", issueNumber: 42, prNumber: null, status: "In Progress" }];
-    const facts = [["I_42", READY_LINKED_PR]];
+    const facts = [["I_42", LIVE_LINKED_PR]];
 
     const first = [];
     const r1 = await run({ items, facts, moveCalls: first });
@@ -103,17 +105,15 @@ describe("reconcile-queue main (#1069)", () => {
     assert.equal(moveCalls.length, 0);
   });
 
-  it("#2029: a Next Up item with an open draft linked PR → one move to In Progress (leaves the pickup column)", async () => {
+  it("a Next Up item with an open draft linked PR stays in Next Up", async () => {
     const moveCalls = [];
     const result = await run({
       items: [{ itemId: "I_9", issueNumber: 9, prNumber: null, status: "Next Up" }],
-      facts: [["I_9", DRAFT_LINKED_PR]],
+      facts: [["I_9", { ...READY_LINKED_PR, prIsDraft: true }]],
       moveCalls,
     });
-    assert.equal(result.ok, true);
-    assert.equal(result.moved, 1);
-    assert.equal(moveCalls.length, 1);
-    assert.equal(moveCalls[0].toColumn, "In Progress");
+    assert.equal(result.moved, 0);
+    assert.equal(moveCalls.length, 0);
   });
 
   it("gatherLiveFacts with doneColumn skips a Done-status item but still gathers a non-Done item", async () => {
@@ -148,8 +148,8 @@ describe("reconcile-queue main (#1069)", () => {
     ];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: null });
-    assert.deepEqual(facts.get("C"), { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null });
-    assert.deepEqual(facts.get("L"), { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: null });
+    assert.deepEqual(facts.get("C"), CLOSED_ISSUE);
+    assert.deepEqual(facts.get("L"), READY_LINKED_PR_NO_DRAFT);
     assert.deepEqual(facts.get("N"), UNTOUCHED);
   });
 
@@ -175,21 +175,23 @@ describe("reconcile-queue main (#1069)", () => {
     assert.deepEqual(facts.get("I_done"), READY_LINKED_PR_NO_DRAFT);
   });
 
-  it("a failed batch query or missing contentState leaves items untouched and never fails the run", async () => {
+  it("a failed batch query or missing contentState is reported as a fact gap and never fails the run", async () => {
     const runChild = async () => ({ code: 1, stdout: "", stderr: "rate limited" });
     const items = [
       { itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog", contentState: "OPEN" },
       { itemId: "I_2", issueNumber: 2, prNumber: null, status: "Backlog" },
       { itemId: "P_3", issueNumber: null, prNumber: 3, status: "Backlog" },
+      { itemId: "I_4", issueNumber: 4, prNumber: null, status: "Backlog", contentState: "CLOSED" },
     ];
-    const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
-    assert.deepEqual(facts.get("I_1"), UNTOUCHED);
-    assert.deepEqual(facts.get("I_2"), UNTOUCHED);
-    assert.deepEqual(facts.get("P_3"), { itemKind: "pr", issueState: null, prState: null, prIsDraft: null });
+    const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild, cwd: tmp() });
     const moveCalls = [];
     const result = await run({ items, facts: [...facts], moveCalls });
     assert.equal(result.ok, true);
-    assert.equal(result.moved, 0);
+    assert.equal(result.moved, 1);
+    const gaps = result.reconciled.filter((e) => e.ok === false);
+    assert.deepEqual(gaps.map((g) => g.number).sort(), [1, 2, 3]);
+    assert.ok(gaps.every((g) => g.error && !("to" in g)));
+    assert.equal(result.unchanged, 0);
   });
 
   it("a 150-item board makes at most 15 gh calls and no issue view or pr view", async () => {
@@ -224,13 +226,13 @@ describe("reconcile-queue main (#1069)", () => {
     const moveCalls = [];
     const result = await main(
       { repo: "o/r", project: "7" },
-      { env: {}, runChild, skipTerminalColumn: true, moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
+      { env: {}, runChild, cwd: tmp(), skipTerminalColumn: true, moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
     );
     assert.equal(result.ok, true);
     assert.ok(calls.length <= 15, `made ${calls.length} gh calls`);
     assert.ok(calls.every((argv) => argv[0] !== "issue" && argv[0] !== "pr"));
-    // Issues 7 (chunk 1) and 120 (chunk 3) move to In Progress and the six merged PR items move to Done.
-    assert.equal(moveCalls.length, 8);
+    // Backlog issues 7 and 120 have idle open PRs and stay; the six merged PR items move to Done.
+    assert.equal(moveCalls.length, 6);
   });
 
   it("resolves .devloops boardTitle when --project is omitted and forwards projectTitle to list/move", async () => {
@@ -246,7 +248,7 @@ describe("reconcile-queue main (#1069)", () => {
           env: {},
           cwd: dir,
           listItems: async (a) => { listArgs.push(a); return { items: [{ itemId: "I_42", issueNumber: 42, prNumber: null, status: "Backlog" }] }; },
-          gatherFacts: async () => new Map([["I_42", READY_LINKED_PR]]),
+          gatherFacts: async () => new Map([["I_42", CLOSED_ISSUE]]),
           moveItem: async (a) => { moveCalls.push(a); return { ok: true }; },
         },
       );
@@ -292,7 +294,7 @@ describe("reconcile-queue main (#1069)", () => {
               nodes: [{
                 id: "PVTSSF_status",
                 name: "Status",
-                options: [{ id: "opt-backlog", name: "Backlog" }, { id: "opt-progress", name: "In Progress" }],
+                options: [{ id: "opt-backlog", name: "Backlog" }, { id: "opt-done", name: "Done" }],
               }],
             },
           },
@@ -327,13 +329,210 @@ describe("reconcile-queue main (#1069)", () => {
         env: {},
         runChild,
         listItems: async () => ({ items }),
-        gatherFacts: async () => new Map([[hyphenId, READY_LINKED_PR]]),
+        gatherFacts: async () => new Map([[hyphenId, CLOSED_ISSUE]]),
         // moveItem intentionally omitted → real move-queue-item main() runs.
       },
     );
 
     assert.equal(result.ok, true);
     assert.equal(result.moved, 1);
-    assert.deepEqual(result.reconciled, [{ number: 1196, from: "Backlog", to: "In Progress", ok: true }]);
+    assert.deepEqual(result.reconciled, [{ number: 1196, from: "Backlog", to: "Done", ok: true }]);
+  });
+
+  describe("claim-aware In Progress to Next Up", () => {
+    const HOUR = 60 * 60 * 1000;
+    const noGh = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: {} } }), stderr: "" });
+    const prItem = (n, status = "In Progress") => ({ itemId: `P_${n}`, issueNumber: null, prNumber: n, status, contentState: "OPEN", url: `https://github.com/O/R/pull/${n}` });
+    const claim = (cwd, pr, now) => claimRunnerOwnership({ repo: "o/r", pr, runId: `run-${pr}`, cwd, now });
+
+    async function reconcile(items, cwd, runChild = noGh) {
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        { env: {}, runChild, cwd, listItems: async () => ({ items }), moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
+      );
+      return { result, moveCalls };
+    }
+
+    it("moves a PR item to Next Up for no record, a stale claim and an exit signal; a live claim stays", async () => {
+      const cwd = tmp();
+      assert.equal((await claim(cwd, 2, new Date(Date.now() - 3 * HOUR).toISOString())).ok, true);
+      assert.equal((await claim(cwd, 3)).ok, true);
+      assert.equal((await recordExitSignalForRunner({ repo: "o/r", pr: 3, runId: "run-3", cwd })).ok, true);
+      assert.equal((await claim(cwd, 4)).ok, true);
+      for (const pr of [2, 3]) {
+        const { state } = await loadRunnerCoordinationState({ repo: "o/r", pr, cwd });
+        assert.equal(describeRunnerLiveness(state, { maxAgeMs: resolveStaleRunnerMaxAgeMs({}, {}) }).stale, true);
+      }
+      const { result, moveCalls } = await reconcile([prItem(1), prItem(2), prItem(3), prItem(4)], cwd);
+      assert.deepEqual(
+        result.reconciled.map((e) => [e.number, e.to, e.ok]),
+        [[1, "Next Up", true], [2, "Next Up", true], [3, "Next Up", true]],
+      );
+      assert.deepEqual(moveCalls.map((c) => c.item), ["P_1", "P_2", "P_3"]);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("uses the PR number detectLinkedIssuePrs selects for an In Progress issue item", async () => {
+      const cwd = tmp();
+      await claim(cwd, 300);
+      const runChild = async () => ({
+        code: 0,
+        stdout: JSON.stringify({ data: { repository: { i10: batchTimeline([crossRef(300)]), i11: batchTimeline([crossRef(301)]) } } }),
+        stderr: "",
+      });
+      const items = [
+        { itemId: "I_10", issueNumber: 10, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/10" },
+        { itemId: "I_11", issueNumber: 11, prNumber: null, status: "In Progress", contentState: "OPEN", url: "https://github.com/o/r/issues/11" },
+      ];
+      const { result } = await reconcile(items, cwd, runChild);
+      // Issue 10 has a live claim on PR 300 and stays; issue 11 has no claim on PR 301.
+      assert.deepEqual(result.reconciled, [{ number: 11, from: "In Progress", to: "Next Up", ok: true }]);
+    });
+
+    it("one run over a mixed board moves only the merged PR, the closed issue and the stale In Progress issue", async () => {
+      const cwd = tmp();
+      const runChild = async () => ({
+        code: 0,
+        stdout: JSON.stringify({ data: { repository: {
+          i3: batchTimeline([crossRef(903)]), i4: batchTimeline([]), i5: batchTimeline([crossRef(905)]), i6: batchTimeline([crossRef(906)]),
+        } } }),
+        stderr: "",
+      });
+      const issue = (n, status, contentState = "OPEN") => ({ itemId: `I_${n}`, issueNumber: n, prNumber: null, status, contentState, url: `https://github.com/o/r/issues/${n}` });
+      const items = [
+        { itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress", contentState: "MERGED" },
+        issue(2, "In Progress", "CLOSED"),
+        issue(3, "In Progress"),
+        issue(4, "In Progress"),
+        issue(5, "Backlog"),
+        issue(6, "Next Up"),
+      ];
+      const { result } = await reconcile(items, cwd, runChild);
+      assert.deepEqual(
+        result.reconciled.map((e) => [e.number, e.to]),
+        [[1, "Done"], [2, "Done"], [3, "Next Up"]],
+      );
+      assert.equal(result.unchanged, 3);
+    });
+
+    it("the startup path (skipTerminalColumn) keeps an idle In Progress PR with no claim and still moves a merged PR to Done", async () => {
+      const cwd = tmp();
+      const items = [prItem(1), { ...prItem(2), contentState: "MERGED" }];
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        { env: {}, runChild: noGh, cwd, skipTerminalColumn: true, listItems: async () => ({ items }), moveItem: async (a) => { moveCalls.push(a); return { ok: true }; } },
+      );
+      assert.deepEqual(result.reconciled.map((e) => [e.number, e.to]), [[2, "Done"]]);
+      assert.deepEqual(moveCalls.map((c) => c.item), ["P_2"]);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("an unreadable claim record is a fact gap while the other items still move", async () => {
+      const cwd = tmp();
+      const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{ not json");
+      const { result, moveCalls } = await reconcile([prItem(1), prItem(2)], cwd);
+      assert.equal(result.moved, 1);
+      assert.equal(moveCalls[0].item, "P_1");
+      const gap = result.reconciled.find((e) => e.number === 2);
+      assert.equal(gap.ok, false);
+      assert.ok(gap.error.length > 0);
+      assert.equal("to" in gap, false);
+      assert.equal(result.unchanged, 0);
+    });
+
+    it("a Backlog card with an unreadable claim record stays unchanged with no gap", async () => {
+      const cwd = tmp();
+      const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{ not json");
+      const { result, moveCalls } = await reconcile([prItem(2, "Backlog")], cwd);
+      assert.deepEqual(result.reconciled, []);
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("without an In Progress column no claim is read and an unreadable record is no gap", async () => {
+      const cwd = tmp();
+      const file = defaultRunnerCoordinationFilePathForTarget({ repo: "o/r", pr: 2 }, cwd);
+      mkdirSync(path.dirname(file), { recursive: true });
+      writeFileSync(file, "{ not json");
+      const facts = (await gatherLiveFacts([prItem(2, "Backlog")], "o/r", { env: {}, runChild: noGh, cwd })).get("P_2");
+      assert.equal(facts.liveClaim, undefined);
+      assert.equal(facts.gap, undefined);
+    });
+
+    it("an In Progress PR item from another repository stays in In Progress", async () => {
+      const cwd = tmp();
+      const other = { ...prItem(9), url: "https://github.com/Other/Repo/pull/9" };
+      const { result, moveCalls } = await reconcile([other], cwd);
+      assert.deepEqual(result.reconciled, []);
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("an In Progress PR item with a null or non-github.com url stays in In Progress", async () => {
+      const cwd = tmp();
+      for (const url of [null, "", "not-a-url", "https://ghe.example.com/o/r/pull/12"]) {
+        const { result, moveCalls } = await reconcile([{ ...prItem(12), url }], cwd);
+        assert.deepEqual(result.reconciled, [], String(url));
+        assert.equal(moveCalls.length, 0);
+      }
+      const { result } = await reconcile([{ ...prItem(13), url: "https://github.com/O/R/issues/13" }], cwd);
+      assert.deepEqual(result.reconciled.map((e) => [e.number, e.to]), [[13, "Next Up"]]);
+    });
+
+    it("a claim taken between gatherFacts and the move keeps the card in In Progress", async () => {
+      const cwd = tmp();
+      const moveCalls = [];
+      const result = await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          runChild: noGh,
+          cwd,
+          listItems: async () => ({ items: [prItem(21)] }),
+          gatherFacts: async (...a) => {
+            const facts = await gatherLiveFacts(...a);
+            assert.equal(facts.get("P_21").liveClaim, false);
+            await claim(cwd, 21);
+            return facts;
+          },
+          moveItem: async (a) => { moveCalls.push(a); return { ok: true }; },
+        },
+      );
+      assert.equal(moveCalls.length, 0);
+      assert.equal(result.moved, 0);
+      assert.equal(result.unchanged, 1);
+    });
+
+    it("a Next Up move receives cwd so the refinement gate can run", async () => {
+      const cwd = tmp();
+      const optsSeen = [];
+      await main(
+        { repo: "o/r", project: "7" },
+        {
+          env: {},
+          runChild: noGh,
+          cwd,
+          listItems: async () => ({ items: [prItem(22)] }),
+          gatherFacts: gatherLiveFacts,
+          moveItem: async (a, o) => { optsSeen.push(o); return { ok: true }; },
+        },
+      );
+      assert.equal(optsSeen.length, 1);
+      assert.equal(optsSeen[0].cwd, cwd);
+    });
+
+    it("a released record on an In Progress PR item moves it to Next Up", async () => {
+      const cwd = tmp();
+      assert.equal((await claim(cwd, 5)).ok, true);
+      assert.equal((await releaseRunnerOwnership({ repo: "o/r", pr: 5, runId: "run-5", cwd })).ok, true);
+      const { result } = await reconcile([prItem(5)], cwd);
+      assert.deepEqual(result.reconciled, [{ number: 5, from: "In Progress", to: "Next Up", ok: true }]);
+    });
   });
 });

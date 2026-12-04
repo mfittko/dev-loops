@@ -568,11 +568,12 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
 
 // ── deriveReconcileColumn / planReconcile (#1069) ─────────────────────────
 
-test("deriveReconcileColumn: ready open non-draft PR → In Progress", () => {
-  assert.equal(
-    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "OPEN", prIsDraft: false }),
-    LOGICAL_COLUMN.IN_PROGRESS,
-  );
+test("deriveReconcileColumn: an open linked PR never derives In Progress", () => {
+  for (const itemKind of ["pr", "issue"]) {
+    for (const prIsDraft of [false, true, null]) {
+      assert.equal(deriveReconcileColumn({ itemKind, issueState: "OPEN", prState: "OPEN", prIsDraft }), null);
+    }
+  }
 });
 
 test("deriveReconcileColumn: merged PR → Done", () => {
@@ -586,28 +587,6 @@ test("deriveReconcileColumn: closed issue → Done", () => {
   assert.equal(
     deriveReconcileColumn({ itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null }),
     LOGICAL_COLUMN.DONE,
-  );
-});
-
-test("deriveReconcileColumn: open issue with open non-draft linked PR → In Progress", () => {
-  assert.equal(
-    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false }),
-    LOGICAL_COLUMN.IN_PROGRESS,
-  );
-});
-
-test("deriveReconcileColumn: open issue with draft linked PR → In Progress (#2029)", () => {
-  // A draft PR means a runner already owns the item; it must leave Next Up.
-  assert.equal(
-    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: true }),
-    LOGICAL_COLUMN.IN_PROGRESS,
-  );
-});
-
-test("deriveReconcileColumn: draft PR item itself → In Progress (#2029)", () => {
-  assert.equal(
-    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "OPEN", prIsDraft: true }),
-    LOGICAL_COLUMN.IN_PROGRESS,
   );
 });
 
@@ -632,13 +611,47 @@ test("deriveReconcileColumn: open issue with a MERGED linked PR → Done", () =>
   );
 });
 
+const OPEN_PR_NO_CLAIM = { itemKind: "pr", issueState: null, prState: "OPEN", prIsDraft: null, liveClaim: false };
+
+test("planReconcile: an In Progress item with an open PR and no live claim moves to Next Up", () => {
+  const items = [{ itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress" }];
+  const { moves, unchanged } = planReconcile(items, new Map([["P_1", OPEN_PR_NO_CLAIM]]), DEFAULT_STATE_COLUMN_NAMES);
+  assert.equal(unchanged, 0);
+  assert.deepEqual(moves, [{ itemId: "P_1", number: 1, from: "In Progress", to: "Next Up" }]);
+});
+
+test("planReconcile: a live claim, or a column other than In Progress, leaves the item in place", () => {
+  const items = [
+    { itemId: "P_live", issueNumber: null, prNumber: 1, status: "In Progress" },
+    { itemId: "P_backlog", issueNumber: null, prNumber: 2, status: "Backlog" },
+    { itemId: "P_nextup", issueNumber: null, prNumber: 3, status: "Next Up" },
+  ];
+  const facts = new Map([
+    ["P_live", { ...OPEN_PR_NO_CLAIM, liveClaim: true }],
+    ["P_backlog", OPEN_PR_NO_CLAIM],
+    ["P_nextup", OPEN_PR_NO_CLAIM],
+  ]);
+  const { moves, unchanged } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
+  assert.deepEqual(moves, []);
+  assert.equal(unchanged, 3);
+});
+
+test("planReconcile: a fact gap is reported with a reason and is not counted as unchanged", () => {
+  const items = [{ itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog" }];
+  const facts = new Map([["I_1", { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null, liveClaim: false, gap: "no contentState" }]]);
+  const { moves, unchanged, gaps } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
+  assert.deepEqual(moves, []);
+  assert.equal(unchanged, 0);
+  assert.deepEqual(gaps, [{ number: 1, error: "no contentState" }]);
+});
+
 test("planReconcile: idempotent — items already in derived column produce no moves", () => {
   const items = [
     { itemId: "I_a", issueNumber: 1, prNumber: null, status: "In Progress" },
     { itemId: "I_b", issueNumber: null, prNumber: 2, status: "Done" },
   ];
   const facts = new Map([
-    ["I_a", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false }],
+    ["I_a", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: true }],
     ["I_b", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
   ]);
   const { moves, unchanged } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
@@ -646,31 +659,21 @@ test("planReconcile: idempotent — items already in derived column produce no m
   assert.equal(unchanged, items.length);
 });
 
-test("planReconcile: #1057-shaped miss — Backlog issue with a ready linked PR reconciles in one move", () => {
-  const items = [{ itemId: "I_42", issueNumber: 42, prNumber: null, status: "Backlog" }];
-  const facts = new Map([
-    ["I_42", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false }],
-  ]);
-  const { moves, unchanged } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
-  assert.equal(unchanged, 0);
-  assert.deepEqual(moves, [{ itemId: "I_42", number: 42, from: "Backlog", to: "In Progress" }]);
-});
-
 test("planReconcile: multi-repo number collision — two items share a number but keyed by itemId each get their own move (order-independent)", () => {
-  // repo-A PR #5 (merged → Done) and repo-B issue #5 (open, ready linked PR →
-  // In Progress) share the bare number 5. Keying by itemId keeps them distinct.
+  // repo-A PR #5 (merged → Done) and repo-B issue #5 (closed →
+  // Done) share the bare number 5. Keying by itemId keeps them distinct.
   const items = [
     { itemId: "I_prA", issueNumber: null, prNumber: 5, status: "Backlog" },
     { itemId: "I_issB", issueNumber: 5, prNumber: null, status: "Backlog" },
   ];
   const facts = new Map([
     ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
-    ["I_issB", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false }],
+    ["I_issB", { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null }],
   ]);
   const { moves } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
   // Each item gets its own correct move regardless of iteration order.
   const byItemId = new Map(moves.map((m) => [m.itemId, m]));
   assert.deepEqual(byItemId.get("I_prA"), { itemId: "I_prA", number: 5, from: "Backlog", to: "Done" });
-  assert.deepEqual(byItemId.get("I_issB"), { itemId: "I_issB", number: 5, from: "Backlog", to: "In Progress" });
+  assert.deepEqual(byItemId.get("I_issB"), { itemId: "I_issB", number: 5, from: "Backlog", to: "Done" });
   assert.equal(moves.length, 2);
 });

@@ -1,6 +1,9 @@
 import { buildAdrTripwireField, buildSizeBudgetField } from "@dev-loops/core/loop/pr-gate-coordination";
 import { evaluateAdrTripwire } from "./check-adr-tripwire.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
+import { pathsMissingFromMatrix } from "../github/waive-adr-tripwire.mjs";
+
+const UNNAMED_CONTRACT_DOCS_REMEDY = "name each unnamedContractDocs path in backticks in a row of the linked issue's AC / DoD matrix, or revert the edit";
 
 /**
  * ADR-TRIPWIRE-EARLY-SURFACE: evaluate the ADR tripwire and the size budget
@@ -12,6 +15,7 @@ export async function evaluateEarlySurface({
   baseRefName,
   head,
   prBody = "",
+  issueBody,
   repoRoot = process.cwd(),
   evaluateAdrTripwireFn = evaluateAdrTripwire,
   evaluatePrSizeBudgetFn = evaluatePrSizeBudget,
@@ -22,5 +26,14 @@ export async function evaluateEarlySurface({
     settle(() => evaluateAdrTripwireFn({ base, head, prBody, repoRoot })),
     settle(() => evaluatePrSizeBudgetFn({ base, head, repoRoot })),
   ]);
-  return { adrTripwire: buildAdrTripwireField(adr), sizeBudget: buildSizeBudgetField(size) };
+  const adrTripwire = buildAdrTripwireField(adr);
+  if (adrTripwire.outcome === "block" && typeof issueBody === "string") {
+    const paths = adrTripwire.triggers.filter((t) => t?.type === "contract-doc").map((t) => t.path);
+    const { matrixInvalid, missing } = pathsMissingFromMatrix(paths, issueBody);
+    if (!matrixInvalid) {
+      adrTripwire.unnamedContractDocs = missing;
+      if (missing.length > 0) adrTripwire.remedies.push(UNNAMED_CONTRACT_DOCS_REMEDY);
+    }
+  }
+  return { adrTripwire, sizeBudget: buildSizeBudgetField(size) };
 }
