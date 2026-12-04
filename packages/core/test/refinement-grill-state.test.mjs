@@ -5,6 +5,7 @@ import {
   detectGrillProvenance,
   detectSimplicityReview,
   detectSpecChangedSinceGrill,
+  readSimplicityReview,
   parseSpecChangeFacts,
   SPEC_CHANGED_SINCE_GRILL_REASON,
   GRILL_STATE,
@@ -492,4 +493,63 @@ test("3462: a fenced Simplest design heading and a matrix-less body do not reach
 test("3462: the pr surface keeps its zero-iteration exit without the two simplicity facts", () => {
   const out = stateOf({ body: MATRIX, comments: [grilled()], surface: "pr" });
   assert.equal(out.state, GRILL_STATE.GRILL_CLEAN);
+});
+
+// Issue 3578: a singular count parses, and a refused line says why.
+const reviewOf = (line) => [grilled(line)];
+
+test("3578: finding and findings both parse at counts 0, 1 and 2 and reach grill_clean", () => {
+  for (const [n, c, r] of [[0, 0, 0], [1, 1, 0], [1, 0, 1], [2, 1, 1]]) {
+    for (const word of ["finding", "findings"]) {
+      const line = `simplicity-review: ${n} ${word}, ${c} corrected, ${r} rejected`;
+      assert.deepEqual(readSimplicityReview(reviewOf(line)), { reason: null, detail: null }, line);
+      assert.equal(detectSimplicityReview(reviewOf(line)), true, line);
+      assert.equal(stateOf({ body: REFINED, comments: reviewOf(line) }).state, GRILL_STATE.GRILL_CLEAN, line);
+    }
+  }
+});
+
+test("3578: malformed lines stay refused", () => {
+  const malformed = [
+    "simplicity-review: 1 findingss, 1 corrected, 0 rejected",
+    "simplicity-review: 1 Finding, 1 corrected, 0 rejected",
+    "simplicity-review: 1 finding,1 corrected, 0 rejected",
+    "simplicity-review:1 finding, 1 corrected, 0 rejected",
+    "simplicity-review: 1 finding, 1 correction, 0 rejected",
+    "simplicity-review: one finding, 1 corrected, 0 rejected",
+    "simplicity-review: 1 finding, 1 corrected, 0 rejected, waived",
+    "Simplicity-review: 1 finding, 1 corrected, 0 rejected",
+    " simplicity-review: 1 finding, 1 corrected, 0 rejected",
+  ];
+  for (const line of malformed) {
+    assert.equal(detectSimplicityReview(reviewOf(line)), false, line);
+    assert.notEqual(stateOf({ body: REFINED, comments: reviewOf(line) }).state, GRILL_STATE.GRILL_CLEAN, line);
+  }
+});
+
+test("3578: an unbalanced line gives simplicity_review_counts_mismatch with the line as detail", () => {
+  const line = "simplicity-review: 3 findings, 1 corrected, 0 rejected";
+  assert.deepEqual(readSimplicityReview(reviewOf(line)), { reason: "simplicity_review_counts_mismatch", detail: { line } });
+  const out = stateOf({ body: REFINED, comments: reviewOf(line) });
+  assert.deepEqual([out.state, out.reason, out.detail], [GRILL_STATE.DETECT_GAPS, "simplicity_review_counts_mismatch", { line }]);
+  assert.match(out.nextAction, /^Re-grill: add the "## Simplest design" section/);
+});
+
+test("3578: a present line that does not match gives simplicity_review_malformed with the trimmed line as detail", () => {
+  for (const [raw, line] of [
+    ["simplicity-review: 1 finding, 1 corrected, 0 rejected, waived", "simplicity-review: 1 finding, 1 corrected, 0 rejected, waived"],
+    ["  simplicity-review: 1 finding, 1 corrected, 0 rejected  ", "simplicity-review: 1 finding, 1 corrected, 0 rejected"],
+  ]) {
+    assert.deepEqual(readSimplicityReview(reviewOf(raw)), { reason: "simplicity_review_malformed", detail: { line } });
+    const out = stateOf({ body: REFINED, comments: reviewOf(raw) });
+    assert.deepEqual([out.state, out.reason, out.detail], [GRILL_STATE.DETECT_GAPS, "simplicity_review_malformed", { line }]);
+  }
+});
+
+test("3578: no line still gives simplicity_review_missing with null detail, and other branches carry null detail", () => {
+  assert.deepEqual(readSimplicityReview(reviewOf("")), { reason: "simplicity_review_missing", detail: null });
+  assert.deepEqual(readSimplicityReview([]), { reason: "simplicity_review_missing", detail: null });
+  assert.equal(stateOf({ body: REFINED, comments: reviewOf("") }).detail, null);
+  assert.equal(stateOf({ body: REFINED, comments: reviewOf(REVIEW_LINE) }).detail, null);
+  assert.equal(interpretRefinementGrillState({ loaded: true, detectRan: true, provenanceRecorded: true, simplestDesign: true }).reason, "simplicity_review_missing");
 });

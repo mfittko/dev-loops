@@ -106,7 +106,7 @@ const RESULTS_COMMENT_HEADING = `## ${RESULTS_COMMENT_TITLE}`;
 const BYPASS_LINE_RE = /^bypass: operator-authorized by @?([A-Za-z0-9][A-Za-z0-9-]{0,38})\s*$/i;
 
 // DESIGN-SIMPLEST-FIRST: the latest results comment records the simplicity review.
-const SIMPLICITY_REVIEW_LINE_RE = /^simplicity-review: (\d+) findings, (\d+) corrected, (\d+) rejected\s*$/m;
+const SIMPLICITY_REVIEW_LINE_RE = /^simplicity-review: (\d+) findings?, (\d+) corrected, (\d+) rejected\s*$/m;
 
 function normalizeCount(value) {
   return typeof value === "number" && Number.isFinite(value) && value > 0
@@ -304,10 +304,32 @@ function latestResultsBody(comments) {
   return latest;
 }
 
+const SIMPLICITY_REVIEW_PREFIX_RE = /^\s*simplicity-review:.*$/m;
+
+/**
+ * Read the latest results comment's `simplicity-review:` line. `reason` is null
+ * for a balanced line, else `simplicity_review_counts_mismatch`,
+ * `simplicity_review_malformed` or `simplicity_review_missing`; the first two
+ * carry `detail` `{ line }` (the trimmed line), every other result `null`. Pure.
+ *
+ * @param {Array<string|{body?: string, createdAt?: string}>} comments
+ * @returns {{reason: string|null, detail: {line: string}|null}}
+ */
+export function readSimplicityReview(comments) {
+  const body = latestResultsBody(comments) ?? "";
+  const match = SIMPLICITY_REVIEW_LINE_RE.exec(body);
+  if (match !== null) {
+    if (Number(match[1]) === Number(match[2]) + Number(match[3])) return { reason: null, detail: null };
+    return { reason: "simplicity_review_counts_mismatch", detail: { line: match[0].trim() } };
+  }
+  const present = SIMPLICITY_REVIEW_PREFIX_RE.exec(body);
+  if (present !== null) return { reason: "simplicity_review_malformed", detail: { line: present[0].trim() } };
+  return { reason: "simplicity_review_missing", detail: null };
+}
+
 /** True when the latest results comment records a `simplicity-review:` line whose findings are all corrected or rejected. */
 export function detectSimplicityReview(comments) {
-  const match = SIMPLICITY_REVIEW_LINE_RE.exec(latestResultsBody(comments) ?? "");
-  return match !== null && Number(match[1]) === Number(match[2]) + Number(match[3]);
+  return readSimplicityReview(comments).reason === null;
 }
 
 /**
@@ -357,8 +379,14 @@ export function normalizeGrillSnapshot(raw) {
     // `simplicity-review:` line in the latest results comment.
     simplestDesign: Boolean(raw.simplestDesign),
     simplicityReview: Boolean(raw.simplicityReview),
+    // The refusal behind a false `simplicityReview`: only the two new reasons carry a `{ line }` detail.
+    simplicityReviewFinding: SIMPLICITY_REVIEW_FINDING_REASONS.has(raw.simplicityReviewFinding?.reason)
+      ? { reason: raw.simplicityReviewFinding.reason, detail: raw.simplicityReviewFinding.detail ?? null }
+      : null,
   };
 }
+
+const SIMPLICITY_REVIEW_FINDING_REASONS = new Set(["simplicity_review_counts_mismatch", "simplicity_review_malformed"]);
 
 const PROVENANCE_MISSING_NEXT_ACTION =
   "Run the semantic gap pass on the loaded spec, then post the \"🔬 Grill / refinement results\" comment recording the outcome — including a zero-gap pass, which states that no gaps were found";
@@ -370,6 +398,8 @@ const REASON_NEXT_ACTIONS = {
   provenance_missing: PROVENANCE_MISSING_NEXT_ACTION,
   simplest_design_missing: SIMPLICITY_NEXT_ACTION,
   simplicity_review_missing: SIMPLICITY_NEXT_ACTION,
+  simplicity_review_counts_mismatch: SIMPLICITY_NEXT_ACTION,
+  simplicity_review_malformed: SIMPLICITY_NEXT_ACTION,
   [SPEC_CHANGED_SINCE_GRILL_REASON]: SPEC_CHANGED_NEXT_ACTION,
 };
 
@@ -377,13 +407,14 @@ const REASON_NEXT_ACTIONS = {
  * Deterministically interpret the current refinement-grill state.
  *
  * @param {object} snapshot
- * @returns {{state: string, allowedTransitions: string[], nextAction: string, reason: string|null, bypass: boolean}}
+ * @returns {{state: string, allowedTransitions: string[], nextAction: string, reason: string|null, detail: {line: string}|null, bypass: boolean}}
  */
 export function interpretRefinementGrillState(snapshot) {
   const s = normalizeGrillSnapshot(snapshot);
 
   let state;
   let reason = null;
+  let detail = null;
   let bypass = false;
 
   if (s.loadFailed) {
@@ -430,7 +461,8 @@ export function interpretRefinementGrillState(snapshot) {
       reason = "simplest_design_missing";
     } else if (s.surface === "issue" && !s.simplicityReview) {
       state = GRILL_STATE.DETECT_GAPS;
-      reason = "simplicity_review_missing";
+      reason = s.simplicityReviewFinding?.reason ?? "simplicity_review_missing";
+      detail = s.simplicityReviewFinding?.detail ?? null;
     } else if (s.provenanceBypass) {
       // A recorded bypass line still counts as recorded provenance.
       state = GRILL_STATE.GRILL_CLEAN;
@@ -451,6 +483,7 @@ export function interpretRefinementGrillState(snapshot) {
     allowedTransitions: [...GRILL_TRANSITIONS[state]],
     nextAction,
     reason,
+    detail,
     bypass,
   };
 }

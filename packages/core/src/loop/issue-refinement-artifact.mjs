@@ -24,10 +24,10 @@ import { extractSection, stripFencedCode } from "./markdown-sections.mjs";
 import {
   SPEC_CHANGED_SINCE_GRILL_REASON,
   detectGrillProvenance,
-  detectSimplicityReview,
   detectSpecChangedSinceGrill,
   fetchSpecChangeFacts,
   normalizeGrillSnapshot,
+  readSimplicityReview,
 } from "./refinement-grill-state.mjs";
 
 /**
@@ -1724,6 +1724,7 @@ export function diffPrBodyAgainstIssue({ prBody = "", issueBody = "" } = {}) {
  */
 export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEditedAt = null, commentsTruncated = false, surface = "issue", resolveLinkedDoc } = {}) {
   const provenance = detectGrillProvenance(comments);
+  const review = readSimplicityReview(comments);
   return normalizeGrillSnapshot({
     loaded: true,
     detectRan: true,
@@ -1733,7 +1734,8 @@ export function buildGrillFactsSnapshot({ body = "", comments = [], bodyLastEdit
     provenanceRecorded: provenance.provenanceRecorded,
     provenanceBypass: provenance.bypass,
     simplestDesign: Boolean(extractSection(stripFencedCode(body), "Simplest design")),
-    simplicityReview: detectSimplicityReview(comments),
+    simplicityReview: review.reason === null,
+    simplicityReviewFinding: review.reason === null ? null : review,
     specChangedSinceGrill: detectSpecChangedSinceGrill({ comments, bodyLastEditedAt, commentsTruncated }),
   });
 }
