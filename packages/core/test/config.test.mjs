@@ -12,6 +12,10 @@ import {
   FileConfigSchema,
   BUILT_IN_DEFAULTS,
   BLOCKING_SEVERITY_SPELLINGS,
+  DEFAULT_LABEL_ALLOWLIST,
+  assertLabelsAllowed,
+  loadLabelAllowlist,
+  resolveLabelAllowlist,
 } from "../src/config/config.mjs";
 import { backoffMaxConcurrent, LEGACY_SEVERITY_ALIASES } from "../src/loop/gate-fanin.mjs";
 import { NEUTRAL_RUN_ID_VAR, RUN_ID_MARKERS } from "../src/loop/run-context.mjs";
@@ -956,7 +960,61 @@ describe("BUILT_IN_DEFAULTS", () => {
       requireDraftFirst: false,
       devModeDefault: false,
       stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
+      labelAllowlist: DEFAULT_LABEL_ALLOWLIST,
     });
+  });
+
+  test("workflow.labelAllowlist (#3796): the default holds the 12 labels, a .devloops value replaces it, and assertLabelsAllowed refuses others", async () => {
+    assert.deepEqual([...DEFAULT_LABEL_ALLOWLIST], [
+      "prio:0", "prio:1", "prio:2", "prio:3", "gate:full", "bug", "enhancement", "documentation",
+      "workflow", "v2-input", "deslag:superseded", "deslag:rescope",
+    ]);
+    const dir = await mkdtemp(path.join(os.tmpdir(), "label-allowlist-"));
+    try {
+      const loaded = await loadDevLoopConfig({ repoRoot: dir });
+      assert.deepEqual([...resolveLabelAllowlist(loaded.config)], [...DEFAULT_LABEL_ALLOWLIST]);
+      await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, workflow: { labelAllowlist: ["custom"] } }));
+      const overridden = await loadDevLoopConfig({ repoRoot: dir });
+      assert.deepEqual([...resolveLabelAllowlist(overridden.config)], ["custom"]);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+    assert.doesNotThrow(() => assertLabelsAllowed(["bug"], ["bug"]));
+    // gh CSV-splits label arguments: a comma or quote in an allowlisted name must not pass.
+    assert.throws(() => assertLabelsAllowed(["bug,rogue"], ["bug,rogue"]), /comma or double quote/);
+    assert.throws(() => assertLabelsAllowed(['bu"g'], ['bu"g']), /comma or double quote/);
+    assert.throws(
+      () => assertLabelsAllowed(["bug", "rogue"], ["bug"]),
+      (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery)
+        && /use an allowed label, or operator: /.test(error.recovery),
+    );
+  });
+
+  test("loadLabelAllowlist (#3796): an unrelated invalid .devloops key rethrows the ConfigLoadFailedError with a recovery that does not blame workflow.labelAllowlist", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "label-allowlist-bad-"));
+    try {
+      await writeFile(path.join(dir, ".devloops"), JSON.stringify({ version: 1, strategy: "bogus-strategy", workflow: { labelAllowlist: ["bug"] } }));
+      await assert.rejects(
+        loadLabelAllowlist({ repoRoot: dir }),
+        (error) => error.name === "ConfigLoadFailedError" && error.configError !== undefined
+          && /\.devloops errors named in the message/.test(error.recovery) && !/workflow\.labelAllowlist/.test(error.recovery),
+      );
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("assertLabelsAllowed matches label names case-insensitively (#3796)", () => {
+    assert.doesNotThrow(() => assertLabelsAllowed(["Bug"], ["bug"]));
+    assert.doesNotThrow(() => assertLabelsAllowed(["bug"], ["BUG"]));
+  });
+
+  test("assertLabelsAllowed with an empty allowlist says no labels are allowed (#3796)", () => {
+    assert.throws(() => assertLabelsAllowed(["bug"], []), (error) => /no labels are allowed/.test(error.message) && !/allowed labels:/.test(error.message));
+  });
+
+  test("assertLabelsAllowed recovery says a configured allowlist replaces the default (#3796)", () => {
+    assert.throws(() => assertLabelsAllowed(["x"], ["bug"]), (error) => /replaces the default/.test(error.recovery));
   });
 });
 
@@ -1323,6 +1381,7 @@ describe("loader — graceful degradation", () => {
         requireDraftFirst: true,
         devModeDefault: false,
         stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
+        labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });
@@ -1922,6 +1981,7 @@ describe("loader — precedence", () => {
         requireDraftFirst: false,
         devModeDefault: true,
         stallDetection: { enabled: true, thresholdMinutes: 5, laneThresholdMinutes: 120 },
+        labelAllowlist: [...DEFAULT_LABEL_ALLOWLIST],
       });
     } finally {
       await rm(tmpDir, { recursive: true, force: true });

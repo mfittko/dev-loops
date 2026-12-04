@@ -555,6 +555,7 @@ const RAW_GH_CASES = [
   ["gh issue view 5", "scripts/github/view-issue.mjs"],
   ["gh issue list --state open", "scripts/github/list-issues.mjs"],
   ["gh pr view 5 --json state", "scripts/github/view-pr.mjs"],
+  ["gh label create rogue --color ff0000", "scripts/github/create-label.mjs --name"],
 ];
 
 test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wrapper as the compliant form", () => {

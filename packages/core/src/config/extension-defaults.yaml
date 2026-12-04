@@ -469,6 +469,20 @@ workflow:
     thresholdMinutes: 5
     # Stale-lane report (#1963): `loop info` flags a lane with no activity for this long.
     laneThresholdMinutes: 120
+  # Label allowlist (docs/decisions/3796-label-allowlist.md): the labels agent-run wrappers may add or create.
+  labelAllowlist:
+    - "prio:0"
+    - "prio:1"
+    - "prio:2"
+    - "prio:3"
+    - "gate:full"
+    - bug
+    - enhancement
+    - documentation
+    - workflow
+    - v2-input
+    - "deslag:superseded"
+    - "deslag:rescope"
 
 # Light-mode threshold for small local changes.
 localImplementation:

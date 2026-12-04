@@ -161,6 +161,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "view", wrapper: "scripts/github/view-issue.mjs", flags: "" },
   { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
   { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
+  { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
 ].map((row) => Object.freeze(row)));
 
 /**

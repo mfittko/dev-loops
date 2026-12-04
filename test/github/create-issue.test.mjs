@@ -65,7 +65,7 @@ test("createIssue: builds gh issue create args and parses issueNumber + url", as
   const { run, calls } = stubGh();
   const result = await createIssue(
     { repo: "o/n", title: "New", body: "Body", milestone: "v1", labels: ["bug"], assignees: ["me"] },
-    { run },
+    { run, loadAllowlist: async () => ["bug"] },
   );
   assert.deepEqual(result, { ok: true, issueNumber: 42, url: "https://github.com/o/n/issues/42" });
   assert.deepEqual(calls[0], [
@@ -248,4 +248,75 @@ test("runCli: fails closed (exit 1) on missing required args", async () => {
   const stderr = captureStream();
   const code = await runCli(["--repo", "o/n"], { run: stubGh().run, stdout: captureStream(), stderr });
   assert.equal(code, 1);
+});
+
+test("runCli (#3796): a --label outside the allowlist is refused before any gh call, with a recovery", async () => {
+  const { run, calls } = stubGh();
+  const stdout = captureStream();
+  const stderr = captureStream();
+  const code = await runCli(
+    ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug", "--label", "rogue"],
+    { run, stdout, stderr, detectOriginSlug: () => null, loadAllowlist: async () => ["bug"] },
+  );
+  assert.equal(code, 1);
+  const err = JSON.parse(stderr.get());
+  assert.match(err.error, /rogue.*bug.*workflow\.labelAllowlist/s);
+  assert.match(err.recovery, /workflow\.labelAllowlist/);
+  assert.equal(calls.length, 0);
+});
+
+test("createIssue (#3796): an allowlisted --label reaches gh issue create", async () => {
+  const { run, calls } = stubGh();
+  await createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] });
+  assert.equal(calls[0].includes("bug"), true);
+});
+
+test("createIssue (#3796): refuses a comma-joined --label even when the allowlist holds it", async () => {
+  const { run, calls } = stubGh();
+  await assert.rejects(
+    () => createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug,rogue"], assignees: [] }, { run, loadAllowlist: async () => ["bug,rogue"] }),
+    /comma or double quote/,
+  );
+  assert.equal(calls.length, 0);
+});
+
+test("runCli (#3796): the allowlist is read from the injected cwd", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-cwd-"));
+  try {
+    writeFileSync(join(dir, ".devloops"), JSON.stringify({ version: 1, workflow: { labelAllowlist: ["only"] } }));
+    const { run, calls } = stubGh();
+    const stderr = captureStream();
+    const code = await runCli(
+      ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug"],
+      { run, stdout: captureStream(), stderr, cwd: dir, detectOriginSlug: () => null },
+    );
+    assert.equal(code, 1);
+    assert.match(JSON.parse(stderr.get()).error, /"bug" is not allowed; allowed labels: only/);
+    assert.equal(calls.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runCli (#3796): a broken .devloops in cwd fails the allowlist load with a recovery", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-bad-"));
+  try {
+    writeFileSync(join(dir, ".devloops"), JSON.stringify({ version: 1, workflow: { labelAllowlist: "bug" } }));
+    const { run, calls } = stubGh();
+    const stderr = captureStream();
+    const code = await runCli(
+      ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug"],
+      { run, stdout: captureStream(), stderr, cwd: dir, detectOriginSlug: () => null },
+    );
+    assert.equal(code, 1);
+    const err = JSON.parse(stderr.get());
+    assert.equal(err.code, "config_load_failed");
+    assert.ok(err.configError);
+    assert.match(err.error, /config_load_failed/);
+    assert.match(err.error, /labelAllowlist/);
+    assert.match(err.recovery, /fix the \.devloops errors named in the message/);
+    assert.equal(calls.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
 });
