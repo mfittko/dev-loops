@@ -1053,7 +1053,7 @@ export async function mergePr(options, runtime = {}) {
       : {}),
     // approval.mergeClass is null when the class is unknown, so an unreadable or mismatched evidence gets no hint.
     ...(f.precondition === "merge_approval" && approval.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
-      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (ADR 0050): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
+      ? { recovery: "Only when a standing merge authorization is recorded for this repo in an accepted decision record (see Recorded standing authorization in skills/docs/merge-preconditions.md): re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
       : {}),
   }));
   // Escalated with no head-pinned approval: name the class, the exact approval line and the size class.

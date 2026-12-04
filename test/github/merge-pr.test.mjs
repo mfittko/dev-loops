@@ -871,7 +871,7 @@ test("a drain merge without --standing-authorization requires a fresh operator a
   assert.equal(result.approvalVia, "comment_marker");
 });
 
-const STANDING_HINT = /only when a standing merge authorization is recorded for this repo in an accepted decision record \(ADR 0050\).*--standing-authorization.*MERGE-ASK-APPROVAL/i;
+const STANDING_HINT = /only when a standing merge authorization is recorded for this repo in an accepted decision record \(see Recorded standing authorization in skills\/docs\/merge-preconditions\.md\).*--standing-authorization.*MERGE-ASK-APPROVAL/i;
 
 test("the drain refusal names --standing-authorization in recovery and keeps the reason text (#3775)", async () => {
   const threw = await mergePr(baseOptions({ standingAuthorization: false }), makeRuntime().runtime).catch((e) => e);
