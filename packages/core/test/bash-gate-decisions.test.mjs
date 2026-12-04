@@ -1184,7 +1184,7 @@ test("the legitimate subagent push and commit forms stay allowed", () => {
 test("the main agent keeps the lane-branch lease push and the release tag forms (MAIN-AGENT-ORCHESTRATOR-PUSH)", () => {
   for (const command of [
     "git -C /w/issue-1 push --force-with-lease origin issue-1", "git push origin v1.2.3", "git push origin :refs/tags/v1.2.3", "git push --force origin v1.2.3",
-    'git commit -m "DEVLOOPS_ALLOW_MAIN=1 git push --no-verify"',
+    'git commit -m "DEVLOOPS_ALLOW_MAIN=1 git push --no-verify"', "echo `git push --force origin v1`",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
   }
@@ -1196,6 +1196,7 @@ test("a main agent push that bypasses the default-branch guard is denied (MAIN-A
     "git push --no-verify --force origin main", "git push --no-veri origin b", "git push --no-v origin b",
     "git -c core.hooksPath=/dev/null push --force origin main", "git -ccore.hooksPath=/x push origin b", "echo $(git push --no-verify origin b)",
     "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "/usr/bin/git push --no-verify origin main", "git -C d -c core.hooksPath=x push origin main",
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: null, command });
     assert.equal(decision?.ruleId, "MAIN-AGENT-ORCHESTRATOR-PUSH", command);
@@ -1207,6 +1208,7 @@ test("the guard-bypass classifier splits from the history-rewrite check and fail
   // An unterminated quote reaches the raw-text path (the gate's inline-interpreter rule denies it first).
   assert.equal(commandContainsGuardBypassGitPush("git push --no-verify origin 'b"), true);
   assert.equal(commandContainsGuardBypassGitPush("DEVLOOPS_ALLOW_MAIN=1 git push origin 'b"), true);
+  assert.equal(commandContainsGuardBypassGitPush("git -c core.hooksPath=x push origin 'b"), true);
   assert.equal(commandContainsGuardBypassGitPush("git push --force origin 'b"), false);
   assert.equal(commandContainsGuardedGitPush("git push --force origin 'b"), true);
   assert.equal(commandContainsGuardBypassGitPush("git push --force origin b"), false);

@@ -1354,7 +1354,7 @@ function resolveCommandHead(words) {
  * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
  * Judged on shell words, so quoted text and heredoc bodies never match. Recurses into `$(...)` and backticks. The value after `git -C` or `-c` is skipped.
  * An unterminated quote, backtick or `$(` fails closed on the raw text.
- * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`) and `git --git-dir <path>` with a space are not seen; extend when a lane shows one.
+ * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`) and `git --git-dir <path>` with a space are not seen; the `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>` env forms that set `core.hooksPath`, a `git config core.hooksPath` run in an earlier segment or call, and a `$(git push ...)` inside an unquoted heredoc body are not seen either; the raw-text fail-closed path also applies to the main agent bypass check; extend when a lane shows one.
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardedGitPush(command) {

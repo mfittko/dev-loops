@@ -141,7 +141,7 @@ branch (git's advertised `origin/HEAD`, resolved fresh on every install from
 (an operator's flag, or the `.devloops` `workflow.baseBranch` the resolver
 injects as one) when it differs. Linked worktrees run the same hooks, but a
 worktree's own branch is normally neither guarded name. Override for a
-sanctioned reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`.
+sanctioned reconcile with `DEVLOOPS_ALLOW_MAIN=1 <command>`. A reconcile push with the override is the operator's. `MAIN-AGENT-ORCHESTRATOR-PUSH` denies it to the main agent, and `WORKTREE-SUBAGENT-PUSH-GUARD` already denies it to subagents.
 
 This is **not an unconditional guarantee**. The `guard` result reports each
 path that leaves a hook unable to fire. Refused entirely (`guard.ok: false`,
@@ -405,7 +405,7 @@ binary, or leading git global options (`-C`, `-c`, `--git-dir=`, `--work-tree=`)
 `stash`. The read-only `git stash list` and `git stash show` are allowed.
 
 <!-- rule: WORKTREE-SUBAGENT-PUSH-GUARD -->
-`WORKTREE-SUBAGENT-PUSH-GUARD`: A subagent MUST NOT run a `git push` with `--force*`, a single-dash option word that contains `f` or `d`, `--delete`, `--no-verify` (either as any unique git prefix, such as `--dele` or `--no-veri`), a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec or a `DEVLOOPS_ALLOW_MAIN=` assignment; the orchestrator runs only the forms that `MAIN-AGENT-ORCHESTRATOR-PUSH` names. The PreToolUse Bash gate denies them for a subagent on this repo and reads shell words, so quoted text and terminated heredoc bodies never match. The guard does not see `bash -c`, `eval`, aliases, a variable-assembled command, an `export DEVLOOPS_ALLOW_MAIN=1` in an earlier segment, a wrapper with options (`env -u X`, `nice -n 5`), `git --git-dir <path>` with a space, `git --config-env=core.hooksPath=VAR push` or a leading redirection before `git` (`/tmp/push.log git push --force origin b`).
+`WORKTREE-SUBAGENT-PUSH-GUARD`: A subagent MUST NOT run a `git push` with `--force*`, a single-dash option word that contains `f` or `d`, `--delete`, `--no-verify` (either as any unique git prefix, such as `--dele` or `--no-veri`), a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec or a `DEVLOOPS_ALLOW_MAIN=` assignment; the orchestrator runs only the forms that `MAIN-AGENT-ORCHESTRATOR-PUSH` names. The PreToolUse Bash gate denies them for a subagent on this repo and reads shell words, so quoted text and terminated heredoc bodies never match. The guard does not see `bash -c`, `eval`, aliases, a variable-assembled command, an `export DEVLOOPS_ALLOW_MAIN=1` in an earlier segment, a wrapper with options (`env -u X`, `nice -n 5`), `git --git-dir <path>` with a space, `git --config-env=core.hooksPath=VAR push`, a leading redirection before `git` (`/tmp/push.log git push --force origin b`), the `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`/`GIT_CONFIG_KEY_<n>` env forms that set `core.hooksPath`, a `git config core.hooksPath` run in an earlier segment or call, or a `$(git push ...)` inside an unquoted heredoc body.
 
 ## Stale base remedy
 
