@@ -426,7 +426,7 @@ const SUBCOMMAND_DESCRIPTIONS = {
     "resolve-validation": "Resolve gate validation at an exact head (ci-only CI evidence, declared full command, or the pinned-Bun verify script)",
     "runbook": "Print the gate coordinator round runbook (a pinned projection of the gate contract; read it instead of the contract)",
     "prior-heads": "List the closed-round heads of a PR's gate, oldest first, for PREV and PRIORS (read-only)",
-    "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome) or stays unchanged for 10 seconds (read-only)",
+    "wait-for-units": "Block until a gate round's dispatched reviewer or judge units are done, or (--artifact, requires --after <reference file>) a single child's hand-back file is final: it parses with its terminal field (outcome, or headSha on a fixer handoff) or stays unchanged for 10 seconds (read-only)",
     "check-operator-focus": "Check an operator focus file against the reader's bounds and shape before the coordinator is dispatched (read-only)",
   },
   loop: {

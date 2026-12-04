@@ -13,7 +13,9 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
   assert.match(contract, /, and the child writes no extra marker, when the file parses as JSON and carries the terminal field its schema requires/);
   assert.doesNotMatch(contract, /\.done|staging|never satisfies the join/);
   assert.match(contract, /a parseable write without it satisfies the join after 10 unchanged seconds\. A review-body full-phase fixer is final on write \(ADR 0223\)/);
-  assert.match(contract, /the stability window does not apply\. The act-list, threads and ci-failure full-phase fixer handoffs/);
+  assert.match(contract, /the stability window does not apply\. The join reads `headSha` as the terminal field of the act-list, threads and ci-failure full-phase fixer handoffs/);
+  assert.doesNotMatch(contract, /handoffs \(`\{ headSha \}`\) carry no terminal field/);
+  assert.ok(read("agents/fixer.agent.md").includes('write `{ "headSha": "<full pushed SHA>" }` to the outputRef as the last step'));
   assert.match(contract, /an artifact whose mtime is older than the reference is pending and the result reports `stale: true`, and a missing or relative `--after` exits 1/);
   const adr = read("docs/decisions/0218-slice-a-cap-round-chain-and-single-child-join.md");
   assert.match(adr, /satisfies the join after 10 unchanged seconds, for every hand-back type/);
