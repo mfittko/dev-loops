@@ -3,6 +3,8 @@ import { execFileSyncRecorded } from "@dev-loops/core/github/gh-call-log";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseCliTokens } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
+import { assertLabelsAllowed, loadLabelAllowlist } from "@dev-loops/core/config";
+import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
 import { JQ_OUTPUT_ERROR_ENVELOPE, JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage: create-label.mjs --repo <owner/name> --name <label> [--color <hex>] [--description <text>] [--force]
@@ -11,7 +13,8 @@ Create (or idempotently reuse) a GitHub label. Thin wrapper over \`gh label crea
 internal-tooling record stays clean (siblings: comment-issue.mjs, edit-pr.mjs).
 Required:
   --repo <owner/name>           Repository slug (e.g. owner/repo)
-  --name <label>                Label name to create
+  --name <label>                Label name to create; must be listed in
+                                workflow.labelAllowlist in .devloops
 Optional:
   --color <hex>                 Hex color without '#' (default: d73a4a)
   --description <text>          Label description
@@ -24,7 +27,7 @@ Error output (stderr, JSON):
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success (created or already exists)
-  1  Argument error or gh failure
+  1  Argument error, label allowlist refusal, config load failure or gh failure
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -103,9 +106,11 @@ export function createLabel(options, { ghCommand = "gh", exec = execFileSyncReco
   return { ok: true, created: true, name: options.name, color: options.color, repo: options.repo };
 }
 
-export function run(
+const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
+
+export async function run(
   argv = process.argv.slice(2),
-  { stdout = process.stdout, stderr = process.stderr, ghCommand = "gh", exec = execFileSyncRecorded } = {},
+  { stdout = process.stdout, stderr = process.stderr, ghCommand = "gh", exec = execFileSyncRecorded, loadAllowlist = loadCwdAllowlist } = {},
 ) {
   let options;
   try {
@@ -120,9 +125,11 @@ export function run(
   }
   let result;
   try {
+    // Refuse a name outside workflow.labelAllowlist before any gh call (docs/decisions/3796-label-allowlist.md).
+    assertLabelsAllowed([options.name], await loadAllowlist());
     result = createLabel(options, { ghCommand, exec });
   } catch (error) {
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     return 1;
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
@@ -131,5 +138,5 @@ export function run(
 export const main = run;
 
 if (isDirectCliRun(import.meta.url)) {
-  process.exitCode = run();
+  run().then((code) => { process.exitCode = code; });
 }

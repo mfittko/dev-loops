@@ -1424,6 +1424,14 @@
           "type": "boolean",
           "description": "Default new loops to dev mode."
         },
+        "labelAllowlist": {
+          "type": "array",
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Label names that agent-run wrappers may add to an issue or create (edit-issue --add-label, create-issue --label, create-label --name). A value replaces the default list."
+        },
         "stallDetection": {
           "type": "object",
           "properties": {

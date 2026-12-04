@@ -162,6 +162,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "view", wrapper: "scripts/github/view-issue.mjs", flags: "" },
   { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
   { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
+  { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
 ].map((row) => Object.freeze(row)));
 
 /**
@@ -196,6 +197,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
+  MERGE_PR_OWNER: "read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator",
 });
 
 /**
@@ -206,7 +208,6 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
  */
 export const TERMINAL_STOP_REASONS = Object.freeze({
   UNRESOLVE_OWNER: { class: "escalate", reason: "authority: only the orchestrator or the dev-loop coordinator unresolves a review thread." },
-  MERGE_PR_OWNER: { class: "escalate", reason: "authority: only the orchestrator runs merge-pr." },
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
