@@ -13,12 +13,12 @@ import {
 import { resolveJudgeTrack } from "@dev-loops/core/config/judge-track";
 import { detectScope } from "./detect-change-scope.mjs";
 import { evaluatePrSizeBudget } from "./check-size-budget.mjs";
-import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
+import { DIFF_ISOLATION_FLAGS, readFullLabel } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { formatCliError } from "../_core-helpers.mjs";
 
-const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--judge-record <path>] [--labels <csv>] [--head-sha <sha>]
+const USAGE = `Usage: resolve-gate-dispatch.mjs --gate <draft|preApproval> [--base <ref>] [--head <ref>] [--full-label] [--inline-severities <csv>] [--judge-record <path>] [--labels <csv>] [--head-sha <sha>] [--repo <owner/name> --pr <number>]
 Compute the gate-coordinator-owned deterministic review-proportionality plan
 (GATE-EXEC-PROPORTIONALITY, resolveReviewProportionality): mode (inline vs
 full fan-out) + resolved angle set + fan-out grouping, from lightMode config +
@@ -37,6 +37,8 @@ Options:
   --labels <csv>               PR label names; ${GATE_FULL_LABEL} counts as --full-label, gate:light/gate:reduced
                                lower the track only when they match a valid judge record for --head-sha
   --head-sha <sha>             Current PR head commit SHA the judge record must match
+  --repo <owner/name>          With --pr and no label flag naming ${GATE_FULL_LABEL}, read the live PR label; a failed read counts as labelled
+  --pr <number>                PR number for the live label read (requires --repo)
   --help, -h                   Show this help
 Output also carries "track" (light|reduced|full) and "trackReason". The judge track never changes
 mode, angles, groups or floors.
@@ -86,6 +88,8 @@ function parseCliArgs(argv) {
         "inline-severities": { type: "string" },
         "judge-record": { type: "string" },
         labels: { type: "string" },
+        repo: { type: "string" },
+        pr: { type: "string" },
         "head-sha": { type: "string" },
         help: { type: "boolean", short: "h" },
         ...JQ_OUTPUT_PARSE_OPTIONS,
@@ -103,8 +107,13 @@ function parseCliArgs(argv) {
   if (!values.gate || !VALID_GATES.has(values.gate)) {
     throw new Error("--gate must be one of: draft, preApproval");
   }
+  if ((values.repo == null) !== (values.pr == null)) {
+    throw new Error("--repo and --pr must be passed together");
+  }
   const labels = parseSeverities(values.labels) ?? [];
   return {
+    repo: values.repo ?? null,
+    pr: values.pr ?? null,
     gate: values.gate,
     base: values.base ?? null,
     head: values.head ?? null,
@@ -174,7 +183,7 @@ function detectChangedFiles({ base, head, cwd }) {
   }
 }
 
-export async function run(argv) {
+export async function run(argv, { run: runner } = {}) {
   let opts;
   try {
     opts = parseCliArgs(argv);
@@ -185,6 +194,10 @@ export async function run(argv) {
   }
   try {
     const { config } = await loadDevLoopConfigStrict({ repoRoot: process.cwd() });
+    // The live PR label wins; a failed read fails closed to labelled (readFullLabel).
+    if (!opts.hasFullLabel && opts.repo != null) {
+      opts.hasFullLabel = (await readFullLabel({ repo: opts.repo, pr: opts.pr }, runner ? { run: runner } : {})).fullLabel;
+    }
     const scope = detectScope({ base: opts.base, head: opts.head });
     // Fail CLOSED on unmeasurable scope: a broken/failed diff must route to the
     // full gate, never silently collapse to inline (which would bypass review).

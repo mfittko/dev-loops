@@ -6,7 +6,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
-import { parseSeverities } from "../../scripts/loop/resolve-gate-dispatch.mjs";
+import { parseSeverities, run as runDispatchIn } from "../../scripts/loop/resolve-gate-dispatch.mjs";
 
 const SCRIPT = fileURLToPath(
   new URL("../../scripts/loop/resolve-gate-dispatch.mjs", import.meta.url)
@@ -396,6 +396,71 @@ test("an inline-severity escalation forces track full", async () => {
       [SCRIPT, "--gate", "draft", "--base", "base", "--head", "HEAD", "--judge-record", rec, "--labels", "gate:light", "--head-sha", sha, "--inline-severities", "high"],
       { cwd: fixture, encoding: "utf8" }).trim());
     assert.deepEqual([out.reason, out.track, out.trackReason], ["escalated", "full", "escalated"]);
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+/** Call run() in process with a stub runner for the live labels read; returns the parsed stdout and exit code. */
+async function runLive(fixture, extraArgs, stub) {
+  const cwd = process.cwd();
+  const write = process.stdout.write;
+  const errWrite = process.stderr.write;
+  let out = "";
+  process.chdir(fixture);
+  process.stdout.write = (chunk) => { out += chunk; return true; };
+  process.stderr.write = () => true;
+  process.exitCode = undefined;
+  try {
+    await runDispatchIn(["--gate", "draft", "--base", "base", "--head", "HEAD", ...extraArgs], { run: stub });
+  } finally {
+    process.stdout.write = write;
+    process.stderr.write = errWrite;
+    process.chdir(cwd);
+  }
+  const exitCode = process.exitCode;
+  process.exitCode = undefined;
+  return { result: out.trim() ? JSON.parse(out.trim()) : null, exitCode };
+}
+
+const labelsStub = (labels) => async () => ({ code: 0, stdout: JSON.stringify({ labels }), stderr: "" });
+
+for (const [title, stub, mode, reason] of [
+  ["a live gate:full label read via --repo and --pr resolves full_fanout for an under-threshold diff", labelsStub([{ name: "gate:full" }]), "full_fanout", "gate_full_label"],
+  ["a failed live label read resolves full_fanout", async () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); }, "full_fanout", "gate_full_label"],
+  ["a live read without gate:full keeps an under-threshold diff inline", labelsStub([]), "inline", "under_threshold"],
+]) {
+  test(title, async () => {
+    const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "A trivial docs change.\n" } });
+    try {
+      const { result } = await runLive(fixture, ["--repo", "o/n", "--pr", "7"], stub);
+      assert.deepEqual([result.mode, result.reason], [mode, reason]);
+    } finally {
+      await rm(tmp, { recursive: true, force: true });
+    }
+  });
+}
+
+test("a lone --repo or --pr is a usage error", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
+  try {
+    for (const args of [["--repo", "o/n"], ["--pr", "7"]]) {
+      const { result, exitCode } = await runLive(fixture, args, labelsStub([]));
+      assert.equal(result, null);
+      assert.equal(exitCode, 1);
+    }
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
+});
+
+test("a label flag naming gate:full skips the live read", async () => {
+  const { tmp, fixture } = await makeFixture({ devloops: LIGHT_DEVLOOPS, headFiles: { "docs/note.md": "x\n" } });
+  try {
+    let calls = 0;
+    const { result } = await runLive(fixture, ["--repo", "o/n", "--pr", "7", "--full-label"], async () => { calls += 1; return { code: 0, stdout: "{}", stderr: "" }; });
+    assert.equal(result.mode, "full_fanout");
+    assert.equal(calls, 0);
   } finally {
     await rm(tmp, { recursive: true, force: true });
   }
