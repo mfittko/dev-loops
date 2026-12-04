@@ -8,6 +8,7 @@ import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { afterAll, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
 import { summarizeGateReviewCommentMarkers } from "@dev-loops/core/github/copilot-helpers";
@@ -27,9 +28,10 @@ import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-
 import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 
-const EMITTER = path.resolve("scripts/loop/emit-fixer-work-order.mjs");
-const PULL = path.resolve("scripts/github/pull-work-order.mjs");
-const HOOK = path.resolve(".claude/hooks/pre-tool-use-write-guard.mjs");
+const REPO_ROOT = fileURLToPath(new URL("../../", import.meta.url));
+const EMITTER = path.join(REPO_ROOT, "scripts/loop/emit-fixer-work-order.mjs");
+const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
+const HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-write-guard.mjs");
 const REPO = "o/r";
 const PR = 7;
 // An act item as judge-pass emits it: carrying the canonical fingerprint.
@@ -427,10 +429,10 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     const prefix = text.slice(0, text.indexOf("\n## Required reads\n"));
     assert.ok(prefix.includes(rule), "the bootstrap must be visible before relative required-read paths");
     assert.match(prefix, /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
-    const canonical = await readFile("agents/fixer.agent.md", "utf8");
-    const generated = await readFile(".claude/agents/fixer.md", "utf8");
+    const canonical = await readFile(path.join(REPO_ROOT, "agents/fixer.agent.md"), "utf8");
+    const generated = await readFile(path.join(REPO_ROOT, ".claude/agents/fixer.md"), "utf8");
     const setup = (body) => body.slice(body.indexOf("## Codex after-pull setup"), body.indexOf("## Authorized remediation sites"));
-    const operations = await readFile("skills/docs/copilot-loop-operations.md", "utf8");
+    const operations = await readFile(path.join(REPO_ROOT, "skills/docs/copilot-loop-operations.md"), "utf8");
     for (const delivery of [rule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);
       assert.match(delivery, /after.*(?:pinned|verified).*read/i);
@@ -464,7 +466,7 @@ test("F1: older authority contracts cannot replace the emitting toolchain's pinn
     await mkdir(path.join(wt, "skills/docs"), { recursive: true });
     await writeFile(path.join(wt, "skills/docs/copilot-loop-operations.md"), "stale target setup\n");
     const unit = await emit();
-    assert.equal(unit.workOrder.executionRules.contract, path.resolve("agents/fixer.agent.md"));
+    assert.equal(unit.workOrder.executionRules.contract, path.join(REPO_ROOT, "agents/fixer.agent.md"));
     const toolchainRoot = path.dirname(path.dirname(unit.workOrder.executionRules.contract));
     const operationsPin = unit.workOrder.contracts.find(({ path }) => path === "skills/docs/copilot-loop-operations.md");
     assert.ok(operationsPin, "runtime setup must be a pinned contract, not a transitive link");
@@ -1010,9 +1012,9 @@ test("ADR 0188: the round count comes from the --tmp-root the ledger writer uses
 });
 
 test("F1: free-form brief, payload override and summary-file substitution exit 2", () => {
-  ensureOriginHead(process.cwd()); // the raw spawn below skips runNode, and the trust-config load runs before option parsing
+  ensureOriginHead(REPO_ROOT); // the raw spawn below skips runNode, and the trust-config load runs before option parsing
   for (const flag of ["--brief", "--payload", "--summary-file"]) {
-    const result = spawnSync("node", [EMITTER, "--repo", REPO, "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "t.json", flag, "x"], { encoding: "utf8", env: runIdFreeEnv() });
+    const result = spawnSync("node", [EMITTER, "--repo", REPO, "--pr", "7", "--head-sha", "a".repeat(40), "--phase", "full", "--threads-file", "t.json", flag, "x"], { encoding: "utf8", env: runIdFreeEnv(), cwd: REPO_ROOT });
     assert.equal(result.status, 2, `${flag}: ${result.stdout}${result.stderr}`);
     assert.match(result.stderr, /Unknown option/);
   }
@@ -1321,7 +1323,7 @@ test("F2: Claude, Pi and Codex initial, rebuilt and replacement payloads carry t
       await new Promise((resolve) => setTimeout(resolve, 2));
     }
     // The dev-loops source checkout resolves its repo-local agent.
-    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: process.cwd() }).subagent_type, "fixer");
+    assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: {}, cwd: REPO_ROOT }).subagent_type, "fixer");
     // A launcher-rendered fixer override makes the bare type the only dispatchable one (ADR 0267, amends ADR 0107).
     const saved = process.env.DEVLOOPS_AGENT_OVERRIDES;
     process.env.DEVLOOPS_AGENT_OVERRIDES = "developer, fixer";
@@ -1731,7 +1733,7 @@ test("F5: a pulled grant goes stale with the pull's own predicate; an edited out
   });
 });
 
-const BASH_HOOK = path.resolve(".claude/hooks/pre-tool-use-bash-gate.mjs");
+const BASH_HOOK = path.join(REPO_ROOT, ".claude/hooks/pre-tool-use-bash-gate.mjs");
 const bash = (cwd, command, agentId = AGENT, env = gitFreeEnv()) => {
   const result = spawnSync("node", [BASH_HOOK], { input: JSON.stringify({ tool_name: "Bash", tool_input: { command }, cwd, agent_type: "fixer", ...(agentId ? { agent_id: agentId } : {}) }), encoding: "utf8", env });
   assert.equal(result.status, 0, result.stderr);
