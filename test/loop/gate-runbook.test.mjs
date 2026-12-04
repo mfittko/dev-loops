@@ -245,11 +245,16 @@ test("AC3: a contract that loses a pinned phrase fails closed as contract_drift"
   }
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,300 characters", () => {
+test("the runbook keeps the carry set on a stopped round and emits a completed resume without --pending", () => {
+  assert.match(runbook, /set `CARRIED` from it and add `--carried-angles "\$CARRIED"` here/);
+  assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
+});
+
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,600 characters", () => {
   // The CONTRACT= line embeds the install path, so measure with a fixed 200-character path budget.
   const contractPath = path.join(DOCS, CONTRACT_FILE);
   const budgeted = runbook.length - contractPath.length + 200;
-  assert.ok(budgeted <= 16300, `runbook is ${budgeted} characters with a 200-character path budget`);
+  assert.ok(budgeted <= 16600, `runbook is ${budgeted} characters with a 200-character path budget`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();
