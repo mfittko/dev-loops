@@ -261,7 +261,7 @@ test("--claim writes the worktree run-context file once and reuses it (issue 322
     assert.equal(first.runContext.minted, true);
     assert.equal(JSON.parse(readFileSync(file, "utf8")).runId, first.runContext.runId);
     const second = withClaimRunContext(ok, { claim: true, env: {}, cwd: root });
-    assert.deepEqual(second.runContext, { runId: first.runContext.runId, minted: false, statePath: null });
+    assert.deepEqual(second.runContext, { runId: first.runContext.runId, minted: false, statePath: file });
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

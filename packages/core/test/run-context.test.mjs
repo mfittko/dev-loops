@@ -520,11 +520,13 @@ test("ensureLaneRunContext mints into the worktree once and then reuses the file
   assert.equal(minted.minted, true);
   assert.equal(minted.statePath, runContextPath(root));
   assert.equal(readRunContext({ root }).runId, minted.runId);
-  assert.deepEqual(ensureLaneRunContext({ env: {}, cwd: root }), { runId: minted.runId, minted: false, statePath: null });
+  assert.deepEqual(ensureLaneRunContext({ env: {}, cwd: root }), { runId: minted.runId, minted: false, statePath: runContextPath(root) });
   // An env run id keeps precedence and is persisted for later env-free writers, without minting.
   assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
   assert.equal(readRunContext({ root }).runId, "env-run");
-  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: null });
+  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: root }), { runId: "env-run", minted: false, statePath: runContextPath(root) });
+  // A malformed env id is never persisted and reports no file.
+  assert.deepEqual(ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "bad id" }, cwd: root }), { runId: "bad id", minted: false, statePath: null });
   const fresh = laneWorktree(null);
   ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fresh.nested });
   assert.equal(readRunContext({ root: fresh.root }).runId, "env-run");
@@ -596,12 +598,15 @@ test("ensureLaneRunContext excludes the run-context file when an env id is persi
 test("concurrent lane startups in a fresh worktree converge on one persisted id", async () => {
   const { root } = laneWorktree(null);
   const here = new URL("../src/loop/run-context.mjs", import.meta.url).href;
-  const code = `import { ensureLaneRunContext } from ${JSON.stringify(here)}; console.log(ensureLaneRunContext({ env: {}, cwd: process.argv[1] }).runId);`;
+  const code = `import { ensureLaneRunContext } from ${JSON.stringify(here)}; const r = ensureLaneRunContext({ env: {}, cwd: process.argv[1] }); console.log(JSON.stringify({ runId: r.runId, statePath: r.statePath }));`;
   const { execFile } = await import("node:child_process");
-  const run = () => new Promise((resolve, reject) => execFile(process.execPath, ["--input-type=module", "-e", code, root], (e, out) => (e ? reject(e) : resolve(out.trim()))));
-  const ids = await Promise.all(Array.from({ length: 6 }, run));
+  const run = () => new Promise((resolve, reject) => execFile(process.execPath, ["--input-type=module", "-e", code, root], (e, out) => (e ? reject(e) : resolve(JSON.parse(out.trim())))));
+  const results = await Promise.all(Array.from({ length: 6 }, run));
+  const ids = results.map((r) => r.runId);
   assert.equal(new Set(ids).size, 1);
   assert.equal(readRunContext({ root }).runId, ids[0]);
+  // A lost race still reports the file that holds the id.
+  for (const r of results) assert.equal(r.statePath, runContextPath(root));
 });
 
 test("a symlinked .pi dir or run-context file is rejected, never written through (PR 3235)", () => {
@@ -614,12 +619,37 @@ test("a symlinked .pi dir or run-context file is rejected, never written through
   assert.throws(() => writeRunContext({ runId: "x", root: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.throws(() => ensureLaneRunContext({ env: {}, cwd: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.throws(() => ensureLaneRunContext({ env: { DEVLOOPS_RUN_ID: "env-run" }, cwd: fileLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
+  // Reuse refuses too: a symlinked run-context file holding valid JSON is not reported as the lane file.
+  const reuseLink = laneWorktree(null);
+  fs.mkdirSync(path.join(reuseLink.root, ".pi"));
+  const target = path.join(outside, "valid.json");
+  fs.writeFileSync(target, JSON.stringify({ runId: "devloops-linked" }));
+  fs.symlinkSync(target, runContextPath(reuseLink.root));
+  assert.throws(() => ensureLaneRunContext({ env: {}, cwd: reuseLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
+  fs.rmSync(target);
   const dirLink = laneWorktree(null);
   fs.symlinkSync(outside, path.join(dirLink.root, ".pi"));
   assert.throws(() => writeRunContext({ runId: "x", root: dirLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.throws(() => ensureLaneRunContext({ env: {}, cwd: dirLink.root }), { code: "RUN_CONTEXT_SYMLINK" });
   assert.equal(fs.readFileSync(victim, "utf8"), "keep");
   assert.deepEqual(fs.readdirSync(outside), ["victim.txt"]);
+});
+
+test("a symlink planted between the path check and linkSync is refused, not adopted as the winner (PR 3820)", () => {
+  const outside = makeTempRoot();
+  const target = path.join(outside, "valid.json");
+  fs.writeFileSync(target, JSON.stringify({ runId: "devloops-linked" }));
+  const { root } = laneWorktree(null);
+  const racing = {
+    ...fs,
+    linkSync(src, dest) {
+      fs.symlinkSync(target, dest);
+      return fs.linkSync(src, dest); // EEXIST: the symlink now occupies the path
+    },
+  };
+  assert.throws(() => writeRunContext({ runId: "x", root, atomic: true, fs: racing }), { code: "RUN_CONTEXT_SYMLINK" });
+  const second = laneWorktree(null).root;
+  assert.throws(() => ensureRunId({ env: {}, root: second, atomic: true, fs: racing }), { code: "RUN_CONTEXT_SYMLINK" });
 });
 
 test("refreshRunContextHeartbeat stamps lastHeartbeatAt, keeps runId and mintedAt, and leaves no temp file (issue 1963)", () => {
