@@ -43,7 +43,7 @@ const BASE = Object.freeze({
 });
 
 const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.";
-const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` endpoint and the `mergePullRequest` and `enablePullRequestAutoMerge` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
+const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
  * One triggering fixture per registered rule, in EVALUATION ORDER — one entry per reason VARIANT, so
@@ -1091,6 +1091,13 @@ const API_MERGE_DENIED = [
   "gh api graphql -f query='\nmutation {\n  mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }\n}'",
   "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge",
   "gh api repos/mfittko/dev-loops/pulls/1/merge/?x=1",
+  "gh api -X PUT repos/{owner}/dev-loops/pulls/5/merge",
+  "gh api -X PUT repos/mfittko/{repo}/pulls/5/merge",
+  "gh api -X PUT repos/:owner/:repo/pulls/5/merge",
+  "gh api repos/mfittko/dev-loops/merges -f base=main -f head=b",
+  "gh api -X POST repos/{owner}/{repo}/merges",
+  "gh api merges -f base=main -f head=b",
+  "gh api graphql -f query='mutation { enqueuePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
 ];
 
 test("a raw gh api merge form is denied for the main agent and a subagent with the escalate marker", () => {
@@ -1110,6 +1117,8 @@ test("a gh api read, a graphql read and a proven-foreign merge path stay allowed
     "gh api repos/mfittko/dev-loops/pulls/5/reviews",
     "gh api graphql -f query='{ viewer { login } }'",
     "gh api repos/other/repo/pulls/5/merge",
+    "gh api repos/other/{repo}/pulls/5/merge",
+    "gh api repos/other/repo/merges",
     "gh api graphql -f query='{viewer{login}}' && rg mergePullRequest src/",
     `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enablePullRequestAutoMerge"`,
   ]) {
@@ -1126,6 +1135,8 @@ test("a guarded subagent git push is denied with the escalate marker", () => {
     "if true; then git push --force origin b; fi", "{ git push -f origin b; }", "! git push -f origin b", "(git push --force origin b)",
     "timeout 120 git push --force-with-lease origin b", "stdbuf git push -f origin b",
     "command git push --force origin x", "exec git push --force origin x",
+    "git push --dele origin b", "git push --de origin b", "git push --no-veri origin b", "git push --no-v origin b",
+    "git -c core.hooksPath=/x push origin b", "git -ccore.hooksPath=/x push origin b",
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: "developer", command });
     assert.equal(decision?.ruleId, "WORKTREE-SUBAGENT-PUSH-GUARD", command);
@@ -1138,6 +1149,7 @@ test("the legitimate subagent push and commit forms stay allowed", () => {
     "git push origin b", "git push -u origin b", "git push -q origin HEAD", "git push", "git -C /x push origin b",
     "git push origin abc123:refs/heads/b", "git push origin HEAD:b", "DEVLOOPS_ALLOW_MAIN=1 git commit -m x",
     "cat > f <<'EOF'\ngit push --force origin v1\nEOF", 'git commit -m "git push --force"',
+    "git push --dry-run origin b", "git push --no-thin origin b", "git -c core.editor=vim push origin b",
   ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command }), null, command);
   }

@@ -679,7 +679,7 @@ function decideBashGateDenyUnmarked(facts) {
       ruleId: "RAW-GH-PR-MERGE-BYPASS",
       reason:
         "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. " +
-        "The `pulls/<n>/merge` endpoint and the `mergePullRequest` and `enablePullRequestAutoMerge` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
+        "The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).",
     };
   }
 

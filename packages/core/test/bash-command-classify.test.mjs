@@ -455,6 +455,28 @@ test("commandContainsGuardedGitPush matches the history-rewrite, delete, hook-by
   ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
 });
 
+test("commandContainsGuardedGitPush matches every unique git prefix of --delete and --no-verify", () => {
+  for (const c of [
+    "git push --de origin b", "git push --del origin b", "git push --dele origin b", "git push --delet origin b",
+    "git push --no-v origin b", "git push --no-ve origin b", "git push --no-ver origin b", "git push --no-veri origin b", "git push --no-verif origin b",
+    'git push --dele "unterminated', 'git push --no-veri "unterminated',
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git push --d origin b", "git push --dr origin b", "git push --dry-run origin b", "git push --no-thin origin b", "git push --no-n origin b"]) {
+    assert.equal(commandContainsGuardedGitPush(c), false, c);
+  }
+});
+
+test("commandContainsGuardedGitPush matches a core.hooksPath override and leaves other -c values alone", () => {
+  for (const c of [
+    "git -c core.hooksPath=/x push origin b", "git -c core.hookspath=/x push origin b", "git -ccore.hooksPath=/x push origin b",
+    "git -C /x -c core.hooksPath=/x push origin b", "git -c core.hooksPath=/x push -u origin b",
+    'git -c core.hooksPath=/x push "unterminated',
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git -c core.editor=vim push origin b", "git -c core.hooksPath=/x status", "git -c k=core.hooksPath push origin b"]) {
+    assert.equal(commandContainsGuardedGitPush(c), false, c);
+  }
+});
+
 test("commandContainsGuardedGitPush leaves the legitimate push forms and quoted text alone", () => {
   for (const c of [
     "git push origin b", "git push -u origin b", "git push -q origin HEAD", "git push", "git -C /x push origin b",
@@ -482,6 +504,31 @@ test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL m
     "echo `gh api graphql -f query='mutation { mergePullRequest }'`",
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
   assert.equal(commandContainsGhApiMerge("gh api -X PUT repos/x/y/pulls/5/merge", null), true);
+});
+
+test("commandContainsGhApiMerge accepts gh's placeholders for each slug segment on its own", () => {
+  for (const c of [
+    "gh api -X PUT repos/{owner}/r/pulls/5/merge", "gh api -X PUT repos/o/{repo}/pulls/5/merge",
+    "gh api -X PUT repos/:owner/:repo/pulls/5/merge", "gh api -X PUT repos/:owner/r/pulls/5/merge", "gh api -X PUT repos/o/:repo/pulls/5/merge",
+    "gh api -X PUT repos/{owner}/:repo/pulls/5/merge", "gh api -X PUT repos/:owner/{repo}/pulls/5/merge",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+});
+
+test("commandContainsGhApiMerge matches the REST merges endpoint and the enqueuePullRequest mutation", () => {
+  for (const c of [
+    "gh api repos/o/r/merges -f base=a -f head=b", "gh api -X POST repos/{owner}/{repo}/merges", "gh api merges -f base=a -f head=b",
+    "gh api https://api.github.com/repos/o/r/merges", "gh api repos/o/r/merges/?x=1",
+    "gh api graphql -f query='mutation { enqueuePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { ENQUEUEPULLREQUEST }'", "gh api graphql -f query='mutation { enqueuePullRequest",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+});
+
+test("commandContainsGhApiMerge leaves a foreign repo with a placeholder and other merges paths alone", () => {
+  for (const c of [
+    "gh api repos/other/{repo}/pulls/5/merge", "gh api repos/{owner}/other/pulls/5/merge", "gh api repos/other/:repo/pulls/5/merge",
+    "gh api repos/other/x/merges", "gh api repos/o/r/merges/abc", "gh api repos/o/r/pulls/5/merges",
+    `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enqueuePullRequest"`,
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
 });
 
 test("commandContainsGhApiMerge leaves reads and a proven-foreign repo alone", () => {

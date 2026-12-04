@@ -1329,7 +1329,11 @@ export function commandRunsMergeScript(command) {
   return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
 }
 
-const GUARDED_PUSH_OPTION_RE = /^(?:--force.*|--delete|--no-verify|-[^-]*[fd].*)$/;
+// git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
+const DELETE_OR_NO_VERIFY_SRC = "--(?:de(?:l(?:e(?:te?)?)?)?|no-v(?:e(?:r(?:i(?:fy?)?)?)?)?)";
+const GUARDED_PUSH_OPTION_RE = new RegExp(`^(?:--force.*|${DELETE_OR_NO_VERIFY_SRC}|-[^-]*[fd].*)$`);
+// `git -c core.hooksPath=<dir>` (also attached, `-ccore.hooksPath=<dir>`) swaps the pre-push hook for another directory.
+const HOOKS_PATH_CONFIG_RE = /^(?:-c)?core\.hookspath=/i;
 /**
  * The words of a segment with the command head resolved: env assignments, LAUNCHER_NAMES words, shell keywords, the duration after `timeout`/`gtimeout` and a leading `(` are skipped.
  * Returns `{ ws, i }`: the non-operator words (a leading unquoted `(` stripped) and the index of the command word.
@@ -1354,7 +1358,7 @@ function resolveCommandHead(words) {
 export function commandContainsGuardedGitPush(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) {
-    return /\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(?:\s--force|\s--delete|\s--no-verify|\s-[^-\s]*[fd]|\s[+:]\S)|DEVLOOPS_ALLOW_MAIN=[^;&|\n]*\bgit\b[^;&|\n]*\bpush\b/.test(command);
+    return new RegExp(`\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*(?:\\s--force|\\s${DELETE_OR_NO_VERIFY_SRC}(?=\\s|$)|\\s-[^-\\s]*[fd]|\\s[+:]\\S)|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`, "i").test(command);
   }
   const guarded = (words) => {
     const { ws, i: head } = resolveCommandHead(words);
@@ -1362,9 +1366,13 @@ export function commandContainsGuardedGitPush(command) {
     const allowMain = ws.slice(0, i).some((w) => w.value.startsWith("DEVLOOPS_ALLOW_MAIN="));
     if (ws[i]?.value.split("/").pop() !== "git") return false;
     i++;
-    while (i < ws.length && ws[i].value.startsWith("-")) i += /^-[Cc]$/.test(ws[i].value) ? 2 : 1;
+    let hooksPath = false;
+    while (i < ws.length && ws[i].value.startsWith("-")) {
+      hooksPath ||= HOOKS_PATH_CONFIG_RE.test(ws[i].value) || (ws[i].value === "-c" && HOOKS_PATH_CONFIG_RE.test(ws[i + 1]?.value ?? ""));
+      i += /^-[Cc]$/.test(ws[i].value) ? 2 : 1;
+    }
     if (ws[i]?.value !== "push") return false;
-    return allowMain || ws.slice(i + 1).some((w) => GUARDED_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
+    return allowMain || hooksPath || ws.slice(i + 1).some((w) => GUARDED_PUSH_OPTION_RE.test(w.value) || /^[+:]/.test(w.value));
   };
   const walk = (segments) => segments.some((seg) => guarded(seg.words) || seg.words.some((w) => walk(w.subs.flatMap((sub) => sub.segments))));
   return tok.ticks.some((t) => commandContainsGuardedGitPush(t.slice(1, -1))) || walk(tok.segments);
@@ -1372,16 +1380,20 @@ export function commandContainsGuardedGitPush(command) {
 
 /**
  * RAW-GH-PR-MERGE-BYPASS (`gh api` half): a `gh api` call to `pulls/<n>/merge` on the managed repo (bare path, `repos/<slug>/` path or absolute URL, any method, query ignored),
- * or a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`. A path that names a proven-foreign repo passes.
+ * or the REST `merges` endpoint, or a `gh api graphql` call carrying `mergePullRequest`, `enablePullRequestAutoMerge` or `enqueuePullRequest`. Each slug segment also takes gh's `{owner}`/`:owner` and `{repo}`/`:repo` placeholders. A path that names a proven-foreign repo passes.
  * Only the words of the `gh api graphql` call itself are read (quote-aware, so a multi-line query is one word); other segments of a compound command never match, and `$(...)` and backticks are searched.
  * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) and a `bash -c` wrapper are not seen; an unterminated quote, backtick or `$(` fails closed on the whole-command regex and can over-deny a malformed command; extend when a lane shows one.
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
  */
 export function commandContainsGhApiMerge(command, managedSlug = null) {
-  const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
-  const re = new RegExp(`(?:repos/${owner}/|^)pulls/\\d+/merge/?$`, "i");
+  // gh fills each placeholder (`{owner}`, `:owner`, `{repo}`, `:repo`) on its own, so each slug segment takes its own alternation.
+  const esc = (s) => s.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&");
+  const [slugOwner, ...slugRepo] = managedSlug ? managedSlug.split("/") : [];
+  const owner = managedSlug ? `(?:${esc(slugOwner)}|\\{owner\\}|:owner)/(?:${esc(slugRepo.join("/"))}|\\{repo\\}|:repo)` : "[^/]+/[^/]+";
+  // `merges` is the REST branch-merge endpoint (a base/head merge, which can land a branch on main).
+  const re = new RegExp(`(?:repos/${owner}/|^)(?:pulls/\\d+/merge|merges)/?$`, "i");
   const segments = extractGhApiEndpointSegments(command);
-  const mutationRe = /mergePullRequest|enablePullRequestAutoMerge/i;
+  const mutationRe = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/i;
   const isGraphqlWord = (word) => /^graphql$/i.test(normalizeGhApiEndpoint(word ?? "")); // `graphql` or an absolute `https://api.github.com/graphql`
   const tok = tokenizeShellCommand(command);
   // Fail closed on a malformed command: test the whole text when the graphql call cannot be isolated.
