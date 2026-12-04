@@ -984,6 +984,19 @@ describe("BUILT_IN_DEFAULTS", () => {
       (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery),
     );
   });
+
+  test("assertLabelsAllowed matches label names case-insensitively (#3796)", () => {
+    assert.doesNotThrow(() => assertLabelsAllowed(["Bug"], ["bug"]));
+    assert.doesNotThrow(() => assertLabelsAllowed(["bug"], ["BUG"]));
+  });
+
+  test("assertLabelsAllowed with an empty allowlist says no labels are allowed (#3796)", () => {
+    assert.throws(() => assertLabelsAllowed(["bug"], []), (error) => /no labels are allowed/.test(error.message) && !/allowed labels:/.test(error.message));
+  });
+
+  test("assertLabelsAllowed recovery says a configured allowlist replaces the default (#3796)", () => {
+    assert.throws(() => assertLabelsAllowed(["x"], ["bug"]), (error) => /replaces the default/.test(error.recovery));
+  });
 });
 
 // ============================================================================

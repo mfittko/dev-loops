@@ -1076,7 +1076,15 @@ export function resolveLabelAllowlist(config) {
 
 /** Load the effective label allowlist for a checkout; a config load error throws (CONFIG-LOAD-FAIL-CLOSED). */
 export async function loadLabelAllowlist({ repoRoot }) {
-  return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
+  try {
+    return resolveLabelAllowlist((await loadDevLoopConfigStrict({ repoRoot })).config);
+  } catch (error) {
+    if (error?.code !== "config_load_failed") throw error;
+    const wrapped = new Error(error.message);
+    wrapped.code = error.code;
+    wrapped.recovery = "fix the .devloops errors named above; workflow.labelAllowlist must be an array of non-empty label names";
+    throw wrapped;
+  }
 }
 
 /**
@@ -1084,12 +1092,15 @@ export async function loadLabelAllowlist({ repoRoot }) {
  * The thrown error carries a `recovery` text (RECOVERY-COMMAND-REQUIRED).
  */
 export function assertLabelsAllowed(labels, allowlist) {
-  const refused = labels.find((label) => !allowlist.includes(label));
+  // GitHub matches label names case-insensitively.
+  const allowed = new Set(allowlist.map((label) => label.toLowerCase()));
+  const refused = labels.find((label) => !allowed.has(label.toLowerCase()));
   if (refused === undefined) return;
+  const listText = allowlist.length === 0 ? "no labels are allowed" : `allowed labels: ${allowlist.join(", ")}`;
   const error = new Error(
-    `label "${refused}" is not allowed; allowed labels: ${allowlist.join(", ")}; the allowlist is the workflow.labelAllowlist key in .devloops`,
+    `label "${refused}" is not allowed; ${listText}; the allowlist is the workflow.labelAllowlist key in .devloops`,
   );
-  error.recovery = `add "${refused}" to workflow.labelAllowlist in .devloops, or use one of the allowed labels`;
+  error.recovery = `a configured workflow.labelAllowlist in .devloops replaces the default list: copy the default labels into it and add "${refused}", or use an allowed label`;
   throw error;
 }
 

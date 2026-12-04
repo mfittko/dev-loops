@@ -164,9 +164,7 @@ export function parseCreateIssueCliArgs(argv) {
   return options;
 }
 
-const loadCwdAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(process.cwd()) });
-
-export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild, loadAllowlist = loadCwdAllowlist } = {}) {
+export async function createIssue(options, { env = process.env, ghCommand = "gh", run = runChild, cwd = process.cwd(), loadAllowlist = () => loadLabelAllowlist({ repoRoot: resolveRepoRoot(cwd) }) } = {}) {
   // #3796: refuse a label outside workflow.labelAllowlist before any gh call.
   if ((options.labels ?? []).length > 0) assertLabelsAllowed(options.labels, await loadAllowlist());
   return coreCreateIssue(options, { env, ghCommand, run });
@@ -197,7 +195,7 @@ export async function runCli(
   if (fieldsError !== undefined) return fieldsError;
   let result;
   try {
-    result = await createIssue(options, { env, ghCommand, run, loadAllowlist });
+    result = await createIssue(options, { env, ghCommand, run, cwd, loadAllowlist });
   } catch (error) {
     if (error?.recovery !== undefined) {
       stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery })}\n`);

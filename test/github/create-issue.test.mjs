@@ -270,3 +270,41 @@ test("createIssue (#3796): an allowlisted --label reaches gh issue create", asyn
   await createIssue({ repo: "o/n", title: "T", body: "b", labels: ["bug"], assignees: [] }, { run, loadAllowlist: async () => ["bug"] });
   assert.equal(calls[0].includes("bug"), true);
 });
+
+test("runCli (#3796): the allowlist is read from the injected cwd", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-cwd-"));
+  try {
+    writeFileSync(join(dir, ".devloops"), JSON.stringify({ version: 1, workflow: { labelAllowlist: ["only"] } }));
+    const { run, calls } = stubGh();
+    const stderr = captureStream();
+    const code = await runCli(
+      ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug"],
+      { run, stdout: captureStream(), stderr, cwd: dir, detectOriginSlug: () => null },
+    );
+    assert.equal(code, 1);
+    assert.match(JSON.parse(stderr.get()).error, /"bug" is not allowed; allowed labels: only/);
+    assert.equal(calls.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("runCli (#3796): a broken .devloops in cwd fails the allowlist load with a recovery", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ci-bad-"));
+  try {
+    writeFileSync(join(dir, ".devloops"), JSON.stringify({ version: 1, workflow: { labelAllowlist: "bug" } }));
+    const { run, calls } = stubGh();
+    const stderr = captureStream();
+    const code = await runCli(
+      ["--repo", "o/n", "--title", "T", "--body", "b", "--label", "bug"],
+      { run, stdout: captureStream(), stderr, cwd: dir, detectOriginSlug: () => null },
+    );
+    assert.equal(code, 1);
+    const err = JSON.parse(stderr.get());
+    assert.match(err.error, /config_load_failed/);
+    assert.match(err.recovery, /workflow\.labelAllowlist.*array of non-empty label names/);
+    assert.equal(calls.length, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
