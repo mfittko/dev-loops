@@ -96,7 +96,8 @@ Required (exactly one):
   --plan-file <path>  Path to a phase-doc-format plan to start locally
   --spike <path>  Path to a spike artifact to start a spike loop locally
 Optional modifier:
-  --claim        With --issue <n> or --pr <n> only: if the target is open and unassigned,
+  --repo <owner/name>  Confirm the resolved repository (case-insensitive); a mismatch exits 1 with a recovery. It never selects another repository.
+  --claim       With --issue <n> or --pr <n> only: if the target is open and unassigned,
                  assign the current user (the only GitHub write; open targets only; it also writes the local run-context file), then start. An issue without a clean grill stops first, before any claim write. Pass it
                  only when the user explicitly asked to start or continue that
                  exact target. With --pr, an unreadable linked issue refuses
@@ -285,6 +286,7 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
       "ui-review": { type: "boolean" },
       review: { type: "boolean" },
       claim: { type: "boolean" },
+      repo: { type: "string" },
       "no-reconcile": { type: "boolean" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
@@ -333,6 +335,10 @@ export function parseResolveDevLoopStartupCliArgs(argv) {
     }
     if (token.name === "review") {
       options.review = true;
+      continue;
+    }
+    if (token.name === "repo") {
+      options.repo = requireTokenValue(token, parseError);
       continue;
     }
     if (token.name === "claim") {
@@ -939,6 +945,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         targetPreference: resolvedTargetPreference, inputSource, claim, expectedIssue: issue, env });
     }
     let issueReadinessReason;
+    let grillState;
     // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: the issue is ready exactly when its grill is clean.
     let issueReadiness = "ready";
     {
@@ -952,6 +959,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
           // Same repo-anchored resolver as runPickupRefinementGate, so both agree on a linked-doc-only issue.
           resolveLinkedDoc: repoLinkedDocResolver(repoRoot),
         }));
+        grillState = { state: grill.state, reason: grill.reason ?? null };
         if (grill.state !== GRILL_STATE.GRILL_CLEAN) {
           issueReadiness = "needs_clarification";
           issueReadinessReason = grill.reason ?? grill.state;
@@ -1002,6 +1010,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       issueLinkageResolution: "resolved_no_open_pr",
       issueReadiness,
       ...(issueReadinessReason ? { issueReadinessReason } : {}),
+      ...(grillState ? { grillState } : {}),
       issueAssignmentState,
       loopState,
       warnings: warnings.length > 0 ? warnings : undefined,
@@ -1493,6 +1502,35 @@ export function summarizeCanonicalState(bundle) {
       : false,
   };
 }
+const worktreeBypassed = (env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
+// Returns the worktree-isolation refusal text, or null when the checkout is admitted.
+function worktreeIsolationRefusal({ cwd, env, issue, baseFlag }) {
+  try {
+    const worktreeOutput = execFileSync("git", ["worktree", "list"], {
+      cwd,
+      env,
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const mainPath = parseMainWorktreePath(worktreeOutput);
+    const allPaths = parseAllWorktreePaths(worktreeOutput);
+    // Shared admit/reject decision (classifyWorktreeIsolation) so this site
+    // and pre-flight-gate.mjs cannot diverge. tmp/worktrees stays the default;
+    // an outside checkout is admitted only when its core-isolation invariant
+    // holds (its node_modules/@dev-loops/core resolves to its own packages/core).
+    const decision = classifyWorktreeIsolation({ cwd, mainWorktreePath: mainPath, allWorktreePaths: allPaths });
+    if (decision.ok) return null;
+    const ensure = `dev-loops-run --repo-root ${mainPath} cli/index.mjs loop ensure-worktree --repo-root ${mainPath} --issue ${issue ?? "<n>"}${baseFlag}`;
+    return {
+      main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`${ensure}\` to create+provision the worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
+      outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`${ensure}\` to create+provision a worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
+      fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
+      core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
+    }[decision.detail];
+  } catch {
+    return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
+  }
+}
 export function buildResolveDevLoopStartupResult(input, {
   adapter = createPiAdapter(),
   env,
@@ -1519,7 +1557,8 @@ export function buildResolveDevLoopStartupResult(input, {
   // `canonicalSpecSource`). Strip them before evaluation and re-attach to the
   // result; `planFileExempt` waives the worktree-isolation guard because a
   // pre-promotion plan has no issue to key a worktree on.
-  const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, ...routingInput } = input;
+  const { planFileExempt = false, planFileIntakeState = null, spikeIntakeState = null, canonicalSpecSource = null, draftStart = null, readyStart = null, issueReadinessReason = null, grillState = null, ...routingInput } = input;
+  const withGrillState = (result) => (grillState ? { ...result, grillState } : result);
   input = routingInput;
   // Retrospective checkpoint gate (RETRO-ENFORCEMENT-CONFIG-GATED). The
   // durable checkpoint file, when present, is always honored. Cycle scoping
@@ -1569,15 +1608,20 @@ export function buildResolveDevLoopStartupResult(input, {
   }
   if (issueReadinessReason) {
     const issue = input.currentState?.target?.issue;
-    return {
+    // Report the worktree refusal the clean-grill route would hit, so the lane fixes both in one round.
+    const wouldBeLocal = resolveAuthoritativeStartupResumeBundle({ ...input, issueReadiness: "ready" }).selectedStrategy === "local_implementation";
+    const worktreeRefusal = wouldBeLocal && !planFileExempt && !worktreeBypassed(effectiveEnv)
+      ? worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue, baseFlag: worktreeHintBaseFlag })
+      : null;
+    return withGrillState({
       ...buildNeedsReconcileStartupResult(
         bundle,
-        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment newer than every spec change, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with \`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself), then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).`,
+        `Stop and reconcile issue #${issue}, refusing the claim: no clean grill (${issueReadinessReason}). It needs a "🔬 Grill / refinement results" comment newer than every spec change, a valid AC / DoD matrix (or linked refinement doc), a Non-goals section, a "## Simplest design" section and a "simplicity-review:" line. Run the grill with \`/dev-loops:loop-grill ${issue} --auto\` (or \`/loop-grill ${issue} --auto\` in the dev-loops repo itself), then re-run startup (rules GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL, GRILL-SUBLOOP-SIMPLICITY-REVIEW).${worktreeRefusal ? ` Also: ${worktreeRefusal}` : ""}`,
         pendingRetrospectives,
       ),
       issueReadiness: input.issueReadiness,
       issueReadinessReason,
-    };
+    });
   }
   const strategyKey = bundle.selectedStrategy ?? "none";
   if (!(strategyKey in STRATEGY_REQUIRED_READS)) {
@@ -1600,42 +1644,9 @@ export function buildResolveDevLoopStartupResult(input, {
       return { ...buildAsyncStartRejection(validation), pendingRetrospectives };
     }
   }
-  const DEVLOOPS_WORKTREE_BYPASS_VAR = "DEVLOOPS_WORKTREE_BYPASS";
-  if (
-    strategyKey === "local_implementation" &&
-    !planFileExempt &&
-    (effectiveEnv[DEVLOOPS_WORKTREE_BYPASS_VAR] ?? "").trim() !== "1"
-  ) {
-    try {
-      const worktreeOutput = execFileSync("git", ["worktree", "list"], {
-        cwd: effectiveCwd,
-        env: effectiveEnv,
-        encoding: "utf8",
-        stdio: ["ignore", "pipe", "pipe"],
-      });
-      const mainPath = parseMainWorktreePath(worktreeOutput);
-      const allPaths = parseAllWorktreePaths(worktreeOutput);
-      // Shared admit/reject decision (classifyWorktreeIsolation) so this site
-      // and pre-flight-gate.mjs cannot diverge. tmp/worktrees stays the default;
-      // an outside checkout is admitted only when its core-isolation invariant
-      // holds (its node_modules/@dev-loops/core resolves to its own packages/core).
-      const decision = classifyWorktreeIsolation({ cwd: effectiveCwd, mainWorktreePath: mainPath, allWorktreePaths: allPaths });
-      if (!decision.ok) {
-        const REASON = {
-          main_checkout: `Local implementation requires worktree isolation. Current directory is the main git checkout (${mainPath}). Run \`node scripts/loop/ensure-worktree.mjs --repo-root ${mainPath} --issue <n>${worktreeHintBaseFlag}\` to create+provision the worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
-          outside_not_isolated: `Local implementation requires worktree isolation. Current directory is outside tmp/worktrees/ and its node_modules/@dev-loops/core does not resolve to its own packages/core. Run \`node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>${worktreeHintBaseFlag}\` to create+provision a worktree under tmp/worktrees/dev-loops/<kind>-<n>, then re-run from there.`,
-          fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>${worktreeHintBaseFlag}\` and re-run.`,
-          core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`node scripts/loop/ensure-worktree.mjs --repo-root <main> --issue <n>${worktreeHintBaseFlag}\` and re-run from there.`,
-        };
-        return buildNeedsReconcileStartupResult(bundle, REASON[decision.detail], pendingRetrospectives);
-      }
-    } catch {
-      return buildNeedsReconcileStartupResult(
-        bundle,
-        "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.",
-        pendingRetrospectives,
-      );
-    }
+  if (strategyKey === "local_implementation" && !planFileExempt && !worktreeBypassed(effectiveEnv)) {
+    const refusal = worktreeIsolationRefusal({ cwd: effectiveCwd, env: effectiveEnv, issue: input.currentState?.target?.issue, baseFlag: worktreeHintBaseFlag });
+    if (refusal) return buildNeedsReconcileStartupResult(bundle, refusal, pendingRetrospectives);
   }
   // Draft-start and ready-start routes: only the plain PR follow-up route carries them.
   const prFollowup = ["copilot_pr_followup", "external_pr_followup"].includes(strategyKey);
@@ -1643,7 +1654,7 @@ export function buildResolveDevLoopStartupResult(input, {
   const readyStartApplies = readyStart !== null && prFollowup;
   const startMarker = draftStartApplies ? draftStart : readyStartApplies ? readyStart : null;
   const routedBundle = { ...bundle, ...(startMarker ? { nextAction: startMarker.nextAction } : {}), pendingRetrospectives };
-  return {
+  return withGrillState({
     ok: true,
     bundleKind: bundle.bundleKind,
     selectedStrategy: strategyKey,
@@ -1657,7 +1668,7 @@ export function buildResolveDevLoopStartupResult(input, {
     ...(draftStartApplies ? { draftStart } : {}),
     ...(readyStartApplies ? { readyStart } : {}),
     bundle: routedBundle,
-  };
+  });
 }
 /**
  * `--claim` gives the lane a run id that later commands resolve without `DEVLOOPS_RUN_ID`
@@ -1693,6 +1704,14 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   }
   // Resolve repo root via the adapter so the CLI stays harness-agnostic.
   const repoRoot = adapter.getRepoRoot();
+  if (options.repo !== undefined) {
+    const detected = detectRepoSlug(repoRoot);
+    if (!repoSlugEquals(options.repo, detected)) {
+      throw Object.assign(new Error(`--repo ${options.repo} does not match the resolved repository ${detected}`), {
+        recovery: "Re-run `loop startup` with --repo set to the resolved repository slug, or drop --repo; it only confirms the repository and never selects another one.",
+      });
+    }
+  }
   const loadResult = await loadDevLoopConfig({ repoRoot });
   const { config: devLoopConfig } = loadResult;
   // A config load error never resolves a workflow key from defaults: the
@@ -1731,6 +1750,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       delete parsed.draftStart;
       delete parsed.readyStart;
       delete parsed.issueReadinessReason;
+      delete parsed.grillState;
     }
     input = parsed;
   } else if (options.issue !== undefined) {

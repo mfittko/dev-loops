@@ -1127,7 +1127,7 @@ test("resolver's worktree nextAction hint omits --base when workflow.baseBranch 
     );
 
     assert.equal(result.ok, true);
-    assert.match(result.nextAction, /ensure-worktree\.mjs --repo-root \S+ --issue <n>`/);
+    assert.match(result.nextAction, /loop ensure-worktree --repo-root \S+ --issue 497`/);
     assert.doesNotMatch(result.nextAction, /--base/);
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -1159,7 +1159,7 @@ test("resolver's worktree nextAction hint includes --base origin/<baseBranch> wh
     assert.equal(result.ok, true);
     assert.match(
       result.nextAction,
-      /ensure-worktree\.mjs --repo-root \S+ --issue <n> --base origin\/spike\/shakapacker-to-vite`/,
+      /loop ensure-worktree --repo-root \S+ --issue 497 --base origin\/spike\/shakapacker-to-vite`/,
     );
   } finally {
     rmSync(tempDir, { recursive: true, force: true });
@@ -4956,4 +4956,83 @@ test("loop startup --claim mints a run-context file that a later startup keeps a
     assert.equal(after.mintedAt, minted.mintedAt);
     assert.ok(Date.parse(after.lastHeartbeatAt) > Date.parse(old));
   }, { prefix: "resolve-dev-loop-claim-heartbeat-" });
+});
+
+const grillStub = (tempDir, facts, assignees = []) => writeGhStubHelper(tempDir, [
+  noLinkedPrGraphqlEntry(),
+  grillGraphqlEntry(facts),
+  { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees }) },
+], { matchMode: "claims" });
+
+for (const [label, slug, ok] of [["matching", "mfittko/dev-loops", true], ["case-insensitive", "MFittko/Dev-Loops", true], ["mismatching", "other/repo", false]]) {
+  test(`--repo ${label} slug ${ok ? "resolves as without --repo" : "exits 1 with both slugs and a recovery"}`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const stub = await grillStub(tempDir, {}, [{ login: "test-viewer" }]);
+      const env = { ...stub.env, ...resolverTestEnv() };
+      if (ok) {
+        const result = await runNode(["--issue", "735", "--repo", slug], { cwd: tempDir, env });
+        assert.equal(result.code, 0, result.stderr);
+        assert.equal(JSON.parse(result.stdout).selectedStrategy, "local_implementation");
+        return;
+      }
+      const error = await runCli(["--issue", "735", "--repo", slug], { stdout: captureStream(), stderr: captureStream(), adapter: createPiAdapter({ cwd: tempDir, env }) }).then(() => null, (e) => e);
+      assert.match(error.message, /other\/repo/);
+      assert.match(error.message, /mfittko\/dev-loops/);
+      assert.equal(typeof error.recovery, "string");
+    }, { prefix: "resolve-dev-loop-repo-flag-" });
+  });
+}
+
+test("a grill stop from the main checkout joins the worktree refusal with the real issue and main path", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await grillStub(tempDir, { comments: [] });
+    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: undefined }) };
+    const parsed = JSON.parse((await runNode(["--issue", "735"], { cwd: tempDir, env })).stdout);
+    assert.equal(parsed.bundleKind, "needs_reconcile");
+    assert.match(parsed.nextAction, /loop-grill 735 --auto/);
+    assert.match(parsed.nextAction, /worktree isolation/);
+    assert.match(parsed.nextAction, /dev-loops-run --repo-root \S+ cli\/index\.mjs loop ensure-worktree --repo-root \S+ --issue 735/);
+    assert.doesNotMatch(parsed.nextAction, /node scripts\/loop|--issue <n>|<main>/);
+  }, { prefix: "resolve-dev-loop-joint-refusal-" });
+});
+
+test("a grill stop names no worktree command when the worktree bypass is set or the route is not local", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await grillStub(tempDir, { comments: [] });
+    const bypassed = JSON.parse((await runNode(["--issue", "735"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } })).stdout);
+    assert.doesNotMatch(bypassed.nextAction, /ensure-worktree/);
+  }, { prefix: "resolve-dev-loop-joint-refusal-none-" });
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await grillStub(tempDir, { comments: [] });
+    const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_WORKTREE_BYPASS: undefined }) };
+    const input = { ...buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }), issueAssignmentState: "assigned_to_copilot" };
+    const copilot = buildResolveDevLoopStartupResult(input, { cwd: tempDir, env });
+    assert.match(copilot.nextAction, /loop-grill 735 --auto/);
+    assert.doesNotMatch(copilot.nextAction, /ensure-worktree/);
+  }, { prefix: "resolve-dev-loop-joint-refusal-copilot-" });
+});
+
+test("startup carries grillState equal to the detector's state and reason, and --input cannot inject it", async () => {
+  const startup = (facts, assignees) => withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await grillStub(tempDir, facts, assignees);
+    return JSON.parse((await runNode(["--issue", "735"], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } })).stdout);
+  }, { prefix: "resolve-dev-loop-grill-state-run-" });
+  assert.deepEqual((await startup({ comments: [] })).grillState, { state: "detect_gaps", reason: "provenance_missing" });
+  const clean = await startup({}, [{ login: "test-viewer" }]);
+  assert.deepEqual(clean.grillState, { state: "grill_clean", reason: "provenance_recorded" });
+  assert.equal((await startup(null)).grillState, undefined);
+  await withTempDir(async (tempDir) => {
+    const inputPath = await writeTempJson(tempDir, "startup.json", {
+      currentState: { target: { kind: "pr", issue: 89, pr: 92 }, ownership: "copilot", nextActor: "user", status: "approval_ready", authorization: "needs_confirmation" },
+      artifactState: "open",
+      issueLinkageResolution: "not_applicable",
+      grillState: { state: "grill_clean", reason: "provenance_recorded" },
+    });
+    assert.equal(JSON.parse((await runNode(["--input", inputPath], { cwd: tempDir })).stdout).grillState, undefined);
+  }, { prefix: "resolve-dev-loop-grill-state-" });
 });
