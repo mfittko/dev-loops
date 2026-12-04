@@ -1330,13 +1330,25 @@ export function commandRunsMergeScript(command) {
 }
 
 const GUARDED_PUSH_OPTION_RE = /^(?:--force.*|--delete|--no-verify|-[^-]*[fd].*)$/;
-const GUARDED_PUSH_WRAPPERS = new Set(["env", "command", "exec", "time", "nice", "nohup", "sudo"]);
+/**
+ * The words of a segment with the command head resolved: env assignments, LAUNCHER_NAMES words, shell keywords, the duration after `timeout`/`gtimeout` and a leading `(` are skipped.
+ * Returns `{ ws, i }`: the non-operator words (a leading unquoted `(` stripped) and the index of the command word.
+ * @returns {{ ws: {raw:string,value:string,env:boolean}[], i: number }}
+ */
+function resolveCommandHead(words) {
+  const ws = words.filter((w) => !w.op).map((w) => ({ raw: w.raw, value: w.single || w.double || w.ansi ? w.value : w.value.replace(/^\(+/, ""), env: ENV_ASSIGNMENT_WORD_RE.test(w.raw), quoted: w.single || w.double || w.ansi })).filter((w) => w.quoted || w.value);
+  let i = 0;
+  while (i < ws.length && (ws[i].env || SHELL_KEYWORD_RE.test(ws[i].value) || LAUNCHER_NAMES.has(ws[i].value))) {
+    i += /^g?timeout$/.test(ws[i].value) && /^\d/.test(ws[i + 1]?.value) ? 2 : 1;
+  }
+  return { ws, i };
+}
 /**
  * WORKTREE-SUBAGENT-PUSH-GUARD: whether the command runs a `git push` that rewrites or deletes remote history, skips hooks, or overrides the default-branch guard
  * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
  * Judged on shell words, so quoted text and heredoc bodies never match. Recurses into `$(...)` and backticks. The value after `git -C` or `-c` is skipped.
  * An unterminated quote, backtick or `$(` fails closed on the raw text.
- * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`), `xargs` and `git --git-dir <path>` with a space are not seen; extend when a lane shows one.
+ * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`) and `git --git-dir <path>` with a space are not seen; extend when a lane shows one.
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardedGitPush(command) {
@@ -1345,13 +1357,9 @@ export function commandContainsGuardedGitPush(command) {
     return /\bgit\b[^;&|\n]*\bpush\b[^;&|\n]*(?:\s--force|\s--delete|\s--no-verify|\s-[^-\s]*[fd]|\s[+:]\S)|DEVLOOPS_ALLOW_MAIN=[^;&|\n]*\bgit\b[^;&|\n]*\bpush\b/.test(command);
   }
   const guarded = (words) => {
-    const ws = words.filter((w) => !w.op);
-    let i = 0;
-    let allowMain = false;
-    while (i < ws.length && (ENV_ASSIGNMENT_WORD_RE.test(ws[i].raw) || GUARDED_PUSH_WRAPPERS.has(ws[i].value))) {
-      allowMain ||= ws[i].value.startsWith("DEVLOOPS_ALLOW_MAIN=");
-      i++;
-    }
+    const { ws, i: head } = resolveCommandHead(words);
+    let i = head;
+    const allowMain = ws.slice(0, i).some((w) => w.value.startsWith("DEVLOOPS_ALLOW_MAIN="));
     if (ws[i]?.value.split("/").pop() !== "git") return false;
     i++;
     while (i < ws.length && ws[i].value.startsWith("-")) i += /^-[Cc]$/.test(ws[i].value) ? 2 : 1;
@@ -1374,19 +1382,20 @@ export function commandContainsGhApiMerge(command, managedSlug = null) {
   const re = new RegExp(`(?:repos/${owner}/|^)pulls/\\d+/merge/?$`, "i");
   const segments = extractGhApiEndpointSegments(command);
   const mutationRe = /mergePullRequest|enablePullRequestAutoMerge/i;
+  const isGraphqlWord = (word) => /^graphql$/i.test(normalizeGhApiEndpoint(word ?? "")); // `graphql` or an absolute `https://api.github.com/graphql`
   const tok = tokenizeShellCommand(command);
   // Fail closed on a malformed command: test the whole text when the graphql call cannot be isolated.
   if (tok.incomplete) {
-    if (segments.some(({ endpoint }) => endpoint && /^graphql$/i.test(endpoint)) && mutationRe.test(command)) return true;
+    if (segments.some(({ endpoint }) => isGraphqlWord(endpoint)) && mutationRe.test(command)) return true;
   } else {
     const graphqlCallHasMutation = (segs) => segs.some((seg) => {
-      const ws = seg.words.filter((w) => !w.op);
-      let i = 0;
-      while (i < ws.length && ENV_ASSIGNMENT_WORD_RE.test(ws[i].raw)) i++;
-      const isGraphql = ws[i]?.value.split("/").pop() === "gh" && ws[i + 1]?.value === "api" && ws.slice(i + 2).some((w) => /^graphql$/i.test(w.value));
-      return (isGraphql && mutationRe.test(ws.map((w) => w.value).join(" "))) || seg.words.some((w) => graphqlCallHasMutation(w.subs.flatMap((sub) => sub.segments)));
+      const { ws, i } = resolveCommandHead(seg.words);
+      const isGraphql = ws[i]?.value.split("/").pop() === "gh" && ws[i + 1]?.value === "api" && ws.slice(i + 2).some((w) => isGraphqlWord(w.value));
+      return isGraphql && mutationRe.test(ws.map((w) => w.value).join(" "));
     });
-    if (tok.ticks.some((t) => commandContainsGhApiMerge(t.slice(1, -1), managedSlug)) || graphqlCallHasMutation(tok.segments)) return true;
+    // `$(...)` runs: search each substitution's text as its own command (it holds its own nested substitutions).
+    const subTexts = tok.segments.flatMap((seg) => seg.words.flatMap((w) => w.subs.map((sub) => command.slice(sub.start + 2, sub.end - 1))));
+    if (tok.ticks.some((t) => commandContainsGhApiMerge(t.slice(1, -1), managedSlug)) || subTexts.some((t) => commandContainsGhApiMerge(t, managedSlug)) || graphqlCallHasMutation(tok.segments)) return true;
   }
   return segments.some(({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, "")));
 }

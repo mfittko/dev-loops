@@ -450,6 +450,8 @@ test("commandContainsGuardedGitPush matches the history-rewrite, delete, hook-by
     "time git push --force origin x", "nohup git push -f origin x", "nice git push -f origin x", "sudo git push -f origin x",
     "echo `git push -f origin x`", "command git push --force origin x", "exec git push --force origin x",
     'DEVLOOPS_ALLOW_MAIN=1 git push origin main "',
+    "if true; then git push --force origin b; fi", "{ git push -f origin b; }", "! git push -f origin b", "(git push --force origin b)",
+    "timeout 120 git push --force-with-lease origin b", "stdbuf git push -f origin b", "setsid git push --force origin b",
   ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
 });
 
@@ -459,6 +461,7 @@ test("commandContainsGuardedGitPush leaves the legitimate push forms and quoted 
     "git push origin abc123:refs/heads/b", "git push origin HEAD:b", "DEVLOOPS_ALLOW_MAIN=1 git commit -m x",
     "cat > f <<'EOF'\ngit push --force origin v1\nEOF", 'git commit -m "git push --force"', "git -c k=-f push origin b",
     "git log --force", "echo git push --force",
+    "if true; then git push origin b; fi", "(git push origin b)", "timeout 120 git push origin b", "stdbuf git push origin b", "setsid git push -u origin b",
   ]) assert.equal(commandContainsGuardedGitPush(c), false, c);
 });
 
@@ -470,13 +473,23 @@ test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL m
     "gh api graphql -f query='mutation { MERGEPULLREQUEST }'",
     "gh api graphql -f query='\nmutation {\n  mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId }\n}'",
     "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge", "gh api repos/o/r/pulls/1/merge/?x=1",
+    "command gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "env gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:1}) { clientMutationId } }'",
+    "gh api https://api.github.com/graphql -f query='mutation { mergePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "x=$(gh api -X PUT repos/o/r/pulls/5/merge)",
+    "gh api graphql -f query='mutation { mergePullRequest",
+    "echo $(gh api graphql -f query='mutation { mergePullRequest }')",
+    "echo `gh api graphql -f query='mutation { mergePullRequest }'`",
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+  assert.equal(commandContainsGhApiMerge("gh api -X PUT repos/x/y/pulls/5/merge", null), true);
 });
 
 test("commandContainsGhApiMerge leaves reads and a proven-foreign repo alone", () => {
   for (const c of [
     "gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/reviews", "gh api graphql -f query='{ viewer { login } }'",
     "gh api repos/other/x/pulls/5/merge",
+    "command gh api graphql -f query='query { viewer { login } }'", "gh api https://api.github.com/graphql -f query='query { viewer { login } }'",
+    "x=$(gh api repos/o/r/pulls/5)",
     "gh api graphql -f query='{viewer{login}}' && rg mergePullRequest src/",
     `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enablePullRequestAutoMerge"`,
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);

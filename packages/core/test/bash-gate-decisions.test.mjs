@@ -1123,6 +1123,8 @@ test("a guarded subagent git push is denied with the escalate marker", () => {
     "git push -fu origin b", "git push --delete origin b", "git push --no-verify origin b", "git push origin +b",
     "git push origin :b", "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
     "time git push --force origin x", "echo `git push -f origin x`",
+    "if true; then git push --force origin b; fi", "{ git push -f origin b; }", "! git push -f origin b", "(git push --force origin b)",
+    "timeout 120 git push --force-with-lease origin b", "stdbuf git push -f origin b",
     "command git push --force origin x", "exec git push --force origin x",
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: "developer", command });
