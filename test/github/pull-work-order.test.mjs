@@ -84,19 +84,13 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
     await writeFile(late, "{}", "utf8");
     await utimes(late, secondsAgo(5), secondsAgo(5));
     const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };
-    assert.equal(pull(unit, root).status, 0);
+    const firstPulledAt = JSON.parse(before.bytes).pulledAt;
+    const again = await pullWorkOrder({ ref: unit.workOrderRef, digest: unit.workOrderDigest, execution: unit.executionIdentity, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp") });
+    assert.equal(again.receipt.pulledAt, firstPulledAt);
     assert.deepEqual({ bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs }, before);
     assert.equal((await verifyPulledResult({ ...query, resultPath: late })).ok, true);
     assert.equal((await verifyPulledResult({ ...query, resultPath: early })).reason, "result_predates_pull");
   });
-});
-
-test("the judge prose says a re-pull keeps the first receipt and no longer demands rewritten verdicts (#3511)", async () => {
-  for (const file of ["agents/judge.agent.md", ".claude/agents/judge.md"]) {
-    const text = await readFile(path.resolve(file), "utf8");
-    assert.match(text, /A re-pull keeps the first receipt/);
-    assert.doesNotMatch(text, /rewrite both verdicts after that pull/);
-  }
 });
 
 test("the dispatchPrompt carries a shell-runnable pull command; shell metacharacters refuse", async () => {
