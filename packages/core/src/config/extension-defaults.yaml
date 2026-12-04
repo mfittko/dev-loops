@@ -176,7 +176,7 @@ gates:
       - name: pr-description
         developer-checklist:
           - "P1: Write each Validation line as the exact targeted command naming every changed test file, plus pass or fail; nothing volatile."
-          - "P2: After the last commit, check In scope and changelog against git diff --name-only base...HEAD; on a partial slice write Refs #N, not Closes."
+          - "P2: After the last commit, check In scope and changelog against git diff --name-only base...HEAD; on a partial slice write Refs #N, not Closes; run validate-changelog-completeness.mjs."
         mandatory: true
         persona: review
         prompt: 'Review the PR description for completeness, contract fitness, and checkbox formatting before this PR is marked ready for review. The PR body is the implementation contract — it must have: - An Objective section explaining what changed and why - An In scope section defining the boundary of the change - An Acceptance criteria section with the linked issue acceptance criteria - A Definition of done section - A Non-goals section - A Validation command section describing exactly how to verify the change - The "Closes #N" line must match the linked issue; flag changes that alter or remove the operator-intended close target Checkboxes (`- [ ]` / `- [x]`, or `* [ ]` / `* [x]`) must appear inside genuine Markdown list items. Flag any checkbox marker used outside a list item (including table cells) as a medium finding. Flag any checkbox marker wrapped in backticks (e.g. `` `[x]` ``) as a medium finding. Flag PRs where the body is a single sentence or lacks any of these sections. Do not block on formatting preferences other than checkbox correctness.'

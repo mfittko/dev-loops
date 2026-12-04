@@ -425,3 +425,68 @@ test("record mode refuses when HEAD moves between the id derivation and the writ
     assert.match(JSON.stringify(moved.err), /HEAD moved/u);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+// rationale text and the issue-branch refusal
+async function cli(dir, args) {
+  let out = "";
+  let err = "";
+  const code = await runCli(args, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write: (s) => { err += s; } } });
+  return { code, out, err: err ? JSON.parse(err) : null };
+}
+const recordArgs = ["--verdict", "findings_fixed", "--disposition", "rationale_recorded", "--base", "main", "--no-linked-issue"];
+
+test("rationale_recorded without --rationale-file, with an unreadable file or with a whitespace-only file is refused with a recovery naming the flag", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "feature");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    const sc = selfCheckFile(dir);
+    const blank = path.join(dir, "blank.txt");
+    writeFileSync(blank, " \n\t\n");
+    for (const [extra, pattern] of [[[], /requires --rationale-file/u], [["--rationale-file", path.join(dir, "missing.txt")], /cannot read --rationale-file/u], [["--rationale-file", blank], /is empty/u]]) {
+      const r = await cli(dir, [...recordArgs.map((a) => (a === "main" ? "no-such-ref" : a)), "--self-check-file", sc, ...extra]);
+      assert.equal(r.code, 1);
+      assert.match(r.err.error, pattern);
+      assert.match(r.err.recovery, /--rationale-file/u);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("a non-empty --rationale-file is stored trimmed as rationale and the record still validates", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "feature");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    const file = path.join(dir, "why.txt");
+    writeFileSync(file, "\n  Declined: out of scope.  \n");
+    const r = await cli(dir, [...recordArgs, "--self-check-file", selfCheckFile(dir), "--rationale-file", file]);
+    assert.equal(r.code, 0);
+    assert.equal(JSON.parse(readFileSync(JSON.parse(r.out).file, "utf8")).rationale, "Declined: out of scope.");
+    assert.equal((await validatePrePrReview({ cwd: dir })).ok, true);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--no-linked-issue on an issue-<n> branch is refused in record mode and in --scan mode with a recovery naming --body-file and --issue", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "issue-12");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    for (const args of [["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--self-check-file", selfCheckFile(dir)], ["--scan", "--base", "main", "--no-linked-issue"]]) {
+      const r = await cli(dir, args);
+      assert.equal(r.code, 1);
+      assert.match(r.err.recovery, /--body-file/u);
+      assert.match(r.err.recovery, /--issue 12/u);
+    }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--no-linked-issue is accepted in --scan mode on a detached HEAD", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "issue-12");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    git(dir, "checkout", "-q", "--detach");
+    const r = await cli(dir, ["--scan", "--base", "main", "--no-linked-issue"]);
+    assert.equal(r.code, 0);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
