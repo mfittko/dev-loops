@@ -621,7 +621,7 @@ export function parseConsolidateFaninCliArgs(argv) {
   let planFileObject = null;
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") {
       continue;
@@ -779,7 +779,7 @@ export function parseConsolidateFaninCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (!options.findingsDir) {
     throw parseError("Missing required argument: --findings-dir <dir>");

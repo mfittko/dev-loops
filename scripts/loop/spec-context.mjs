@@ -148,7 +148,7 @@ function parseExtractCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") continue;
     if (token.name === "help") {
@@ -193,7 +193,7 @@ function parseExtractCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (options.repo === undefined || options.contentFile === undefined ||
       [options.issue, options.pr, options.bodyFile].filter((value) => value !== undefined).length !== 1) {
@@ -353,7 +353,7 @@ function parseChangedPathsCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") continue;
     if (token.name === "help") {
@@ -373,7 +373,7 @@ function parseChangedPathsCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   if (!options.base || !options.head) {
     throw parseError("changed-paths mode requires --base <ref> and --head <ref>");

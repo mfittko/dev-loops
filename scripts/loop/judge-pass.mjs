@@ -278,7 +278,7 @@ export function parseJudgePassCliArgs(argv) {
   });
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") {
       continue;
@@ -289,7 +289,7 @@ export function parseJudgePassCliArgs(argv) {
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     const key = STRING_FLAG_KEYS[token.name];
-    if (key === undefined) throw unknownArgumentError(token.rawName, parseError);
+    if (key === undefined) throw unknownArgumentError(token.rawName, parseError, { help: true });
     options[key] = requireTokenValue(token, parseError);
   }
   // --help wins over the required-argument check.

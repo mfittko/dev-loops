@@ -633,7 +633,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
   };
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") {
       continue;
@@ -725,7 +725,7 @@ export function parseWriteGateFindingsLogCliArgs(argv) {
       continue;
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
-    throw unknownArgumentError(token.rawName, parseError);
+    throw unknownArgumentError(token.rawName, parseError, { help: true });
   }
   // An omitted mode stays undefined: writeGateFindingsLog resolves it from the round artifacts.
   const missing = ["repo", "pr", "gate", "headSha"]

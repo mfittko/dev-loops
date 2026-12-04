@@ -64,9 +64,10 @@ for (const [name, positional] of [["a plain positional", "stray"], ["a positiona
     const error = Object.assign(new Error(`Unexpected argument '${positional}'. This command does not take positional arguments`), { code: "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL" });
     assert.throws(() => rethrowParseArgsError(error), (thrown) => {
       assert.equal(thrown.message, `Unknown argument: ${positional}`);
-      assert.match(thrown.recovery, /^Rerun without .* and any value given with it; run the script with --help/);
+      assert.match(thrown.recovery, /^Rerun without .* and any value given with it; use only the flags the script documents\.$/);
       return true;
     });
+    assert.throws(() => rethrowParseArgsError(error, { help: true }), (thrown) => /run the script with --help/.test(thrown.recovery));
   });
 }
 

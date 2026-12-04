@@ -409,7 +409,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   try {
     ({ values } = parseArgs({ args: argv, options: CLI_OPTIONS }));
   } catch (error) {
-    rethrowParseArgsError(error);
+    rethrowParseArgsError(error, { help: true });
   }
   if (values.help) {
     process.stdout.write(`${USAGE}\n\n${JQ_OUTPUT_USAGE}\n`);

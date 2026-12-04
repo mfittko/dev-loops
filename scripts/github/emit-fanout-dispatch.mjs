@@ -551,7 +551,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // refusal — including an explicitly empty --jq value — leaves no stale plan.
   let strictValues;
   try {
-    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
+    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u, help: true }));
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;

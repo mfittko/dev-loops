@@ -66,7 +66,7 @@ export function parseWaitArgs(argv) {
       allowPositionals: false,
     }));
   } catch (error) {
-    rethrowParseArgsError(error);
+    rethrowParseArgsError(error, { help: true });
   }
   if (values.help) return { help: true };
   const timeoutMs = resolveTimeoutMs({ timeout: values.timeout }) ?? DEFAULT_TIMEOUT_MS;

@@ -27,7 +27,7 @@ import { assertWritableBody } from "../github/issue-ops.mjs";
  * @param {{ allowPositionals?: boolean, flagPattern?: RegExp }} [config]
  * @returns {{ values: Map<string, string | boolean>, positionals: string[] }}
  */
-export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u } = {}) {
+export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u, help = false } = {}) {
   const { tokens } = parseArgs({
     args: [...argv],
     options,
@@ -45,7 +45,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
         positionals.push(token.value);
         continue;
       }
-      throw unknownArgumentError(token.value, parseError);
+      throw unknownArgumentError(token.value, parseError, { help });
     }
 
     if (token.kind !== "option") {
@@ -54,7 +54,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
 
     const spec = options[token.name];
     if (!spec) {
-      throw unknownArgumentError(token.rawName, parseError);
+      throw unknownArgumentError(token.rawName, parseError, { help });
     }
 
     if (spec.type === "boolean") {
@@ -82,9 +82,10 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
  * @param {(message: string) => Error} [parseError]
  * @returns {Error}
  */
-export function unknownArgumentError(flag, parseError = null) {
+export function unknownArgumentError(flag, parseError = null, { help = false } = {}) {
   return Object.assign(toCliError(`Unknown argument: ${flag}`, parseError), {
-    recovery: `Rerun without ${flag} and any value given with it; run the script with --help to list the accepted flags.`,
+    // Only a script with a --help branch may name it.
+    recovery: `Rerun without ${flag} and any value given with it; ${help ? "run the script with --help to list the accepted flags" : "use only the flags the script documents"}.`,
   });
 }
 
@@ -95,14 +96,14 @@ export function unknownArgumentError(flag, parseError = null) {
  * @param {Error} error
  * @returns {never}
  */
-export function rethrowParseArgsError(error) {
+export function rethrowParseArgsError(error, { help = false } = {}) {
   if (error?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
     // A flag may contain quotes, so take everything between the opening quote and Node's fixed suffix.
-    throw unknownArgumentError(/^Unknown option '(.*?)'(?:\. To specify|$)/su.exec(error.message)?.[1] ?? "the flag");
+    throw unknownArgumentError(/^Unknown option '(.*?)'(?:\. To specify|$)/su.exec(error.message)?.[1] ?? "the flag", null, { help });
   }
   if (error?.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") {
     // A positional may contain quotes, so take everything between the opening quote and the fixed suffix.
-    throw unknownArgumentError(/^Unexpected argument '(.*)'\. This command/su.exec(error.message)?.[1] ?? "the flag");
+    throw unknownArgumentError(/^Unexpected argument '(.*)'\. This command/su.exec(error.message)?.[1] ?? "the flag", null, { help });
   }
   throw error;
 }

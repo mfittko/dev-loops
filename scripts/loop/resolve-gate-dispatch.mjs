@@ -94,7 +94,7 @@ function parseCliArgs(argv) {
       strict: true,
     }));
   } catch (error) {
-    rethrowParseArgsError(error);
+    rethrowParseArgsError(error, { help: true });
   }
   if (values.help) {
     process.stdout.write(USAGE);
