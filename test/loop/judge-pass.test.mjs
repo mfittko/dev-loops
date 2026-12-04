@@ -1266,7 +1266,8 @@ test("judgePassCli re-judges the unchanged fan-in ledger against an amended spec
   const stopped = await run(SPEC_FIXTURE, "spec_cannot_decide");
   assert.equal(stopped.payload.humanDecisionRequired, true);
   // The operator amends the spec; the same ledger file goes to judge-pass with a verdict pinned to the new digest.
-  // Judge re-emission on an unchanged ledger is covered by J3 in emit-judge-work-order.test.mjs; the findings-log identity binding by write-gate-findings-log.mjs.
+  // Each run goes through the judgePassCli helper above: it emits a judge work order on the unchanged ledger, pulls it, writes the verdict to the plan outputRef and passes judgePlan.
+  // The findings-log identity binding is covered by write-gate-findings-log.mjs.
   const amended = { ...SPEC_FIXTURE, acceptanceCriteria: [...SPEC_FIXTURE.acceptanceCriteria, "Amended criterion"] };
   const rejudged = await run(amended, "valid_compliant");
   assert.equal(rejudged.payload.ok, true);
