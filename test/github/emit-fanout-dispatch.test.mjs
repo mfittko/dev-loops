@@ -306,13 +306,13 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     contextOptions.fanoutDispatch = fanout;
     await writeGateContext(contextOptions, { repoRoot });
     const contextDir = path.join(repoRoot, "tmp", "gate-context", "o-r", "pr-7");
-    // The plan file input and the both-flags conflict (issue 3415).
+    // The plan file input; the inline form is gone (issues 3415, 3436).
     const planFile = path.join(repoRoot, "carry-plan-input.json");
     await writeFile(planFile, JSON.stringify(plan), "utf8");
-    const both = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", planFile, "--carry-forward-plan", JSON.stringify(plan)], { cwd: repoRoot });
-    assert.notEqual(both.status, 0);
-    assert.match(both.stdout + both.stderr, /mutually exclusive/);
-    assert.match(both.stdout + both.stderr, /recovery/);
+    const inline = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan", JSON.stringify(plan)], { cwd: repoRoot });
+    assert.notEqual(inline.status, 0);
+    assert.match(inline.stdout + inline.stderr, /Unknown argument: --carry-forward-plan/);
+    assert.match(inline.stdout + inline.stderr, /recovery/);
     // Fail-closed plan file reads: unreadable, relative, and bound to another head.
     const staleFile = path.join(repoRoot, "carry-plan-stale.json");
     await writeFile(staleFile, JSON.stringify({ ...plan, headSha: "d".repeat(40) }), "utf8");
@@ -396,8 +396,10 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
         provenance: { perAngle: provenance.perAngle.map(({ angle, reviewer, model }) => ({ angle, reviewer, model })) } },
       changedFiles: ["docs/readme.md"],
     });
+    const cleanPlanFile = path.join(repoRoot, "carry-plan-clean.json");
+    await writeFile(cleanPlanFile, JSON.stringify(cleanPlan), "utf8");
     const cleanEmitted = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
-      "--pending", "--carry-forward-plan", JSON.stringify(cleanPlan)], { cwd: repoRoot });
+      "--pending", "--carry-forward-plan-file", cleanPlanFile], { cwd: repoRoot });
     assert.equal(cleanEmitted.status, 0, cleanEmitted.stderr || cleanEmitted.stdout);
     const cleanFanin = await consolidateGateFanin({ ...faninOptions, carryForwardPlan: cleanPlan.carried });
     assert.equal(cleanFanin.overallVerdict, "clean");
@@ -414,8 +416,10 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     await assert.rejects(() => consolidateGateFanin(faninOptions), /could not be read/);
     for (const invalidProof of [null, [], [plan.carried[0]], [plan.carried[0], plan.carried[0]],
       [{ ...plan.carried[0], carriedFromHead: "bad" }, plan.carried[1]]]) {
+      const invalidPlanFile = path.join(repoRoot, "carry-plan-invalid.json");
+      await writeFile(invalidPlanFile, JSON.stringify(invalidProof), "utf8");
       const refused = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", gate, "--head-sha", HEAD_SHA,
-        "--pending", "--carry-forward-plan", JSON.stringify(invalidProof)], { cwd: repoRoot });
+        "--pending", "--carry-forward-plan-file", invalidPlanFile], { cwd: repoRoot });
       assert.equal(refused.status, 1, refused.stderr || refused.stdout);
       await assert.rejects(() => readFile(emitPlan), { code: "ENOENT" });
     }
@@ -1077,7 +1081,7 @@ test("--retry-crashed without --pending leaves a pre-existing keyed emit-plan fi
   });
 });
 
-test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps its refusals (AC5)", async () => {
+test("the --flag=value form of --retry-crashed keeps its refusal and the inline --carry-forward-plan is unknown (AC5)", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir, { fanout: TWO_PENDING });
     const ok = runEmitCli([...RETRY_ARGS, "--pending", "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
@@ -1086,9 +1090,9 @@ test("the --flag=value form of --retry-crashed and --carry-forward-plan keeps it
     const withoutPending = runEmitCli([...RETRY_ARGS, "--retry-crashed=contradiction-lens"], { cwd: tmpDir });
     assert.equal(withoutPending.status, 2);
     assert.match(withoutPending.stderr, /--retry-crashed applies only to a --pending emission/);
-    const both = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x", "--carry-forward-plan-file=y"], { cwd: tmpDir });
-    assert.notEqual(both.status, 0);
-    assert.match(both.stdout + both.stderr, /mutually exclusive/);
+    const inline = runEmitCli([...RETRY_ARGS, "--carry-forward-plan=x"], { cwd: tmpDir });
+    assert.notEqual(inline.status, 0);
+    assert.match(inline.stdout + inline.stderr, /Unknown argument: --carry-forward-plan/);
   });
 });
 

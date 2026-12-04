@@ -27,7 +27,7 @@ import { assertWritableBody } from "../github/issue-ops.mjs";
  * @param {{ allowPositionals?: boolean, flagPattern?: RegExp }} [config]
  * @returns {{ values: Map<string, string | boolean>, positionals: string[] }}
  */
-export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u } = {}) {
+export function parseCliTokens(argv, options, parseError = null, { allowPositionals = false, flagPattern = /^--/u, help = false } = {}) {
   const { tokens } = parseArgs({
     args: [...argv],
     options,
@@ -45,7 +45,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
         positionals.push(token.value);
         continue;
       }
-      throw toCliError(`Unknown argument: ${token.value}`, parseError);
+      throw unknownArgumentError(token.value, parseError, { help });
     }
 
     if (token.kind !== "option") {
@@ -54,7 +54,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
 
     const spec = options[token.name];
     if (!spec) {
-      throw toCliError(`Unknown argument: ${token.rawName}`, parseError);
+      throw unknownArgumentError(token.rawName, parseError, { help });
     }
 
     if (spec.type === "boolean") {
@@ -72,6 +72,40 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
   }
 
   return { values, positionals };
+}
+
+/**
+ * Builds the unknown-flag refusal with its recovery (RECOVERY-COMMAND-REQUIRED).
+ * The message is `Unknown argument: <flag>`.
+ *
+ * @param {string} flag
+ * @param {(message: string) => Error} [parseError]
+ * @returns {Error}
+ */
+export function unknownArgumentError(flag, parseError = null, { help = false } = {}) {
+  return Object.assign(toCliError(`Unknown argument: ${flag}`, parseError), {
+    // Only a script with a --help branch may name it.
+    recovery: `Rerun without ${flag} and any value given with it; ${help ? "run the script with --help to list the accepted flags" : "use only the flags the script documents"}.`,
+  });
+}
+
+/**
+ * Maps a strict node:util parseArgs unknown-option error (ERR_PARSE_ARGS_UNKNOWN_OPTION)
+ * and unexpected-positional error (ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL) to unknownArgumentError; rethrows any other error.
+ *
+ * @param {Error} error
+ * @returns {never}
+ */
+export function rethrowParseArgsError(error, { help = false } = {}) {
+  if (error?.code === "ERR_PARSE_ARGS_UNKNOWN_OPTION") {
+    // A flag may contain quotes, so take everything between the opening quote and Node's fixed suffix.
+    throw unknownArgumentError(/^Unknown option '(.*?)'(?:\. To specify|$)/su.exec(error.message)?.[1] ?? "the flag", null, { help });
+  }
+  if (error?.code === "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL") {
+    // A positional may contain quotes, so take everything between the opening quote and the fixed suffix.
+    throw unknownArgumentError(/^Unexpected argument '(.*)'\. This command/su.exec(error.message)?.[1] ?? "the flag", null, { help });
+  }
+  throw error;
 }
 
 function toCliError(message, parseError) {

@@ -16,6 +16,7 @@
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { WAIT_CAP_MS, capWait, pendingFields, resolveTimeoutMs, scriptCommand } from "../lib/timeout-flag.mjs";
 import { isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
@@ -46,22 +47,27 @@ Outcomes (JSON on stdout): all_done (exit 0), timeout (exit 2), pending (exit 2)
   --timeout <seconds>  0 to ${MAX_TIMEOUT_MS / 1000} (default ${DEFAULT_TIMEOUT_MS / 1000}; 0 = single immediate check)`;
 
 export function parseWaitArgs(argv) {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: {
-      help: { type: "boolean", short: "h" },
-      "emit-plan": { type: "string" },
-      unit: { type: "string", multiple: true },
-      "judge-plan": { type: "string" },
-      artifact: { type: "string" },
-      after: { type: "string" },
-      "tmp-root": { type: "string" },
-      timeout: { type: "string" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    strict: true,
-    allowPositionals: false,
-  });
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: [...argv],
+      options: {
+        help: { type: "boolean", short: "h" },
+        "emit-plan": { type: "string" },
+        unit: { type: "string", multiple: true },
+        "judge-plan": { type: "string" },
+        artifact: { type: "string" },
+        after: { type: "string" },
+        "tmp-root": { type: "string" },
+        timeout: { type: "string" },
+        ...JQ_OUTPUT_PARSE_OPTIONS,
+      },
+      strict: true,
+      allowPositionals: false,
+    }));
+  } catch (error) {
+    rethrowParseArgsError(error, { help: true });
+  }
   if (values.help) return { help: true };
   const timeoutMs = resolveTimeoutMs({ timeout: values.timeout }) ?? DEFAULT_TIMEOUT_MS;
   if (timeoutMs > MAX_TIMEOUT_MS) throw new Error(`--timeout must be at most ${MAX_TIMEOUT_MS / 1000} seconds`);
@@ -253,7 +259,7 @@ export async function main(argv = process.argv.slice(2), { wait = waitForUnits }
       result = { ...rest, ...(remedy && remedy !== ARTIFACT_TIMEOUT_REMEDY ? { remedy: remedy === ARTIFACT_STALE_REMEDY ? ARTIFACT_STALE_PENDING_REMEDY : remedy } : {}), ...pendingFields({ remainingMs, command: scriptCommand(import.meta.url), argv: absolutePathArgs(argv) }) };
     }
   } catch (error) {
-    result = { ok: false, error: error instanceof Error ? error.message : String(error) };
+    result = { ok: false, error: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) };
   }
   const emitted = emitResult(result, { jq: options?.jq, fields: options?.fields, silent: options?.silent, ok: true });
   process.exitCode = emitted === 2 ? 1 : result.ok ? EXIT[result.outcome] : 1;

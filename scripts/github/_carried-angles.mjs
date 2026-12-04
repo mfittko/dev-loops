@@ -48,11 +48,11 @@ export function validateCarryForwardPlanEntries(carried) {
     if (!entry || typeof entry !== "object" || Array.isArray(entry)
         || typeof entry.angle !== "string" || entry.angle.trim().length === 0
         || typeof entry.carriedFromHead !== "string") {
-      throw new Error(`--carry-forward-plan carried[${i}] must be an object with non-empty string "angle" and "carriedFromHead" fields (resolve-angle-carry-forward.mjs's plan.carried shape)`);
+      throw new Error(`--carry-forward-plan-file carried[${i}] must be an object with non-empty string "angle" and "carriedFromHead" fields (resolve-angle-carry-forward.mjs's plan.carried shape)`);
     }
     const normalized = entry.carriedFromHead.trim().toLowerCase();
     if (!CARRIED_FROM_HEAD_RE.test(normalized)) {
-      throw new Error(`--carry-forward-plan carried[${i}].carriedFromHead must be a 7-64 char hex SHA (write-gate-findings-log.mjs's own provenance bound), got ${JSON.stringify(entry.carriedFromHead)}`);
+      throw new Error(`--carry-forward-plan-file carried[${i}].carriedFromHead must be a 7-64 char hex SHA (write-gate-findings-log.mjs's own provenance bound), got ${JSON.stringify(entry.carriedFromHead)}`);
     }
     entry.carriedFromHead = normalized;
     // Optional: a carried entry may declare the PRIOR verdict it is carrying
@@ -61,7 +61,7 @@ export function validateCarryForwardPlanEntries(carried) {
     // plan shape.
     if (entry.prevVerdict !== undefined) {
       if (entry.prevVerdict !== "clean" && entry.prevVerdict !== "findings_present") {
-        throw new Error(`--carry-forward-plan carried[${i}].prevVerdict must be "clean" or "findings_present", got ${JSON.stringify(entry.prevVerdict)}`);
+        throw new Error(`--carry-forward-plan-file carried[${i}].prevVerdict must be "clean" or "findings_present", got ${JSON.stringify(entry.prevVerdict)}`);
       }
       // Fail closed both directions here, at the one place every carried
       // entry passes through: a "findings_present" carry with no findings
@@ -71,17 +71,17 @@ export function validateCarryForwardPlanEntries(carried) {
       // where the cause is harder to trace.
       if (entry.prevVerdict === "findings_present") {
         if (!Array.isArray(entry.findings) || entry.findings.length === 0) {
-          throw new Error(`--carry-forward-plan carried[${i}] declares prevVerdict "findings_present" but has no non-empty "findings" array to carry — refusing to mint a findings_present carried entry with no findings (fail-closed: this would drop the very findings carry-forward exists to preserve)`);
+          throw new Error(`--carry-forward-plan-file carried[${i}] declares prevVerdict "findings_present" but has no non-empty "findings" array to carry — refusing to mint a findings_present carried entry with no findings (fail-closed: this would drop the very findings carry-forward exists to preserve)`);
         }
         entry.findings.forEach((f, j) => {
           if (!f || typeof f !== "object" || Array.isArray(f)
               || typeof f.severity !== "string" || !VALID_SEVERITIES.has(normalizeSeverity(f.severity.trim()))
               || typeof f.summary !== "string" || f.summary.trim().length === 0) {
-            throw new Error(`--carry-forward-plan carried[${i}].findings[${j}] must be an object with a valid "severity" (${SEVERITY_ORDER.join("|")}) and a non-empty "summary"`);
+            throw new Error(`--carry-forward-plan-file carried[${i}].findings[${j}] must be an object with a valid "severity" (${SEVERITY_ORDER.join("|")}) and a non-empty "summary"`);
           }
         });
       } else if (Array.isArray(entry.findings) && entry.findings.length > 0) {
-        throw new Error(`--carry-forward-plan carried[${i}] declares prevVerdict "clean" but carries a non-empty "findings" array — a clean carry must never smuggle findings through (fail-closed)`);
+        throw new Error(`--carry-forward-plan-file carried[${i}] declares prevVerdict "clean" but carries a non-empty "findings" array — a clean carry must never smuggle findings through (fail-closed)`);
       }
     } else if (entry.findings !== undefined && entry.findings !== null
         && (!Array.isArray(entry.findings) || entry.findings.length > 0)) {
@@ -90,13 +90,13 @@ export function validateCarryForwardPlanEntries(carried) {
       // malformed (non-array) findings payload, not just a non-empty array —
       // only an explicit prevVerdict: "findings_present" with a well-formed
       // non-empty findings array is eligible to carry findings through.
-      throw new Error(`--carry-forward-plan carried[${i}] carries a "findings" payload (${Array.isArray(entry.findings) ? "non-empty array" : typeof entry.findings}) but no "prevVerdict": "findings_present" — refusing to upsert it as a clean carry (fail-closed)`);
+      throw new Error(`--carry-forward-plan-file carried[${i}] carries a "findings" payload (${Array.isArray(entry.findings) ? "non-empty array" : typeof entry.findings}) but no "prevVerdict": "findings_present" — refusing to upsert it as a clean carry (fail-closed)`);
     }
   });
   return carried;
 }
 
-// Validate --carry-forward-plan's shape at parse time: an object carrying a
+// Validate --carry-forward-plan-file's shape at parse time: an object carrying a
 // "carried" array (resolve-angle-carry-forward.mjs's own result object
 // satisfies this directly), or a bare JSON array of carried entries — so the
 // sanctioned invocation can pass that CLI's stdout, or just its "carried"
@@ -109,10 +109,10 @@ export function validateCarryForwardPlanEntries(carried) {
 export function validateCarryForwardPlanShape(raw) {
   const plan = Array.isArray(raw) ? { carried: raw } : raw;
   if (!plan || typeof plan !== "object" || Array.isArray(plan)) {
-    throw new Error('--carry-forward-plan must be a JSON object with a "carried" array, or a bare JSON array of carried entries (resolve-angle-carry-forward.mjs\'s own result, or just its "carried" field)');
+    throw new Error('--carry-forward-plan-file must be a JSON object with a "carried" array, or a bare JSON array of carried entries (resolve-angle-carry-forward.mjs\'s own result, or just its "carried" field)');
   }
   if (!Array.isArray(plan.carried)) {
-    throw new Error('--carry-forward-plan must have a "carried" array (resolve-angle-carry-forward.mjs\'s plan.carried)');
+    throw new Error('--carry-forward-plan-file must have a "carried" array (resolve-angle-carry-forward.mjs\'s plan.carried)');
   }
   return validateCarryForwardPlanEntries(plan.carried);
 }
