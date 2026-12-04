@@ -426,7 +426,7 @@ test("record mode refuses when HEAD moves between the id derivation and the writ
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-// issue 3788: rationale text and the issue-branch refusal
+// rationale text and the issue-branch refusal
 async function cli(dir, args) {
   let out = "";
   let err = "";
@@ -444,7 +444,7 @@ test("rationale_recorded without --rationale-file, with an unreadable file or wi
     const blank = path.join(dir, "blank.txt");
     writeFileSync(blank, " \n\t\n");
     for (const extra of [[], ["--rationale-file", path.join(dir, "missing.txt")], ["--rationale-file", blank]]) {
-      const r = await cli(dir, [...recordArgs, "--self-check-file", sc, ...extra]);
+      const r = await cli(dir, [...recordArgs.map((a) => (a === "main" ? "no-such-ref" : a)), "--self-check-file", sc, ...extra]);
       assert.equal(r.code, 1);
       assert.match(r.err.error, /rationale/u);
       assert.match(r.err.recovery, /--rationale-file/u);
@@ -477,5 +477,16 @@ test("--no-linked-issue on an issue-<n> branch is refused in record mode and in 
       assert.match(r.err.recovery, /--body-file/u);
       assert.match(r.err.recovery, /--issue 12/u);
     }
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("--no-linked-issue is accepted in --scan mode on a detached HEAD", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "issue-12");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    git(dir, "checkout", "-q", "--detach");
+    const r = await cli(dir, ["--scan", "--base", "main", "--no-linked-issue"]);
+    assert.equal(r.code, 0);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
