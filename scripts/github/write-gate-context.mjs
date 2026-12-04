@@ -726,7 +726,7 @@ export function buildCarryForwardPlanPath({ repo, pr, gate, headSha, tmpRoot = "
 // or foreign-keyed plan adds nothing. An added angle takes the configured angle's canonical casing; one with
 // no resolvable prompt is skipped, because emit-fanout-dispatch refuses the whole round for it.
 // Returns { angles, added, skipped }: the dispatch set and the base names the union added or skipped.
-export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp" }, { repoRoot = process.cwd(), config } = {}) {
+export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, headSha, tmpRoot = "tmp", ledgerTmpRoot }, { repoRoot = process.cwd(), config } = {}) {
   const none = { angles: resolvedAngles, added: [], skipped: [] };
   if (gate === "review") return none;
   let plan;
@@ -747,8 +747,8 @@ export async function unionMustRerunAngles(resolvedAngles, { repo, pr, gate, hea
   const actAngles = new Set();
   if (plan.mustRerun.length > 0) {
     try {
-      // No tmpRoot: the ledger is main-anchored (resolveGateArtifactTmpRoot); `tmpRoot` above is for the carry-plan path only.
-      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha }, { repoRoot })).at(-1);
+      // `ledgerTmpRoot` is the caller's raw --tmp-root; undefined keeps the main-anchored default (resolveGateArtifactTmpRoot). `tmpRoot` above is for the carry-plan path only.
+      const latest = (await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot: ledgerTmpRoot }, { repoRoot })).at(-1);
       for (const f of listOpenActItems(latest?.findings)) actAngles.add(baseAngleName(String(f.angle ?? "").trim()).toLowerCase());
     } catch { /* fail soft */ }
   }
@@ -4474,7 +4474,7 @@ export async function main(
       // shared writer every entry point routes through), so it covers this
       // dynamic-resolution path AND the review gate's verbatim `--angles`
       // override AND the programmatic callers — one guard, one message.
-      const union = await unionMustRerunAngles(resolvedAngles, { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp" }, { repoRoot, config });
+      const union = await unionMustRerunAngles(resolvedAngles, { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: options.tmpRoot || "tmp", ledgerTmpRoot: options.tmpRoot }, { repoRoot, config });
       options.angles = union.angles;
       const rationale = unionRationale(resolverRationale, union);
       // Resolver-derived rationale is authoritative: it reflects whatever the
