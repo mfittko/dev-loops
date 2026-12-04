@@ -28,7 +28,8 @@ const atomicWrite = (file, text) => { mkdirSync(path.dirname(file), { recursive:
 // emitter's `<plan>.tmp-<executionIdentity>`, with a fresh identity per process.
 const planDir = path.join(root, "tmp", "gate-fixer", repoSlugFor("owner/repo"), "pr-266");
 const plan = path.join(planDir, "fixer-emit-plan.json");
-const tempPlan = `${plan}.tmp-f${Date.now()}${process.pid}-${process.pid.toString(16).padStart(8, "0")}`;
+const tempIdentity = `f${Date.now()}${process.pid}-${process.pid.toString(16).padStart(8, "0")}`;
+const tempPlan = `${plan}.tmp-${tempIdentity}`;
 // A full-phase plan whose digest the coordinator verifies, so it reports the fixer disposition as incomplete (a
 // hand-built order: the real emitter needs a worktree and review fixtures this child does not have; a review-body source keeps the plan verifiable).
 const fixerOrder = { role: "fixer", target: { repo: "owner/repo", pr: 266 }, phase: "full", source: "review-body", headSha: FIXER_HEAD, outputRefs: [], requiredReads: [] };
@@ -58,7 +59,7 @@ const UNITS = {
     },
   },
   fixer: {
-    lock: async () => { emission = await beginFixerEmission(planDir); },
+    lock: async () => { emission = await beginFixerEmission(planDir, { executionIdentity: tempIdentity }); },
     "plan-tmp": () => writeFileSync(tempPlan, `${JSON.stringify({ workOrder: fixerOrder, workOrderDigest: workOrderDigest(fixerOrder), executionIdentity: "f1790000000000-0000abcd" })}\n`),
     plan: () => renameSync(tempPlan, plan),
     release: async () => { await emission.release(); },

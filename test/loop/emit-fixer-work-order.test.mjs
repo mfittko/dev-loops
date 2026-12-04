@@ -6,6 +6,7 @@ import { createHash } from "node:crypto";
 import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
+import os from "node:os";
 import path from "node:path";
 import { afterAll, test } from "bun:test";
 import { setCommentTrustConfig } from "@dev-loops/core/github/comment-trust";
@@ -3326,5 +3327,53 @@ test("a retained current-head ledger written after the base-merge cap-head check
       return result;
     };
     await assert.rejects(fx.emit({ ...base, fetchVerdictMarkers, operatorFocusFile: focusFile }), (e) => e.refusal === "ledger_appeared");
+  });
+});
+
+// A dead emitter's lock (its pid belongs to an exited child) and the live-pid lock of this process.
+const ownerRecord = (over = {}) => JSON.stringify({ pid: process.pid, host: os.hostname(), startedAt: "2026-11-21T15:00:00.000Z", executionIdentity: "f1780000000000-1234abcd", ...over });
+const exitedPid = () => spawnSync(process.execPath, ["-e", ""]).pid;
+
+test("an emission reclaims a dead emitter's lock, archives the prior plan and leaves no lock", async () => {
+  await withFixture(async ({ emit }) => {
+    const old = await emit({ phase: "full" });
+    const dir = path.dirname(old.planPath);
+    const lock = path.join(dir, ".fixer-emission.lock");
+    const stale = ownerRecord({ pid: exitedPid() });
+    await writeFile(lock, stale);
+    const next = await emit({ phase: "full" });
+    assert.deepEqual(next.staleLockReclaimed, { owner: JSON.parse(stale) });
+    assert.ok(existsSync(path.join(dir, old.executionIdentity, "original-fixer-emit-plan.json")));
+    assert.equal(existsSync(lock), false);
+  });
+});
+
+test("main refuses a live-pid lock with a typed refusal and recovery, leaving the plan unchanged", async () => {
+  await withFixture(async ({ root, wt, head, files, emit }) => {
+    const old = await emit({ phase: "full" });
+    const bytes = await readFile(old.planPath);
+    await writeFile(path.join(path.dirname(old.planPath), ".fixer-emission.lock"), ownerRecord());
+    const { code, stdout } = await runFixerMain(["--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", files.actList, "--gate", "draft_gate", "--harness", "claude", "--tmp-root", path.join(root, "tmp")], { cwd: wt, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+    const body = JSON.parse(stdout);
+    assert.equal(code, 1);
+    assert.equal(body.ok, false);
+    assert.equal(body.refusal, "emission_lock_held");
+    assert.match(body.recovery, /wait for pid .* to exit/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
+  });
+});
+
+test("a reclaiming emission whose lock is replaced before publication refuses and keeps the active plan", async () => {
+  await withFixture(async ({ head, emit }) => {
+    const old = await emit({ phase: "full" });
+    const bytes = await readFile(old.planPath);
+    const lock = path.join(path.dirname(old.planPath), ".fixer-emission.lock");
+    await writeFile(lock, ownerRecord({ pid: exitedPid() }));
+    await assert.rejects(emit({ phase: "full", fetchPr: async () => {
+      await rename(lock, `${lock}-original`);
+      await writeFile(lock, "replacement owner");
+      return { headRefName: "issue-1", headRefOid: head };
+    } }), /emission lock ownership changed/);
+    assert.deepEqual(await readFile(old.planPath), bytes);
   });
 });

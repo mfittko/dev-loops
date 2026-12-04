@@ -1,0 +1,125 @@
+// beginFixerEmission's lock owner record, dead-owner reclaim and the --reclaim-stale-lock refusals.
+import assert from "node:assert/strict";
+import { spawn, spawnSync } from "node:child_process";
+import { existsSync } from "node:fs";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "bun:test";
+import { beginFixerEmission } from "../../scripts/github/_fixer-emission-evidence.mjs";
+import { withTempDir } from "../_helpers.mjs";
+
+const ID = "f1790000000000-0000abcd";
+const OLD_ID = "f1780000000000-1234abcd";
+const hasLsof = spawnSync("lsof", ["-v"]).error === undefined;
+const record = (over = {}) => ({ pid: process.pid, host: os.hostname(), startedAt: "2026-11-21T15:00:00.000Z", executionIdentity: OLD_ID, ...over });
+const withLock = (content, fn) => withTempDir(async (dir) => {
+  const lock = path.join(dir, ".fixer-emission.lock");
+  await writeFile(lock, typeof content === "string" ? content : JSON.stringify(content));
+  await fn(dir, lock);
+}, { prefix: "fixer-lock-" });
+// The pid of a child process that has exited.
+const deadPid = () => new Promise((resolve) => { const child = spawn(process.execPath, ["-e", ""]); child.on("exit", () => resolve(child.pid)); });
+const refusal = async (promise) => promise.then(() => assert.fail("expected a lock refusal"), (error) => (assert.equal(error.refusal, "emission_lock_held"), error));
+
+test("the lock records the owner pid, host, start time and execution identity", async () => {
+  await withTempDir(async (dir) => {
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID });
+    const owner = JSON.parse(await readFile(path.join(dir, ".fixer-emission.lock"), "utf8"));
+    assert.deepEqual(Object.keys(owner).sort(), ["executionIdentity", "host", "pid", "startedAt"]);
+    assert.equal(owner.pid, process.pid);
+    assert.equal(owner.host, os.hostname());
+    assert.equal(owner.executionIdentity, ID);
+    assert.ok(!Number.isNaN(Date.parse(owner.startedAt)));
+    assert.equal(capture.staleLockReclaimed, undefined);
+    await capture.release();
+  }, { prefix: "fixer-lock-" });
+});
+
+test("a lock whose pid is dead on this host is reclaimed with its temporary plan, without the flag", async () => {
+  const old = record({ pid: await deadPid() });
+  await withLock(old, async (dir, lock) => {
+    const tmp = path.join(dir, `fixer-emit-plan.json.tmp-${OLD_ID}`);
+    const other = path.join(dir, "fixer-emit-plan.json.tmp-f1-00000000");
+    await writeFile(tmp, "x");
+    await writeFile(other, "x");
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID });
+    assert.deepEqual(capture.staleLockReclaimed, { owner: old });
+    assert.equal(existsSync(tmp), false);
+    assert.equal(existsSync(other), true);
+    assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ID);
+    await capture.release();
+    assert.equal(existsSync(lock), false);
+  });
+});
+
+test("a live pid on this host refuses, with and without the flag when the lock is held", async () => {
+  await withLock(record(), async (dir, lock) => {
+    const bytes = await readFile(lock);
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.ok(error.message.includes(lock) && error.message.includes(String(process.pid)) && error.message.includes("2026-11-21T15:00:00.000Z"));
+    assert.match(error.recovery, new RegExp(`wait for pid ${process.pid} to exit and re-run the same emit command.*--reclaim-stale-lock`));
+    assert.deepEqual(await readFile(lock), bytes);
+  });
+});
+
+test("another host's lock refuses with and without the flag", async () => {
+  await withLock(record({ host: "other-host.invalid" }), async (dir, lock) => {
+    const bytes = await readFile(lock);
+    for (const reclaimStaleLock of [false, true]) {
+      const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock }));
+      assert.equal(error.recovery, `operator: on host other-host.invalid, confirm with lsof that no process holds ${lock}, delete it there and re-run the emit command`);
+      assert.deepEqual(await readFile(lock), bytes);
+    }
+  });
+});
+
+test("an empty lock refuses without the flag and is reclaimed with it", async () => {
+  await withLock("", async (dir, lock) => {
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.match(error.recovery, /--reclaim-stale-lock/);
+    assert.equal(await readFile(lock, "utf8"), "");
+    if (!hasLsof) return;
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true });
+    assert.deepEqual(capture.staleLockReclaimed, { owner: null });
+    await capture.release();
+  });
+});
+
+test("a record with an unsafe execution identity refuses without the flag and removes no file", async () => {
+  await withLock(record({ pid: 1, executionIdentity: "../x" }), async (dir, lock) => {
+    const victim = path.join(dir, "x");
+    await mkdir(path.join(dir, "fixer-emit-plan.json.tmp-.."), { recursive: true });
+    await writeFile(victim, "keep");
+    await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
+    assert.ok(existsSync(lock) && existsSync(victim));
+  });
+});
+
+test("a live-pid lock with no holder is reclaimed with the flag", { skip: !hasLsof }, async () => {
+  await withLock(record(), async (dir) => {
+    const capture = await beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true });
+    assert.equal(capture.staleLockReclaimed.owner.pid, process.pid);
+    await capture.release();
+  });
+});
+
+test("a lock another process holds open refuses with the flag", { skip: !hasLsof }, async () => {
+  await withLock(record(), async (dir, lock) => {
+    const holder = spawn("tail", ["-f", lock], { stdio: "ignore" });
+    try {
+      for (let i = 0; i < 100 && !spawnSync("lsof", ["-t", "--", lock], { encoding: "utf8" }).stdout.trim(); i++) await new Promise((r) => setTimeout(r, 50));
+      const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true }));
+      assert.match(error.recovery, new RegExp(`wait for pid .*${holder.pid}.* to exit`));
+      assert.ok(existsSync(lock));
+    } finally { holder.kill(); }
+  });
+});
+
+test("without lsof the flag refuses and leaves the lock unchanged", async () => {
+  await withLock("", async (dir, lock) => {
+    const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID, reclaimStaleLock: true, env: { PATH: dir } }));
+    assert.equal(error.recovery, `operator: install lsof, or confirm no emitter holds ${lock}, delete it and re-run the emit command`);
+    assert.equal(await readFile(lock, "utf8"), "");
+  });
+});

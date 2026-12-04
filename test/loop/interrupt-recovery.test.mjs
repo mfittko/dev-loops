@@ -23,10 +23,7 @@ const EMITTER_STEPS = { round: ["context", "sentinel", "artifact-tmp", "artifact
 
 // `${unit}:${killedAfter}` -> [open issue, the refusal that keeps this recovery failing]. Remove an entry when its issue closes.
 // Every round step recovers: a rebuilt context retires the stale round at the same head (issue 3416).
-const EEXIST = /EEXIST/;
-const KNOWN_FAILURES = new Map([
-  ["fixer:lock", [3417, EEXIST]], ["fixer:plan-tmp", [3417, EEXIST]], ["fixer:plan", [3417, EEXIST]], // a dead emitter's lock stays
-]);
+const KNOWN_FAILURES = new Map();
 
 const roots = [];
 afterAll(() => Promise.all(roots.map((dir) => rm(dir, { recursive: true, force: true }))));
