@@ -812,7 +812,7 @@ test("decideSubagentStopGuard blocks an editing role on editedDirty with a cwd o
   assert.equal(d.decision, "block");
   assert.match(d.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
   assert.match(d.reason, /issue-1619: M {2}a\.mjs/);
-  assert.match(d.reason, /tmp\//);
+  assert.match(d.reason, /or delete it\. Dirty paths \(1\)/);
 });
 
 test("decideSubagentStopGuard allows with an advisory on a second stop that has only editedDirty (#3801)", () => {

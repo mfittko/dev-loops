@@ -759,14 +759,35 @@ function withEditedWorktree(fn) {
 test("SubagentStop hook blocks an editing subagent with an uncommitted edit in a worktree outside its cwd (#3801)", () => {
   withEditedWorktree(({ wt, input, writeTranscript }) => {
     fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "b.txt"), "x\n", "utf8");
+    fs.writeFileSync(path.join(wt, "c.ipynb"), "{}\n", "utf8");
     writeTranscript(path.join(wt, "a.txt"));
+    // MultiEdit (file_path) and NotebookEdit (notebook_path) lines exercise both input keys.
+    const toolLine = (name, input) => JSON.stringify({ message: { content: [{ type: "tool_use", name, input }] } });
+    fs.appendFileSync(
+      input.agent_transcript_path,
+      toolLine("MultiEdit", { file_path: path.join(wt, "b.txt") }) + "\n" + toolLine("NotebookEdit", { notebook_path: path.join(wt, "c.ipynb") }) + "\n",
+      "utf8",
+    );
     const decision = evaluateSubagentStop(input);
     assert.equal(decision.decision, "block");
     assert.match(decision.reason, /LOCAL-COMMIT-BEFORE-EXIT/);
     assert.match(decision.reason, /issue-1/);
     assert.match(decision.reason, /a\.txt/);
+    assert.match(decision.reason, /b\.txt/);
+    assert.match(decision.reason, /c\.ipynb/);
     // A second stop in the same sequence is allowed with an advisory.
     assert.equal(evaluateSubagentStop({ ...input, stop_hook_active: true }).decision, "allow");
+  });
+});
+
+test("SubagentStop hook keeps blocking the cwd check on a continued stop (#3801)", () => {
+  withEditedWorktree(({ wt, input, writeTranscript }) => {
+    fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
+    writeTranscript(path.join(wt, "a.txt"));
+    const decision = evaluateSubagentStop({ ...input, cwd: wt, stop_hook_active: true });
+    assert.equal(decision.decision, "block");
+    assert.match(decision.reason, /a\.txt/);
   });
 });
 
@@ -782,12 +803,16 @@ test("SubagentStop hook allows an editing subagent that committed its edit, and 
 });
 
 test("SubagentStop hook falls back to the cwd-only result for a missing, empty or non-edit transcript (#3801)", () => {
-  withEditedWorktree(({ wt, input, writeTranscript }) => {
+  withEditedWorktree(({ main, wt, input, writeTranscript }) => {
     fs.writeFileSync(path.join(wt, "a.txt"), "x\n", "utf8");
     assert.equal(evaluateSubagentStop({ ...input, agent_transcript_path: path.join(wt, "missing.jsonl") }).decision, "allow");
     writeTranscript();
     assert.equal(evaluateSubagentStop(input).decision, "allow");
-    writeTranscript("/not/under/a/listed/worktree.txt");
+    // An unlisted directory under tmp/worktrees whose containing root is the cwd root (main): skipped.
+    const ghost = path.join(main, "tmp", "worktrees", "ghost", "a.txt");
+    fs.mkdirSync(path.dirname(ghost), { recursive: true });
+    fs.writeFileSync(ghost, "x\n", "utf8");
+    writeTranscript(ghost);
     assert.equal(evaluateSubagentStop(input).decision, "allow");
   });
 });

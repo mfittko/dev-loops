@@ -541,7 +541,7 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
     return {
       decision: "allow",
       advisory: true,
-      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain after the first refusal; allowing this stop. Dirty paths (${edited.length}):\n` +
+      reason: `LOCAL-COMMIT-BEFORE-EXIT: uncommitted edits remain on a continued stop (\`stop_hook_active\`); allowing this stop. Dirty paths (${edited.length}):\n` +
         edited.slice(0, 50).map((p) => "  " + p).join("\n"),
     };
   }
@@ -555,14 +555,14 @@ export function decideSubagentStopGuard({ cwd, porcelain, pendingCommitAuthoriza
   const MAX_LISTED_DIRTY_PATHS = 50;
   const listed = dirty.slice(0, MAX_LISTED_DIRTY_PATHS).map((p) => "  " + p);
   if (dirty.length > MAX_LISTED_DIRTY_PATHS) {
-    listed.push(`  … and ${dirty.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` for the full list)`);
+    listed.push(`  … and ${dirty.length - MAX_LISTED_DIRTY_PATHS} more (run \`git status --porcelain\` in each listed worktree for the full list)`);
   }
   return {
     decision: "block",
     reason: withHookMarker("LOCAL-COMMIT-BEFORE-EXIT",
       "LOCAL-COMMIT-BEFORE-EXIT: the worktree has uncommitted changes — refusing subagent exit. " +
       "Committing prevents data loss when the worktree is removed. Commit your work before stopping. " +
-      "Move a scratch file you created into tmp/ or delete it." +
+      "Move a scratch file you created into tmp/ or delete it. " +
       `Dirty paths (${dirty.length}):\n` +
       listed.join("\n")),
   };
