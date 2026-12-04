@@ -31,6 +31,8 @@ import {
   commandContainsRawExternalWrite,
   extractRepoFlagsFromExternalWriteSegments,
   commandContainsGitStash,
+  commandContainsGhApiMerge,
+  commandContainsGuardedGitPush,
   extractGhApiEndpointSegments,
   commandContainsSubIssueAdHocBypass,
   commandContainsReplyResolveBypass,
@@ -427,6 +429,137 @@ test("commandContainsGitStash does not false-positive on stashed/quoted/embedded
   assert.equal(commandContainsGitStash("git stashed"), false);
   assert.equal(commandContainsGitStash('git commit -m "git stash"'), false);
   assert.equal(commandContainsGitStash('echo "/tmp/git stash notes.txt"'), false);
+});
+
+test("commandContainsGitStash allows the read-only list and show, and denies every other form", () => {
+  for (const c of ["git stash list", "git stash show -p", "git -C /tmp stash list", "git stash  list"]) assert.equal(commandContainsGitStash(c), false, c);
+  assert.equal(commandContainsGitStash("git stash list; git stash pop"), true);
+  for (const c of ["git stash", "git stash push", "git stash pop", "git stash apply", "git stash drop", "git stash clear", "git stash save x"]) {
+    assert.equal(commandContainsGitStash(c), true, c);
+  }
+});
+
+test("commandContainsGuardedGitPush matches the history-rewrite, delete, hook-bypass and main-override forms", () => {
+  for (const c of [
+    "git push --force origin b", "git push --force-with-lease origin b", "git push --force-with-lease=b:abc origin b",
+    "git push --force-if-includes origin b", "git push -f origin b", "git push -d origin b", "git push -fu origin b",
+    "git push --delete origin b", "git push --no-verify origin b", "git push origin +b", "git push origin :b",
+    "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "git -C /x push --force origin b", "echo $(git push -f origin b)", "git status && git push --force origin b",
+    'git push "--force" origin b', 'git push --force "unterminated',
+    "time git push --force origin x", "nohup git push -f origin x", "nice git push -f origin x", "sudo git push -f origin x",
+    "echo `git push -f origin x`", "command git push --force origin x", "exec git push --force origin x",
+    'DEVLOOPS_ALLOW_MAIN=1 git push origin main "',
+    "if true; then git push --force origin b; fi", "{ git push -f origin b; }", "! git push -f origin b", "(git push --force origin b)",
+    "timeout 120 git push --force-with-lease origin b", "stdbuf git push -f origin b", "setsid git push --force origin b",
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+});
+
+test("commandContainsGuardedGitPush matches every unique git prefix of --delete and --no-verify", () => {
+  for (const c of [
+    "git push --de origin b", "git push --del origin b", "git push --dele origin b", "git push --delet origin b",
+    "git push --no-v origin b", "git push --no-ve origin b", "git push --no-ver origin b", "git push --no-veri origin b", "git push --no-verif origin b",
+    'git push --dele "unterminated', 'git push --no-veri "unterminated',
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git push --d origin b", "git push --dr origin b", "git push --dry-run origin b", "git push --no-thin origin b", "git push --no-n origin b"]) {
+    assert.equal(commandContainsGuardedGitPush(c), false, c);
+  }
+});
+
+test("commandContainsGuardedGitPush denies --delete and --no-verify before an operator when the tokenizer is incomplete", () => {
+  for (const c of [
+    "git push --no-verify; cat <<'EOF'\nx", "git push --delete; cat <<'EOF'\nx", "git push --no-verify&cat <<'EOF'\nx",
+    "git push --no-verify|cat <<'EOF'\nx", "(git push --delete) ; cat <<'EOF'\nx", "git push origin b --no-verify; cat <<'EOF'\nx",
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git push --dry-run; cat <<'EOF'\nx", "git push --no-thin; cat <<'EOF'\nx"]) assert.equal(commandContainsGuardedGitPush(c), false, c);
+});
+
+test("commandContainsGuardedGitPush matches a core.hooksPath override and leaves other -c values alone", () => {
+  for (const c of [
+    "git -c core.hooksPath=/x push origin b", "git -c core.hookspath=/x push origin b", "git -ccore.hooksPath=/x push origin b",
+    "git -C /x -c core.hooksPath=/x push origin b", "git -c core.hooksPath=/x push -u origin b",
+    'git -c core.hooksPath=/x push "unterminated',
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git -c core.editor=vim push origin b", "git -c core.hooksPath=/x status", "git -c k=core.hooksPath push origin b"]) {
+    assert.equal(commandContainsGuardedGitPush(c), false, c);
+  }
+});
+
+test("commandContainsGuardedGitPush leaves the legitimate push forms and quoted text alone", () => {
+  for (const c of [
+    "git push origin b", "git push -u origin b", "git push -q origin HEAD", "git push", "git -C /x push origin b",
+    "git push origin abc123:refs/heads/b", "git push origin HEAD:b", "DEVLOOPS_ALLOW_MAIN=1 git commit -m x",
+    "cat > f <<'EOF'\ngit push --force origin v1\nEOF", 'git commit -m "git push --force"', "git -c k=-f push origin b",
+    "git log --force", "echo git push --force",
+    "if true; then git push origin b; fi", "(git push origin b)", "timeout 120 git push origin b", "stdbuf git push origin b", "setsid git push -u origin b",
+  ]) assert.equal(commandContainsGuardedGitPush(c), false, c);
+});
+
+test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL merge mutations", () => {
+  for (const c of [
+    "gh api -X PUT repos/o/r/pulls/5/merge", "gh api pulls/5/merge", "gh api https://api.github.com/repos/o/r/pulls/5/merge",
+    "gh api repos/o/r/pulls/5/merge?x=1", "gh api graphql -f query='mutation { mergePullRequest(input:{}) { id } }'",
+    "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{}) { id } }'",
+    "gh api graphql -f query='mutation { MERGEPULLREQUEST }'",
+    "gh api graphql -f query='\nmutation {\n  mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId }\n}'",
+    "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge", "gh api repos/o/r/pulls/1/merge/?x=1",
+    "command gh api graphql -f query='mutation { mergePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "env gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{pullRequestId:1}) { clientMutationId } }'",
+    "gh api https://api.github.com/graphql -f query='mutation { mergePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "x=$(gh api -X PUT repos/o/r/pulls/5/merge)",
+    "gh api graphql -f query='mutation { mergePullRequest",
+    "echo $(gh api graphql -f query='mutation { mergePullRequest }')",
+    "echo `gh api graphql -f query='mutation { mergePullRequest }'`",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+  assert.equal(commandContainsGhApiMerge("gh api -X PUT repos/x/y/pulls/5/merge", null), true);
+});
+
+test("commandContainsGhApiMerge resolves the REST call head after a keyword or subshell and leaves quoted heredoc data alone", () => {
+  for (const c of [
+    "if true; then gh api -X PUT repos/o/r/pulls/5/merge; fi", "(gh api -X PUT repos/o/r/pulls/5/merge)",
+    "{ gh api repos/o/r/merges -f base=a -f head=b; }", "time gh api -X PUT repos/o/r/pulls/5/merge",
+    "bash <<EOF\ngh api -X PUT repos/o/r/pulls/5/merge\nEOF",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+  for (const c of [
+    "cat > f <<'EOF'\ngh api -X PUT repos/o/r/pulls/5/merge\nEOF",
+    "if true; then gh api repos/other/x/pulls/5/merge; fi",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
+});
+
+test("commandContainsGhApiMerge accepts gh's placeholders for each slug segment on its own", () => {
+  for (const c of [
+    "gh api -X PUT repos/{owner}/r/pulls/5/merge", "gh api -X PUT repos/o/{repo}/pulls/5/merge",
+    "gh api -X PUT repos/:owner/:repo/pulls/5/merge", "gh api -X PUT repos/:owner/r/pulls/5/merge", "gh api -X PUT repos/o/:repo/pulls/5/merge",
+    "gh api -X PUT repos/{owner}/:repo/pulls/5/merge", "gh api -X PUT repos/:owner/{repo}/pulls/5/merge",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+});
+
+test("commandContainsGhApiMerge matches the REST merges endpoint and the enqueuePullRequest mutation", () => {
+  for (const c of [
+    "gh api repos/o/r/merges -f base=a -f head=b", "gh api -X POST repos/{owner}/{repo}/merges", "gh api merges -f base=a -f head=b",
+    "gh api https://api.github.com/repos/o/r/merges", "gh api repos/o/r/merges/?x=1",
+    "gh api graphql -f query='mutation { enqueuePullRequest(input:{pullRequestId:1}) { clientMutationId } }'",
+    "gh api graphql -f query='mutation { ENQUEUEPULLREQUEST }'", "gh api graphql -f query='mutation { enqueuePullRequest",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+});
+
+test("commandContainsGhApiMerge leaves a foreign repo with a placeholder and other merges paths alone", () => {
+  for (const c of [
+    "gh api repos/other/{repo}/pulls/5/merge", "gh api repos/{owner}/other/pulls/5/merge", "gh api repos/other/:repo/pulls/5/merge",
+    "gh api repos/other/x/merges", "gh api repos/o/r/merges/abc", "gh api repos/o/r/pulls/5/merges",
+    `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enqueuePullRequest"`,
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
+});
+
+test("commandContainsGhApiMerge leaves reads and a proven-foreign repo alone", () => {
+  for (const c of [
+    "gh api repos/o/r/pulls/5", "gh api repos/o/r/pulls/5/reviews", "gh api graphql -f query='{ viewer { login } }'",
+    "gh api repos/other/x/pulls/5/merge",
+    "command gh api graphql -f query='query { viewer { login } }'", "gh api https://api.github.com/graphql -f query='query { viewer { login } }'",
+    "x=$(gh api repos/o/r/pulls/5)",
+    "gh api graphql -f query='{viewer{login}}' && rg mergePullRequest src/",
+    `gh api graphql -f query='{viewer{login}}'; git commit -m "mention enablePullRequestAutoMerge"`,
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
 });
 
 // ---------------------------------------------------------------------------
