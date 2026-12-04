@@ -2,6 +2,58 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0-pre.0
+
+### Added
+
+- `scripts/efficiency/audit.mjs` reports agents, tokens, tool calls and denials per role and per PR over a time window of Claude Code subagent transcripts, offline (#3100)
+- Tests pin exact-head validation reuse: one local full run for both lifecycle gates at one head, zero local runs on green current-head CI, and no reuse across a head or toolchain change (#3303)
+- `gate resolve-validation --profile auto` selects the profile and gate suites from the changed paths and the base `validation.paths`, and gate runbook step 2 runs that one fixed command (#3303)
+- `gate resolve-validation --profile auto` falls back to full-repository validation when the diff cannot be resolved, and a rename selects full-repository validation (#3303)
+- `loop gate-coordination` lists contract docs the linked issue's AC / DoD matrix does not name in `adrTripwire.unnamedContractDocs` (#3405)
+- `scripts/loop/check-spawn-timeout.mjs` flags added `runChild`, `spawnSync` and `execFileSync` calls without a timeout in changed non-test files; checklist line I1 names it (#3406)
+
+### Changed
+
+- `dev-loops gate resolve-validation` resolves `not_configured` (validation not performed, nonblocking) for a repo with no `validation` block and no CI checks, instead of `incomplete` (#2758)
+- Fixer, judge, reviewer and coordinator work orders and the implementation brief carry one shared worker rule block, and the brief adds the accepted commit form (#3098)
+- The fixer work order reads the `validation.paths` map instead of naming a JavaScript function, and the dev-loop package-root probes use `git` and `jq` (#3098)
+- The inline `--carry-forward-plan` form is removed; `--carry-forward-plan-file` is the one carry-forward input, and every round-step unknown-flag refusal now names a `--help` recovery (#3436)
+- Operator focus bounds rise to 2000 characters and 200 items, a focus decision binds any round-ledger finding, and `gate check-operator-focus` checks the file (#3544)
+- Claude Code lifecycle steps run as one Bash call each, with an ask-driven fallback for a classifier denial; the README adds the auto-mode facts and denial record (#3610)
+- Gate and release scripts share one cap-round ledger read, login lookup and deferred-thread check; `create-issue` and `reply-resolve-review-thread` refuse a `null` body (#3316, #3392, #3445)
+- Gate contracts, the judge and fixer briefs and one new decision record state the shipped gate behavior; the approve-merge hook body starts with `approve merge ` (#3749)
+- Removed the test-only `buildGateContext` builder from `scripts/github/write-gate-context.mjs`. Its tests now run the production functions or `main()` (#3750, #3677)
+- Removed the unused `collectStaleSurfaceHits` export and five stale test timing entries (#3750)
+- Operator preferences from local memory now live in the contracts: operator answers only, lane limit, status reply, stop confirmation, one issue per dispatch (#3752)
+- Questions no longer halt other lanes, the approve-merge-first comment layout, savings-first milestone ordering and the per-release memory cleanup checklist are now rules (#3752)
+
+### Fixed
+
+- Reconcile no longer moves an idle open-PR card into In Progress; only an explicit `queue reconcile` run moves an In Progress card with no live runner claim to Next Up (#2910)
+- A clean `draft_gate` or `pre_approval_gate` post with `--findings-ledger` now closes the gate threads in the same call and returns `gateClose` (#3572)
+- `gate upsert-verdict` no longer prints the inline-execution warning for a round whose posted review records fanout_fanin (#3573)
+- Fan-in and judge-pass ledgers carry overallVerdictBasis "severity" to mark overallVerdict as the pre-judge value (#3573)
+- A gate round on a PR labelled `gate:full` resolves full fan-out without a manual flag, so the post step no longer refuses its inline verdict (#3688)
+- The gate coordinator agent definition passes the round flags to `gate runbook`, so its redirects use literal paths and the Bash gate stops denying them (#3745)
+- `gate runbook` accepts the optional round values and prints literal paths, so the gate coordinator's redirects can stop failing the Bash gate (#3745)
+- The cap fix budget no longer counts an added `docs/decisions/*.md` record as an added file, so an ADR-only fix after the cap round runs the scoped final round without an operator stop (#3746)
+- The help text of merge-pr, round-causes, write-gate-findings-log, reconcile-queue and implementation-brief now matches the code and the contracts (#3748)
+- The draft-gate coordination test file no longer exits 1 under Bun when all its tests pass (#3751)
+- A duplicate strict-flag test of the verdict-ledger source script is removed (#3751)
+- The Bash gate denies a raw `gh issue create|edit|close|reopen|view|list` or `gh pr view` call for every actor and names the sanctioned wrapper in a recoverable marker (#3761)
+- `gate runbook` round mode prints every round value literally, creates the round directories in step 1 and prints the review and judge agent types for the checkout (#3776)
+- The single-child join treats `headSha` as the terminal field of a fixer handoff, so it returns at once instead of after 10 unchanged seconds (#3777)
+- The coordinator hand-back validator accepts a pre-PR decision stop without `pr` and `head`; `missing_fields` now carries a `recovery` (#3778)
+- `loop startup` accepts `--repo`, reports the grill and worktree refusals together, names the real `ensure-worktree` command and emits `grillState` (#3787)
+- The pre-PR review record requires a rationale file for rationale_recorded and refuses --no-linked-issue on an issue branch (#3788)
+- The Bash gate denies a `gh api` merge, the REST `merges` endpoint and the GraphQL merge and enqueue mutations under `RAW-GH-PR-MERGE-BYPASS`, with gh's slug placeholders (#3791)
+- A subagent `git push` that forces, deletes, skips hooks (`--no-verify`, a unique prefix, `-c core.hooksPath`) or overrides main is denied by `WORKTREE-SUBAGENT-PUSH-GUARD` (#3791)
+- `git stash list` and `git stash show` pass the `WORKTREE-NO-STASH` gate (#3791)
+- The SubagentStop guard blocks only editing roles and registers once, so refiner and Explore no longer loop on a dirty worktree (#3792)
+- Removed the export `isReadOnlySubagentRole` of `@dev-loops/core/claude/hook-decisions`; a consumer that imports it fails at module load (#3792)
+- The SubagentStop guard also blocks once on uncommitted edits in worktrees the subagent edited by absolute path from another cwd (#3801)
+
 ## 1.0.13
 
 ### Added
