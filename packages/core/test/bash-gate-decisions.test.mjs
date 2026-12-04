@@ -1088,6 +1088,9 @@ const API_MERGE_DENIED = [
   "gh api https://api.github.com/repos/mfittko/dev-loops/pulls/5/merge",
   "gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
   "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"x\"}) { clientMutationId } }'",
+  "gh api graphql -f query='\nmutation {\n  mergePullRequest(input: {pullRequestId: \"x\"}) { clientMutationId }\n}'",
+  "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge",
+  "gh api repos/mfittko/dev-loops/pulls/1/merge/?x=1",
 ];
 
 test("a raw gh api merge form is denied for the main agent and a subagent with the escalate marker", () => {
@@ -1117,6 +1120,8 @@ test("a guarded subagent git push is denied with the escalate marker", () => {
     "git push --force origin b", "git push --force-with-lease origin b", "git push -f origin b", "git push -d origin b",
     "git push -fu origin b", "git push --delete origin b", "git push --no-verify origin b", "git push origin +b",
     "git push origin :b", "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "time git push --force origin x", "echo `git push -f origin x`",
+    "command git push --force origin x", "exec git push --force origin x",
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: "developer", command });
     assert.equal(decision?.ruleId, "WORKTREE-SUBAGENT-PUSH-GUARD", command);

@@ -432,7 +432,8 @@ test("commandContainsGitStash does not false-positive on stashed/quoted/embedded
 });
 
 test("commandContainsGitStash allows the read-only list and show, and denies every other form", () => {
-  for (const c of ["git stash list", "git stash show -p", "git -C /tmp stash list"]) assert.equal(commandContainsGitStash(c), false, c);
+  for (const c of ["git stash list", "git stash show -p", "git -C /tmp stash list", "git stash  list"]) assert.equal(commandContainsGitStash(c), false, c);
+  assert.equal(commandContainsGitStash("git stash list; git stash pop"), true);
   for (const c of ["git stash", "git stash push", "git stash pop", "git stash apply", "git stash drop", "git stash clear", "git stash save x"]) {
     assert.equal(commandContainsGitStash(c), true, c);
   }
@@ -446,6 +447,9 @@ test("commandContainsGuardedGitPush matches the history-rewrite, delete, hook-by
     "DEVLOOPS_ALLOW_MAIN=1 git push origin HEAD:main", "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
     "git -C /x push --force origin b", "echo $(git push -f origin b)", "git status && git push --force origin b",
     'git push "--force" origin b', 'git push --force "unterminated',
+    "time git push --force origin x", "nohup git push -f origin x", "nice git push -f origin x", "sudo git push -f origin x",
+    "echo `git push -f origin x`", "command git push --force origin x", "exec git push --force origin x",
+    'DEVLOOPS_ALLOW_MAIN=1 git push origin main "',
   ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
 });
 
@@ -464,6 +468,8 @@ test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL m
     "gh api repos/o/r/pulls/5/merge?x=1", "gh api graphql -f query='mutation { mergePullRequest(input:{}) { id } }'",
     "gh api graphql -f query='mutation { enablePullRequestAutoMerge(input:{}) { id } }'",
     "gh api graphql -f query='mutation { MERGEPULLREQUEST }'",
+    "gh api graphql -f query='\nmutation {\n  mergePullRequest(input:{pullRequestId:\"x\"}) { clientMutationId }\n}'",
+    "gh api -X PUT repos/{owner}/{repo}/pulls/1/merge", "gh api repos/o/r/pulls/1/merge/?x=1",
   ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
 });
 

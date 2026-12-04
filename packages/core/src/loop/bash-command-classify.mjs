@@ -1330,13 +1330,13 @@ export function commandRunsMergeScript(command) {
 }
 
 const GUARDED_PUSH_OPTION_RE = /^(?:--force.*|--delete|--no-verify|-[^-]*[fd].*)$/;
-const GUARDED_PUSH_WRAPPERS = new Set(["env", "command", "exec"]);
+const GUARDED_PUSH_WRAPPERS = new Set(["env", "command", "exec", "time", "nice", "nohup", "sudo"]);
 /**
  * WORKTREE-SUBAGENT-PUSH-GUARD: whether the command runs a `git push` that rewrites or deletes remote history, skips hooks, or overrides the default-branch guard
  * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
  * Judged on shell words, so quoted text and heredoc bodies never match. Recurses into `$(...)` and backticks. The value after `git -C` or `-c` is skipped.
  * An unterminated quote, backtick or `$(` fails closed on the raw text.
- * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command and an earlier `export DEVLOOPS_ALLOW_MAIN=1` are not seen; extend when a lane shows one.
+ * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`), `xargs` and `git --git-dir <path>` with a space are not seen; extend when a lane shows one.
  * @param {string} command @returns {boolean}
  */
 export function commandContainsGuardedGitPush(command) {
@@ -1365,16 +1365,16 @@ export function commandContainsGuardedGitPush(command) {
 /**
  * RAW-GH-PR-MERGE-BYPASS (`gh api` half): a `gh api` call to `pulls/<n>/merge` on the managed repo (bare path, `repos/<slug>/` path or absolute URL, any method, query ignored),
  * or a `gh api graphql` call carrying `mergePullRequest` or `enablePullRequestAutoMerge`. A path that names a proven-foreign repo passes.
- * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) is not seen; extend when a lane shows one.
+ * shortcut: a GraphQL query read from a file (`-F query=@file`, `--input`) and a `bash -c` wrapper are not seen; extend when a lane shows one.
  * @param {string} command @param {string|null} [managedSlug] @returns {boolean}
  */
 export function commandContainsGhApiMerge(command, managedSlug = null) {
-  const re = managedGhApiPathRegex(`pulls/\\d+/merge$`, managedSlug);
-  return extractGhApiEndpointSegments(command).some(({ segment, endpoint }) => {
-    if (!endpoint) return false;
-    if (/^graphql$/i.test(endpoint)) return /mergePullRequest|enablePullRequestAutoMerge/i.test(segment);
-    return re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""));
-  });
+  const owner = managedSlug ? `(?:${managedSlug.replace(/[.*+?^${}()|[\]\\/]/g, "\\$&")}|\\{owner\\}/\\{repo\\})` : "[^/]+/[^/]+";
+  const re = new RegExp(`(?:repos/${owner}/|^)pulls/\\d+/merge/?$`, "i");
+  const segments = extractGhApiEndpointSegments(command);
+  // A multi-line query splits into several shell segments, so test the whole command once a graphql call is present.
+  if (segments.some(({ endpoint }) => endpoint && /^graphql$/i.test(endpoint)) && /mergePullRequest|enablePullRequestAutoMerge/i.test(command)) return true;
+  return segments.some(({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, "")));
 }
 
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;
