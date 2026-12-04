@@ -42,7 +42,7 @@ const BASE = Object.freeze({
   readyGate: null,
 });
 
-const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.";
+const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.";
 const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
@@ -1140,6 +1140,7 @@ test("a guarded subagent git push is denied with the escalate marker", () => {
   ]) {
     const decision = decideBashGateDeny({ ...BASE, role: "developer", command });
     assert.equal(decision?.ruleId, "WORKTREE-SUBAGENT-PUSH-GUARD", command);
+    assert.match(decision.reason, /core\.hooksPath/, command);
     assert.equal(decision.reason.split("\n").at(-1).startsWith("stop: escalate; WORKTREE-SUBAGENT-PUSH-GUARD"), true, command);
   }
 });

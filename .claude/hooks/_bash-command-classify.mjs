@@ -1350,7 +1350,7 @@ function resolveCommandHead(words) {
 }
 /**
  * WORKTREE-SUBAGENT-PUSH-GUARD: whether the command runs a `git push` that rewrites or deletes remote history, skips hooks, or overrides the default-branch guard
- * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
+ * (`--force*`, a single-dash option word with `f` or `d`, `--delete`, `--no-verify`, a `git -c core.hooksPath=<dir>` override, a `+` or `:` refspec, a `DEVLOOPS_ALLOW_MAIN=` assignment).
  * Judged on shell words, so quoted text and heredoc bodies never match. Recurses into `$(...)` and backticks. The value after `git -C` or `-c` is skipped.
  * An unterminated quote, backtick or `$(` fails closed on the raw text.
  * shortcut: the raw-text fallback may over-deny a malformed command that only quotes a push, and `bash -c`, `eval`, aliases, a variable-assembled command, an earlier `export DEVLOOPS_ALLOW_MAIN=1`, a wrapper with options (`env -u X`, `nice -n 5`) and `git --git-dir <path>` with a space are not seen; extend when a lane shows one.
@@ -1359,7 +1359,7 @@ function resolveCommandHead(words) {
 export function commandContainsGuardedGitPush(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) {
-    return new RegExp(`\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*(?:\\s--force|\\s${DELETE_OR_NO_VERIFY_SRC}(?=\\s|$)|\\s-[^-\\s]*[fd]|\\s[+:]\\S)|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`, "i").test(command);
+    return new RegExp(`\\bgit\\b[^;&|\\n]*\\bpush\\b[^;&|\\n]*(?:\\s--force|\\s${DELETE_OR_NO_VERIFY_SRC}(?![\\w-])|\\s-[^-\\s]*[fd]|\\s[+:]\\S)|\\bgit\\b[^;&|\\n]*\\s(?:-c\\s*)?core\\.hookspath=[^;&|\\n]*\\bpush\\b|DEVLOOPS_ALLOW_MAIN=[^;&|\\n]*\\bgit\\b[^;&|\\n]*\\bpush\\b`, "i").test(command);
   }
   const guarded = (words) => {
     const { ws, i: head } = resolveCommandHead(words);

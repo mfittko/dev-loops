@@ -593,7 +593,7 @@ function decideBashGateDenyUnmarked(facts) {
     return {
       ruleId: "WORKTREE-SUBAGENT-PUSH-GUARD",
       reason:
-        "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `+` or `:` refspec, " +
+        "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, " +
         "or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.",
     };
   }

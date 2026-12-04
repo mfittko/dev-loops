@@ -466,6 +466,14 @@ test("commandContainsGuardedGitPush matches every unique git prefix of --delete 
   }
 });
 
+test("commandContainsGuardedGitPush denies --delete and --no-verify before an operator when the tokenizer is incomplete", () => {
+  for (const c of [
+    "git push --no-verify; cat <<'EOF'\nx", "git push --delete; cat <<'EOF'\nx", "git push --no-verify&cat <<'EOF'\nx",
+    "git push --no-verify|cat <<'EOF'\nx", "(git push --delete) ; cat <<'EOF'\nx", "git push origin b --no-verify; cat <<'EOF'\nx",
+  ]) assert.equal(commandContainsGuardedGitPush(c), true, c);
+  for (const c of ["git push --dry-run; cat <<'EOF'\nx", "git push --no-thin; cat <<'EOF'\nx"]) assert.equal(commandContainsGuardedGitPush(c), false, c);
+});
+
 test("commandContainsGuardedGitPush matches a core.hooksPath override and leaves other -c values alone", () => {
   for (const c of [
     "git -c core.hooksPath=/x push origin b", "git -c core.hookspath=/x push origin b", "git -ccore.hooksPath=/x push origin b",
