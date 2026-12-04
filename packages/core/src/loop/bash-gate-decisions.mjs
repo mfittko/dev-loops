@@ -35,6 +35,7 @@ import {
   extractRepoFlagsFromExternalWriteSegments,
   commandContainsGitStash,
   commandContainsGuardedGitPush,
+  commandContainsGuardBypassGitPush,
   commandContainsGhApiMerge,
   commandContainsGhSubcmdVerb,
   commandContainsSubIssueAdHocBypass,
@@ -138,6 +139,7 @@ export const BASH_GATE_RULES = Object.freeze([
   "ADR-TRIPWIRE-STANDING-WAIVER",
   "WORKTREE-NO-STASH",
   "WORKTREE-SUBAGENT-PUSH-GUARD",
+  "MAIN-AGENT-ORCHESTRATOR-PUSH",
   "RAW-GH-WRAPPER-ONLY",
   "STOP-HUMAN-MERGE-001",
   "OPS-DRAFT-FIRST-PR",
@@ -207,6 +209,7 @@ export const TERMINAL_STOP_REASONS = Object.freeze({
   "STOP-HUMAN-MERGE-001": { class: "escalate", reason: "authority: a human merges this repo's pull requests." },
   "RAW-GH-PR-MERGE-BYPASS": { class: "escalate", reason: "authority: a merge runs only through the orchestrator's merge-pr wrapper." },
   "WORKTREE-SUBAGENT-PUSH-GUARD": { class: "escalate", reason: "authority: a history rewrite, a remote ref deletion, a hook bypass or a default-branch override on push is the orchestrator's." },
+  "MAIN-AGENT-ORCHESTRATOR-PUSH": { class: "escalate", reason: "authority: a main agent push never bypasses the default-branch guard, so only the lane-branch lease push and the release tag forms run." },
   "GATE-COMMENT-DRAFT-REQUIREMENTS": { class: "escalate", reason: "gate order: the draft_gate evidence must exist before the PR leaves draft." },
   SUBAGENT_EXTERNAL_WRITE: { class: "escalate", reason: "authority: a subagent writes to GitHub only through the sanctioned wrappers, and anything else, such as issue creation, the orchestrator performs." },
   MAIN_AGENT_READONLY_BOUNDARY: { class: "escalate", reason: "authority: the main agent mutates no repository file, so the dev-loop subagent does." },
@@ -588,13 +591,22 @@ function decideBashGateDenyUnmarked(facts) {
         "to a patch file, or use a separate scratch worktree instead of stashing.",
     };
   }
-  // WORKTREE-SUBAGENT-PUSH-GUARD: a subagent never force-pushes, deletes a remote ref, skips hooks or overrides the default-branch guard on push; the orchestrator runs those forms.
+  // WORKTREE-SUBAGENT-PUSH-GUARD: a subagent never force-pushes, deletes a remote ref, skips hooks or overrides the default-branch guard on push; the orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names.
   if (typeof role === "string" && inManagedRepo && commandContainsGuardedGitPush(command)) {
     return {
       ruleId: "WORKTREE-SUBAGENT-PUSH-GUARD",
       reason:
         "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, " +
-        "or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.",
+        "or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names, so hand back to it.",
+    };
+  }
+  // MAIN-AGENT-ORCHESTRATOR-PUSH: the main agent never bypasses the default-branch guard on push; the pre-push hook refuses every other push to the default branch.
+  if (role === null && inManagedRepo && commandContainsGuardBypassGitPush(command)) {
+    return {
+      ruleId: "MAIN-AGENT-ORCHESTRATOR-PUSH",
+      reason:
+        "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. " +
+        "Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.",
     };
   }
   // Subagent-scoped external-write guard: block ad-hoc `gh issue create`/`comment`/`edit` and `gh pr comment` on the
