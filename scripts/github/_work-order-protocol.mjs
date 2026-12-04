@@ -155,6 +155,7 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
   const receiptPath = pullReceiptPath(receiptTmpRoot, ref);
   // A re-pull of the same execution keeps the first receipt, so its mtime stays the first pull.
+  // The keep needs an ok receipt, an equal materializationHash and an equal subject: consumers read receipt.subject (the fixer planPath), so a stale subject must be rewritten.
   const kept = await verifyPullReceipt({ receiptTmpRoot, workOrderRef: ref, workOrderDigest: digest, executionIdentity: execution, role });
   if (kept.ok && kept.receipt.materializationHash === unit.materializationHash && JSON.stringify(kept.receipt.subject) === JSON.stringify(unit.subject)) return { workOrderText, receipt: kept.receipt, receiptPath };
   const receipt = { executionIdentity: execution, role, workOrderRef: ref, workOrderDigest: digest, materializationHash: unit.materializationHash, subject: unit.subject, pulledAt: new Date().toISOString() };
