@@ -58,7 +58,7 @@ function flagValueTrue(token) {
 }
 
 const USAGE = `Usage: merge-pr.mjs --repo <owner/name> --pr <number> [--human-approved-by <github-login>]
-                   [--method squash|merge|rebase] [--stable-release] [--lightweight] [--check]
+                   [--standing-authorization] [--method squash|merge|rebase] [--stable-release] [--lightweight] [--check]
 
 Sanctioned dev-loops merge wrapper (issue #1939). Runs the FULL merge-precondition
 set fail-closed, then performs the merge. Raw \`gh pr merge\` is forbidden — route
@@ -1038,9 +1038,15 @@ export async function mergePr(options, runtime = {}) {
       ? { ...f, reason: `${f.reason}. If this PR was light-dispatched (and only then), re-run merge-pr with --lightweight so the composed lightweight round cap applies` }
       : f))
     : verdict.failures
-  ).map((f) => (askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
-    ? { ...f, reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
-    : f));
+  ).map((f) => ({
+    ...f,
+    ...(askApproval.refusals.length > 0 && (f.precondition === "merge_approval" || f.precondition === "size_budget_human_approval")
+      ? { reason: `${f.reason}. ${askApproval.refusals.join(" ")}` }
+      : {}),
+    ...(f.precondition === "merge_approval" && verdict.mergeClass === MERGE_CLASS.DRAIN && !humanMergeOnly
+      ? { recovery: "Only when a standing merge authorization is recorded for this repo: re-run merge-pr with --standing-authorization. Otherwise the operator gives a fresh per-merge approval (MERGE-ASK-APPROVAL)." }
+      : {}),
+  }));
   // Unreadable evidence, or evidence for another head, has no size outcome for this head: sizeClass is unknown, and so is mergeClass unless a stable release forces escalated.
   const approval = {
     ...describeApproval({ verdict, headSha: currentHeadSha, patchId: currentPatchId, sizeClass: evidence.sizeOutcome }),
