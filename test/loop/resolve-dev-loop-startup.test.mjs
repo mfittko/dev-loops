@@ -1102,6 +1102,40 @@ test("resolver returns needs_reconcile for local_implementation from main checko
   }
 });
 
+for (const [label, issue] of [["string issue", "735"], ["no issue", undefined], ["zero issue", 0]]) {
+  test(`worktree refusal from main checkout keeps the <n> placeholder for ${label}`, () => {
+    const tempDir = mkdtempSync(path.join(os.tmpdir(), "resolver-main-placeholder-"));
+    try {
+      writeWorktreeEnv(tempDir);
+      writeCheckpoint(tempDir, { state: "required" });
+      const env = {
+        ...process.env,
+        PATH: `${tempDir}${path.delimiter}${process.env.PATH || ""}`,
+      };
+      const result = buildResolveDevLoopStartupResult(
+        {
+          currentState: {
+            target: { kind: "local_branch", branch: "feature/local-route", issue },
+            ownership: "local",
+            nextActor: "local",
+            status: "active",
+            authorization: "authorized",
+          },
+          loopState: "implementation_pending",
+          artifactState: "not_applicable",
+          issueLinkageResolution: "not_applicable",
+        },
+        { env, cwd: tempDir, config: RETROSPECTIVE_CONFIG },
+      );
+      assert.ok(result.nextAction.includes("--issue <n>"), result.nextAction);
+      assert.ok(result.nextAction.includes("<kind>-<n>"), result.nextAction);
+      assert.ok(!result.nextAction.includes("git worktree list failed"), result.nextAction);
+    } finally {
+      rmSync(tempDir, { recursive: true, force: true });
+    }
+  });
+}
+
 // ── nextAction worktree hint: workflow.baseBranch (#1368) ─────────────────
 
 test("resolver's worktree nextAction hint omits --base when workflow.baseBranch is unset (no-regression)", () => {

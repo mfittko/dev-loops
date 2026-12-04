@@ -1504,15 +1504,21 @@ export function summarizeCanonicalState(bundle) {
 }
 const worktreeBypassed = (env) => (env.DEVLOOPS_WORKTREE_BYPASS ?? "").trim() === "1";
 // Returns the worktree-isolation refusal text, or null when the checkout is admitted.
-function worktreeIsolationRefusal({ cwd, env, issue, baseFlag }) {
+function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
+  // --input is untrusted: only a positive integer names a worktree path.
+  const issue = Number.isInteger(rawIssue) && rawIssue > 0 ? rawIssue : null;
+  let worktreeOutput;
   try {
-    const worktreeOutput = execFileSync("git", ["worktree", "list"], {
+    worktreeOutput = execFileSync("git", ["worktree", "list"], {
       cwd,
       env,
       encoding: "utf8",
       stdio: ["ignore", "pipe", "pipe"],
-      timeout: 10000,
     });
+  } catch {
+    return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
+  }
+  {
     const mainPath = parseMainWorktreePath(worktreeOutput);
     const allPaths = parseAllWorktreePaths(worktreeOutput);
     // Shared admit/reject decision (classifyWorktreeIsolation) so this site
@@ -1530,8 +1536,6 @@ function worktreeIsolationRefusal({ cwd, env, issue, baseFlag }) {
       fake_worktree: `Local implementation requires worktree isolation. Current directory is under tmp/worktrees/ but is not listed as a git worktree by \`git worktree list\`. Create a proper worktree with \`${ensure}\` and re-run.`,
       core_escapes: `Local implementation requires worktree isolation. node_modules/@dev-loops/core in this worktree resolves OUTSIDE its own packages/core (WORKTREE-DEPS-ISOLATED / WORKTREE-CREATE-PROVISION), so it would test the main checkout's core instead of this branch's. Re-provision the worktree with \`${ensure}\` and re-run from there.`,
     }[decision.detail];
-  } catch {
-    return "Local implementation requires worktree isolation but git worktree list failed. Verify the repository and re-run from a worktree under tmp/worktrees/.";
   }
 }
 export function buildResolveDevLoopStartupResult(input, {
