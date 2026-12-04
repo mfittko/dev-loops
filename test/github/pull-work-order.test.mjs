@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -67,6 +67,36 @@ test("pull returns exactly the emitted work order, carrying the widening rule, a
         materializationHash: unit.materializationHash, subject: { repo: "o/r", pr: 7, gate: GATE, headSha: HEAD, roundId: unit.executionIdentity.replace(/-u\d+$/, ""), scope: unit.scope }, pulledAt: undefined },
     );
   });
+});
+
+test("a re-pull keeps the first receipt, so a result written after the first pull still counts and one written before it still fails (#3511)", async () => {
+  await withDir(async (root) => {
+    const unit = await emitRound(root);
+    const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
+    const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+    const early = path.join(root, "early-result.json");
+    const late = path.join(root, "late-result.json");
+    const secondsAgo = (s) => new Date(Date.now() - s * 1000);
+    await writeFile(early, "{}", "utf8");
+    await utimes(early, secondsAgo(20), secondsAgo(20));
+    assert.equal(pull(unit, root).status, 0);
+    await utimes(receiptPath, secondsAgo(10), secondsAgo(10));
+    await writeFile(late, "{}", "utf8");
+    await utimes(late, secondsAgo(5), secondsAgo(5));
+    const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };
+    assert.equal(pull(unit, root).status, 0);
+    assert.deepEqual({ bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs }, before);
+    assert.equal((await verifyPulledResult({ ...query, resultPath: late })).ok, true);
+    assert.equal((await verifyPulledResult({ ...query, resultPath: early })).reason, "result_predates_pull");
+  });
+});
+
+test("the judge prose says a re-pull keeps the first receipt and no longer demands rewritten verdicts (#3511)", async () => {
+  for (const file of ["agents/judge.agent.md", ".claude/agents/judge.md"]) {
+    const text = await readFile(path.resolve(file), "utf8");
+    assert.match(text, /A re-pull keeps the first receipt/);
+    assert.doesNotMatch(text, /rewrite both verdicts after that pull/);
+  }
 });
 
 test("the dispatchPrompt carries a shell-runnable pull command; shell metacharacters refuse", async () => {

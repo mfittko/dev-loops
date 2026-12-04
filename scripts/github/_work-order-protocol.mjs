@@ -153,8 +153,11 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   if (invalid) throw new WorkOrderRefusal("invalid_work_order", invalid);
   const workOrderText = await readFile(unit.materializationPath, "utf8").catch(() => null);
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
-  const receipt = { executionIdentity: execution, role, workOrderRef: ref, workOrderDigest: digest, materializationHash: unit.materializationHash, subject: unit.subject, pulledAt: new Date().toISOString() };
   const receiptPath = pullReceiptPath(receiptTmpRoot, ref);
+  // A re-pull of the same execution and materialization keeps the first receipt, so its mtime stays the first pull and a result a worker wrote after that pull still counts (#3511). A missing, torn or non-matching receipt is written fresh.
+  const kept = await verifyPullReceipt({ receiptTmpRoot, workOrderRef: ref, workOrderDigest: digest, executionIdentity: execution, role });
+  if (kept.ok && kept.receipt.materializationHash === unit.materializationHash) return { workOrderText, receipt: kept.receipt, receiptPath };
+  const receipt = { executionIdentity: execution, role, workOrderRef: ref, workOrderDigest: digest, materializationHash: unit.materializationHash, subject: unit.subject, pulledAt: new Date().toISOString() };
   await writeJson(receiptPath, receipt);
   return { workOrderText, receipt, receiptPath };
 }
@@ -176,7 +179,8 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
 
 /**
  * verifyPullReceipt plus result binding: the result at `resultPath` counts only
- * when its mtime is at or after the matching receipt file's mtime. A missing result, or one
+ * when its mtime is at or after the matching receipt file's mtime (the first pull of the execution;
+ * a re-pull keeps the receipt). A missing result, or one
  * older than the pull (a replayed or prior-execution result), is reason
  * result_missing / result_predates_pull; those two failures still carry the verified receipt.
  */
