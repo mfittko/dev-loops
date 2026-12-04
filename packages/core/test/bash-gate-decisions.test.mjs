@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { classifyDecisionRecorderCommand } from "../src/loop/bash-command-classify.mjs";
+import { classifyDecisionRecorderCommand, commandContainsGuardBypassGitPush, commandContainsGuardedGitPush } from "../src/loop/bash-command-classify.mjs";
 import {
   BASH_GATE_RULES,
   POLICY_HOOK_COMPLIANT_FORMS,
@@ -42,7 +42,8 @@ const BASE = Object.freeze({
   readyGate: null,
 });
 
-const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs these forms, so hand back to it.";
+const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names, so hand back to it.";
+const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.";
 const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
@@ -111,6 +112,11 @@ const RULE_FIXTURES = [
     id: "WORKTREE-SUBAGENT-PUSH-GUARD",
     facts: { ...BASE, role: "developer", command: "git push --force origin b" },
     reason: PUSH_REASON,
+  },
+  {
+    id: "MAIN-AGENT-ORCHESTRATOR-PUSH",
+    facts: { ...BASE, command: "DEVLOOPS_ALLOW_MAIN=1 git push --force-with-lease origin main" },
+    reason: MAIN_PUSH_REASON,
   },
   {
     id: "RAW-GH-WRAPPER-ONLY",
@@ -370,9 +376,18 @@ const ORDER_PAIRS = [
   },
   {
     earlier: "WORKTREE-SUBAGENT-PUSH-GUARD",
-    later: "RAW-GH-WRAPPER-ONLY",
+    later: "MAIN-AGENT-ORCHESTRATOR-PUSH",
     facts: { ...BASE, role: "developer" },
-    command: "git push --force origin b && gh issue view 5",
+    // The two rules own disjoint roles, so the later rule's own-command check runs as the main agent.
+    laterFacts: { role: null },
+    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b",
+    laterOnly: "DEVLOOPS_ALLOW_MAIN=1 git push origin b",
+  },
+  {
+    earlier: "MAIN-AGENT-ORCHESTRATOR-PUSH",
+    later: "RAW-GH-WRAPPER-ONLY",
+    facts: { ...BASE, role: null },
+    command: "DEVLOOPS_ALLOW_MAIN=1 git push origin b && gh issue view 5",
     laterOnly: "gh issue view 5",
   },
   {
@@ -437,7 +452,7 @@ test("rule order is the evaluation order, not just the list order", () => {
     [...BASH_GATE_RULES].slice(0, -1).map((id, i) => [id, BASH_GATE_RULES[i + 1]]),
     "ORDER_PAIRS must cover exactly the consecutive pairs of BASH_GATE_RULES",
   );
-  for (const { earlier, later, command, laterOnly, facts } of ORDER_PAIRS) {
+  for (const { earlier, later, command, laterOnly, facts, laterFacts } of ORDER_PAIRS) {
     const entryFacts = facts ? { ...BASE, ...facts } : BASE;
     const decision = decideBashGateDeny({ ...entryFacts, command });
     assert.ok(decision, `${earlier} vs ${later}: the shared command denied nothing`);
@@ -449,7 +464,7 @@ test("rule order is the evaluation order, not just the list order", () => {
     // The premise check that keeps the pair assertion meaningful: `laterOnly` must still trip the
     // LATER rule on its own, so the pair above is a real order test and not two dead bodies.
     assert.equal(
-      decideBashGateDeny({ ...entryFacts, command: laterOnly }).ruleId,
+      decideBashGateDeny({ ...entryFacts, ...laterFacts, command: laterOnly }).ruleId,
       later,
       `${later} did not deny its own laterOnly command — the ${earlier} vs ${later} pair proves nothing`,
     );
@@ -1167,10 +1182,48 @@ test("the legitimate subagent push and commit forms stay allowed", () => {
   }
 });
 
-test("the main agent keeps the release tag push and the main override", () => {
-  for (const command of ["git push origin v1.2.3", "git push origin :refs/tags/v1.2.3", "git push --force origin v1.2.3", "DEVLOOPS_ALLOW_MAIN=1 git push origin main"]) {
+test("the main agent keeps the lane-branch lease push and the release tag forms (MAIN-AGENT-ORCHESTRATOR-PUSH)", () => {
+  for (const command of [
+    "git -C /w/issue-1 push --force-with-lease origin issue-1", "git push origin v1.2.3", "git push origin :refs/tags/v1.2.3", "git push --force origin v1.2.3",
+    'git commit -m "DEVLOOPS_ALLOW_MAIN=1 git push --no-verify"', "echo `git push --force origin v1`",
+  ]) {
     assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
   }
+});
+
+test("a main agent push that bypasses the default-branch guard is denied (MAIN-AGENT-ORCHESTRATOR-PUSH)", () => {
+  for (const command of [
+    "DEVLOOPS_ALLOW_MAIN=1 git push --force-with-lease origin main", "DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "git push --no-verify --force origin main", "git push --no-veri origin b", "git push --no-v origin b",
+    "git -c core.hooksPath=/dev/null push --force origin main", "git -ccore.hooksPath=/x push origin b", "echo $(git push --no-verify origin b)",
+    "env DEVLOOPS_ALLOW_MAIN=1 git push origin main",
+    "/usr/bin/git push --no-verify origin main", "git -C d -c core.hooksPath=x push origin main",
+  ]) {
+    const decision = decideBashGateDeny({ ...BASE, role: null, command });
+    assert.equal(decision?.ruleId, "MAIN-AGENT-ORCHESTRATOR-PUSH", command);
+    assert.equal(decision.reason.split("\n").at(-1).startsWith("stop: escalate; MAIN-AGENT-ORCHESTRATOR-PUSH"), true, command);
+  }
+});
+
+test("the guard-bypass classifier splits from the history-rewrite check and fails closed on raw text", () => {
+  // An unterminated quote reaches the raw-text path (the gate's inline-interpreter rule denies it first).
+  assert.equal(commandContainsGuardBypassGitPush("git push --no-verify origin 'b"), true);
+  assert.equal(commandContainsGuardBypassGitPush("DEVLOOPS_ALLOW_MAIN=1 git push origin 'b"), true);
+  assert.equal(commandContainsGuardBypassGitPush("git -c core.hooksPath=x push origin 'b"), true);
+  assert.equal(commandContainsGuardBypassGitPush("git push --force origin 'b"), false);
+  assert.equal(commandContainsGuardedGitPush("git push --force origin 'b"), true);
+  assert.equal(commandContainsGuardBypassGitPush("git push --force origin b"), false);
+  assert.equal(commandContainsGuardBypassGitPush("git push --delete origin b"), false);
+  assert.equal(commandContainsGuardedGitPush("git push --delete origin b"), true);
+});
+
+test("a main agent push outside the managed repo is not denied (MAIN-AGENT-ORCHESTRATOR-PUSH)", () => {
+  const facts = { ...BASE, role: null, repoSlug: "other/repo", managedRepoSlug: TARGET, command: "DEVLOOPS_ALLOW_MAIN=1 git push --no-verify origin main" };
+  assert.equal(decideBashGateDeny(facts), null);
+});
+
+test("the subagent push deny reason names MAIN-AGENT-ORCHESTRATOR-PUSH", () => {
+  assert.match(decideBashGateDeny({ ...BASE, role: "developer", command: "git push --force origin b" }).reason, /MAIN-AGENT-ORCHESTRATOR-PUSH/);
 });
 
 test("merge-pr stays open to the top-level session and an unrelated command stays allowed (issue 2500)", () => {
