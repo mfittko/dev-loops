@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-30 ([issue 3727](https://github.com/mfittko/dev-loops/issues/3727)). Amends [ADR 0331](0331-merge-owner-deny-matches-run-position.md).
 
+Amended by [3775](3775-merge-owner-deny-allows-sed-print.md): the exact `sed -n <range>p <file>` form is read-only, and the denial is a policy-hook that names the Read tool.
+
 ## Context
 
 ADR 0331 matches the run position of the merge script in the raw command text. Raw text treats a separator inside a quoted pattern, and a newline before the script name, as a command head. It also misses a name that quoting splits, such as `merge-""pr.mjs`.
