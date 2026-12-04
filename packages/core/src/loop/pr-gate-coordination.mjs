@@ -1931,7 +1931,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       && input.copilotPriorHeadBodyFeedbackUnresolved === false;
     // Stale gate act threads alone do not hold the cap grant; a clean current-head
     // pre_approval_gate keeps them counted so the final-approval boundary still waits.
-    const staleGateThreadsLeftOut = input.staleGateRoundThreadsOnly === true && !preApprovalGate.currentHeadClean;
+    const staleGateThreadsLeftOut = input.staleGateRoundThreadsOnly === true && unresolvedThreadCount > 0 && !preApprovalGate.currentHeadClean;
     const capThreadCount = staleGateThreadsLeftOut ? 0 : unresolvedThreadCount;
     if (capThreadCount === 0 && ciConfirmedGreen && (copilotConvergenceOk || absentReviewFallback)) {
       if (preApprovalGate.currentHeadClean) {

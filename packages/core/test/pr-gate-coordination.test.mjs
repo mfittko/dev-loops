@@ -4085,6 +4085,20 @@ test("round_cap_reached with only stale gate act threads and failing CI keeps th
   assert.match(result.reason, /only 2 open stale gate act thread\(s\)/);
 });
 
+test("round_cap_reached with only stale gate act threads and pending CI waits for CI", () => {
+  const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "pending", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  assert.match(result.reason, /only left-out stale gate act threads/);
+});
+
+test("round_cap_reached with an unknown thread count and the stale-only fact never opens run_pre_approval_gate", () => {
+  const { unresolvedThreadCount, ...rest } = capBase;
+  const result = evaluatePrGateCoordination({ ...rest, ciStatus: "success", copilotConvergenceOk: true, staleGateRoundThreadsOnly: true });
+  assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+});
+
 test("round_cap_reached with threads that are not only stale gate act threads routes to feedback fix", () => {
   const result = evaluatePrGateCoordination({ ...capBase, ciStatus: "success", unresolvedThreadCount: 2, staleGateRoundThreadsOnly: false, copilotConvergenceOk: true });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
