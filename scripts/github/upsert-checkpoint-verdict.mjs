@@ -4509,7 +4509,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   };
 }
 // The post result carries the mode the posted review records (a ledger can promote it to
-// fanout_fanin), so it wins over the parse-time default (#3573). On the draft_gate already-satisfied
+// fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
 // noop the result mode is the earlier posted marker's mode (nothing is posted); with no marker mode it
 // falls back to the parsed option.
 export function buildInlineExecutionWarning(result, options) {
