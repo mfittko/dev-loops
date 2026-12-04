@@ -84,7 +84,7 @@ export function parseCliTokens(argv, options, parseError = null, { allowPosition
  */
 export function unknownArgumentError(flag, parseError = null) {
   return Object.assign(toCliError(`Unknown argument: ${flag}`, parseError), {
-    recovery: `Rerun without ${flag} and any value given with it; use only the flags the script documents.`,
+    recovery: `Rerun without ${flag} and any value given with it; run the script with --help to list the accepted flags.`,
   });
 }
 

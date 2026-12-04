@@ -15,7 +15,7 @@ Amends [0312](./0312-carry-forward-plan-file.md) for the clause that keeps the i
 1. We delete the inline `--carry-forward-plan` form from the emitter and fan-in, with its parse path, its mutual-exclusion refusals and its help text. `--carry-forward-plan-file` is the one carry-forward input. Its validation does not change: an absolute path and an identity check.
 2. The shape messages of `_carried-angles.mjs` name `--carry-forward-plan-file`. The emitter and fan-in pass them through unchanged.
 3. The findings-log writer gains no carry-forward flag. It reads carried angles from the keyed fan-in ledger, and its `--help` says so.
-4. An unknown-flag refusal of a round step carries `recovery`: rerun without the named flag, and use only the flags the script documents. One helper in `packages/core/src/cli/primitives.mjs` builds that error, and `parseCliTokens` and every round step call it.
+4. An unknown-flag refusal of a round step carries `recovery`: rerun without the named flag, and run the script with `--help` to list the accepted flags. One helper in `packages/core/src/cli/primitives.mjs` builds that error, and `parseCliTokens` and every round step call it.
 
 We rejected adding the file flag to the writer as a no-op, a no-op flag on every round step, and keeping both forms. Each adds flags that no step reads, or keeps the inline path.
 
