@@ -500,7 +500,7 @@ Before any merge-ready or final-approval claim, run `detect-pr-gate-coordination
 6. rerun `detect-pr-gate-coordination-state.mjs` for the new head
 7. because the head changed, rerun `pre_approval_gate` for the new head before any approval-ready or merge-ready claim
 8. wait for current-head CI again before retrying merge evaluation
-9. if the chosen reconciliation rewrote branch history (rebase only — merge commits push as a normal fast-forward), ask for explicit authorization before `git push --force-with-lease` (`--force-with-lease` only, never bare `--force`), then the orchestrator runs the authorized force push, because `WORKTREE-SUBAGENT-PUSH-GUARD` denies it to every subagent, and the loop continues on the updated head
+9. if the chosen reconciliation rewrote branch history (rebase only — merge commits push as a normal fast-forward), ask for explicit authorization before `git push --force-with-lease` (`--force-with-lease` only, never bare `--force`), then the orchestrator runs the authorized force push as `MAIN-AGENT-ORCHESTRATOR-PUSH` names it (`git -C <worktree> push --force-with-lease origin <lane-branch>`), because `WORKTREE-SUBAGENT-PUSH-GUARD` denies it to every subagent, and the loop continues on the updated head
 
 `mergeStateStatus: CLEAN` alone is not enough to resume approval or merge claims. Every [merge-ready precondition](../docs/merge-preconditions.md#required-before-merge) still applies.
 
