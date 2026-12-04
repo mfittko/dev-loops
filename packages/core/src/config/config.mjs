@@ -1105,7 +1105,7 @@ export function assertLabelsAllowed(labels, allowlist) {
   const error = new Error(
     `label "${refused}" is not allowed; ${listText}; the allowlist is the workflow.labelAllowlist key in .devloops`,
   );
-  error.recovery = `a configured workflow.labelAllowlist in .devloops replaces the default list: copy the default labels into it and add "${refused}", or use an allowed label`;
+  error.recovery = `use an allowed label, or operator: add "${refused}" to workflow.labelAllowlist in .devloops (a configured list replaces the default; copy the default labels into it)`;
   throw error;
 }
 

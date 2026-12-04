@@ -985,7 +985,8 @@ describe("BUILT_IN_DEFAULTS", () => {
     assert.throws(() => assertLabelsAllowed(['bu"g'], ['bu"g']), /comma or double quote/);
     assert.throws(
       () => assertLabelsAllowed(["bug", "rogue"], ["bug"]),
-      (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery),
+      (error) => /rogue/.test(error.message) && /bug/.test(error.message) && /workflow\.labelAllowlist/.test(error.message) && /\.devloops/.test(error.recovery)
+        && /use an allowed label, or operator: /.test(error.recovery),
     );
   });
 
