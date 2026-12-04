@@ -1393,6 +1393,7 @@ export function commandContainsGhApiMerge(command, managedSlug = null) {
   const owner = managedSlug ? `(?:${esc(slugOwner)}|\\{owner\\}|:owner)/(?:${esc(slugRepo.join("/"))}|\\{repo\\}|:repo)` : "[^/]+/[^/]+";
   // `merges` is the REST branch-merge endpoint (a base/head merge, which can land a branch on main).
   const re = new RegExp(`(?:repos/${owner}/|^)(?:pulls/\\d+/merge|merges)/?$`, "i");
+  const isMergeEndpoint = ({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, ""));
   const segments = extractGhApiEndpointSegments(command);
   const mutationRe = /mergePullRequest|enablePullRequestAutoMerge|enqueuePullRequest/i;
   const isGraphqlWord = (word) => /^graphql$/i.test(normalizeGhApiEndpoint(word ?? "")); // `graphql` or an absolute `https://api.github.com/graphql`
@@ -1408,9 +1409,19 @@ export function commandContainsGhApiMerge(command, managedSlug = null) {
     });
     // `$(...)` runs: search each substitution's text as its own command (it holds its own nested substitutions).
     const subTexts = tok.segments.flatMap((seg) => seg.words.flatMap((w) => w.subs.map((sub) => command.slice(sub.start + 2, sub.end - 1))));
-    if (tok.ticks.some((t) => commandContainsGhApiMerge(t.slice(1, -1), managedSlug)) || subTexts.some((t) => commandContainsGhApiMerge(t, managedSlug)) || graphqlCallHasMutation(tok.segments)) return true;
+    // The REST call reads the same resolved command head as the graphql call: a keyword or `(` before `gh` still runs, a quoted heredoc body stays data.
+    const restCallIsMerge = (segs) => segs.some((seg) => {
+      const { ws, i } = resolveCommandHead(seg.words);
+      if (ws[i]?.value.split("/").pop() !== "gh" || ws[i + 1]?.value !== "api") return false;
+      const call = [ws[i].value, ...ws.slice(i + 1).map((w) => w.raw)].join(" ").replace(/\)+$/, "");
+      return extractGhApiEndpointSegments(call).some(isMergeEndpoint);
+    });
+    const dataBodies = new Set(dataHeredocs(tok.segments));
+    const execHeredocBodies = tok.segments.flatMap((seg) => seg.heredocs.filter((h) => !dataBodies.has(h)).map((h) => h.body));
+    return tok.ticks.some((t) => commandContainsGhApiMerge(t.slice(1, -1), managedSlug)) || subTexts.some((t) => commandContainsGhApiMerge(t, managedSlug))
+      || execHeredocBodies.some((b) => commandContainsGhApiMerge(b, managedSlug)) || graphqlCallHasMutation(tok.segments) || restCallIsMerge(tok.segments);
   }
-  return segments.some(({ endpoint }) => Boolean(endpoint) && re.test(normalizeGhApiEndpoint(endpoint).replace(/\?.*$/, "")));
+  return segments.some(isMergeEndpoint);
 }
 
 const TEXT_FLAG_RE = /^(?:-m|--message|--body|--title|--notes)$/;

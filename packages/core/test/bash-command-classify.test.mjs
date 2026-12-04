@@ -514,6 +514,18 @@ test("commandContainsGhApiMerge matches the merge endpoint and the two GraphQL m
   assert.equal(commandContainsGhApiMerge("gh api -X PUT repos/x/y/pulls/5/merge", null), true);
 });
 
+test("commandContainsGhApiMerge resolves the REST call head after a keyword or subshell and leaves quoted heredoc data alone", () => {
+  for (const c of [
+    "if true; then gh api -X PUT repos/o/r/pulls/5/merge; fi", "(gh api -X PUT repos/o/r/pulls/5/merge)",
+    "{ gh api repos/o/r/merges -f base=a -f head=b; }", "time gh api -X PUT repos/o/r/pulls/5/merge",
+    "bash <<EOF\ngh api -X PUT repos/o/r/pulls/5/merge\nEOF",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), true, c);
+  for (const c of [
+    "cat > f <<'EOF'\ngh api -X PUT repos/o/r/pulls/5/merge\nEOF",
+    "if true; then gh api repos/other/x/pulls/5/merge; fi",
+  ]) assert.equal(commandContainsGhApiMerge(c, "o/r"), false, c);
+});
+
 test("commandContainsGhApiMerge accepts gh's placeholders for each slug segment on its own", () => {
   for (const c of [
     "gh api -X PUT repos/{owner}/r/pulls/5/merge", "gh api -X PUT repos/o/{repo}/pulls/5/merge",

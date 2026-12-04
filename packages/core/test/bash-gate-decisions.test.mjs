@@ -1111,8 +1111,18 @@ test("a raw gh api merge form is denied for the main agent and a subagent with t
   }
 });
 
+test("a REST gh api merge behind a shell keyword or in a subshell is denied", () => {
+  for (const command of [
+    "if true; then gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge; fi",
+    "(gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge)",
+  ]) {
+    assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command })?.ruleId, "RAW-GH-PR-MERGE-BYPASS", command);
+  }
+});
+
 test("a gh api read, a graphql read and a proven-foreign merge path stay allowed", () => {
   for (const command of [
+    "cat > f <<'EOF'\ngh api -X PUT repos/mfittko/dev-loops/pulls/5/merge\nEOF",
     "gh api repos/mfittko/dev-loops/pulls/5",
     "gh api repos/mfittko/dev-loops/pulls/5/reviews",
     "gh api graphql -f query='{ viewer { login } }'",
