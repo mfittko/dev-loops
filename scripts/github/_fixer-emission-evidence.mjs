@@ -91,9 +91,22 @@ async function takeLock(dir, lockPath, { executionIdentity, reclaimStaleLock, en
       if (!holders) throw lockHeld(message, `operator: install lsof, or confirm no emitter holds ${lockPath}, delete it and re-run the emit command`);
       if (holders.length) throw lockHeld(message, `wait for pid ${holders.join(", ")} to exit and re-run the same emit command`);
     }
-    if (valid) await unlink(path.join(dir, `fixer-emit-plan.json.tmp-${owner.executionIdentity}`)).catch((error) => { if (error.code !== "ENOENT") throw error; });
-    await unlink(lockPath);
-    return { lock: await create(), staleLockReclaimed: { owner } };
+    // Takeover is exclusive: one reclaimer at a time holds the guard, and it removes the lock only while the file is still the one examined above.
+    const guardPath = `${lockPath}.reclaim`;
+    let guard;
+    try { guard = await open(guardPath, "wx"); } catch (error) {
+      if (error.code === "EEXIST") throw lockHeld(`another reclaimer holds ${guardPath}`, `re-run the same emit command; when no emit command runs, delete ${guardPath} and re-run`);
+      throw error;
+    }
+    try {
+      if (!same(info, await lstat(lockPath))) throw Object.assign(new Error("lock replaced"), { code: "EEXIST" });
+      if (valid) await unlink(path.join(dir, `fixer-emit-plan.json.tmp-${owner.executionIdentity}`)).catch((error) => { if (error.code !== "ENOENT") throw error; });
+      await unlink(lockPath);
+      return { lock: await create(), staleLockReclaimed: { owner } };
+    } finally {
+      await guard.close();
+      await unlink(guardPath).catch(() => {});
+    }
   }
 }
 

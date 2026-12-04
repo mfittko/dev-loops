@@ -53,7 +53,20 @@ test("a lock whose pid is dead on this host is reclaimed with its temporary plan
   });
 });
 
-test("a live pid on this host refuses without the flag", async () => {
+test("two interleaved reclaimers of one dead lock yield exactly one owner", async () => {
+  await withLock(record({ pid: await deadPid() }), async (dir, lock) => {
+    const ids = [ID, "f1790000000001-0000abce"];
+    const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
+    const won = results.filter((r) => r.status === "fulfilled");
+    assert.equal(won.length, 1);
+    assert.equal(results.find((r) => r.status === "rejected").reason.refusal, "emission_lock_held");
+    assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(won[0])]);
+    assert.equal(existsSync(`${lock}.reclaim`), false);
+    await won[0].value.release();
+  });
+});
+
+test("a live pid on this host refuses without the flag",async () => {
   await withLock(record(), async (dir, lock) => {
     const bytes = await readFile(lock);
     const error = await refusal(beginFixerEmission(dir, { executionIdentity: ID }));
