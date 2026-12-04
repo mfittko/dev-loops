@@ -852,5 +852,9 @@ test("builder: a pr_body rejudge rebuild keeps the prior-dispositions read when 
     assert.equal(rebuilt.retiredRound, undefined);
     assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
     assert.equal(existsSync(sentinel), true);
+    // A second rebuild at the same head, before the judge re-emission, starts from the same stopped carry set.
+    const again = await build(SPEC_BODY("pr body spec, edited again after the decision"), true);
+    assert.deepEqual(again.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.deepEqual(readOf(again, "prior-dispositions"), priorRead);
   });
 });

@@ -3469,8 +3469,12 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
   // see {@link resolvePriorDispositions}.
   // Under pr_body authority a rejudge keeps the stopped round's reads, so the body-aware carry drop in main() must not change the disposition scope: use the stopped round's recorded carried set.
   const stoppedCarried = rejudge && (options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false)
-    ? (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout?.preflight?.carriedAngles
+    ? (options.carriedPriorGroups !== undefined ? options.carriedPriorCarriedAngles : (await readGateContext(options, { repoRoot }).catch(() => null))?.fanout?.preflight?.carriedAngles)
     : null;
+  // The rewritten context records the stopped carry set, so a later rebuild at this head starts from the same set.
+  if (Array.isArray(stoppedCarried) && options.fanoutDispatch?.preflight) {
+    options = { ...options, fanoutDispatch: { ...options.fanoutDispatch, preflight: { ...options.fanoutDispatch.preflight, carriedAngles: stoppedCarried } } };
+  }
   const carriedSet = new Set(
     (Array.isArray(stoppedCarried) ? stoppedCarried : Array.isArray(options.carriedAngles) ? options.carriedAngles : [])
       .filter((a) => typeof a === "string")
