@@ -1898,6 +1898,11 @@ test("the mustRerun union adds a disabled angle that holds an open act item in t
   assert.deepEqual(union.skipped, []);
 });
 
+test("the mustRerun union adds a disabled angle whose open act item uses the delta-at-sha spelling", async () => {
+  const union = await disabledUnionWithPriorLog([{ severity: "worth-fixing-now", angle: "threat-model-delta-at-abc1234", summary: "s", judgeDisposition: "act" }]);
+  assert.deepEqual(union.added, ["threat-model"]);
+});
+
 test("the mustRerun union keeps a disabled angle skipped when the latest closed round log has no act item of it", async () => {
   const union = await disabledUnionWithPriorLog([]);
   assert.deepEqual(union.added, []);
