@@ -3,6 +3,7 @@ import process from "node:process";
 import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import {
   loadDevLoopConfigStrict,
   resolveReviewProportionality,
@@ -50,7 +51,7 @@ Output (stdout, JSON):
   { "ok": true, "gate": "draft", "scope": { "ok": true, ... }, "mode": "full_fanout", "reason": "size_outcome_escalate"|"size_outcome_block"|"size_outcome_t1"|"size_outcome_unavailable"|"unclassifiable_diff", "threshold": {...}, "angles": [...], "groups": [...], "floors": {...}, "track": ..., "trackReason": ... }
   { "ok": true, "gate": "draft", "scope": { "ok": false, ... }, "mode": "full_fanout", "reason": "scope_detection_failed", "threshold": null, "track": "full", "trackReason": "scope_detection_failed" }
 Error output (stderr, JSON, the shared CLI error format — see formatCliError):
-  { "ok": false, "error": "...", "hint"?: "run with --help for usage" }
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" }
 
 ${JQ_OUTPUT_USAGE}
 
@@ -73,23 +74,28 @@ export function parseSeverities(csv) {
 }
 
 function parseCliArgs(argv) {
-  const { values } = parseArgs({
-    args: [...argv],
-    options: {
-      gate: { type: "string" },
-      base: { type: "string" },
-      head: { type: "string" },
-      "full-label": { type: "boolean", default: false },
-      "inline-severities": { type: "string" },
-      "judge-record": { type: "string" },
-      labels: { type: "string" },
-      "head-sha": { type: "string" },
-      help: { type: "boolean", short: "h" },
-      ...JQ_OUTPUT_PARSE_OPTIONS,
-    },
-    allowPositionals: true,
-    strict: true,
-  });
+  let values;
+  try {
+    ({ values } = parseArgs({
+      args: [...argv],
+      options: {
+        gate: { type: "string" },
+        base: { type: "string" },
+        head: { type: "string" },
+        "full-label": { type: "boolean", default: false },
+        "inline-severities": { type: "string" },
+        "judge-record": { type: "string" },
+        labels: { type: "string" },
+        "head-sha": { type: "string" },
+        help: { type: "boolean", short: "h" },
+        ...JQ_OUTPUT_PARSE_OPTIONS,
+      },
+      allowPositionals: true,
+      strict: true,
+    }));
+  } catch (error) {
+    rethrowParseArgsError(error, { help: true });
+  }
   if (values.help) {
     process.stdout.write(USAGE);
     process.exit(0);

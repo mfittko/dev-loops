@@ -317,7 +317,7 @@ export async function main(argv = process.argv.slice(2)) {
     result = await resolveValidation(options);
   } catch (error) {
     if (!options) await removeParseFailedArtifact(argv);
-    result = { ok: false, status: "incomplete", allPassed: false, profile: null, headSha: null, toolchain: null, reason: error instanceof Error ? error.message : String(error) };
+    result = { ok: false, status: "incomplete", allPassed: false, profile: null, headSha: null, toolchain: null, reason: error instanceof Error ? error.message : String(error), ...(typeof error?.recovery === "string" ? { recovery: error.recovery } : {}) };
   }
   const emitted = emitResult(result, { jq: options?.jq, silent: options?.silent });
   process.exitCode = emitted === 2 ? 2 : result.ok ? 0 : 1;

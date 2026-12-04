@@ -41,7 +41,7 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.match(text, /`RUNNER-HANDOFF-TEARDOWN`/);
   assert.match(text, /`COORDINATOR-CONTINUITY-SOFT-CAP` stays advisory/);
   assert.match(text, /compact relay packet, which still carries `status` and the startup-output path/);
-  assert.match(text, /runs `loop startup --pr <n>` before the hand-back and names that output/);
+  assert.match(text, /runs `loop startup --pr <n>` before the hand-back once a PR exists and names that output/);
   assert.match(text, /the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`/);
   assert.match(text, /runs its fix pass before that `nextAction`/);
   const agent = await readRepo("agents/dev-loop.agent.md");
@@ -83,6 +83,40 @@ test("AC3 the validator refuses a hand-back with a running worker or a missing f
     assert.equal(validateCoordinatorHandback({ ...good, ...bad }).refusal, "missing_fields", JSON.stringify(bad));
   }
   assert.deepEqual(validateCoordinatorHandback({ ...good, head: "a".repeat(64) }), { ok: true });
+});
+
+test("issue 3778 ac:1 a pre-PR decision stop without pr and head validates", () => {
+  const stop = { status: "decision_stop", nextAction: "report_blocked", workerRunning: false };
+  assert.deepEqual(validateCoordinatorHandback(stop), { ok: true });
+  assert.deepEqual(validateCoordinatorHandback({ ...stop, pr: null, head: null }), { ok: true });
+  assert.equal(validateCoordinatorHandback({ ...stop, nextAction: "" }).refusal, "missing_fields");
+  assert.equal(validateCoordinatorHandback({ ...stop, workerRunning: true }).refusal, "worker_running");
+});
+
+test("issue 3778 ac:2 a packet without pr and head that is not a decision stop still refuses", () => {
+  const base = { nextAction: "report_blocked", workerRunning: false };
+  for (const extra of [{}, { status: "" }, { status: "  " }, { status: "gate_round_end" }, { status: "fix_pass_end" }, { status: " gate_verdict_posted " }, { status: "decision_stop", pr: 7 }, { status: "decision_stop", head: HEAD }, { status: "decision_stop", pr: 0 }, { status: "decision_stop", head: "" }, { status: 5 }]) {
+    const result = validateCoordinatorHandback({ ...base, ...extra });
+    assert.equal(result.refusal, "missing_fields", JSON.stringify(extra));
+  }
+});
+
+test("issue 3778 ac:3 every missing_fields refusal carries a recovery naming the fields and the decision-stop shape", () => {
+  for (const packet of [{ nextAction: "report_blocked", workerRunning: false }, { pr: 7, head: HEAD, workerRunning: false }, null, [], "x"]) {
+    const result = validateCoordinatorHandback(packet);
+    assert.equal(result.refusal, "missing_fields");
+    assert.ok(result.recovery.startsWith(`Set ${result.missing.join(", ")} in the packet.`), result.recovery);
+    assert.match(result.recovery, /pre-PR decision stop omits both pr and head/);
+    assert.match(result.recovery, /non-round-boundary status/);
+    assert.match(result.recovery, /`dev-loops-run scripts\/loop\/validate-coordinator-handback\.mjs --packet <path>` again\.$/);
+  }
+});
+
+test("issue 3778 ac:4 the contract rule and the usage text state the pre-PR decision stop", async () => {
+  assert.match(await rule(), /pre-PR decision stop[^.]*omits `pr` and `head`/);
+  const out = sink();
+  await handbackCli({ argv: ["--help"], stdout: out, stderr: sink() });
+  assert.match(out.text, /pre-PR decision stop/);
 });
 
 test("AC1 the Unit coordinator boundaries paragraph scopes continue to draft_pr_opened and the rule orders validator before claim release", async () => {

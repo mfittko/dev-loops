@@ -28,9 +28,17 @@ const VERDICT_REFUSAL_RECOVERY = `Hand back verdictRefusal { reason: "ci_red", a
 
 /** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. */
 export function validateCoordinatorHandback(handback) {
-  const missing = Object.keys(FIELD_CHECKS).filter((key) => !FIELD_CHECKS[key](handback?.[key]));
+  const status = typeof handback?.status === "string" ? handback.status.trim() : "";
+  const prePrStop = status !== "" && !ROUND_BOUNDARY_STATUSES.includes(status) && handback.pr == null && handback.head == null;
+  const missing = Object.keys(FIELD_CHECKS).filter((key) => !(prePrStop && (key === "pr" || key === "head")) && !FIELD_CHECKS[key](handback?.[key]));
   if (missing.length) {
-    return { ok: false, refusal: "missing_fields", missing, message: `Hand-back refused: missing or invalid ${missing.join(", ")} (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).` };
+    return {
+      ok: false,
+      refusal: "missing_fields",
+      missing,
+      message: `Hand-back refused: missing or invalid ${missing.join(", ")} (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`,
+      recovery: `Set ${missing.join(", ")} in the packet. A pre-PR decision stop omits both pr and head and uses a non-round-boundary status (not ${ROUND_BOUNDARY_STATUSES.join(", ")}). Then run \`dev-loops-run scripts/loop/validate-coordinator-handback.mjs --packet <path>\` again.`,
+    };
   }
   if (handback.workerRunning) {
     return { ok: false, refusal: "worker_running", message: "Hand-back refused: a dispatched worker is still running; join it first (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK)." };

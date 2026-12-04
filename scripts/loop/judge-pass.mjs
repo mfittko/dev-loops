@@ -45,6 +45,7 @@ import { ANY_SCOPE } from "@dev-loops/core/loop/gate-round-retirement";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { rejectClosingRefRemoval } from "./_slice-linkage.mjs";
 import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
+import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
 import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
@@ -277,7 +278,7 @@ export function parseJudgePassCliArgs(argv) {
   });
   for (const token of tokens) {
     if (token.kind === "positional") {
-      throw parseError(`Unknown argument: ${token.value}`);
+      throw unknownArgumentError(token.value, parseError, { help: true });
     }
     if (token.kind !== "option") {
       continue;
@@ -288,7 +289,7 @@ export function parseJudgePassCliArgs(argv) {
     }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     const key = STRING_FLAG_KEYS[token.name];
-    if (key === undefined) throw parseError(`Unknown argument: ${token.rawName}`);
+    if (key === undefined) throw unknownArgumentError(token.rawName, parseError, { help: true });
     options[key] = requireTokenValue(token, parseError);
   }
   // --help wins over the required-argument check.

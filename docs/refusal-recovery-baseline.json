@@ -27,7 +27,7 @@
   "scripts/github/verify-fixer-disposition.mjs": 5,
   "scripts/github/waive-adr-tripwire.mjs": 1,
   "scripts/github/withdraw-copilot-review-request.mjs": 4,
-  "scripts/loop/_coordinator-handback.mjs": 2,
+  "scripts/loop/_coordinator-handback.mjs": 1,
   "scripts/loop/_pr-runner-coordination.mjs": 1,
   "scripts/loop/_pre-pr-review-record.mjs": 1,
   "scripts/loop/_stale-runner-detection.mjs": 2,

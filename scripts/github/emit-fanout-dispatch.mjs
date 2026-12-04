@@ -88,7 +88,7 @@ Optional:
                                fanout.groups only when pendingGroups is ABSENT (an
                                older artifact); a PRESENT-but-empty pendingGroups
                                requires every resolved angle to be carried with
-                               --carry-forward-plan-file (or --carry-forward-plan)
+                               --carry-forward-plan-file
                                proof, or refuses zero units.
                                The persisted plan also keeps the completed prior
                                units marked "resumed": true, so its count can
@@ -105,15 +105,11 @@ Optional:
                                --same-head-retry to the sentinel check, so its stale sentinel is replaced.
                                A plain --pending keeps a running unit's sentinel refusal. A name that
                                matches no emitted unit, or more than one, refuses with a recovery.
-  --carry-forward-plan <json>  Resolver output (or its carried array). The
-                               alternative to --carry-forward-plan-file, one of
-                               which is required for a zero-unit pending round;
-                               persisted with the keyed plan for fan-in and
-                               provenance verification.
-  --carry-forward-plan-file <absolute path>  Same shape, read from a file (the keyed
-                               <gate>-<headSha>.carry-forward-plan.json). Keeps
-                               finding text off the command line. Passing both
-                               plan flags is refused.
+  --carry-forward-plan-file <absolute path>  Resolver output (or its carried array), read from a
+                               file (the keyed <gate>-<headSha>.carry-forward-plan.json).
+                               Required for a zero-unit pending round; persisted with the
+                               keyed plan for fan-in and provenance verification. Keeps
+                               finding text off the command line.
   --operator-focus-file <path> A JSON file { round?: string, items?: [...] }. Its round is rendered as a bounded, sanitized
                                "Operator focus" section in every unit's prompt and pinned by the
                                unit work-order digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated and not used.
@@ -151,7 +147,7 @@ Output (stdout, JSON):
   units and no longer matches this step's split unit set.
   A fail-closed refusal (exit 1) emits { "ok": false, "error": "...", "recovery"?: "..." } on STDOUT
   (via the shared jq-output emitter); a usage/parse error (exit 2) emits
-  { "ok": false, "error": "...", "hint"?: "run with --help for usage" } on STDERR.
+  { "ok": false, "error": "...", "recovery"?: "...", "hint"?: "run with --help for usage" } on STDERR.
   On success this step ALSO persists its emitted round plan to the keyed
   <gate>-<headSha>.emit-plan.json sibling of the gate-context bundle
   (buildGateEmitPlanPath, GATE-EXEC-FANOUT-DISPATCH-EMIT) — body = the emitter's
@@ -427,7 +423,6 @@ const FLAG_OPTIONS = {
   "operator-focus-file": { type: "string" },
   "ci-file": { type: "string" },
   "tmp-root": { type: "string" },
-  "carry-forward-plan": { type: "string" },
   "carry-forward-plan-file": { type: "string" },
   ...JQ_OUTPUT_PARSE_OPTIONS,
 };
@@ -556,7 +551,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   // refusal — including an explicitly empty --jq value — leaves no stale plan.
   let strictValues;
   try {
-    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u }));
+    ({ values: strictValues } = parseCliTokens(argv, FLAG_OPTIONS, parseError, { flagPattern: /^-/u, help: true }));
   } catch (err) {
     process.stderr.write(`${formatCliError(err)}\n`);
     return 2;
@@ -577,9 +572,6 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   if (ciFileArg === "") {
     process.stderr.write(`${formatCliError(parseError("--ci-file must not be an empty value; pass the CI result JSON path or omit the flag"))}\n`);
     return 2;
-  }
-  if (optionTokens.some((token) => token.name === "carry-forward-plan") && optionTokens.some((token) => token.name === "carry-forward-plan-file")) {
-    return finish({ ok: false, error: "--carry-forward-plan and --carry-forward-plan-file are mutually exclusive", recovery: "Pass only --carry-forward-plan-file <keyed carry-forward-plan.json path>." }, false);
   }
 
   // The same config write-gate-context resolved against (this step runs in that
@@ -739,13 +731,13 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
   // A plan file is validated on every round that passes it, so a bad path fails before any reviewer is dispatched.
   const planFile = flagValue("carry-forward-plan-file");
-  let planFileProof;
+  let planFileProof = null;
   if (planFile !== null) {
     try {
       requireAbsolutePlanFilePath(planFile);
       planFileProof = JSON.parse(await readFile(planFile, "utf8"));
       verifyCarryForwardPlanIdentity(planFileProof, { headSha, gate, repo, pr });
-      try { validateCarryForwardPlanShape(planFileProof); } catch (shapeError) { throw new Error(shapeError.message.replace(/^--carry-forward-plan(?=\s)/, "--carry-forward-plan-file")); }
+      validateCarryForwardPlanShape(planFileProof);
     } catch (error) {
       return finish({ ok: false, error: `${units.length === 0 ? "zero-unit carry proof" : "carry-forward plan file"} refused: ${error.message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
     }
@@ -757,12 +749,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       if (angles.some((angle) => angleReviewSurface(angle).kind !== "kinds")) {
         throw new Error("zero-unit plan cannot carry mandatory, always-run, or unknown angles");
       }
-      const rawProof = planFile !== null ? planFileProof : JSON.parse(flagValue("carry-forward-plan") ?? "null");
-      carryProof = validateZeroUnitCarryProof(rawProof, angles);
+      carryProof = validateZeroUnitCarryProof(planFileProof, angles);
       // A proof resolved from a head whose log was quarantined no longer counts (GATE-EXEC-FINDINGS-LOG-QUARANTINE):
       // fail closed so the caller rebuilds the context and dispatches every angle.
       if (LIFECYCLE_GATES.includes(gate)) {
-        const heads = [rawProof?.prevHead, ...carryProof.map((entry) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
+        const heads = [planFileProof?.prevHead, ...carryProof.map((entry) => entry.carriedFromHead)].filter((h) => typeof h === "string" && h.trim() !== "");
         for (const head of heads) {
           if (await isQuarantinedHead({ repo, pr, gate, tmpRoot: ledgerTmpRoot, prevHead: head })) {
             throw new Error(`GATE-EXEC-FINDINGS-LOG-QUARANTINE: the carry proof names quarantined head ${head}; re-run resolve-angle-carry-forward.mjs and dispatch every angle`);
@@ -770,9 +761,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
         }
       }
     } catch (error) {
-      // Name the flag the caller passed, not the inline one the shape check words its errors with.
-      const message = flagValue("carry-forward-plan-file") !== null ? error.message.replace(/^--carry-forward-plan(?=\s)/, "--carry-forward-plan-file") : error.message;
-      return finish({ ok: false, error: `zero-unit carry proof refused: ${message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
+      return finish({ ok: false, error: `zero-unit carry proof refused: ${error.message}`, recovery: "Pass --carry-forward-plan-file <keyed carry-forward-plan.json path> with the resolver's complete plan, or rebuild the context and dispatch every angle." }, false);
     }
   }
   // An angle-less resolved unit is a malformed plan: refuse rather than silently

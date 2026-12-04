@@ -849,7 +849,7 @@ export const FANIN_SYNTHETIC_ANGLES = Object.freeze(["pr-checklist"]);
  * evidence: every resolved angle must have a per-angle artifact in
  * `recordedAngles` (matched by {@link baseAngleName} + case-insensitive compare)
  * or be named in `carriedAngles` (names a caller has already PROVEN carried
- * forward, e.g. after consolidate-fanin's `--carry-forward-plan` proof).
+ * forward, e.g. after consolidate-fanin's `--carry-forward-plan-file` proof).
  *
  * Closes a gap {@link checkFanoutAngleCoverage} leaves open: that check protects
  * only a caller-supplied mandatory subset, so a wrong carry-forward naming only
