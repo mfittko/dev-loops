@@ -594,12 +594,14 @@ test("detectLinkedIssuePrs makes one call per 50 issues and matches detectLinked
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues }, { env: {}, runChild });
   assert.equal(calls.length, 2);
   assert.equal(map.size, 60);
+  assert.equal(map.get(1), 90);
+  assert.equal(map.get(3), null);
   for (const n of [1, 2, 3, 4, 5]) {
     const single = await detectLinkedIssuePr(
       { repo: "owner/repo", issue: n },
       { env: {}, runChild: async () => ({ code: 0, stdout: graphqlPayload({ hasNextPage: false, endCursor: null, nodes: fixtures[n] ?? [] }), stderr: "" }) },
     );
-    assert.equal(map.get(n), single.hasOpenLinkedPr, `issue ${n}`);
+    assert.equal(map.get(n), single.prNumber, `issue ${n}`);
   }
 });
 
@@ -609,7 +611,7 @@ test("detectLinkedIssuePrs: an errored alias on a non-zero exit leaves only that
     { code: 1 },
   );
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
-  assert.deepEqual([...map], [[1, true], [3, false]]);
+  assert.deepEqual([...map], [[1, 90], [3, null]]);
 });
 
 test("detectLinkedIssuePrs: invalid and duplicate issue numbers emit no invalid or duplicate alias", async () => {
@@ -640,7 +642,7 @@ test("detectLinkedIssuePrs: hasNextPage falls back to paginated detectLinkedIssu
     return { code: 0, stdout: JSON.stringify({ data: { repository: { i1: timeline([]), i2: timeline([], true) } } }), stderr: "" };
   };
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2] }, { env: {}, runChild });
-  assert.deepEqual([...map], [[1, false], [2, true]]);
+  assert.deepEqual([...map], [[1, null], [2, 95]]);
   // 1 batch call + 2 pages for issue 2 only.
   assert.equal(calls.length, 3);
 });
@@ -651,5 +653,5 @@ test("detectLinkedIssuePrs: a failed hasNextPage fallback leaves only that issue
     return { code: 0, stdout: JSON.stringify({ data: { repository: { i1: timeline([]), i2: timeline([], true), i3: timeline([]) } } }), stderr: "" };
   };
   const map = await detectLinkedIssuePrs({ repo: "owner/repo", issues: [1, 2, 3] }, { env: {}, runChild });
-  assert.deepEqual([...map], [[1, false], [3, false]]);
+  assert.deepEqual([...map], [[1, null], [3, null]]);
 });

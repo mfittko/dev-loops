@@ -14,7 +14,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
-import { resolveRepoRoot } from "./_repo-root-resolver.mjs";
+import { isDevLoopsCheckout, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
 Print the gate coordinator round runbook, a pinned projection of skills/docs/gate-review-sub-loop-contract.md.
@@ -22,7 +22,7 @@ Refusal (stderr, JSON, exit 1): { "ok": false, "refused": true, "reason": "contr
 Argument error (stderr, text, exit 1): the argument error message and this usage, with no JSON envelope
   -h, --help         Print this usage
   --docs-dir <path>  Directory that holds the canonical docs (default: the package's skills/docs)
-  --repo, --pr, --gate, --head-sha  The round values: pass all four to render $G, $F and $A as literal absolute paths under the launcher cwd root's tmp/`;
+  --repo, --pr, --gate, --head-sha  The round values: pass all four to print $W, $R, $N, $GATE, $H, $SLUG, $G, $F, $A, $D and $CONTRACT as literals (paths absolute under the launcher cwd root) and the review and judge subagent_type for this checkout`;
 
 export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
@@ -56,7 +56,7 @@ You run one \`draft_gate\`, \`pre_approval_gate\` or \`review\` round for one PR
 
 On the \`review\` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit \`--ci-file\` (step 7), \`--spec-authority\` (steps 10 and 14) and every judge flag, and write the log from \`$F/ledger.json\` (step 14). Omit \`actList\`, \`specAuthorityIdentity\` and \`judgeSummary\` from the result.
 
-Run every command as \`dev-loops-run --repo-root "$W" ...\` with no \`cd\` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Repeat the variables in every Bash call; double-quote every expansion. Parse JSON only with \`jq\` or a step \`--jq\` (OPS-NO-INLINE-INTERPRETER).
+Run every command as \`dev-loops-run --repo-root "$W" ...\` with no \`cd\` prefix (WORKTREE-SCRIPT-LAUNCHER-CWD). Set each remaining variable in the Bash call that uses it; double-quote every expansion. Parse JSON only with \`jq\` or a step \`--jq\` (OPS-NO-INLINE-INTERPRETER).
 
 ## Variables
 
@@ -67,7 +67,7 @@ PRIORS="$(jq -r '.priorHeads[]' <<<"$PJ")"; PREV="$(jq -r '.priorHeads[-1] // em
 HARNESS=<pi|claude|codex, your own harness>; BASE=<PR base branch, pr.baseRefName from view-pr.mjs>
 CONTRACT="${path.join(docsDir, CONTRACT_FILE)}"; D="$(dirname "$CONTRACT")"
 SLUG="$(echo "$R" | tr / -)"; G="$W/tmp/gate-context/$SLUG/pr-$N"; F="$W/tmp/gate-fanin/$SLUG/pr-$N/$GATE-$H"
-A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"; mkdir -p "$F" "$A"
+A="$W/tmp/gate-judge/$SLUG/pr-$N/$GATE-$H"
 FOCUS=<operator focus file from the round arguments, else unset>
 \`\`\`
 
@@ -76,7 +76,8 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 ## Steps
 
 0. Recheck tools after preflight: \`Agent\` (Claude), \`subagent\` (Pi), \`collaboration.spawn_agent\` (Codex). Absent: return \`FANOUT_UNAVAILABLE_MESSAGE\` (\`FANOUT_UNAVAILABLE\`) naming the tool; stop. Head or route may have changed.
-1. Head check. \`git -C "$W" rev-parse HEAD\` must equal $H. Otherwise stop with \`head_changed\`.
+1. Head check. \`git -C "$W" rev-parse HEAD\` must equal $H. Else stop with \`head_changed\`. Then:
+   \`mkdir -p "$F" "$A"\`
 2. Validation (GATE-EXEC-VALIDATION-RESOLUTION). An \`incomplete\` status is valid evidence; continue. A \`not_configured\` status (validation not performed) is valid, nonblocking evidence; continue. Derive nothing: \`--profile auto\` selects the profile and suites from the changed paths and takes no \`--suite\`.
    \`dev-loops-run --repo-root "$W" cli/index.mjs gate resolve-validation --profile auto --repo "$R" --pr "$N" --gate "$GATE" --head-sha "$H"\`
 2b. Dispatch mode (GATE-EXEC-PROPORTIONALITY, GATE-EXEC-LIGHT-ESCALATION). Skip on \`review\`. The gate token is \`draft\` for \`draft_gate\` and \`preApproval\` for \`pre_approval_gate\`. Add \`--full-label\` on \`gate:full\`.
@@ -196,21 +197,37 @@ function validateRound(values) {
   if (!/^[0-9a-fA-F]{40}$/.test(values["head-sha"])) throw new Error(`--head-sha must be 40 hex characters: ${values["head-sha"]}`);
 }
 
-/** Replace $G, $F and $A (not a longer name such as $FOCUS) with literal paths under the launcher-cwd root. */
-function literalPaths(text, values) {
+/** The subagent_type for a gate child: the bare role when the override lists it or the checkout is a dev-loops source checkout, else the plugin-namespaced type. */
+function gateAgentType(role, root) {
+  if ((process.env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((r) => r.trim()).includes(role)) return role;
+  if (isDevLoopsCheckout(root)) return role;
+  return `dev-loops:${role}`;
+}
+
+/** Print the round values as literals: $W, $R, $N, $GATE, $H, $SLUG, $G, $F, $A, $D and $CONTRACT (not a longer name such as $FOCUS), the matching Variables lines dropped, and the review and judge agent types. Paths are absolute under the launcher-cwd root. */
+function literalPaths(text, values, docsDir) {
   const W = realpathSync(resolveRepoRoot(process.cwd()));
   const slug = values.repo.replace("/", "-");
   const head = values["head-sha"].toLowerCase();
+  const simple = { R: values.repo, N: values.pr, GATE: values.gate, H: head, SLUG: slug };
   const paths = {
+    W,
     G: `${W}/tmp/gate-context/${slug}/pr-${values.pr}`,
     F: `${W}/tmp/gate-fanin/${slug}/pr-${values.pr}/${values.gate}-${head}`,
     A: `${W}/tmp/gate-judge/${slug}/pr-${values.pr}/${values.gate}-${head}`,
+    D: docsDir,
+    CONTRACT: path.join(docsDir, CONTRACT_FILE),
   };
+  text = text
+    .replace(/^(?:W|CONTRACT|SLUG|A)=.*\n/gm, "")
+    .replace(/\$(R|N|GATE|H|SLUG)(?!\w)/g, (_, name) => simple[name])
+    .replaceAll('"dev-loops:review"', `"${gateAgentType("review", W)}"`)
+    .replaceAll('"dev-loops:judge"', `"${gateAgentType("judge", W)}"`);
   // A double-quoted word with no other expansion becomes one single-quoted literal. A placeholder opening a word that has one becomes a single-quoted literal joined to the rest. A bare one (prose) is replaced as is.
   const single = (p) => `'${p.replaceAll("'", `'\\''`)}'`;
-  return text
-    .replace(/"\$([GFA])((?:\/[^"$`\\]*)?)"/g, (_, name, suffix) => single(paths[name] + suffix))
-    .replace(/(")?\$([GFA])(?!\w)/g, (_, quote, name) => (quote ? `${single(paths[name])}"` : paths[name]));
+  // One pass, so an inserted path is never rescanned for placeholders.
+  return text.replace(/"\$(CONTRACT|[WGFAD])((?:\/[^"$`\\]*)?)"|(")?\$(CONTRACT|[WGFAD])(?!\w)/g, (_, name, suffix, quote, bare) =>
+    name ? single(paths[name] + suffix) : quote ? `${single(paths[bare])}"` : paths[bare]);
 }
 
 export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
@@ -223,10 +240,10 @@ export function runCli(argv = process.argv.slice(2), { stdout = process.stdout, 
     return 1;
   }
   if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
-  const explicit = values["docs-dir"];
-  const result = buildGateRunbook({ docsDir: explicit === undefined ? undefined : path.resolve(explicit) });
+  const docsDir = values["docs-dir"] === undefined ? DEFAULT_DOCS_DIR : path.resolve(values["docs-dir"]);
+  const result = buildGateRunbook({ docsDir });
   if (!result.ok) { stderr.write(`${JSON.stringify(result)}\n`); return 1; }
-  stdout.write(values.repo === undefined ? result.runbook : literalPaths(result.runbook, values));
+  stdout.write(values.repo === undefined ? result.runbook : literalPaths(result.runbook, values, docsDir));
   return 0;
 }
 
