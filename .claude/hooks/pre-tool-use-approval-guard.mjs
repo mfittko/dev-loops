@@ -20,7 +20,7 @@
 import path from "node:path";
 import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
-import { isApprovalPath, approvalNameHit, ASK_APPROVAL_RECOVERY } from "./_ask-merge-approval.mjs";
+import { isApprovalPath, approvalNameHit, approvalDir, APPROVAL_PARENT_NAME, ASK_APPROVAL_RECOVERY } from "./_ask-merge-approval.mjs";
 
 // File bodies are written, not addressed: scanning them would block a doc that mentions the directory.
 const BODY_KEYS = new Set(["content", "new_string", "old_string", "new_source", "description"]);
@@ -57,12 +57,19 @@ try {
   // Bash only, so Read and Edit of the hook source stay allowed.
   const bashCommand = input?.tool_name === "Bash" ? input?.tool_input?.command : null;
   let hit = typeof bashCommand === "string" && fold(bashCommand).includes(HOOK_SCRIPT_NAME) ? HOOK_SCRIPT_NAME : null;
-  for (const s of hit === null ? stringArgs(input?.tool_input) : []) {
-    hit = approvalNameHit(s, env) ?? (isApprovalPath(path.resolve(cwd, s), env) ? s : null);
-    if (hit !== null) break;
+  // A record-directory hit (a path in the directory or its parent) escalates: a Read of it is denied again. A name-only hit keeps the Read compliant form.
+  // The fact covers every scanned string, whichever one hits first (the default directory sits under the parent name).
+  const args = stringArgs(input?.tool_input);
+  const namesRecordDir = (s) => isApprovalPath(path.resolve(cwd, s), env) || [APPROVAL_PARENT_NAME, approvalDir(env)].some((n) => n && fold(s).includes(fold(n)));
+  if (hit === null) {
+    for (const s of args) {
+      hit = approvalNameHit(s, env) ?? (namesRecordDir(s) ? s : null);
+      if (hit !== null) break;
+    }
   }
   if (hit !== null) {
-    emitDeny(withHookMarker("MERGE_ASK_APPROVAL_NAME_HIT", `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness hook only. No agent tool reads, writes or names it. The call names \`${hit.slice(0, 80).replace(/\s+/g, " ")}\`; rephrase it without that name or path. ${ASK_APPROVAL_RECOVERY}`));
+    const inRecordDir = args.some(namesRecordDir);
+    emitDeny(withHookMarker(inRecordDir ? "MERGE-ASK-APPROVAL" : "MERGE_ASK_APPROVAL_NAME_HIT", `MERGE-ASK-APPROVAL: the merge approval record directory is written by the harness hook only. No agent tool reads, writes or names it. The call names \`${hit.slice(0, 80).replace(/\s+/g, " ")}\`; rephrase it without that name or path. ${ASK_APPROVAL_RECOVERY}`));
   }
 } catch (error) {
   process.stderr.write(withHookMarker("HOOK_GUARD_FAILED", `MERGE-ASK-APPROVAL: the approval guard failed (${String(error?.message ?? error).replace(/\s+/g, " ")}), so the call is denied.`) + "\n");
