@@ -9,7 +9,7 @@ import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
 import { shellQuote } from "@dev-loops/core/cli/primitives";
 import { initGitFixture, runGitFixture } from "../_helpers.mjs";
 import { loadDevLoopConfig } from "@dev-loops/core/config";
-import { parseWriteGateContextCliArgs, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+import { dropBodyReadingCarriedAngles, parseWriteGateContextCliArgs, prBodySha256, readsPrBody, resolveFanoutDispatch, resolvePrSpecContext, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { buildRetireCommand, retireStaleRound } from "../../scripts/github/_stale-round-retirement.mjs";
 import { buildGateArtifactPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 
@@ -810,5 +810,47 @@ test("builder: a judge-only rebuild keeps the stopped round's membership, carry 
     assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
     assert.equal(existsSync(sentinel), true);
     assert.equal(existsSync(buildGateFaninLedgerPath(key)), true);
+  });
+});
+
+// Gate round 2 (ac:5): under pr_body authority main() drops a carried body-reading angle on a PR body edit; the rejudge rebuild must still keep the stopped round's disposition read.
+test("builder: a pr_body rejudge rebuild keeps the prior-dispositions read when the body edit drops a carried body-reading angle", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key }) => {
+    await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
+    const { config, errors } = await loadDevLoopConfig({ repoRoot });
+    assert.deepEqual(errors, []);
+    const angles = ["scope", "coverage"];
+    const carry = ["scope"];
+    assert.equal(readsPrBody("scope", config), true, "the carried angle reads the PR body");
+    const prevHead = "a".repeat(40);
+    const prevLog = path.resolve(repoRoot, buildLogPath({ ...key, headSha: prevHead }));
+    await mkdir(path.dirname(prevLog), { recursive: true });
+    await writeFile(prevLog, JSON.stringify({ repo: key.repo, pr: key.pr, gate: key.gate, headSha: prevHead, verdict: "findings_present", findings: angles.map((angle) => ({ angle, severity: "low", summary: `prior ${angle} nit`, judgeDisposition: "reject" })) }), "utf8");
+    // main(): resolvePrSpecContext, then the body-aware carry drop, then the fan-out plan over the adjusted carry set.
+    // The first build has no baseline yet, so it keeps the carry set the way the stopped round did; the rebuild drops it.
+    const build = async (prBody, drop) => {
+      const options = await resolvePrSpecContext(parseWriteGateContextCliArgs(["--repo", key.repo, "--pr", "9", "--gate", key.gate, "--head-sha", head, "--angles", JSON.stringify(angles), "--acceptance-criteria", "#9", "--pr-body", prBody, "--carried-angles", JSON.stringify(carry)]));
+      options.config = config;
+      if (drop) options.carriedAngles = await dropBodyReadingCarriedAngles(options.carriedAngles, { repo: key.repo, pr: key.pr, gate: key.gate, headSha: head, tmpRoot: key.tmpRoot, prBodySha256: prBodySha256(prBody) }, { repoRoot, config });
+      options.fanoutDispatch = resolveFanoutDispatch(config, "draft", angles, { carriedAngles: options.carriedAngles, singleWave: true });
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body spec");
+    const first = await build(oldPrBody);
+    const readOf = (result, kind) => result.artifact.requiredReads.find((r) => r.kind === kind);
+    const priorRead = readOf(first, "prior-dispositions");
+    assert.equal(priorRead.entries, 1, "the carried angle contributes no disposition");
+    const guard = (prefixHash) => {
+      const result = spawnSync("node", [GUARD, "--scope", BUILDER_SCOPE, "--prefix-hash", prefixHash], { cwd: repoRoot, encoding: "utf8", timeout: 30_000, env: { ...process.env, GIT_DIR: undefined, GIT_WORK_TREE: undefined } });
+      assert.equal(result.status, 0, result.stderr);
+      return JSON.parse(result.stdout);
+    };
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body spec, edited after the decision"), true);
+    assert.deepEqual(rebuilt.rejudge, { pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    assert.equal(rebuilt.retiredRound, undefined);
+    assert.deepEqual(readOf(rebuilt, "prior-dispositions"), priorRead);
+    assert.equal(existsSync(sentinel), true);
   });
 });
