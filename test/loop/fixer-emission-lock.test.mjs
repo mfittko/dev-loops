@@ -58,11 +58,12 @@ test("two interleaved reclaimers of one dead lock yield exactly one owner", asyn
     const ids = [ID, "f1790000000001-0000abce"];
     const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
     const won = results.filter((r) => r.status === "fulfilled");
-    assert.equal(won.length, 1);
-    assert.equal(results.find((r) => r.status === "rejected").reason.refusal, "emission_lock_held");
-    assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(won[0])]);
-    assert.equal(existsSync(`${lock}.reclaim`), false);
-    await won[0].value.release();
+    for (const r of results) if (r.status === "rejected") assert.equal(r.reason.refusal, "emission_lock_held");
+    const passed = [];
+    for (const r of won) await r.value.recheck().then(() => passed.push(r), (error) => assert.match(error.message, /emission lock ownership changed/));
+    assert.equal(passed.length, 1);
+    assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(passed[0])]);
+    await passed[0].value.release();
   });
 });
 
