@@ -3589,7 +3589,7 @@ async function writeGateContextBody(options, { repoRoot = process.cwd() } = {}, 
     priorBodyState = { priorBodySha256, priorCarriedAngles, priorGroups, priorUnitBound };
     // A PR whose spec-of-record is the PR body (no linked issue) treats a body edit as a spec edit.
     const bodyIsSpec = options.acceptanceCriteriaSource === "none" || options.hasClosingIssue === false || options.bodyNamesClosingIssue === false;
-    // ADR 3531: a rejudge keeps the round and only the judge re-runs. Under issue authority a changed PR body also needs its body units re-run, so the full emission retires the round instead.
+    // ADR 3531: a rejudge keeps the round and only the judge re-runs. Under issue authority a changed PR body clears rejudge: the body-only rerun below retires and re-runs the body-reading units, keeps the other units, and the judge re-runs after the next fan-in.
     if (rejudge && priorBodySha256 !== prBodyRead.sha256 && !bodyIsSpec) rejudge = null;
     if (priorBodySha256 !== prBodyRead.sha256 && !rejudge) {
       const { names: liveSentinels, scanError } = await scanLiveSentinels();

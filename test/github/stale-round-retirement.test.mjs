@@ -548,6 +548,28 @@ test("builder: a self-rendered rebuild where the PR body is the spec reports rej
   });
 });
 
+test("builder: under issue authority a changed PR body after a spec-decision stop reports no rejudge and retires the body-reading unit only", async () => {
+  await withLaneWorktree(async ({ repoRoot, head, key, guard }) => {
+    const unit = { name: "scope", angles: ["scope"] };
+    const issueBody = SPEC_BODY("issue body spec");
+    // No resolvePrSpecContext call, so the PR body is not the spec and the issue is the authority. The self-rendered prefix excludes the PR body, so the prefix bytes stay identical.
+    const build = async (prBody) => {
+      const options = parseWriteGateContextCliArgs(["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", head, "--angles", '["scope"]', "--acceptance-criteria", "#9", "--issue-body", issueBody, "--pr-body", prBody]);
+      options.fanoutDispatch = { groups: [unit], pendingGroups: [unit], unitBound: 5 };
+      return writeGateContext(options, { repoRoot });
+    };
+    const oldPrBody = SPEC_BODY("pr body");
+    const first = await build(oldPrBody);
+    await leaveStoppedRound({ key, head, body: "unused", guard, prefixHash: first.prefixHash, pinnedDigest: specDigestFromBody(oldPrBody, { prDescription: true }) });
+    const sentinel = path.join(repoRoot, "tmp", `checkpoint-context-sentinel-${BUILDER_SCOPE}-${head}.json`);
+    const rebuilt = await build(SPEC_BODY("pr body, edited after the decision"));
+    assert.equal(rebuilt.rejudge, undefined, "the changed PR body clears rejudge so the body-reading unit re-runs");
+    assert.equal(existsSync(sentinel), false, "the body-reading unit's sentinel retires");
+    assert.equal(existsSync(path.join(buildGateReviewsDir(key), "scope.json")), false, "its findings artifact retires");
+    assert.equal(existsSync(buildGateFaninLedgerPath(key)), true, "the body-only rerun keeps the fan-in ledger; the judge re-runs after the next fan-in");
+  });
+});
+
 test("builder: a pinned digest equal to the PR body digest keeps the refusal even when the issue body digest differs", async () => {
   await withLaneWorktree(async ({ repoRoot, head, key, guard }) => {
     const prBody = SPEC_BODY("pr body spec");
