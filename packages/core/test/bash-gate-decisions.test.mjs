@@ -914,11 +914,17 @@ const MERGE_RUN_FORMS = [
   `env -S 'node ${MERGE_PATH}'`,
   `env --split-string "node ${MERGE_PATH}"`,
   `env --split-string="node ${MERGE_PATH}"`,
-  // The read-only allowlist: a tool outside it (sed, echo) that names the script is denied.
-  `sed -n 1,20p ${MERGE_PATH}`,
-  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
-  `sed -n 1,20p "${MERGE_PATH}"`,
+  // The read-only allowlist: a tool outside it (echo) that names the script is denied.
   `echo ${MERGE_PATH}`,
+  // Only the exact `sed -n <range>p <file>` form is read-only (issue 3812).
+  `sed -i s/a/b/ ${MERGE_PATH}`,
+  `sed -n 1,20p ${MERGE_PATH} -i`,
+  `sed -n 1,20p -i ${MERGE_PATH}`,
+  `sed -e 1p ${MERGE_PATH}`,
+  `sed -n 1e ${MERGE_PATH}`,
+  `sed -n "1,20p;w /tmp/x" ${MERGE_PATH}`,
+  `sed 1,20p ${MERGE_PATH}`,
+  `sed --in-place -n 1p ${MERGE_PATH}`,
   // A git subcommand outside the read-only list that names the script, and `-c`, which can run a pager or alias.
   `git -C /w add ${MERGE_PATH}`,
   `git add ${MERGE_PATH}`,
@@ -965,6 +971,13 @@ const MERGE_READ_ONLY_FORMS = [
   `grep -nE "(${MERGE_SCRIPT})" cli/`,
   `cat ${MERGE_PATH}`,
   `head -20 ${MERGE_PATH}`,
+  // The exact `sed -n <range>p` print form (issue 3812).
+  `sed -n 1,20p ${MERGE_PATH}`,
+  `sed -n 1,20p \\\n  ${MERGE_PATH}`,
+  `sed -n 1,20p "${MERGE_PATH}"`,
+  `sed -n 187,230p ${MERGE_PATH}`,
+  `sed -n 5p ${MERGE_PATH}`,
+  `sed -n 1,20p ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs`,
   `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
   `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
 ];
