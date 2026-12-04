@@ -1509,7 +1509,7 @@ function worktreeIsolationRefusal({ cwd, env, issue: rawIssue, baseFlag }) {
   const issue = Number.isInteger(rawIssue) && rawIssue > 0 ? rawIssue : null;
   let worktreeOutput;
   try {
-    worktreeOutput = execFileSync("git", ["worktree", "list"], {
+    worktreeOutput = execFileSync("git", ["worktree", "list"], { // spawn-timeout:allow moved call, same behavior as before; a timeout would add a refusal path
       cwd,
       env,
       encoding: "utf8",
