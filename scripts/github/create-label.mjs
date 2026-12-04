@@ -129,11 +129,7 @@ export async function run(
     assertLabelsAllowed([options.name], await loadAllowlist());
     result = createLabel(options, { ghCommand, exec });
   } catch (error) {
-    if (error?.recovery !== undefined) {
-      stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery })}\n`);
-      return 1;
-    }
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     return 1;
   }
   return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });

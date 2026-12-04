@@ -301,6 +301,8 @@ test("runCli (#3796): a broken .devloops in cwd fails the allowlist load with a 
     );
     assert.equal(code, 1);
     const err = JSON.parse(stderr.get());
+    assert.equal(err.code, "config_load_failed");
+    assert.ok(err.configError);
     assert.match(err.error, /config_load_failed/);
     assert.match(err.error, /labelAllowlist/);
     assert.match(err.recovery, /fix the \.devloops errors named in the message/);

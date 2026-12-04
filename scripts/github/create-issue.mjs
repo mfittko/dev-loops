@@ -197,11 +197,7 @@ export async function runCli(
   try {
     result = await createIssue(options, { env, ghCommand, run, cwd, loadAllowlist });
   } catch (error) {
-    if (error?.recovery !== undefined) {
-      stderr.write(`${JSON.stringify({ ok: false, error: error.message, recovery: error.recovery })}\n`);
-      return 1;
-    }
-    stderr.write(`${JSON.stringify({ ok: false, error: error instanceof Error ? error.message : String(error) })}\n`);
+    stderr.write(`${formatCliError(error)}\n`);
     return 1;
   }
 
