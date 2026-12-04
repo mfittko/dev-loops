@@ -1270,7 +1270,7 @@ const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls"
 const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
- * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, the exact form `sed -n <range>p <file>`, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
+ * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
  * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
  * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
@@ -1307,8 +1307,6 @@ export function commandRunsMergeScript(command) {
     // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
     const readOnly = (h) => {
       const tool = vals[h].split("/").pop();
-      // Only the exact print form `sed -n <N|N,M>p <file>...` is read-only; any other flag or script (`-i`, `-e`, `w`, `e`) can write or run.
-      if (tool === "sed") return vals[h + 1] === "-n" && /^\d+(,\d+)?p$/.test(vals[h + 2] ?? "") && h + 3 < vals.length && vals.slice(h + 3).every((v) => !v.startsWith("-"));
       if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
       // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
       let g = h + 1;
