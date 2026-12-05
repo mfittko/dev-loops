@@ -19,7 +19,7 @@ All notable changes to this project will be documented in this file.
 - CI no longer fails at random on the merge-pr post-merge test under load (#3326)
 - A same-head gate rerun with an unchanged complete, failed or `not_configured` validation outcome keeps the validation file byte-identical, so a body-only rerun keeps its briefing prefix (#3344)
 - The base-merge resolver runs `node --check` on every `.mjs` file a merge changed and rolls the merge back on a parse error, such as a duplicate import binding from auto-merged import blocks (#3363)
-- The fixer emitter writes an owner record into its emission lock, reclaims a dead same-host emitter's lock, and adds --reclaim-stale-lock for empty, unparseable and unheld locks (#3417)
+- The fixer emitter writes an owner record into its emission lock, reclaims a dead same-host emitter's lock, and adds --reclaim-stale-lock for empty, unparseable and unheld locks (an empty or unparseable lock needs `lsof` to report no holders, and the flag cannot reclaim a lock that names another host) (#3417)
 - Pulling a work order a second time keeps the first pull receipt, so a result the worker wrote after the first pull no longer fails as `result_predates_pull` (#3511)
 - A hook deny of a path in the merge approval record directory now ends with the escalate stop marker, so a Read of it no longer loops (#3522)
 - Gate briefs no longer ban `cat` and `head`, which no hook enforces (#3522)
