@@ -1022,6 +1022,10 @@
       "id": "RETRO-CHECKPOINT-REPO-ROOT"
     },
     {
+      "id": "RETRO-COPILOT-ONLY-FINDINGS",
+      "enforcement": "doc"
+    },
+    {
       "id": "RETRO-ENFORCEMENT-CONFIG-GATED"
     },
     {
