@@ -210,18 +210,28 @@ test("fetchDraftGateEvidence reads a recorded base-only carry as current-head cl
   s.git("update-ref", "refs/remotes/origin/main", "main");
   const written = [];
   await carryGateMarker(marker(origin), { gate: GATE, currentHeadSha: cur, baseRef: "origin/main", repoRoot: s.dir, record: async (e) => { written.push(e); } });
+  await carryGateMarker(marker(origin), { gate: "pre_approval_gate", currentHeadSha: cur, baseRef: "origin/main", repoRoot: s.dir, record: async (e) => { written.push(e); } });
   const body = renderGateReviewCommentBody({ gate: "draft_gate", headSha: origin, repo: REPO, verdict: "clean", findingsSummary: "none", nextAction: "mark ready for review" });
-  const recordBody = renderCarriedHeadsBody(written);
+  const preBody = renderGateReviewCommentBody({ gate: "pre_approval_gate", headSha: origin, repo: REPO, verdict: "clean", findingsSummary: "none", nextAction: "merge" });
+  const record = { current: renderCarriedHeadsBody(written) };
   const baseRefReply = { current: () => ({ code: 0, stdout: JSON.stringify({ baseRefName: "main" }), stderr: "" }) };
   const runChild = async (_cmd, args) => {
     if (args.some((a) => String(a).includes("issues/7/comments"))) {
-      return { code: 0, stdout: JSON.stringify([[{ id: 1, body, user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:00Z" }, { id: 2, body: recordBody, user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:01Z" }]]), stderr: "" };
+      return { code: 0, stdout: JSON.stringify([[{ id: 1, body, user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:00Z" }, { id: 3, body: preBody, user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:00Z" }, { id: 2, body: record.current, user: MAINTAINER, author_association: "MEMBER", created_at: "2026-01-01T00:00:01Z" }]]), stderr: "" };
     }
     if (args.includes("baseRefName")) return baseRefReply.current();
     return { code: 1, stdout: "", stderr: "unavailable" };
   };
   const read = (headSha) => fetchDraftGateEvidence({ repo: REPO, pr: 7, headSha }, { env: { GH_TOKEN: "t" }, ghCommand: "gh", runChild, repoRoot: s.dir });
-  assert.equal((await read(cur)).currentHeadClean, true);
+  const carriedRead = await read(cur);
+  assert.equal(carriedRead.currentHeadClean, true);
+  assert.equal(carriedRead.preApprovalCurrentHeadClean, true);
+  assert.equal(carriedRead.preApprovalGateMarker.carriedFrom, origin);
+
+  // Without a pre_approval_gate carried-heads entry for the current head, that gate is not current-head clean.
+  record.current = renderCarriedHeadsBody(written.filter((e) => e.gate !== "pre_approval_gate"));
+  assert.equal((await read(cur)).preApprovalCurrentHeadClean, false);
+  record.current = renderCarriedHeadsBody(written);
 
   // The gh binary is missing: the REST fallback supplies baseRefName, same as the detector.
   baseRefReply.current = () => { throw Object.assign(new Error("spawn gh ENOENT"), { code: "ENOENT" }); };

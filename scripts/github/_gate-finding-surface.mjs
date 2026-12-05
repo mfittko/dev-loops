@@ -1127,29 +1127,34 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   const markers = summarizeGateReviewCommentMarkers(comments, { headSha });
   const marker = markers.draft_gate;
   const preMarker = markers.pre_approval_gate;
-  const preApprovalCurrentHeadClean = Boolean(
-    preMarker?.headSha && headSha && headSha.startsWith(preMarker.headSha)
-    && preMarker.verdict === "clean" && preMarker.contractComplete === true,
-  );
   const draftGate = summary ? { ...summary, visible: true } : { visible: false };
-  let draftGateMarker = marker
-    ? { ...marker, visible: true, contractComplete: marker.contractComplete === true }
-    : { visible: false, contractComplete: false };
+  const anyHeadMarkers = summarizeGateReviewCommentMarkers(comments);
   // A clean marker at an earlier head may carry across a base-only merge (ADR 0186), recomputed from git facts.
-  // CI and thread checks stay with the callers.
-  if (!(marker && headSha?.startsWith(marker.headSha ?? "\0"))) {
-    const anyHead = summarizeGateReviewCommentMarkers(comments).draft_gate;
+  // CI and thread checks stay with the callers. Read-only: no carried-heads record is written here.
+  const resolveMarker = async (gate, current) => {
+    let resolved = current
+      ? { ...current, visible: true, contractComplete: current.contractComplete === true }
+      : { visible: false, contractComplete: false };
+    if (current && headSha?.startsWith(current.headSha ?? "\0")) return resolved;
+    const anyHead = anyHeadMarkers[gate];
     const candidate = anyHead ? { ...anyHead, visible: true, contractComplete: anyHead.contractComplete === true } : null;
     if (candidate) {
       // Only an actual carry replaces the marker: a non-carry candidate (e.g. an abbreviated-head legacy marker) must not
       // become the strict current-head marker.
       const carried = await carryFromPostedVerdict(candidate, {
-        gate: "draft_gate", repo, pr, currentHeadSha: headSha, repoRoot: gh.repoRoot ?? resolveRepoRoot(process.cwd()), env: gh.env,
+        gate, repo, pr, currentHeadSha: headSha, repoRoot: gh.repoRoot ?? resolveRepoRoot(process.cwd()), env: gh.env,
         runJson: (args) => ghJson(args, { env: gh.env, ghCommand: gh.ghCommand, runChild: gh.runChild }), comments: [...comments],
       });
-      if (carried.carriedFrom) draftGateMarker = carried;
+      if (carried.carriedFrom) resolved = carried;
     }
-  }
+    return resolved;
+  };
+  const draftGateMarker = await resolveMarker("draft_gate", marker);
+  const preApprovalGateMarker = await resolveMarker("pre_approval_gate", preMarker);
+  const markerClean = (m) => Boolean(
+    m.visible && m.headSha && headSha && headSha.startsWith(m.headSha) && m.verdict === "clean" && m.contractComplete,
+  );
+  const preApprovalCurrentHeadClean = markerClean(preApprovalGateMarker);
   // The verdict-clean flags below stay VERDICT-ONLY so a verdict/head mismatch
   // is reported distinctly from an unresolved-thread mismatch; the
   // unresolved-gate-authored-thread count is a SEPARATE field the callers
@@ -1170,17 +1175,14 @@ export async function fetchDraftGateEvidence({ repo, pr, headSha }, gh) {
   }
   // Marker match: the current head starts with the marker's recorded (often
   // abbreviated) head SHA.
-  const currentHeadClean = Boolean(
-    draftGateMarker.visible && draftGateMarker.headSha && headSha
-    && headSha.startsWith(draftGateMarker.headSha)
-    && draftGateMarker.verdict === "clean" && draftGateMarker.contractComplete,
-  );
+  const currentHeadClean = markerClean(draftGateMarker);
   // Legacy (non-marker) draft_gate verdict.
   const cleanEvidenceExists = isCleanDraftVerdict(draftGate);
   const legacyHeadMatch = Boolean(!currentHeadClean && cleanEvidenceExists && headSha && headSha.startsWith(draftGate.headSha));
   return {
     draftGate,
     draftGateMarker,
+    preApprovalGateMarker,
     unresolvedGateThreadCount,
     unresolvedGateThreadBreakdown,
     currentHeadClean,

@@ -317,7 +317,7 @@ export async function waiveAdrTripwire(options, {
   const sourceHead = gate?.draftGateMarker?.convergedFromHeadSha ?? gate?.draftGateMarker?.carriedFrom ?? headSha;
   const sources = [gate?.currentHeadClean && "draft_gate", gate?.preApprovalCurrentHeadClean && "pre_approval_gate"].filter(Boolean)
     .map((name) => {
-      const head = name === "draft_gate" ? sourceHead : headSha;
+      const head = name === "draft_gate" ? sourceHead : gate?.preApprovalGateMarker?.carriedFrom ?? headSha;
       return { name, head, read: () => readRecordedSpecDigest({ repo, pr, headSha: head, repoRoot, gate: name }) };
     });
   if (sources.length === 0) {
