@@ -456,6 +456,48 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
   }
 });
 
+test("failure digest keeps a whole real Bun unhandled-error block, code frame and stack included", async () => {
+  let capture;
+  let stderr = "";
+  const dashes = "-".repeat(31);
+  const content = [
+    "test/loop/a.test.mjs:",
+    "(pass) d3 async [0.28ms]",
+    "",
+    "# Unhandled error between tests",
+    dashes,
+    "1 | import { test } from \"bun:test\";",
+    "5 |   setTimeout(() => { throw new Error(\"leaked timer\"); }, 100);",
+    "6 |   setTimeout(() => { Promise.reject(new Error(\"leaked rejection\")); }, 150);",
+    "                                            ^",
+    "error: leaked rejection",
+    "      at <anonymous> (/work/leak-d.test.mjs:6:41)",
+    dashes,
+    "",
+    "",
+    " 3 pass",
+    " 1 fail",
+    "Ran 4 tests across 2 files. [1.00s]",
+    "",
+  ].join("\n");
+  try {
+    const code = await runBunTest(["example.test.mjs"], {
+      captureFactory: async () => {
+        capture = await createOutputCapture();
+        return capture;
+      },
+      spawnImpl: fakeChild((fd) => writeSync(fd, content), [1, null]),
+      stdout: { write() {} },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.equal(code, 1);
+    const block = content.slice(content.indexOf("# Unhandled error"), content.lastIndexOf(dashes) + dashes.length);
+    assert.ok(stderr.includes(block), stderr);
+  } finally {
+    if (capture) await rm(path.dirname(capture.path), { recursive: true, force: true });
+  }
+});
+
 test("failure digest caps multi-megabyte lines while retaining the complete raw line", async () => {
   let capture;
   let stderr = "";

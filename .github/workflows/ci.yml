@@ -195,6 +195,16 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
+      - name: Upload retained Bun test output
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: bun-test-output-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
+          path: /tmp/dev-loops-bun-test-*/output.log
+          if-no-files-found: ignore
+          retention-days: 7
+
       - name: Bind successful shard measurements to this run
         id: collect-timings
         continue-on-error: true

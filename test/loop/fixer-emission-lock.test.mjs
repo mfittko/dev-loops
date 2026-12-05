@@ -55,15 +55,23 @@ test("a lock whose pid is dead on this host is reclaimed with its temporary plan
 
 test("two interleaved reclaimers of one dead lock yield exactly one owner", async () => {
   await withLock(record({ pid: await deadPid() }), async (dir, lock) => {
-    const ids = [ID, "f1790000000001-0000abce"];
-    const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
-    const won = results.filter((r) => r.status === "fulfilled");
-    for (const r of results) if (r.status === "rejected") assert.equal(r.reason.refusal, "emission_lock_held");
-    const passed = [];
-    for (const r of won) await r.value.recheck().then(() => passed.push(r), (error) => assert.match(error.message, /emission lock ownership changed/));
-    assert.equal(passed.length, 1);
-    assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(passed[0])]);
-    await passed[0].value.release();
+    // No capture stays reachable after this returns, so a leaked lock handle is collected below, in this test.
+    await (async () => {
+      const ids = [ID, "f1790000000001-0000abce"];
+      const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
+      const won = results.filter((r) => r.status === "fulfilled");
+      const passed = [];
+      try {
+        for (const r of results) if (r.status === "rejected") assert.equal(r.reason.refusal, "emission_lock_held");
+        for (const r of won) await r.value.recheck().then(() => passed.push(r), (error) => assert.match(error.message, /emission lock ownership changed/));
+        assert.equal(passed.length, 1);
+        assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(passed[0])]);
+      } finally {
+        await Promise.all(won.map((r) => r.value.release()));
+      }
+    })();
+    Bun.gc(true);
+    await new Promise((resolve) => setTimeout(resolve, 0));
   });
 });
 
