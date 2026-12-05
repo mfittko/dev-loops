@@ -534,6 +534,17 @@ test("an unconverged marker and a pre_approval_gate source read the current head
   }
 });
 
+test("a carried pre_approval_gate marker reads the ledger at its carriedFrom head", async () => {
+  const reads = [];
+  const { edits, run } = harness({
+    fetchDraftGateEvidence: async () => ({ currentHeadClean: false, preApprovalCurrentHeadClean: true, preApprovalGateMarker: { headSha: HEAD, carriedFrom: SOURCE } }),
+    readRecordedSpecDigest: async ({ headSha, gate }) => { reads.push([gate, headSha]); return DIGEST; },
+  });
+  assert.equal((await run()).action, "waiver_written");
+  assert.deepEqual(reads, [["pre_approval_gate", SOURCE]]);
+  assert.equal(edits.length, 1);
+});
+
 test("a converged source ledger with a stale or missing digest still refuses", async () => {
   const over = { fetchDraftGateEvidence: async () => converged };
   await assertRefusal({ ...over, readRecordedSpecDigest: async () => "sha256:edited-after-the-round" }, "spec_digest_mismatch");

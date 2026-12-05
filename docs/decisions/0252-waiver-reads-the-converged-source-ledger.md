@@ -6,6 +6,8 @@ Accepted, 2026-11-05 ([issue 3101](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0188](./0188-low-nit-never-block.md) (as amended by [ADR 0196](./0196-pre-approval-gate-low-nit-never-block.md)) and [ADR 0250](./0250-clean-cap-round-chain-extension.md). Every other decision of those records stays in force, and the records stay unedited.
 
+Amended by [3828](./3828-amend-0252-carried-pre-approval-gate-waiver-source.md): decision 1 reads the ledger at `carriedFrom` for a carried `pre_approval_gate` verdict.
+
 ## Context
 
 A `draft_gate` round that converges on low and nit findings (`GATE-EXEC-LOW-NIT-CONVERGENCE`) updates the comment at the reviewed head A to `clean`. The fixer commit B then becomes the PR head. The comment parses at B as a clean marker with `convergedFromHeadSha` A. A verdict carried across a base-only merge has the same shape: the marker names the current head and holds the origin in `carriedFrom`.
