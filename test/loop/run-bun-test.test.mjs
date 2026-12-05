@@ -422,6 +422,12 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
     "# Unhandled error between tests",
     "error: descendant server failed with EADDRINUSE",
     "",
+    "test/later.test.mjs:",
+    "LATER FILE PASSING CHATTER",
+    "(pass) later noisy fixture",
+    "",
+    "(fail) later failing fixture [1.00ms]",
+    "",
     "1 pass",
     "1 fail",
     "Ran 2 tests across 2 files. [5.01s]",
@@ -439,7 +445,8 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
     });
     assert.equal(code, 7);
     assert.equal(stdout, "");
-    assert.doesNotMatch(stderr, /PASSING FIXTURE CHATTER|expected noisy fixture/);
+    assert.doesNotMatch(stderr, /PASSING FIXTURE CHATTER|expected noisy fixture|later noisy fixture/);
+    assert.match(stderr, /\(fail\) later failing fixture/);
     assert.match(stderr, /packages\/core\/test\/default-branch-guard\.test\.mjs:/);
     assert.match(stderr, /killed 1 dangling process/);
     assert.match(stderr, /\(fail\) rejects default branch writes \[5000\.00ms\]/);
@@ -451,6 +458,56 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
     assert.match(stderr, new RegExp(`Retained Bun diagnostics:\n${capture.path.replaceAll(/[.*+?^${}()|[\]\\]/g, "\\$&")}\n`));
     assert.match(stderr, /Inspect the retained file with a pager\./);
     assert.equal(await readFile(capture.path, "utf8"), content);
+  } finally {
+    if (capture) await rm(path.dirname(capture.path), { recursive: true, force: true });
+  }
+});
+
+test("failure digest keeps a whole real Bun unhandled-error block, code frame and stack included", async () => {
+  let capture;
+  let stderr = "";
+  const dashes = "-".repeat(31);
+  const content = [
+    "test/loop/a.test.mjs:",
+    "(pass) d3 async [0.28ms]",
+    "",
+    "# Unhandled error between tests",
+    dashes,
+    "1 | import { test } from \"bun:test\";",
+    "2 | import { spawnSync } from \"node:child_process\";",
+    "3 | ",
+    "4 | test(\"d1 leaks a late throw\", () => {",
+    "5 |   setTimeout(() => { throw new Error(\"leaked-from-leak-d timer\"); }, 100);",
+    "6 |   setTimeout(() => { Promise.reject(new Error(\"leaked-from-leak-d rejection\")); }, 150);",
+    "                                            ^",
+    "error: leaked-from-leak-d rejection",
+    "      at <anonymous> (/work/leak-d.test.mjs:6:41)",
+    dashes,
+    "",
+    "",
+    "test/loop/b.test.mjs:",
+    "(pass) AFTER-BLOCK-CHATTER [0.10ms]",
+    "",
+    " 3 pass",
+    " 1 fail",
+    " 1 error",
+    "Ran 4 tests across 2 files. [1.00s]",
+    "",
+  ].join("\n");
+  try {
+    const code = await runBunTest(["example.test.mjs"], {
+      captureFactory: async () => {
+        capture = await createOutputCapture();
+        return capture;
+      },
+      spawnImpl: fakeChild((fd) => writeSync(fd, content), [1, null]),
+      stdout: { write() {} },
+      stderr: { write: (chunk) => { stderr += chunk; } },
+    });
+    assert.equal(code, 1);
+    const block = content.slice(content.indexOf("# Unhandled error"), content.lastIndexOf(dashes) + dashes.length);
+    assert.ok(stderr.includes(block), stderr);
+    assert.doesNotMatch(stderr, /AFTER-BLOCK-CHATTER/);
   } finally {
     if (capture) await rm(path.dirname(capture.path), { recursive: true, force: true });
   }

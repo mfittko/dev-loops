@@ -112,8 +112,16 @@ test("workflow preserves native inventory runs and read-only PR consumption with
   assert.equal(diagnostic.with["include-hidden-files"], true);
   assert.equal(diagnostic.with["if-no-files-found"], "error");
   assert.equal(diagnostic.with["retention-days"], 7);
-  assert.equal(uploads.length, 2);
-  for (const gate of [jobs["publish-timings"], suite.steps.find((s) => s.id === "collect-timings"), uploads.find((s) => s !== diagnostic)]) {
+  const retained = uploads.find((s) => s.with.name.startsWith("bun-test-output-"));
+  assert.equal(retained.if, "failure()");
+  assert.equal(retained["continue-on-error"], true);
+  assert.equal(retained.with.name, "bun-test-output-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}");
+  assert.equal(retained.with.path, "/tmp/dev-loops-bun-test-*/output.log");
+  assert.equal(retained.with["if-no-files-found"], "warn");
+  assert.equal(retained.with["retention-days"], 7);
+  assert.equal(uploads.length, 3);
+  const shardUpload = uploads.find((s) => s.with.name.startsWith("ci-timing-shard-"));
+  for (const gate of [jobs["publish-timings"], suite.steps.find((s) => s.id === "collect-timings"), shardUpload]) {
     assert.match(gate.if, /github.event_name == 'push'/);
     assert.match(gate.if, /github.ref == format\('refs\/heads\/\{0\}', github.event.repository.default_branch\)/);
   }
