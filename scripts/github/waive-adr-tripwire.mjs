@@ -313,7 +313,7 @@ export async function waiveAdrTripwire(options, {
   const gate = await fetchDraftGateEvidence({ repo, pr, headSha }, gh);
   // A post-ready push gets only a pre_approval_gate round, so that verdict is the alternative.
   // Every clean current-head gate is tried in order; the first matching digest wins.
-  // A converged or carried draft_gate marker names the head whose sealed ledger recorded the digest.
+  // A converged or carried draft_gate marker, or a carried pre_approval_gate marker, names the head whose sealed ledger recorded the digest.
   const sourceHead = gate?.draftGateMarker?.convergedFromHeadSha ?? gate?.draftGateMarker?.carriedFrom ?? headSha;
   const sources = [gate?.currentHeadClean && "draft_gate", gate?.preApprovalCurrentHeadClean && "pre_approval_gate"].filter(Boolean)
     .map((name) => {
