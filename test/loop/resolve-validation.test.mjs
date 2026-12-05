@@ -528,6 +528,35 @@ test("ci-only without package.json records a complete ci-authoritative artifact 
   }
 });
 
+test("a same-head ci-only rerun with an unchanged outcome keeps the validation file byte-identical", async () => {
+  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+  try {
+    const run = (conclusion) => resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, conclusion) });
+    const first = await run("SUCCESS");
+    const file = path.join(repoRoot, first.artifactPath);
+    const before = await readFile(file, "utf8");
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    const second = await run("SUCCESS");
+    assert.equal(await readFile(file, "utf8"), before);
+    assert.equal(second.artifactPath, first.artifactPath);
+    assert.equal(second.status, "complete");
+    assert.equal(second.artifact.generatedAt, first.artifact.generatedAt);
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
+test("a same-head ci-only rerun whose outcome changed rewrites the validation file", async () => {
+  const { repoRoot, headSha } = await bareFixture("version: 1\nvalidation:\n  mode: ci-only\n");
+  try {
+    const run = (conclusion) => resolveValidation(parseResolveValidationArgs(args(headSha)), { repoRoot, readCi: ciReader(headSha, conclusion) });
+    await run("SUCCESS");
+    const red = await run("FAILURE");
+    assert.equal(red.status, "failed");
+    const written = JSON.parse(await readFile(path.join(repoRoot, red.artifactPath), "utf8"));
+    assert.equal(written.allPassed, false);
+    assert.equal(written.status, "failed");
+  } finally { await rm(repoRoot, { recursive: true, force: true }); }
+});
+
 // An unconfigured base (no .devloops, no validation key, or an empty block) with a package.json and no Bun on PATH.
 async function unconfiguredFixture(kind) {
   const { repoRoot } = await bareFixture(kind === "empty block" ? "version: 1\nvalidation: {}\n" : kind === "empty file" ? "" : "version: 1\n");

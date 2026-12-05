@@ -294,7 +294,13 @@ export async function resolveValidation(options, { repoRoot = resolveRepoRoot(pr
     const afterProblem = currentTreeProblem();
     if (afterProblem) return incomplete(`validation changed the worktree: ${afterProblem.reason}`, afterProblem);
     await mkdir(path.dirname(artifactPath), { recursive: true });
-    await writeFile(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
+    // An unchanged outcome keeps the file byte-identical (GATE-EXEC-VALIDATION-RESOLUTION): a new
+    // `generatedAt` would change the briefing prefix hash and retire a body-only rerun.
+    const sameOutcome = (a, b) => JSON.stringify({ ...a, generatedAt: 0 }) === JSON.stringify({ ...b, generatedAt: 0 });
+    let kept;
+    try { kept = JSON.parse(await readFile(artifactPath, "utf8")); } catch { /* No readable prior artifact: write. */ }
+    if (kept && sameOutcome(kept, artifact)) artifact = kept;
+    else await writeFile(artifactPath, `${JSON.stringify(artifact, null, 2)}\n`, "utf8");
     // HEAD can move between the check above and the write: re-check after it.
     const writtenProblem = currentTreeProblem();
     if (writtenProblem) return incomplete(`worktree moved during the artifact write: ${writtenProblem.reason}`, writtenProblem);
