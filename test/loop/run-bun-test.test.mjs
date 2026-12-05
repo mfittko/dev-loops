@@ -422,6 +422,12 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
     "# Unhandled error between tests",
     "error: descendant server failed with EADDRINUSE",
     "",
+    "test/later.test.mjs:",
+    "LATER FILE PASSING CHATTER",
+    "(pass) later noisy fixture",
+    "",
+    "(fail) later failing fixture [1.00ms]",
+    "",
     "1 pass",
     "1 fail",
     "Ran 2 tests across 2 files. [5.01s]",
@@ -439,7 +445,8 @@ test("ordinary failures emit a focused digest and retain complete raw diagnostic
     });
     assert.equal(code, 7);
     assert.equal(stdout, "");
-    assert.doesNotMatch(stderr, /PASSING FIXTURE CHATTER|expected noisy fixture/);
+    assert.doesNotMatch(stderr, /PASSING FIXTURE CHATTER|expected noisy fixture|later noisy fixture/);
+    assert.match(stderr, /\(fail\) later failing fixture/);
     assert.match(stderr, /packages\/core\/test\/default-branch-guard\.test\.mjs:/);
     assert.match(stderr, /killed 1 dangling process/);
     assert.match(stderr, /\(fail\) rejects default branch writes \[5000\.00ms\]/);

@@ -407,6 +407,11 @@ export async function createOutputCapture({
       };
       let unhandledDashes = -1; // -1: no open block; else the count of dashed lines seen since the header
       for await (const line of boundedLines(replayStream())) {
+        // A file header closes a block whose second dashed line never arrived; the line then takes the header path below.
+        if (unhandledDashes >= 0 && headerPattern.test(line)) {
+          unhandledDashes = -1;
+          emitting = false;
+        }
         if (unhandledDashes >= 0) {
           await writeFailureLine(line);
           if (/^-+\s*$/.test(line)) unhandledDashes += 1;

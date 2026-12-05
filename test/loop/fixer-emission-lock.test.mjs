@@ -54,9 +54,13 @@ test("a lock whose pid is dead on this host is reclaimed with its temporary plan
 });
 
 test("two interleaved reclaimers of one dead lock yield exactly one owner", async () => {
-  await withLock(record({ pid: await deadPid() }), async (dir, lock) => {
+  const dead = record({ pid: await deadPid() });
+  await withLock(dead, async (dir, lock) => {
     // No capture stays reachable after this returns, so a leaked lock handle is collected below, in this test.
+    // The leak needs a rare interleaving, so the race repeats a bounded number of rounds, each on a fresh dead lock.
     await (async () => {
+     for (let round = 0; round < 40; round += 1) {
+      if (round > 0) await writeFile(lock, JSON.stringify(dead));
       const ids = [ID, "f1790000000001-0000abce"];
       const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
       const won = results.filter((r) => r.status === "fulfilled");
@@ -76,6 +80,7 @@ test("two interleaved reclaimers of one dead lock yield exactly one owner", asyn
         const failed = released.find((r) => r.status === "rejected");
         if (failed && !bodyThrew) throw failed.reason;
       }
+     }
     })();
     Bun.gc(true);
     await new Promise((resolve) => setTimeout(resolve, 0));
