@@ -46,11 +46,11 @@ It merges `origin/<base>` into the PR branch and resolves **only two safe cases*
 (keep BOTH sides, in order), and a conflict in a root lockfile (`package-lock.json`, `pnpm-lock.yaml`, `bun.lock`, `yarn.lock`).
 For a lockfile it checks out the base side and regenerates it with one fixed install command per lockfile name
 (`npm install --package-lock-only --ignore-scripts`, `pnpm install --lockfile-only --ignore-scripts`, `bun install --ignore-scripts`, `yarn install`),
-so the lockfile matches the merged `package.json`. A failed regenerate aborts the merge and leaves the branch at its pre-merge head. It then runs the commands that the default-branch `.devloops` `validation.paths`
+so the lockfile matches the merged `package.json`. A failed regenerate aborts the merge and leaves the branch at its pre-merge head. After every merge commit, clean or resolved, it first runs `node --check` on each `.mjs` file the merge changed. A parse error, such as a duplicate import binding from two auto-merged import blocks, rolls the merge back to the pre-merge head and tells the operator to merge `origin/<base>` by hand and fix that file. It then runs the commands that the default-branch `.devloops` `validation.paths`
 select for the resolved files (never the checkout's own block), deduplicated and sorted rather than in config order, and (with `--push`)
 pushes. `verified: false` means no base `validation.paths` command applies to the resolved
 files (a clean merge always reports it). A failing command or an unreadable base config resets the
-branch to its pre-merge head and fails closed. `--no-verify` skips the commands. **Any other conflicted path (`package.json` and nested lockfiles included), or a non-additive CHANGELOG edit, FAILS
+branch to its pre-merge head and fails closed. `--no-verify` skips the parse check and the commands. **Any other conflicted path (`package.json` and nested lockfiles included), or a non-additive CHANGELOG edit, FAILS
 CLOSED** naming the conflicted paths; resolve those by hand.
 
 ## Required before merge

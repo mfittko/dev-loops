@@ -30,13 +30,16 @@ After an auto-resolved additive CHANGELOG or root lockfile it runs the commands 
 \`validation.paths\` in \`.devloops\` select for the resolved files (unless --no-verify)
 and, with --push, pushes the branch. The selected commands run deduplicated and sorted
 (as resolveTargetedValidation returns them), not in config order. A failed command or an unreadable base config resets
-the branch to its pre-merge head and fails closed. A clean merge runs no command.
+the branch to its pre-merge head and fails closed. After every merge commit (clean or
+resolved) and before those commands, it runs \`node --check\` on each \`.mjs\` file the
+merge changed; a parse error (such as a duplicate import binding) rolls the merge back
+the same way. A clean merge runs no other command. --no-verify skips the parse check.
 
 Options:
   --base <branch>     Base branch to merge from (default: derived from \`gh pr view\`
                       base, falling back to "main").
   --repo-root <dir>   Repo working tree to operate in (default: cwd).
-  --no-verify         Skip the post-resolve verification commands.
+  --no-verify         Skip the post-merge parse check and the post-resolve verification commands.
   --push              Push the resolved branch to origin after verify.
   --json              Emit machine-readable JSON on stdout.
 
@@ -76,6 +79,7 @@ const LOCKFILE_COMMANDS = {
 const isLockfile = (file) => Object.hasOwn(LOCKFILE_COMMANDS, file);
 
 const REGENERATE_TIMEOUT_MS = 300_000;
+const PARSE_CHECK_TIMEOUT_MS = 30_000;
 
 async function defaultRegenerateLockfile(file, argv, { cwd, env }) {
   return run(argv[0], argv.slice(1), { cwd, env, timeoutMs: REGENERATE_TIMEOUT_MS });
@@ -513,20 +517,31 @@ async function afterResolve(result, options, { cwd, env, runVerification, instal
   if (deps.ran) result.deps = deps;
   if (options.verify) {
     result.verified = false;
-    // Git authored a clean merge; current-head CI stays its validation authority.
+    const failVerify = async (message) => {
+      // Drop the unverified merge commit so a re-run repeats the merge and the verification.
+      const reset = await run("git", ["reset", "--keep", preMergeHead], { cwd, env });
+      let full = `${message}; merge rolled back, branch unchanged`;
+      if (reset.code !== 0) {
+        const current = (await run("git", ["rev-parse", "HEAD"], { cwd, env })).stdout.trim();
+        full = `${message}; ${reset.stderr.trim() || `git reset exit ${reset.code}`}; rollback failed; HEAD left at ${current}`;
+      }
+      const err = new Error(full);
+      err.verifyFailed = true;
+      throw err;
+    };
+    // Git can auto-merge two import blocks into a duplicate binding; the parse check is the only check a clean merge gets, and current-head CI stays its validation authority.
+    try {
+      const changed = await run("git", ["diff", "--name-only", "-z", "--diff-filter=d", preMergeHead, "HEAD"], { cwd, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+      if (changed.code !== 0) await failVerify(`git diff ${preMergeHead} HEAD failed: ${changed.stderr.trim() || `exit ${changed.code}`}`);
+      for (const file of changed.stdout.split("\0").filter((name) => name.endsWith(".mjs"))) {
+        const parse = await run("node", ["--check", "--", file], { cwd: root, env, timeoutMs: PARSE_CHECK_TIMEOUT_MS });
+        if (parse.code !== 0) await failVerify(`Post-merge parse check failed for ${file}: ${parse.stderr.trim() || `exit ${parse.code}`}. Run git merge origin/${result.base} by hand and fix ${file}`);
+      }
+    } catch (error) {
+      if (error.verifyFailed) throw error;
+      await failVerify(`Post-resolve verification error: ${error.message}`);
+    }
     if (result.resolvedFiles.length > 0) {
-      const failVerify = async (message) => {
-        // Drop the unverified merge commit so a re-run repeats the merge and the verification.
-        const reset = await run("git", ["reset", "--keep", preMergeHead], { cwd, env });
-        let full = message;
-        if (reset.code !== 0) {
-          const current = (await run("git", ["rev-parse", "HEAD"], { cwd, env })).stdout.trim();
-          full = `${message}; ${reset.stderr.trim() || `git reset exit ${reset.code}`}; rollback failed; HEAD left at ${current}`;
-        }
-        const err = new Error(full);
-        err.verifyFailed = true;
-        throw err;
-      };
       try {
         const base = readBase(root);
         if (base.reason) await failVerify(`Post-resolve verification refused: ${base.reason}`);

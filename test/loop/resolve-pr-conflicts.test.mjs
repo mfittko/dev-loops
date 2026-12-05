@@ -594,7 +594,7 @@ describe("resolvePrConflicts (real git)", () => {
         git(workDir, ["checkout", "-q", "-b", "feature"]);
         git(workDir, ["push", "-q", "-u", "origin", "feature"]);
         git(workDir, ["checkout", "-q", "main"]);
-        await writeFile(path.join(workDir, "b.txt"), "b\n", "utf8");
+        await writeFile(path.join(workDir, "b.mjs"), "export const b = 1;\n", "utf8");
         git(workDir, ["add", "."]);
         git(workDir, ["commit", "-q", "-m", "theirs"]);
         git(workDir, ["push", "-q", "origin", "main"]);
@@ -605,6 +605,36 @@ describe("resolvePrConflicts (real git)", () => {
         assert.equal(result.verified, false);
         assert.equal(result.pushed, true);
         assert.deepEqual(calls, []);
+      } finally {
+        await rm(tempDir, { recursive: true, force: true });
+      }
+    });
+
+    test("a clean merge that duplicates an import binding is rolled back, names its recovery and skips with verify false", async () => {
+      const lines = (...extra) => ["// top", ...extra, "const a = 1;", "const b = 2;", "const c = 3;", "const d = 4;", ""].join("\n");
+      const { tempDir, workDir } = await setupDivergedRepo({
+        baseFile: "dup.mjs",
+        baseContent: lines(),
+        oursContent: `${lines()}import os from "node:os";\n`,
+        theirsContent: lines('import os from "node:os";'),
+      });
+      try {
+        git(workDir, ["push", "-q", "-u", "origin", "feature"]);
+        const pre = git(workDir, ["rev-parse", "HEAD"]).trim();
+        const { runVerification } = recorder();
+        const run = (extra) => resolvePrConflicts(opts(workDir, extra), { env: GIT_ENV, runVerification, readBase: thrower });
+        await assert.rejects(() => run({ push: true }), (error) => {
+          assert.match(error.message, /dup\.mjs/);
+          assert.match(error.message, /merge origin\/main by hand/);
+          assert.match(error.message, /rolled back/);
+          assert.match(error.message, /already been declared/);
+          return true;
+        });
+        assert.equal(git(workDir, ["rev-parse", "HEAD"]).trim(), pre);
+        assert.equal(git(workDir, ["rev-parse", "origin/feature"]).trim(), pre);
+        await assert.rejects(() => run({}), /dup\.mjs/);
+        assert.equal(git(workDir, ["rev-parse", "HEAD"]).trim(), pre);
+        assert.equal((await run({ verify: false })).action, "clean_merge");
       } finally {
         await rm(tempDir, { recursive: true, force: true });
       }
