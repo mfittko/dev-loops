@@ -2,6 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0-pre.1
+
+### Added
+
+- `edit-issue.mjs` takes repeatable `--add-label` and `--remove-label`, and label writes check the new `workflow.labelAllowlist` config key (#3796)
+- The Bash gate denies raw `gh label create` for every actor and names `scripts/github/create-label.mjs --name` (#3796)
+
+### Changed
+
+- Retrospectives of PRs with a Copilot round list the Copilot findings that the draft gate missed and propose a lever (#3330)
+
+### Fixed
+
+- The emit-fixer-work-order tests find their scripts from the test file, run from any directory, and get a 30 s per-test ceiling under CI load (#3302)
+- CI no longer fails at random on the merge-pr post-merge test under load (#3326)
+- A same-head gate rerun with an unchanged complete, failed or `not_configured` validation outcome keeps the validation file byte-identical, so a body-only rerun keeps its briefing prefix (#3344)
+- The base-merge resolver runs `node --check` on every `.mjs` file a merge changed and rolls the merge back on a parse error, such as a duplicate import binding from auto-merged import blocks (#3363)
+- The fixer emitter writes an owner record into its emission lock, reclaims a dead same-host emitter's lock, and adds --reclaim-stale-lock for empty, unparseable and unheld locks (#3417)
+- Pulling a work order a second time keeps the first pull receipt, so a result the worker wrote after the first pull no longer fails as `result_predates_pull` (#3511)
+- A hook deny of a path in the merge approval record directory now ends with the escalate stop marker, so a Read of it no longer loops (#3522)
+- Gate briefs no longer ban `cat` and `head`, which no hook enforces (#3522)
+- A spec amendment after a judge spec-authority stop re-runs only the judge: the context builder reports `rejudge` and keeps the round (#3531)
+- A repeat `loop startup --claim` reports the run-context file path as `runContext.statePath`, and the docs state that startup takes no PR runner claim (#3540)
+- The grill detector accepts "1 finding" in the simplicity-review line and reports an unbalanced or malformed line with its text (#3578)
+- The merge wrapper's drain refusal `recovery`, its usage line and the raw `gh pr merge` deny name `--standing-authorization` for a recorded standing merge authorization (#3775)
+- The merge-owner deny names the Read tool as its compliant form, so a denied subagent can recover (#3812)
+- At the Copilot round cap, gate coordination leaves stale gate act threads out of its thread count, so the next `pre_approval_gate` round runs and closes them instead of deadlocking the PR (#3817)
+- A gate round reruns a disabled carry-forward angle such as `threat-model` when the prior round holds an open act item of it, so the fixed-act close resolves the thread (#3817)
+- `pr waive-adr-tripwire` accepts a `pre_approval_gate` verdict that carried across a base-only merge (#3828)
+- The interleaved-reclaimers lock test releases every lock handle, removing the reproduced source of the between-tests unhandled error (#3831)
+- A failed CI shard keeps its Bun output as an artifact (#3831)
+- The test runner failure digest prints the whole unhandled-error block, including the code frame and stack (#3831)
+
 ## 1.1.0-pre.0
 
 ### Added
