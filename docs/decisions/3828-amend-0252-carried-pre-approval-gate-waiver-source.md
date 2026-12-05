@@ -10,7 +10,7 @@ Amends [ADR 0252](./0252-waiver-reads-the-converged-source-ledger.md) for decisi
 
 A base-only merge moves the PR head from A to B without changing the reviewed content. The `pre_approval_gate` marker is then carried: it names the current head B and holds the origin A in `carriedFrom`. The only sealed ledger lies at A.
 
-ADR 0252 decision 1 reads the ledger at `convergedFromHeadSha`, else `carriedFrom`, else the current head for the `draft_gate` source, and states that the `pre_approval_gate` source keeps the current head. A clean, carried `pre_approval_gate` verdict therefore read the ledger at B, found none, and the waiver refused `spec_digest_unrecorded`. The only exit was an extra gate round after a base-only merge.
+ADR 0252 decision 1 reads the ledger at `convergedFromHeadSha`, else `carriedFrom`, else the current head for the `draft_gate` source, and states that the `pre_approval_gate` source keeps the current head. A clean `pre_approval_gate` verdict carried to B did not count as current-head clean, because `fetchDraftGateEvidence` carried only the `draft_gate` marker and matched the `pre_approval_gate` marker head against B. The waiver then had no source and refused `no_clean_draft_gate`. The only exit was an extra gate round after a base-only merge.
 
 Source: [PR 3829](https://github.com/mfittko/dev-loops/pull/3829) and [issue 3828](https://github.com/mfittko/dev-loops/issues/3828). The operator chose an ADR over a waiver under `ADR-OVER-WAIVER`.
 
