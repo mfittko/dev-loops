@@ -4,11 +4,11 @@ import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync } from "node:fs";
-import { cp, mkdir, readFile, readdir, realpath, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, readFile, readdir, realpath, rm, stat, symlink, utimes, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WorkOrderRefusal, buildDispatchPointer, codeTreeSkewNote, executionIndexPath, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
 import { ensureOriginHead, ensureTrustConfigCheckout, withTempDir, writeGhStub } from "../_helpers.mjs";
@@ -68,6 +68,53 @@ test("pull returns exactly the emitted work order, carrying the widening rule, a
     );
   });
 });
+
+test("a re-pull keeps the first receipt, so a result written after the first pull still counts and one written before it still fails (#3511)", async () => {
+  await withDir(async (root) => {
+    const unit = await emitRound(root);
+    const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
+    const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+    const early = path.join(root, "early-result.json");
+    const late = path.join(root, "late-result.json");
+    const secondsAgo = (s) => new Date(Date.now() - s * 1000);
+    await writeFile(early, "{}", "utf8");
+    await utimes(early, secondsAgo(20), secondsAgo(20));
+    assert.equal(pull(unit, root).status, 0);
+    await utimes(receiptPath, secondsAgo(10), secondsAgo(10));
+    await writeFile(late, "{}", "utf8");
+    await utimes(late, secondsAgo(5), secondsAgo(5));
+    const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };
+    const firstPulledAt = JSON.parse(before.bytes).pulledAt;
+    const again = await pullWorkOrder({ ref: unit.workOrderRef, digest: unit.workOrderDigest, execution: unit.executionIdentity, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp") });
+    assert.equal(again.receipt.pulledAt, firstPulledAt);
+    assert.deepEqual({ bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs }, before);
+    assert.equal((await verifyPulledResult({ ...query, resultPath: late })).ok, true);
+    assert.equal((await verifyPulledResult({ ...query, resultPath: early })).reason, "result_predates_pull");
+  });
+});
+
+for (const [field, stale] of [["materializationHash", "0".repeat(64)], ["subject", { repo: "o/r", pr: 7, planPath: "obsolete" }]]) {
+  test(`a re-pull replaces a receipt with a different ${field}, so a result written before the replacement fails (#3511)`, async () => {
+    await withDir(async (root) => {
+      const unit = await emitRound(root);
+      const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
+      const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+      assert.equal(pull(unit, root).status, 0);
+      const first = JSON.parse(await readFile(receiptPath, "utf8"));
+      const oldPulledAt = new Date(Date.now() - 20_000).toISOString();
+      await writeFile(receiptPath, JSON.stringify({ ...first, [field]: stale, pulledAt: oldPulledAt }), "utf8");
+      const result = path.join(root, "result.json");
+      await writeFile(result, "{}", "utf8");
+      assert.equal((await verifyPulledResult({ ...query, resultPath: result })).ok, true, "the result postdates the stale receipt");
+      assert.equal(pull(unit, root).status, 0);
+      const replaced = JSON.parse(await readFile(receiptPath, "utf8"));
+      assert.deepEqual(replaced[field], first[field]);
+      assert.notEqual(replaced.pulledAt, oldPulledAt);
+      await utimes(result, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
+      assert.equal((await verifyPulledResult({ ...query, resultPath: result })).reason, "result_predates_pull");
+    });
+  });
+}
 
 test("the dispatchPrompt carries a shell-runnable pull command; shell metacharacters refuse", async () => {
   await withDir(async (root) => {

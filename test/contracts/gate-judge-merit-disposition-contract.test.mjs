@@ -131,3 +131,9 @@ test("ADR 0078 records the merit-disposition + calibration decision and amends A
   assert.match(adr, /^Amends \[ADR 0051\]/m, "ADR 0078 must declare it amends ADR 0051");
   assert.match(adr, /Severity is an INPUT to the judge, never an auto-gate/, "ADR 0078 must record the merit-disposition decision");
 });
+
+test("the judge prose says a re-pull keeps the first receipt and no longer demands rewritten verdicts", async () => {
+  const text = await read("agents/judge.agent.md");
+  assert.match(text, /A re-pull keeps the first receipt/);
+  assert.doesNotMatch(text, /rewrite both verdicts after that pull/);
+});
