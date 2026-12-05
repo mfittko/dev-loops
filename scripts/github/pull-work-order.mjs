@@ -24,7 +24,7 @@ through the emitter's tmp/work-order-executions/ index (ADR 0115). The 3-flag fo
 (--ref, --digest, --execution) is refused with exit 2. The pull verifies
 the compact reference against the role's canonical emitted unit, print
 the exact emitted work order, and write a pull receipt under the MAIN checkout's
-tmp/work-order-receipts/. The ref's "<role>:" prefix selects the role adapter; the
+tmp/work-order-receipts/. A re-pull of the same execution keeps the first receipt. The ref's "<role>:" prefix selects the role adapter; the
 work order's header "role" must match it. --tmp-root pins where emitted work orders
 are searched (default: tmp/ of every checkout of this repo, current checkout first).
 Refusals (stdout JSON, exit 1): dispatch_reference_mismatch (retryable: a caller that
