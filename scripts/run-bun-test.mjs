@@ -409,7 +409,7 @@ export async function createOutputCapture({
       for await (const line of boundedLines(replayStream())) {
         if (unhandledDashes >= 0) {
           await writeFailureLine(line);
-          if (/^-+$/.test(line)) unhandledDashes += 1;
+          if (/^-+\s*$/.test(line)) unhandledDashes += 1;
           if (unhandledDashes === 2) {
             unhandledDashes = -1;
             emitting = false;

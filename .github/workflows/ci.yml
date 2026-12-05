@@ -202,7 +202,7 @@ jobs:
         with:
           name: bun-test-output-${{ github.run_id }}-${{ github.run_attempt }}-${{ strategy.job-index }}
           path: /tmp/dev-loops-bun-test-*/output.log
-          if-no-files-found: ignore
+          if-no-files-found: warn
           retention-days: 7
 
       - name: Bind successful shard measurements to this run

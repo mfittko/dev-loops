@@ -61,13 +61,20 @@ test("two interleaved reclaimers of one dead lock yield exactly one owner", asyn
       const results = await Promise.allSettled(ids.map((executionIdentity) => beginFixerEmission(dir, { executionIdentity })));
       const won = results.filter((r) => r.status === "fulfilled");
       const passed = [];
+      let bodyThrew = false;
       try {
         for (const r of results) if (r.status === "rejected") assert.equal(r.reason.refusal, "emission_lock_held");
         for (const r of won) await r.value.recheck().then(() => passed.push(r), (error) => assert.match(error.message, /emission lock ownership changed/));
         assert.equal(passed.length, 1);
         assert.equal(JSON.parse(await readFile(lock, "utf8")).executionIdentity, ids[results.indexOf(passed[0])]);
+      } catch (error) {
+        bodyThrew = true;
+        throw error;
       } finally {
-        await Promise.all(won.map((r) => r.value.release()));
+        // Release every handle; a release error must not mask the body's assertion error.
+        const released = await Promise.allSettled(won.map((r) => r.value.release()));
+        const failed = released.find((r) => r.status === "rejected");
+        if (failed && !bodyThrew) throw failed.reason;
       }
     })();
     Bun.gc(true);

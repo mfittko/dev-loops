@@ -467,16 +467,23 @@ test("failure digest keeps a whole real Bun unhandled-error block, code frame an
     "# Unhandled error between tests",
     dashes,
     "1 | import { test } from \"bun:test\";",
-    "5 |   setTimeout(() => { throw new Error(\"leaked timer\"); }, 100);",
-    "6 |   setTimeout(() => { Promise.reject(new Error(\"leaked rejection\")); }, 150);",
+    "2 | import { spawnSync } from \"node:child_process\";",
+    "3 | ",
+    "4 | test(\"d1 leaks a late throw\", () => {",
+    "5 |   setTimeout(() => { throw new Error(\"leaked-from-leak-d timer\"); }, 100);",
+    "6 |   setTimeout(() => { Promise.reject(new Error(\"leaked-from-leak-d rejection\")); }, 150);",
     "                                            ^",
-    "error: leaked rejection",
+    "error: leaked-from-leak-d rejection",
     "      at <anonymous> (/work/leak-d.test.mjs:6:41)",
     dashes,
     "",
     "",
+    "test/loop/b.test.mjs:",
+    "(pass) AFTER-BLOCK-CHATTER [0.10ms]",
+    "",
     " 3 pass",
     " 1 fail",
+    " 1 error",
     "Ran 4 tests across 2 files. [1.00s]",
     "",
   ].join("\n");
@@ -493,6 +500,7 @@ test("failure digest keeps a whole real Bun unhandled-error block, code frame an
     assert.equal(code, 1);
     const block = content.slice(content.indexOf("# Unhandled error"), content.lastIndexOf(dashes) + dashes.length);
     assert.ok(stderr.includes(block), stderr);
+    assert.doesNotMatch(stderr, /AFTER-BLOCK-CHATTER/);
   } finally {
     if (capture) await rm(path.dirname(capture.path), { recursive: true, force: true });
   }
