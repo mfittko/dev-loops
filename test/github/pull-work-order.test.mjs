@@ -93,6 +93,29 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
   });
 });
 
+for (const [field, stale] of [["materializationHash", "0".repeat(64)], ["subject", { repo: "o/r", pr: 7, planPath: "obsolete" }]]) {
+  test(`a re-pull replaces a receipt with a different ${field}, so a result written before the replacement fails (#3511)`, async () => {
+    await withDir(async (root) => {
+      const unit = await emitRound(root);
+      const query = { receiptTmpRoot: path.join(root, "tmp"), workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity, role: "review" };
+      const receiptPath = pullReceiptPath(query.receiptTmpRoot, unit.workOrderRef);
+      assert.equal(pull(unit, root).status, 0);
+      const first = JSON.parse(await readFile(receiptPath, "utf8"));
+      const oldPulledAt = new Date(Date.now() - 20_000).toISOString();
+      await writeFile(receiptPath, JSON.stringify({ ...first, [field]: stale, pulledAt: oldPulledAt }), "utf8");
+      const result = path.join(root, "result.json");
+      await writeFile(result, "{}", "utf8");
+      assert.equal((await verifyPulledResult({ ...query, resultPath: result })).ok, true, "the result postdates the stale receipt");
+      assert.equal(pull(unit, root).status, 0);
+      const replaced = JSON.parse(await readFile(receiptPath, "utf8"));
+      assert.deepEqual(replaced[field], first[field]);
+      assert.notEqual(replaced.pulledAt, oldPulledAt);
+      await utimes(result, new Date(Date.now() - 5000), new Date(Date.now() - 5000));
+      assert.equal((await verifyPulledResult({ ...query, resultPath: result })).reason, "result_predates_pull");
+    });
+  });
+}
+
 test("the dispatchPrompt carries a shell-runnable pull command; shell metacharacters refuse", async () => {
   await withDir(async (root) => {
     const unit = await emitRound(root);
