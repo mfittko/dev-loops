@@ -21,7 +21,7 @@ Source: [PR 3829](https://github.com/mfittko/dev-loops/pull/3829) and [issue 382
 3. This replaces ADR 0252 decision 1 ("The `pre_approval_gate` source keeps the current head") for the carried case only. A `pre_approval_gate` marker with no `carriedFrom` still reads the current head.
 4. The digest comparison is unchanged. A spec edit after the judged round refuses `spec_digest_mismatch`.
 
-The head comes from the marker the gate wrapper posted. The waiver never walks git ancestors, and no writer, ledger shape or marker shape changes.
+The head comes from the marker the gate wrapper posted. The head-source limits of ADR 0252 (no git ancestor walk, no change to any writer, ledger shape or marker shape) stay in force for the carried case.
 
 ## Rejected alternatives
 
