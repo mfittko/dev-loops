@@ -1716,14 +1716,14 @@ async function detectDraftGateSpecStale(context, adrTripwire, repoRoot, runtime)
   const fetchHistory = runtime.fetchIssueBodyHistory ?? (runtime.runChild ? null : defaultFetchIssueBodyHistory);
   if (!Number.isInteger(issue) || !fetchHistory) return false;
   const readDigest = runtime.readRecordedSpecDigest ?? defaultReadRecordedSpecDigest;
-  const recordedDigest = await readDigest({ repo: context.repo, pr: context.pr, headSha: draftGateLedgerHead(context.gateEvidence?.draftGateMarker, context.currentHeadSha), repoRoot });
-  if (typeof recordedDigest !== "string") return false;
   const gh = { env: runtime.env ?? process.env, ghCommand: runtime.ghCommand ?? "gh", runChild: runtime.runChild ?? defaultRunChild };
   try {
+    const recordedDigest = await readDigest({ repo: context.repo, pr: context.pr, headSha: draftGateLedgerHead(context.gateEvidence?.draftGateMarker, context.currentHeadSha), repoRoot });
+    if (typeof recordedDigest !== "string") return false;
     const { since } = await specDigestCurrency({
       recordedDigest,
       issueBody: context.linkedIssueBody,
-      triggerPaths: [...new Set(adrTripwire.triggers.map((t) => t.path))],
+      triggerPaths: [...new Set(adrTripwire.triggers.filter((t) => t.type === "contract-doc").map((t) => t.path))],
       fetchHistory: () => fetchHistory({ repo: context.repo, issue }, gh),
     });
     return since === "edit_goes_beyond" || since === "no_prior_revision";

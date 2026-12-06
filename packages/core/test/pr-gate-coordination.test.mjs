@@ -4468,6 +4468,7 @@ test("early surface: a stale draft_gate spec with a tripwire block routes a fres
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
   assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
   assert.doesNotMatch(result.reason, /is now legal/u);
+  assert.match(result.reason, /stale beyond the ADR 0301 tolerance/u);
 });
 
 test("early surface: a stale draft_gate spec on a refused round reports blocked", () => {

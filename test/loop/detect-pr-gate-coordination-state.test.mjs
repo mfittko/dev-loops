@@ -36,6 +36,7 @@ import { pullReceiptPath, workOrderDigest } from "../../scripts/github/_work-ord
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { computeSpecDigest, requireSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
+import { PATH_ONLY_BODY, RECORDED_BODY, SPEC_CONTRACT, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
 
@@ -933,10 +934,6 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
 }
 
 // A stale draft_gate specDigest: the recorded body is a prior revision of the single linked issue.
-const SPEC_CONTRACT = "skills/docs/x-contract.md";
-const specBody = (rows) => `## Acceptance criteria\n\n- [ ] The rule is stated.\n\n## Definition of done\n\n- [ ] Merged.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Completion evidence |\n| --- | --- |\n${rows.map(([a, b]) => `| ${a} | ${b} |`).join("\n")}\n\n## Non-goals\n\n- Nothing else.\n`;
-const RECORDED_BODY = specBody([["The rule is stated.", "A test passes."]]);
-const PATH_ONLY_BODY = specBody([["The rule is stated.", `A test passes in \`${SPEC_CONTRACT}\`.`]]);
 const BEYOND_BODY = specBody([["The rule is stated and enforced.", `A test passes in \`${SPEC_CONTRACT}\`.`], ["Another criterion.", "Another proof."]]);
 const digestOf = (body) => computeSpecDigest(requireSpecFromBody(body));
 const SPEC_ADR_BLOCK = async () => ({
@@ -958,6 +955,11 @@ test("stale draft_gate spec: the ledger is read at the PR head when the marker n
   let readHead;
   await staleFixture({ current: BEYOND_BODY, extra: { readRecordedSpecDigest: async ({ headSha }) => { readHead = headSha; return digestOf(RECORDED_BODY); } } });
   assert.equal(readHead, "abc1234567");
+});
+
+test("stale draft_gate spec: a recorded digest that no history revision has (no_prior_revision) routes run_draft_gate", async () => {
+  const result = await staleFixture({ current: PATH_ONLY_BODY, history: async () => [BEYOND_BODY] });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
 });
 
 test("stale draft_gate spec: a matrix-path-only edit keeps resolve_adr_tripwire", async () => {
@@ -4397,7 +4399,7 @@ for (const [name, handoffHead] of [["an abbreviated", "abc9988"], ["an upper-cas
 // ---------------------------------------------------------------------------
 // #2752 / GATE-EXEC-BASE-MERGE-VERDICT-CARRY: coordination-level behaviour on a git fixture.
 // ---------------------------------------------------------------------------
-async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = false } = {}) {
+async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = false, runtimeExtra = {} } = {}) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-coord-carry-"));
   try {
     const env = { ...process.env, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_DIR: undefined, GIT_WORK_TREE: undefined };
@@ -4435,7 +4437,7 @@ async function runCarryFixture({ nonBaseCommit = false, ci = "SUCCESS", draft = 
       else if (joined.includes("/reviews")) out = [[]];
       return { code: 0, stdout: out === null ? "" : JSON.stringify(trustCommentFixtures(out)), stderr: "" };
     };
-    const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir };
+    const runtime = { env: runIdFreeEnv({ GH_TOKEN: "t", DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: dir, cwd: dir, ...runtimeExtra };
     return { headA, headB, result: await detectPrGateCoordinationState({ repo: "owner/repo", pr: 2819 }, runtime) };
   } finally {
     await rm(dir, { recursive: true, force: true });
@@ -4451,6 +4453,19 @@ test("coordination on a recorded base-only carry returns no gate-run action", as
   assert.equal(result.currentHeadSha, headB);
   assert.notEqual(headA, headB);
   assert.ok(!GATE_RUN_ACTIONS.includes(result.nextAction), `unexpected gate run: ${result.nextAction}`);
+});
+
+test("stale draft_gate spec: a carried draft_gate marker reads the ledger at the carried-from head", async () => {
+  let readHead;
+  const { headA } = await runCarryFixture({
+    draft: true,
+    runtimeExtra: {
+      evaluateEarlySurface: SPEC_ADR_BLOCK,
+      fetchIssueBodyHistory: async () => [],
+      readRecordedSpecDigest: async ({ headSha }) => { readHead = headSha; return "sha256:recorded"; },
+    },
+  });
+  assert.equal(readHead, headA);
 });
 
 test("coordination after a non-base commit re-dispatches a gate run", async () => {
