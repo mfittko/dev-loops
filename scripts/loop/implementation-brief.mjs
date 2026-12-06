@@ -446,9 +446,11 @@ function specifierCandidates(joined, importerIsTs) {
 }
 
 /** Whether source names a repo-relative path as a token: `packages/core/<path>`, `<path>.bak` and `<path>x` do not count; `./<path>`, `../<path>` and `${ROOT}/<path>` do. */
-function namesRepoPath(source, relPath) {
+function namesRepoPath(source, relPath, isWorkflow) {
   const escaped = relPath.replace(PATH_TOKEN_ESCAPE_RE, "\\$&");
-  return new RegExp(`(?<![\\w-])(?<![\\w-]/)${escaped}(?![\\w/-])(?!\\.[\\w/-])`, "u").test(source);
+  // A workflow runs a script from a checkout prefix (`trusted/scripts/x.mjs`), so only source files reject a directory prefix.
+  const prefix = isWorkflow ? "" : "(?<![\\w-]/)";
+  return new RegExp(`(?<![\\w-])${prefix}${escaped}(?![\\w/-])(?!\\.[\\w/-])`, "u").test(source);
 }
 
 /** Tracked files that import (by relative specifier) or name (by repo-relative path, in a source or workflow file) each existing touched source module. */
@@ -461,7 +463,7 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
     // A string-path reader names the module by its repo-relative path (registry, workflow step).
-    for (const [target, hit] of found) if (file !== target && namesRepoPath(source, target) && !hit.includes(file)) hit.push(file);
+    for (const [target, hit] of found) if (file !== target && namesRepoPath(source, target, WORKFLOW_FILE_RE.test(file)) && !hit.includes(file)) hit.push(file);
     if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
       const resolvedSpecifier = path.posix.join(path.posix.dirname(file), specifier);

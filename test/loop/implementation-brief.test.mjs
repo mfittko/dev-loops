@@ -1232,6 +1232,17 @@ test("importers list a tracked workflow file that names a touched script, and a 
   assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/ci.yml", ".github/workflows/other.yaml"] } });
 });
 
+test("a tracked workflow that runs the touched script from a checkout prefix is listed, while a source file with that prefix is not", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    ".github/workflows/gate.yml": "steps:\n  - run: node trusted/scripts/x.mjs\n",
+    ".github/workflows/bak.yml": "steps:\n  - run: node trusted/scripts/x.mjs.bak\n",
+    "src/prefixed.mjs": 'const p = "trusted/scripts/x.mjs";\n',
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/gate.yml"] } });
+});
+
 test("a reader that imports and names the touched path appears once, and string-path readers share the cap of 50", async () => {
   const files = { "src/a.mjs": "export const a = 1;\n", "use/both.mjs": 'import { a } from "../src/a.mjs";\nconst p = "src/a.mjs";\n' };
   for (let i = 0; i < 55; i += 1) files[`use/u${String(i).padStart(2, "0")}.mjs`] = 'const p = "src/a.mjs";\n';
