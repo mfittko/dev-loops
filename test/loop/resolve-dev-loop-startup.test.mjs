@@ -5442,6 +5442,24 @@ test("--pr --claim with a foreign runner owner stops with active_run_exists and 
   }, { prefix: "resolve-dev-loop-runner-claim-foreign-" });
 });
 
+test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "old-run", cwd: tempDir });
+    await writeFile(runnerStatePath(tempDir), "{not json", "utf8");
+    const ghStub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
+      {
+        assertArgs: ["pr", "view", "740"],
+        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "" }),
+      },
+      viewerEntry,
+    ], { matchMode: "claims" });
+    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: { ...claimEnv(ghStub), DEVLOOPS_RUN_ID: "lane-run" } });
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout.trim(), "");
+  }, { prefix: "resolve-dev-loop-runner-claim-corrupt-" });
+});
+
 test("--pr --claim with no resolvable run id stops with needs_reconcile and writes no runner state", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
