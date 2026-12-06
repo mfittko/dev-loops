@@ -99,7 +99,7 @@ const refuse = (reason, detail, extra = {}) => ({ ok: false, refused: true, reas
 const toleratedEditRecovery = (path) => `the tolerated spec edit is an added backticked contract-doc path inside an existing spec string: add \` (see \`${path}\`)\` at the end of an existing AC / DoD matrix cell of the linked issue, before any trailing punctuation`;
 
 async function defaultFetchPr({ repo, pr }, { env, ghCommand, runChild }) {
-  return ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "body,headRefOid,baseRefName,closingIssuesReferences"], { env, ghCommand, runChild });
+  return ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "body,headRefOid,baseRefName,closingIssuesReferences,isDraft"], { env, ghCommand, runChild });
 }
 
 /** Default branch of --repo as GitHub reports it (never the local origin/HEAD symbolic ref, which any local actor can repoint). */
@@ -373,7 +373,8 @@ export async function waiveAdrTripwire(options, {
     // A recorded-but-stale digest outranks an unrecorded one in the refusal.
     if (recorded !== null) {
       // gate-coordination re-gates only a draft PR with a draft_gate source; no command starts a pre_approval_gate round at a clean head.
-      const freshRound = name === "draft_gate" ? `run loop gate-coordination --repo ${repo} --pr ${pr}` : `operator: request a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
+      // A ready PR (isDraft false) with a clean pre-approval marker routes to final approval, so it needs an operator-started round too.
+      const freshRound = name === "draft_gate" && prState.isDraft !== false ?`run loop gate-coordination --repo ${repo} --pr ${pr}` : `operator: request a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
       const recovery = since === "no_prior_revision"
         ? `no prior revision of the spec has the recorded digest, so the tolerated edit cannot clear this (${toleratedEditRecovery(paths[0])});${freshRound} (ADR 3843)`
         : `restore every other spec string to the revision the gate recorded, keeping only an addition of the form \` (see \`${paths[0]}\`)\`${paths.length > 1 ? `, one per path in ${paths.join(", ")}` : ""}, or ${freshRound} (ADR 3843)`;

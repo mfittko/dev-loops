@@ -712,6 +712,15 @@ test("a stale pre_approval_gate digest names an operator action for a fresh pre_
   assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
 });
 
+test("a stale draft_gate digest on a ready PR names an operator action, not gate-coordination", async () => {
+  const result = await assertRefusal({
+    ...historyOf(),
+    fetchPr: async () => ({ body: PR_BODY, headRefOid: HEAD, baseRefName: "main", isDraft: false, closingIssuesReferences: { nodes: [{ number: 7 }] } }),
+  }, "spec_digest_mismatch");
+  assert.ok(result.recovery.includes(`operator: request a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
+  assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
+});
+
 test("the contract_doc_not_in_matrix recovery covers every missing path", async () => {
   const second = "skills/docs/second-contract.md";
   const result = await assertRefusal({ evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: OTHER }, { type: "contract-doc", path: second }] }) }, "contract_doc_not_in_matrix");
