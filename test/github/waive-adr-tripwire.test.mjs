@@ -685,16 +685,30 @@ test("the spec_digest_mismatch refusal names the tolerated edit for an edit beyo
   const noPrior = await assertRefusal(historyOf(), "spec_digest_mismatch");
   assert.match(noPrior.recovery, /^no prior revision of the spec has the recorded digest/u);
   assert.match(noPrior.recovery, /tolerated edit cannot clear this/u);
+  assert.ok(noPrior.recovery.includes(`(see \`${CONTRACT}\`)`), noPrior.recovery);
   for (const result of [beyondResult, noPrior]) {
     assert.match(result.recovery, /loop gate-coordination --repo o\/n --pr 9/u);
     assert.match(result.detail, /^the draft_gate recorded specDigest /u);
   }
 });
 
-test("a stale pre_approval_gate digest names a fresh pre_approval_gate round, not gate-coordination", async () => {
+test("the edit_goes_beyond recovery names every trigger path", async () => {
+  const second = "skills/docs/second-contract.md";
+  const withSecond = ISSUE_BODY.replace("carries the rule text.", `carries the rule text, as does \`${second}\`.`);
+  const priorWithSecond = withSecond.replace(`\`${CONTRACT}\` carries`, "carries").replace(`\`${second}\``, "the second doc");
+  const result = await assertRefusal({
+    evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: CONTRACT }, { type: "contract-doc", path: second }] }),
+    readRecordedSpecDigest: async () => computeSpecDigest(requireSpecFromBody(priorWithSecond)),
+    fetchIssueBody: async () => withSecond.replace("Nothing else changes.", "Something else."),
+    fetchIssueBodyHistory: async () => [priorWithSecond],
+  }, "spec_digest_mismatch");
+  for (const path of [CONTRACT, second]) assert.ok(result.recovery.includes(`one per path in `) && result.recovery.split("one per path in ")[1].includes(path), result.recovery);
+});
+
+test("a stale pre_approval_gate digest names an operator action for a fresh pre_approval_gate round, not gate-coordination", async () => {
   const result = await assertRefusal({ ...historyOf(), fetchDraftGateEvidence: async () => ({ preApprovalCurrentHeadClean: true }) }, "spec_digest_mismatch");
   assert.match(result.detail, /^the pre_approval_gate recorded specDigest /u);
-  assert.ok(result.recovery.includes(`run a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
+  assert.ok(result.recovery.includes(`operator: request a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
   assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
 });
 

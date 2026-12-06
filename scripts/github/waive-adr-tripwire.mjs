@@ -65,7 +65,7 @@ Output (stdout, JSON):
   { "ok": true, "action": "waiver_written", "repo", "pr", "head", "issue", "line" }
   with --check: { "ok": true, "action": "waiver_would_be_written", "repo", "pr", "head", "issue", "line" }
 Refusal (stderr, JSON, exit 1; a thrown gh or git failure is reason "writer_error"):
-  { "ok": false, "refused": true, "reason": "<code>", "detail": "..." }
+  { "ok": false, "refused": true, "reason": "<code>", "detail": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = buildParseError(USAGE);
 
@@ -372,11 +372,11 @@ export async function waiveAdrTripwire(options, {
     if (since === "current" || since === "ok") { matched = true; break; }
     // A recorded-but-stale digest outranks an unrecorded one in the refusal.
     if (recorded !== null) {
-      // gate-coordination re-gates only a draft PR with a draft_gate source; a stale pre_approval_gate needs its own round.
-      const freshRound = name === "draft_gate" ? `run loop gate-coordination --repo ${repo} --pr ${pr}` : `run a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
+      // gate-coordination re-gates only a draft PR with a draft_gate source; no command starts a pre_approval_gate round at a clean head.
+      const freshRound = name === "draft_gate" ? `run loop gate-coordination --repo ${repo} --pr ${pr}` : `operator: request a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
       const recovery = since === "no_prior_revision"
-        ? `no prior revision of the spec has the recorded digest, so the tolerated edit cannot clear this; ${freshRound} (ADR 3843)`
-        : `restore every other spec string to the revision the gate recorded, keeping only an addition of the form \` (see \`${paths[0]}\`)\`, or ${freshRound} (ADR 3843)`;
+        ? `no prior revision of the spec has the recorded digest, so the tolerated edit cannot clear this (${toleratedEditRecovery(paths[0])});${freshRound} (ADR 3843)`
+        : `restore every other spec string to the revision the gate recorded, keeping only an addition of the form \` (see \`${paths[0]}\`)\`${paths.length > 1 ? `, one per path in ${paths.join(", ")}` : ""}, or ${freshRound} (ADR 3843)`;
       digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`, since === "history_unavailable" ? {} : { recovery });
     }
     else digestRefusal ??= refuse("spec_digest_unrecorded", `the ${name} for head ${(head ?? headSha).slice(0, 7)} recorded no specDigest`);
