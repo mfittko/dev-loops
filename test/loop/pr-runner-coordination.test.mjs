@@ -2096,7 +2096,7 @@ test("native Codex handoff with no id at all names the verified thread identity,
 // A read-count drift fails `done` with a named message after `timeoutMs` and releases any blocked FIFO open.
 // The watchdog stays armed until the writer finished and the promise passed to `watch` settled, so an over-read fails too.
 // The default timeout is half the managed per-test timeout, so load scaling applies.
-async function feedStateFileReads(filePath, contents, { timeoutMs = Math.floor(resolveBunTestTimeoutMs() / 2) } = {}) {
+async function feedStateFileReads(filePath, contents, { timeoutMs = Math.floor(resolveBunTestTimeoutMs() / 2), afterRelease } = {}) {
   await rm(filePath);
   await execFileAsync("mkfifo", [filePath]);
   // Resolves to `{ done, watch }`: the FIFO exists before the caller starts the reader; `done` settles after the last write and the watched promise.
@@ -2117,15 +2117,24 @@ async function feedStateFileReads(filePath, contents, { timeoutMs = Math.floor(r
   })();
   writer.catch(() => {}); // a writer failing after the timeout is already reported by `done`
   let timer;
+  let timedOut = false;
+  const timeoutError = new Error(`feedStateFileReads: the code under test did not read the state file exactly ${contents.length} time(s)`);
   const timeout = new Promise((_, reject) => {
     timer = setTimeout(async () => {
+      timedOut = true; // set before the release so `settled` fails whatever order the released writer finishes in
       // A non-blocking read-write open releases a writer or reader open that waits on the current FIFO.
       try { (await open(filePath, fsConstants.O_RDWR | fsConstants.O_NONBLOCK)).close(); } catch { /* nothing pending */ }
-      reject(new Error(`feedStateFileReads: the code under test did not read the state file exactly ${contents.length} time(s)`));
+      // test hook: lets a test force the released writer to finish first; the timeout still fires if it throws
+      // a hook error is swallowed so the async timer callback never rejects unhandled; only the named timeout error is reported
+      try { await afterRelease?.(writer); } catch { /* reported by the timeout below */ } finally { reject(timeoutError); }
     }, timeoutMs);
   });
   let watched = Promise.resolve();
-  const settled = (async () => { await writer; await watched; })();
+  const settled = (async () => {
+    try { await writer; } catch (error) { if (!timedOut) throw error; }
+    await watched;
+    if (timedOut) throw timeoutError;
+  })();
   const done = Promise.race([settled, timeout]).finally(() => clearTimeout(timer));
   // The caller passes the promise of the code under test, so a hung extra read keeps `done` pending until the watchdog fires.
   const watch = (promise) => { watched = promise.catch(() => {}); };
@@ -2150,6 +2159,18 @@ test("feedStateFileReads fails with a named message when the code reads fewer ti
     const filePath = path.join(cwd, "state.json");
     await writeFile(filePath, "x");
     const { done } = await feedStateFileReads(filePath, ["a", "b"], { timeoutMs: 200 });
+    assert.equal(await readFile(filePath, "utf8"), "a");
+    await assert.rejects(done, /did not read the state file exactly 2 time\(s\)/);
+  } finally { await rm(cwd, { recursive: true, force: true }); }
+});
+
+test("feedStateFileReads fails with the named message when the released writer finishes before the watchdog rejects", async () => {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), "runner-feed-order-"));
+  try {
+    const filePath = path.join(cwd, "state.json");
+    await writeFile(filePath, "x");
+    const afterRelease = (writer) => writer.catch(() => {}).then(() => new Promise((resolve) => setImmediate(resolve)));
+    const { done } = await feedStateFileReads(filePath, ["a", "b"], { timeoutMs: 200, afterRelease });
     assert.equal(await readFile(filePath, "utf8"), "a");
     await assert.rejects(done, /did not read the state file exactly 2 time\(s\)/);
   } finally { await rm(cwd, { recursive: true, force: true }); }
