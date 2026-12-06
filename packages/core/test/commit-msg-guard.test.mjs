@@ -19,9 +19,9 @@ import {
 // reasoning default-branch-guard.test.mjs documents for its own shell hooks.
 //
 // CLAUDECODE is scrubbed from the base env (this suite runs under Claude
-// Code itself) and set explicitly per test, since the attribution-trailer
-// requirement is gated on it (issue #1869: a plain human commit is never
-// "Claude", so it must not be forced to carry a Claude co-author trailer).
+// Code itself) and set explicitly per test, since the opt-in Claude-Session:
+// check is gated on it (a plain human commit is never "Claude", so it must
+// not be forced to carry a Claude-Session trailer).
 const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "gc.auto", GIT_CONFIG_VALUE_0: "0", GIT_CONFIG_KEY_1: "maintenance.auto", GIT_CONFIG_VALUE_1: "false" };
 for (const name of ["OMPCODE", "CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"]) delete BASE_GIT_ENV[name];
 
@@ -83,7 +83,7 @@ test("installs the commit-msg hook into an empty hooks dir, executable and marke
   }
 });
 
-test("rejects an agent-authored commit missing the attribution trailers", async () => {
+test("rejects a Claude Code commit missing the opt-in Claude-Session trailer", async () => {
   const { dir, gitDir } = await repoFixture();
   try {
     installCommitMsgGuard({ gitDir, requireClaudeSession: true });
@@ -455,7 +455,6 @@ test("refuses to install into a linked worktree's own gitdir, not the common one
 // ---------------------------------------------------------------------------
 
 const UUID = "0b9c1f0e-0000-4000-8000-000000000001";
-const CO_AUTHOR = "\n\nCo-Authored-By: Claude Sonnet 5 <noreply@anthropic.com>\n";
 const SESSION_LINE = `Claude-Session: https://claude.ai/code/session_${UUID}\n`;
 const SUBJECT = "fix(gate): do the thing";
 
@@ -499,7 +498,7 @@ for (const [envName, env] of Object.entries(ENVS)) {
 }
 
 test("environment variables and git config cannot change the baked value", async () => {
-  const message = `${SUBJECT}${CO_AUTHOR}`;
+  const message = SUBJECT;
   await withHook({ requireClaudeSession: true }, (dir) => {
     assert.equal(commitAttempt(dir, message, { ...ENVS.agent, DEVLOOPS_REQUIRE_CLAUDE_SESSION: "0" }).blocked, true);
     const file = `change-${fileCounter++}.txt`;

@@ -184,7 +184,7 @@ contract at commit time instead of leaving it to agent discipline:
 
 - The `Claude-Session:` trailer check applies only when the repository opts in
   (the key bullet below), `CLAUDECODE=1` is set, `OMPCODE=1` is not set, and
-  `CODEX_THREAD_ID` is empty or unset. omp sets `OMPCODE=1` alongside a
+  `CODEX_THREAD_ID` is empty, whitespace-only or unset. omp sets `OMPCODE=1` alongside a
   compatibility `CLAUDECODE=1`, and its own marker takes precedence. All
   commits undergo the subject and issue-reference checks below.
 - The key `worktree.commitMsgGuard.requireClaudeSession` opts a repository in
