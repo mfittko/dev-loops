@@ -228,6 +228,7 @@ test("ensure: reuse is idempotent (second call reuses, no error)", async () => {
     // suite green while a persisting diverged state vanished on re-run.
     assert.equal(second.branchOrigin, "reused-local");
     assert.equal(second.diverged, undefined);
+    assert.equal(second.baseSync, undefined);
     // `guard` is documented as always present on BOTH the create and reuse
     // paths — deleting installGuard's call on the reuse branch would leave
     // this whole suite green while breaking that contract.
@@ -297,6 +298,7 @@ test("ensure: a DETACHED-HEAD worktree at the path is reused as-is, never fabric
     assert.equal(res.reused, true);
     assert.equal(res.branchOrigin, "reused-detached");
     assert.equal(res.diverged, undefined);
+    assert.equal(res.baseSync, undefined);
     assert.equal(res.base, undefined, "base is only reported on create");
     // MUST-FIX regression (issue #1869): commitMsgGuard must be present on
     // the reused-detached return site too, not just create/reused-local.
@@ -1437,6 +1439,244 @@ test("ensure: no bun.lock skips the install", async () => {
   try {
     const created = await ensureWorktree({ repoRoot: repo.root, issue: 24 }, { installDeps: () => assert.fail("must not install") });
     assert.deepEqual(created.deps, { ok: true, ran: false, reason: "no bun.lock" });
+  } finally {
+    repo.cleanup();
+  }
+});
+
+// ---------------------------------------------------------------------------
+// A reused local branch is brought up to date with its base (baseSync)
+// ---------------------------------------------------------------------------
+
+// Advance `main` in a repo whose default-branch guard hooks are installed.
+function advanceMain(git, message = "advance") {
+  git("-c", "core.hooksPath=/dev/null", "commit", "-q", "--allow-empty", "-m", message);
+  return git("rev-parse", "main").trim();
+}
+
+async function ensureWithWarns(args, deps) {
+  const lines = [];
+  const realWrite = process.stderr.write;
+  process.stderr.write = (chunk) => { lines.push(String(chunk)); return true; };
+  try {
+    const res = await ensureWorktree(args, deps);
+    return { res, warns: lines.filter((l) => l.startsWith("[ensure-worktree] WARN") && l.includes("baseSync")) };
+  } finally {
+    process.stderr.write = realWrite;
+  }
+}
+
+test("ensure: re-attaching a left-behind local branch fast-forwards it to the base", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3901 });
+    repo.git("worktree", "remove", "--force", first.path);
+    writeFileSync(path.join(repo.root, "bun.lock"), BUN_LOCK);
+    repo.git("add", "-A");
+    const mainSha = advanceMain(repo.git, "lock");
+    const seen = [];
+    const res = await ensureWorktree(
+      { repoRoot: repo.root, issue: 3901 },
+      { installDeps: (cwd) => { seen.push(existsSync(path.join(cwd, "bun.lock"))); return { ok: true }; } },
+    );
+    assert.equal(res.created, true);
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: true });
+    assert.equal(repo.git("-C", res.path, "rev-parse", "HEAD").trim(), mainSha);
+    assert.deepEqual(seen, [true], "the install saw the fast-forwarded lockfile");
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: --base HEAD resolves in the main checkout, so a behind branch really fast-forwards", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3902 });
+    repo.git("worktree", "remove", "--force", first.path);
+    const mainSha = advanceMain(repo.git, "next");
+    const res = await ensureWorktree({ repoRoot: repo.root, issue: 3902, base: "HEAD" }, { installDeps: () => ({ ok: true }) });
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(repo.git("-C", res.path, "rev-parse", "HEAD").trim(), mainSha);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+// A left-behind local branch (no own commits) forked from its remote branch, which main has since
+// merged through a merge commit: the fast-forward resolves the fork, so no `diverged` is reported.
+function makeMergedRemoteFork(issue) {
+  const origin = makeOriginRepo();
+  const branch = `issue-${issue}`;
+  publishBranch(origin.originGit, branch, "remote-side work");
+  origin.originGit("commit", "-q", "--allow-empty", "-m", "main moves on");
+  const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+  git("branch", branch, "main");
+  const mergeIntoMain = () => origin.originGit("merge", "-q", "--no-ff", "-m", "merge", branch);
+  return { origin, root, git, mergeIntoMain };
+}
+
+test("ensure: re-attaching a branch whose fork was merged into the base reports no divergence", async () => {
+  const fork = makeMergedRemoteFork(3904);
+  try {
+    fork.mergeIntoMain();
+    const res = await ensureWorktree({ repoRoot: fork.root, issue: 3904 });
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(res.diverged, undefined);
+  } finally {
+    fork.origin.cleanup();
+  }
+});
+
+test("ensure: reusing a worktree whose fork was merged into the base reports no divergence", async () => {
+  const fork = makeMergedRemoteFork(3905);
+  try {
+    const first = await ensureWorktree({ repoRoot: fork.root, issue: 3905 });
+    assert.ok(first.diverged, "before the merge the fork is real");
+    fork.mergeIntoMain();
+    const res = await ensureWorktree({ repoRoot: fork.root, issue: 3905 });
+    assert.equal(res.reused, true);
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(res.diverged, undefined);
+  } finally {
+    fork.origin.cleanup();
+  }
+});
+
+test("ensure: reusing a worktree fast-forwards a behind branch before the dependency refresh", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3902 });
+    writeFileSync(path.join(repo.root, "bun.lock"), BUN_LOCK);
+    repo.git("add", "-A");
+    const mainSha = advanceMain(repo.git, "lock");
+    const seen = [];
+    const res = await ensureWorktree(
+      { repoRoot: repo.root, issue: 3902 },
+      { installDeps: (cwd) => { seen.push(existsSync(path.join(cwd, "bun.lock"))); return { ok: true }; } },
+    );
+    assert.equal(res.reused, true);
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: true });
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), mainSha);
+    assert.deepEqual(seen, [true], "the install saw the fast-forwarded lockfile");
+    assert.equal(res.deps.ran, true);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: a behind branch with its own commits is reported, never rewritten", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3903 });
+    repo.git("-C", first.path, "commit", "-q", "--no-verify", "--allow-empty", "-m", "own work");
+    const ownSha = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
+    advanceMain(repo.git);
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3903 });
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 1, fastForwarded: false });
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), ownSha);
+    assert.equal(warns.length, 0);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: a behind branch is not fast-forwarded when ANY candidate remote's same-named branch has commits the base lacks", async () => {
+  const origin = makeOriginRepo();
+  try {
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    const upstream = cloneRepo(origin.tmp, origin.originDir, "upstream");
+    git("remote", "add", "upstream", upstream.root);
+    const first = await ensureWorktree({ repoRoot: root, issue: 3907 });
+    git("worktree", "remove", "--force", first.path);
+    const localSha = git("rev-parse", "issue-3907").trim();
+    publishBranch(origin.originGit, "issue-3907", "origin-only work", "HEAD");
+    upstream.git("branch", "issue-3907");
+    upstream.git("commit", "-q", "--allow-empty", "-m", "advance");
+    const { res, warns } = await ensureWithWarns({ repoRoot: root, issue: 3907, base: "upstream/main" });
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.deepEqual(res.baseSync, { base: "upstream/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(git("rev-parse", "issue-3907").trim(), localSha);
+    assert.equal(warns.length, 0);
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("ensure: a behind branch is not fast-forwarded when its remote branch has commits the base lacks", async () => {
+  const origin = makeOriginRepo();
+  try {
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    const first = await ensureWorktree({ repoRoot: root, issue: 3904 });
+    git("worktree", "remove", "--force", first.path);
+    const localSha = git("rev-parse", "issue-3904").trim();
+    publishBranch(origin.originGit, "issue-3904", "remote work", "HEAD");
+    origin.originGit("commit", "-q", "--allow-empty", "-m", "advance");
+    const res = await ensureWorktree({ repoRoot: root, issue: 3904 });
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(git("rev-parse", "issue-3904").trim(), localSha);
+  } finally {
+    origin.cleanup();
+  }
+});
+
+test("ensure: a fast-forward git refuses stays fail-soft with one WARN", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3905 });
+    const before = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(repo.root, "clash.txt"), "incoming");
+    repo.git("add", "-A");
+    advanceMain(repo.git, "add clash");
+    writeFileSync(path.join(first.path, "clash.txt"), "local edit");
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3905 });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), before);
+    assert.equal(warns.length, 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: merge.autoStash=true does not let the fast-forward rewrite a conflicting tracked edit", async () => {
+  const repo = makeRepo();
+  try {
+    writeFileSync(path.join(repo.root, "clash.txt"), "base");
+    repo.git("add", "-A");
+    advanceMain(repo.git, "add clash");
+    repo.git("config", "merge.autoStash", "true");
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3908 });
+    const before = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(repo.root, "clash.txt"), "incoming");
+    repo.git("add", "-A");
+    advanceMain(repo.git, "change clash");
+    writeFileSync(path.join(first.path, "clash.txt"), "local edit");
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3908 });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), before);
+    assert.equal(readFileSync(path.join(first.path, "clash.txt"), "utf8"), "local edit");
+    assert.equal(repo.git("stash", "list").trim(), "");
+    assert.equal(warns.length, 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
+test("ensure: an unresolvable base skips the sync with one WARN and no baseSync", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3906 });
+    const before = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3906, base: "origin/no-such-branch" });
+    assert.equal(res.ok, true);
+    assert.equal(res.baseSync, undefined);
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), before);
+    assert.equal(warns.length, 1);
   } finally {
     repo.cleanup();
   }
