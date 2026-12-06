@@ -72,8 +72,15 @@ function parseHeadCheckRuns(result, prVisibleCheckNames) {
   const checkRuns = mergePagedArray(payload, "check_runs");
   if (!checkRuns) return invalidCheckRuns();
 
+  // A cancelled run with a same-name run that is not cancelled (a duplicate
+  // from the other event's workflow run) is superseded; a lone cancelled run stays.
+  const namesWithLiveRun = new Set(
+    checkRuns.filter((run) => run?.name && run.conclusion !== "cancelled").map((run) => run.name),
+  );
+  const dedupedRuns = checkRuns.filter((run) => run?.conclusion !== "cancelled" || !namesWithLiveRun.has(run.name));
+
   const { matched: loopDerivedRuns, rest: nonLoopDerivedRuns } =
-    partitionEntriesByCheckName(checkRuns, LOOP_DERIVED_CI_CHECK_NAMES);
+    partitionEntriesByCheckName(dedupedRuns, LOOP_DERIVED_CI_CHECK_NAMES);
   const loopDerivedFailureDetails =
     summarizeHeadScopedCheckRunsSignal({ check_runs: loopDerivedRuns }).status === "failure"
       ? [LOOP_DERIVED_CI_CHECK_NAME]

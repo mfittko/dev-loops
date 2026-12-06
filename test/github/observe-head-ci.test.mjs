@@ -72,6 +72,16 @@ test("explicit-empty reads settle ok:true with zero counts and none status", asy
   assert.equal(statuses.commitStatus, "none");
 });
 
+test("a lone cancelled check-run keeps the none reading with unsupportedCompleted", async () => {
+  const { checkRuns } = await observe(
+    stubRunChild({
+      checkRuns: { code: 0, stdout: JSON.stringify({ check_runs: [{ name: "platform-go", status: "completed", conclusion: "cancelled" }] }) },
+    }),
+  );
+  assert.equal(checkRuns.visibleSignal.status, "none");
+  assert.equal(checkRuns.visibleSignal.unsupportedCompleted, true);
+});
+
 test("loop-derived gate-evidence is excluded from counts and surfaced separately", async () => {
   const { checkRuns, statuses } = await observe(
     stubRunChild({
