@@ -728,6 +728,8 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.doesNotMatch(all, /left undisposed/);
   const fallback = describeUnresolvedGateThreadReasons({ question: 0, nit: 0, other: 0 }, 5);
   assert.match(fallback, /5 unresolved gate-authored review thread\(s\)/);
+  assert.match(fallback, /next clean gate verdict post/);
+  assert.doesNotMatch(fallback, /close-gate-findings/);
 });
 
 test("#1585: ready-for-review fails closed (-1) when review-thread state is unreadable", async () => {

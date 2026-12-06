@@ -2377,7 +2377,8 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
       if (carried) {
         const entry = { angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : MID_HEAD, carriedVerdict: carried.verdict ?? "clean" };
-        provenance = { perAngle: carried.afterFresh ? [{ angle: entry.angle, reviewer: "review-a" }, entry] : [entry] };
+        const fresh = { angle: entry.angle, reviewer: "review-a" };
+        provenance = { perAngle: carried.afterFresh ? [fresh, entry] : carried.beforeFresh ? [entry, fresh] : [entry] };
       }
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
@@ -2429,7 +2430,7 @@ const FIXED_ACT_LEAVE_OPEN = [
   ["the thread is from another author", { threads: [openWfnThread({ commentId: 6004, fp: fingerprintFinding(FIXED_ACT_FINDING), author: "someone-else" })] }],
 ];
 for (const [name, options, otherPassCloses = false] of FIXED_ACT_LEAVE_OPEN) {
-  test(`the fixed-act close leaves the thread open when ${name}`, async () => {
+  test(`the fixed-act close ${otherPassCloses ? "does not close the thread" : "leaves the thread open"} when ${name}`, async () => {
     await fixedActCase(options, { closes: false, otherPassCloses, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.deepEqual(result.dispositionFailures ?? [], []); if (!otherPassCloses) assert.equal(result.evidenceOnlyClosed, 0); } });
   });
 }
@@ -2442,6 +2443,11 @@ test("the fixed-act close resolves a thread whose angle the clean round carried 
 // A carried entry after a fresh entry for the same angle never overwrites the fresh review head: the mid ledger acts on the fingerprint, so an overwrite would keep the thread open.
 test("the fixed-act close keeps the fresh review head when a carried entry for the same angle follows it", async () => {
   await fixedActCase({ verdict: "clean", carried: { from: "M", afterFresh: true, midFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] } }, closesWith(1));
+});
+
+// A fresh entry after a carried entry for the same angle overwrites the carried head (ADR 3852 decision 4): the mid ledger acts on the fingerprint, so keeping the carried head would leave the thread open.
+test("the fixed-act close uses the fresh review head when a fresh entry for the same angle follows a carried entry", async () => {
+  await fixedActCase({ verdict: "clean", carried: { from: "M", beforeFresh: true, midFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] } }, closesWith(1));
 });
 
 const FIXED_ACT_CARRIED_LEAVE_OPEN = [
