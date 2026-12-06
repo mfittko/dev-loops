@@ -648,7 +648,7 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 // Fixed act close (GATE-EXEC-THREAD-DISPOSITION): the full-phase fix pass posts no reply and resolves no thread, so a
 // later round that judged the fix closes the thread of a judge-act code finding it does not raise again. Only a settled round
 // (verdict clean or findings_present) that reviewed the thread's angle fresh or carried it clean counts, and only prior-ledger act evidence whose
-// head differs from the angle's review head (a push or a rebase moved it after the act round). A marker the current ledger still
+// head differs from the angle's review head and from the current head (a push or a rebase moved it after the act round). A marker the current ledger still
 // carries stays with the fixer, and the two remedy kinds above keep their own passes.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs = [] }, gh) {
   if (verdict !== "clean" && verdict !== "findings_present") return { fixedActClosed: 0, dispositionFailures: [] };

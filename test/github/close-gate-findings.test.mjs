@@ -2367,6 +2367,8 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
     [
       ...roundEntries({ issueComments: roundHistory(gate, 4), threads: thread }),
       ...(check.closes ? [{ ...postReplyEntry(6004, { id: 7004 }), assertStdinIncludes: ["did not raise it again", ...(check.replyIncludes ?? [])] }, resolveThreadEntry("THREAD_D")] : []),
+      // Another disposition pass (evidence-only or reject) closes the thread; the fixed-act pass must not.
+      ...(check.otherPassCloses ? [postReplyEntry(6004, { id: 7004 }), resolveThreadEntry("THREAD_D")] : []),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       initGitFixture(repoRoot);
@@ -2422,13 +2424,13 @@ const FIXED_ACT_LEAVE_OPEN = [
   ["the current round has no provenance for the angle", { provenance: null }],
   ["the angle is carried with no carriedVerdict", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "a".repeat(40) }] } }],
   ["the current ledger raises the finding again", { ledgerFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act" }] }],
-  ["the prior act carries remedyKind evidence_only", { priorFinding: { remedyKind: "evidence_only" } }],
-  ["the prior disposition is reject", { priorFinding: { judgeDisposition: "reject" } }],
+  ["the prior act carries remedyKind evidence_only", { priorFinding: { remedyKind: "evidence_only" } }, true],
+  ["the prior disposition is reject", { priorFinding: { judgeDisposition: "reject" } }, true],
   ["the thread is from another author", { threads: [openWfnThread({ commentId: 6004, fp: fingerprintFinding(FIXED_ACT_FINDING), author: "someone-else" })] }],
 ];
-for (const [name, options] of FIXED_ACT_LEAVE_OPEN) {
+for (const [name, options, otherPassCloses = false] of FIXED_ACT_LEAVE_OPEN) {
   test(`the fixed-act close leaves the thread open when ${name}`, async () => {
-    await fixedActCase(options, { closes: false, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.equal(result.evidenceOnlyClosed, 0); } });
+    await fixedActCase(options, { closes: false, otherPassCloses, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.deepEqual(result.dispositionFailures ?? [], []); if (!otherPassCloses) assert.equal(result.evidenceOnlyClosed, 0); } });
   });
 }
 
@@ -2448,6 +2450,7 @@ const FIXED_ACT_CARRIED_LEAVE_OPEN = [
   ["the carried head's ledger carries the fingerprint as act", { carried: { from: "M", midFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] } }],
   ["a same-head act ledger written after the carried head's ledger exists", { carried: { from: "M" }, sameHeadAct: true }],
   ["the carried head is not a full hex SHA", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "HEAD~1", carriedVerdict: "clean" }] } }],
+  ["the carried head is a short hex value", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "abc1234", carriedVerdict: "clean" }] } }],
 ];
 for (const [name, options] of FIXED_ACT_CARRIED_LEAVE_OPEN) {
   test(`the fixed-act close leaves the thread open when ${name}`, async () => {
