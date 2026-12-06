@@ -34,6 +34,7 @@ import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } fr
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
+import { computeSpecDigest, requireSpecFromBody } from "@dev-loops/core/loop/spec-authority";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
 const scriptPath = path.resolve("scripts/loop/detect-pr-gate-coordination-state.mjs");
@@ -897,7 +898,7 @@ const PASS_EARLY_SURFACE = async () => ({
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
-async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [] }) {
+async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurface, linkedIssues = [], runtimeExtra = {} }) {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-pr-gate-early-surface-"));
   try {
     const headSha = "abc1234567";
@@ -925,11 +926,50 @@ async function runEarlySurfaceFixture({ isDraft, baseRefName, evaluateEarlySurfa
       { stdout: "\n" },
       ...linkedIssues.map(({ body, fail }) => (fail ? { stdout: "", stderr: "issue view failed\n", exitCode: 1 } : { stdout: JSON.stringify({ body }) + "\n" })),
     ]);
-    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface }));
+    return await detectPrGateCoordinationState({ repo: "owner/repo", pr: 10 }, buildMockRuntime(env, { evaluateEarlySurface, ...runtimeExtra }));
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
 }
+
+// A stale draft_gate specDigest: the recorded body is a prior revision of the single linked issue.
+const SPEC_CONTRACT = "skills/docs/x-contract.md";
+const specBody = (rows) => `## Acceptance criteria\n\n- [ ] The rule is stated.\n\n## Definition of done\n\n- [ ] Merged.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Completion evidence |\n| --- | --- |\n${rows.map(([a, b]) => `| ${a} | ${b} |`).join("\n")}\n\n## Non-goals\n\n- Nothing else.\n`;
+const RECORDED_BODY = specBody([["The rule is stated.", "A test passes."]]);
+const PATH_ONLY_BODY = specBody([["The rule is stated.", `A test passes in \`${SPEC_CONTRACT}\`.`]]);
+const BEYOND_BODY = specBody([["The rule is stated and enforced.", `A test passes in \`${SPEC_CONTRACT}\`.`], ["Another criterion.", "Another proof."]]);
+const digestOf = (body) => computeSpecDigest(requireSpecFromBody(body));
+const SPEC_ADR_BLOCK = async () => ({
+  adrTripwire: { outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: SPEC_CONTRACT }], reasons: ["r"], remedies: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+});
+const staleFixture = ({ current, recorded = digestOf(RECORDED_BODY), history = async () => [RECORDED_BODY], extra = {} }) => runEarlySurfaceFixture({
+  isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: current }], evaluateEarlySurface: SPEC_ADR_BLOCK,
+  runtimeExtra: { readRecordedSpecDigest: async () => recorded, fetchIssueBodyHistory: history, ...extra },
+});
+
+test("stale draft_gate spec: a changed criterion and an added row beyond the ADR 0301 tolerance routes run_draft_gate", async () => {
+  const result = await staleFixture({ current: BEYOND_BODY });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.ok(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
+test("stale draft_gate spec: the ledger is read at the PR head when the marker names no origin head", async () => {
+  let readHead;
+  await staleFixture({ current: BEYOND_BODY, extra: { readRecordedSpecDigest: async ({ headSha }) => { readHead = headSha; return digestOf(RECORDED_BODY); } } });
+  assert.equal(readHead, "abc1234567");
+});
+
+test("stale draft_gate spec: a matrix-path-only edit keeps resolve_adr_tripwire", async () => {
+  const result = await staleFixture({ current: PATH_ONLY_BODY });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+});
+
+test("stale draft_gate spec: an equal digest, a missing ledger digest or a failed history read keeps resolve_adr_tripwire", async () => {
+  assert.equal((await staleFixture({ current: BEYOND_BODY, recorded: digestOf(BEYOND_BODY) })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+  assert.equal((await staleFixture({ current: BEYOND_BODY, recorded: null })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+  assert.equal((await staleFixture({ current: BEYOND_BODY, history: async () => { throw new Error("graphql failed"); } })).nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+});
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: a draft PR with clean draft evidence and an ADR block stops with resolve_adr_tripwire", async () => {
   const result = await runEarlySurfaceFixture({

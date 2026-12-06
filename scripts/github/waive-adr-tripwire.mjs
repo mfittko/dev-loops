@@ -101,7 +101,7 @@ async function defaultFetchDefaultBranch({ repo }, { env, ghCommand, runChild })
   return typeof data?.defaultBranchRef?.name === "string" ? data.defaultBranchRef.name : null;
 }
 
-async function defaultReadRecordedSpecDigest({ repo, pr, headSha, repoRoot, gate = "draft_gate" }) {
+export async function defaultReadRecordedSpecDigest({ repo, pr, headSha, repoRoot, gate = "draft_gate" }) {
   try {
     const ledgerPath = buildLogPath({ repo, pr, gate, headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) });
     const ledger = JSON.parse(await readSealed(ledgerPath));
@@ -195,11 +195,34 @@ export function isMatrixPathOnlySpecChange(priorBody, currentBody, triggerPaths)
 }
 
 /** Issue body revisions (full bodies, newest first) from the GitHub edit history. */
-async function defaultFetchIssueBodyHistory({ repo, issue }, { env, ghCommand, runChild }) {
+export async function defaultFetchIssueBodyHistory({ repo, issue }, { env, ghCommand, runChild }) {
   const { owner, name } = parseRepoSlug(repo);
   // shortcut: reads only the first 100 revisions; paginate if a real issue exceeds that.
   const data = await ghJson(["api", "graphql", "-f", "query=query($o:String!,$n:String!,$i:Int!){repository(owner:$o,name:$n){issue(number:$i){userContentEdits(first:100){nodes{diff}}}}}", "-f", `o=${owner}`, "-f", `n=${name}`, "-F", `i=${issue}`], { env, ghCommand, runChild });
   return (data?.data?.repository?.issue?.userContentEdits?.nodes ?? []).map((node) => node?.diff).filter((d) => typeof d === "string");
+}
+
+/** The head whose sealed draft_gate ledger holds the recorded specDigest: a converged origin, else a carried origin (ADR 0186), else the head itself. */
+export function draftGateLedgerHead(draftGateMarker, headSha) {
+  return draftGateMarker?.convergedFromHeadSha ?? draftGateMarker?.carriedFrom ?? headSha;
+}
+
+/**
+ * How the recorded spec digest relates to the issue's current body: `current` (equal), `ok` (ADR 0301 matrix-path-only edit),
+ * `edit_goes_beyond`, `no_prior_revision`, or `history_unavailable` (fail closed; `historyError` names the fetch error).
+ */
+export async function specDigestCurrency({ recordedDigest, issueBody, triggerPaths, fetchHistory }) {
+  if (computeSpecDigest(requireSpecFromBody(issueBody)) === recordedDigest) return { since: "current", historyError: "" };
+  try {
+    for (const prior of await fetchHistory()) {
+      let digest;
+      try { digest = computeSpecDigest(requireSpecFromBody(prior)); } catch { continue; }
+      if (digest === recordedDigest) return { since: isMatrixPathOnlySpecChange(prior, issueBody, triggerPaths) ? "ok" : "edit_goes_beyond", historyError: "" };
+    }
+  } catch (error) {
+    return { since: "history_unavailable", historyError: error instanceof Error ? error.message : String(error) };
+  }
+  return { since: "no_prior_revision", historyError: "" };
 }
 
 export async function waiveAdrTripwire(options, {
@@ -314,7 +337,7 @@ export async function waiveAdrTripwire(options, {
   // A post-ready push gets only a pre_approval_gate round, so that verdict is the alternative.
   // Every clean current-head gate is tried in order; the first matching digest wins.
   // A converged or carried draft_gate marker, or a carried pre_approval_gate marker, names the head whose sealed ledger recorded the digest.
-  const sourceHead = gate?.draftGateMarker?.convergedFromHeadSha ?? gate?.draftGateMarker?.carriedFrom ?? headSha;
+  const sourceHead = draftGateLedgerHead(gate?.draftGateMarker, headSha);
   const sources = [gate?.currentHeadClean && "draft_gate", gate?.preApprovalCurrentHeadClean && "pre_approval_gate"].filter(Boolean)
     .map((name) => {
       const head = name === "draft_gate" ? sourceHead : gate?.preApprovalGateMarker?.carriedFrom ?? headSha;
@@ -329,28 +352,14 @@ export async function waiveAdrTripwire(options, {
   } catch (error) {
     return refuse("spec_unreadable", `cannot derive the spec digest of issue #${issue}: ${error instanceof Error ? error.message : String(error)}`);
   }
-  // ADR 0301: a history fetch failure keeps the refusal (fail closed) and names the fetch error.
-  let historyError = "";
-  const matrixPathOnlyEditSince = async (recordedDigest) => {
-    try {
-      for (const prior of await fetchIssueBodyHistory({ repo, issue }, gh)) {
-        let digest;
-        try { digest = computeSpecDigest(requireSpecFromBody(prior)); } catch { continue; }
-        if (digest === recordedDigest) return isMatrixPathOnlySpecChange(prior, issueBody, paths) ? "ok" : "edit_goes_beyond";
-      }
-    } catch (error) {
-      historyError = error instanceof Error ? error.message : String(error);
-      return "history_unavailable";
-    }
-    return "no_prior_revision";
-  };
   let digestRefusal = null;
   let matched = false;
   for (const { name, head, read } of sources) {
     const recorded = await read();
-    if (recorded === currentSpecDigest) { matched = true; break; }
-    const since = recorded !== null ? await matrixPathOnlyEditSince(recorded) : null;
-    if (since === "ok") { matched = true; break; }
+    const { since, historyError } = recorded !== null
+      ? await specDigestCurrency({ recordedDigest: recorded, issueBody, triggerPaths: paths, fetchHistory: () => fetchIssueBodyHistory({ repo, issue }, gh) })
+      : { since: null, historyError: "" };
+    if (since === "current" || since === "ok") { matched = true; break; }
     // A recorded-but-stale digest outranks an unrecorded one in the refusal.
     if (recorded !== null) digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`);
     else digestRefusal ??= refuse("spec_digest_unrecorded", `the ${name} for head ${(head ?? headSha).slice(0, 7)} recorded no specDigest`);

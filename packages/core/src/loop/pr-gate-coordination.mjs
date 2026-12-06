@@ -1152,8 +1152,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
-  // A draft PR goes ready only on clean current-head draft_gate evidence.
-  const draftReady = draftGate.currentHeadClean;
+  // A draft PR goes ready only on clean current-head draft_gate evidence whose recorded spec is still current.
+  const draftReady = draftGate.currentHeadClean && input.draftGateSpecStale !== true;
 
   const allowedNextActions = [];
   const forbiddenActions = [];
@@ -1449,7 +1449,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       });
     }
 
-    if ((!draftGate.currentHeadClean || draftGateCarried) && draftGateRequireCi) {
+    if ((!draftReady || draftGateCarried) && draftGateRequireCi) {
       if (ciStatus === "failure") {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
         pushUnique(forbiddenActions, [
@@ -1552,7 +1552,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      reason: draftGate.currentHeadClean
+      reason: draftReady
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
         : (draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."
