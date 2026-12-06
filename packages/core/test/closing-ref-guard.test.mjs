@@ -29,7 +29,12 @@ for (const [label, node, expected] of [
   ["a missing nameWithOwner", { number: 700, repository: {} }, null],
   ["no parent", null, null],
 ]) test(`parseIssueParent returns ${expected} for ${label}`, () => {
-  assert.equal(parseIssueParent(node, "mfittko/dev-loops"), expected);
+  assert.equal(parseIssueParent({ data: { repository: { issue: { parent: node } } } }, "mfittko/dev-loops"), expected);
+});
+
+test("parseIssueParent returns null for gh's real no-parent response and for a missing issue", () => {
+  assert.equal(parseIssueParent(JSON.parse('{"data":{"repository":{"issue":{"parent":null}}}}'), "mfittko/dev-loops"), null);
+  assert.equal(parseIssueParent({ data: { repository: { issue: null } } }, "mfittko/dev-loops"), null);
 });
 
 test("extractClosingIssueNumber reads Closes/Fixes and null otherwise", () => {

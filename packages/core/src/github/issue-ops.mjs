@@ -43,9 +43,12 @@ export function keepSameRepoClosingRefs(pr, repo) {
     || repoSlugEquals(`${ref.repository.owner?.login}/${ref.repository.name}`, repo)) };
 }
 
-const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
+export const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
 
-/** gh args for one read of an issue's sub-issue parent; `gh issue view --json` has no parent field. */
+/**
+ * gh args for one read of an issue's sub-issue parent; `gh issue view --json` has no parent field.
+ * No `--jq`: gh prints empty output for a null parent, which is not JSON.
+ */
 export function buildIssueParentGhArgs({ repo, number }) {
   const { owner, name } = parseRepoSlug(repo);
   return [
@@ -54,12 +57,12 @@ export function buildIssueParentGhArgs({ repo, number }) {
     "-f", `owner=${owner}`,
     "-f", `name=${name}`,
     "-F", `number=${number}`,
-    "--jq", ".data.repository.issue.parent",
   ];
 }
 
-/** The parent issue number when the parent lives in `repo`, else null. */
-export function parseIssueParent(node, repo) {
+/** The parent issue number from the full GraphQL response when the parent lives in `repo`, else null. */
+export function parseIssueParent(response, repo) {
+  const node = response?.data?.repository?.issue?.parent;
   return Number.isInteger(node?.number) && node.number > 0 && repoSlugEquals(node.repository?.nameWithOwner, repo) ? node.number : null;
 }
 

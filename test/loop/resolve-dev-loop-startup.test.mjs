@@ -28,6 +28,7 @@ import {
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -119,7 +120,9 @@ const linkedPrGraphql = (prNumber) => JSON.stringify({
 });
 const noLinkedPrGraphqlEntry = () => ({ assertArgs: ["api", "graphql"], stdout: NO_LINKED_PR_GRAPHQL });
 // Startup reads the bound issue's sub-issue parent once; `parent` null means no parent.
-const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, ".data.repository.issue.parent"], stdout: JSON.stringify(parent) });
+const PARENT_QUERY_ARG = `query=${ISSUE_PARENT_QUERY}`;
+const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
+  stdout: JSON.stringify({ data: { repository: { issue: { parent } } } }) });
 
 test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
@@ -2152,7 +2155,7 @@ test("a Refs slice-line PR binds no target issue from the body line and reads no
     const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
     assert.equal(input.currentState.target.issue, null);
     assert.equal(Object.hasOwn(input.currentState.target, "parentIssue"), false);
-    assert.equal((await loggedCalls(stub)).some((args) => args.includes(".data.repository.issue.parent")), false);
+    assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
   });
 });
 
@@ -2733,12 +2736,12 @@ for (const route of ["--issue", "--pr"]) test(`${route} --claim with a failing p
       : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
         { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) }];
     const ghStub = await writeGhStubHelper(tempDir, [...entries, viewerEntry,
-      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issue.parent"], exitCode: 1, stderr: "timeout" },
+      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
       { assertArgs: [route.slice(2), "edit"], stdout: "" },
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode([route, route === "--issue" ? "511" : "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /issue\.parent/);
+    assert.match(result.stderr, /parent\{number/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-parent-readfail-" });
 });
