@@ -2124,13 +2124,14 @@ async function feedStateFileReads(filePath, contents, { timeoutMs = Math.floor(r
       timedOut = true; // set before the release so `settled` fails whatever order the released writer finishes in
       // A non-blocking read-write open releases a writer or reader open that waits on the current FIFO.
       try { (await open(filePath, fsConstants.O_RDWR | fsConstants.O_NONBLOCK)).close(); } catch { /* nothing pending */ }
-      await afterRelease?.(writer); // test hook: lets a test force the released writer to finish first
-      reject(timeoutError);
+      // test hook: lets a test force the released writer to finish first; the timeout still fires if it throws
+      try { await afterRelease?.(writer); } finally { reject(timeoutError); }
     }, timeoutMs);
   });
   let watched = Promise.resolve();
   const settled = (async () => {
-    try { await writer; await watched; } catch (error) { if (timedOut) throw timeoutError; throw error; }
+    try { await writer; } catch (error) { if (!timedOut) throw error; }
+    await watched;
     if (timedOut) throw timeoutError;
   })();
   const done = Promise.race([settled, timeout]).finally(() => clearTimeout(timer));
