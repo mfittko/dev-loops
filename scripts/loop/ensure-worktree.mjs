@@ -107,7 +107,8 @@ Output (stdout, JSON):
                      // install; false — left unchanged (it has own commits, its
                      // remote branch has commits the base lacks, or git refused,
                      // which also warns on stderr). Absent when the branch is at
-                     // or ahead of the base, or the base cannot be compared (warns).
+                     // or ahead of the base, or the base cannot be compared (warns). A
+                     // remote branch that cannot be compared also warns.
     "fetchDegraded"?: true, // present only when at least one candidate
                      // remote's best-effort fetch failed (offline, unknown
                      // remote, ...) — branch resolution above still ran,
@@ -400,12 +401,12 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
   if (behind === 0) return undefined;
   const report = (fastForwarded) => ({ base, behind, ahead, fastForwarded });
   if (ahead > 0) return report(false);
-  const remote = findExistingRemoteBranch(gitCommand, root, candidates, branch);
-  if (remote) {
+  for (const remote of candidates.filter((r) => remoteBranchExists(gitCommand, r, branch, root))) {
     try {
       runGit(gitCommand, ["merge-base", "--is-ancestor", `refs/remotes/${remote}/${branch}`, base], root);
-    } catch {
-      // The remote branch has commits the base lacks (or git erred): a fast-forward would fork from it.
+    } catch (err) {
+      // Status 1: the remote branch has commits the base lacks, so a fast-forward would fork from it.
+      if (err.status !== 1) warn("skipped, cannot compare remote branch", err);
       return report(false);
     }
   }

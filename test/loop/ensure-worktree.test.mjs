@@ -1512,11 +1512,34 @@ test("ensure: a behind branch with its own commits is reported, never rewritten"
     repo.git("-C", first.path, "commit", "-q", "--no-verify", "--allow-empty", "-m", "own work");
     const ownSha = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
     advanceMain(repo.git);
-    const res = await ensureWorktree({ repoRoot: repo.root, issue: 3903 });
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3903 });
     assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 1, fastForwarded: false });
     assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), ownSha);
+    assert.equal(warns.length, 0);
   } finally {
     repo.cleanup();
+  }
+});
+
+test("ensure: a behind branch is not fast-forwarded when ANY candidate remote's same-named branch has commits the base lacks", async () => {
+  const origin = makeOriginRepo();
+  try {
+    const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+    const upstream = cloneRepo(origin.tmp, origin.originDir, "upstream");
+    git("remote", "add", "upstream", upstream.root);
+    const first = await ensureWorktree({ repoRoot: root, issue: 3907 });
+    git("worktree", "remove", "--force", first.path);
+    const localSha = git("rev-parse", "issue-3907").trim();
+    publishBranch(origin.originGit, "issue-3907", "origin-only work", "HEAD");
+    upstream.git("branch", "issue-3907");
+    upstream.git("commit", "-q", "--allow-empty", "-m", "advance");
+    const { res, warns } = await ensureWithWarns({ repoRoot: root, issue: 3907, base: "upstream/main" });
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.deepEqual(res.baseSync, { base: "upstream/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(git("rev-parse", "issue-3907").trim(), localSha);
+    assert.equal(warns.length, 0);
+  } finally {
+    origin.cleanup();
   }
 });
 
