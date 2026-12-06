@@ -313,6 +313,8 @@ test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks the zero-i
   const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
   assert.match(step2, /`adr_required_read`[^.]*is a gap\. The grill resolves it by citing the record in the body, or by disposing it in the results comment with a line that names the record as `ADR NNNN` and the reason it does not apply/);
   assert.match(step1, /or an undisposed `adr_required_read` finding, means the target is NOT a zero-iteration exit/);
+  assert.match(step1, /When spec-lint reports an `adr_required_read` finding, fetch the comments[\s\S]*?--json comments[\s\S]*?literal `ADR NNNN` line/);
+  assert.match(step2, /disposed when the latest `🔬 Grill \/ refinement results` comment holds a line with the literal `ADR NNNN` for the finding's id\. A finding for a record the body cites does not appear at all/);
   assert.match(step5, /An undisposed `adr_required_read` finding also blocks `grill-clean`/);
 });
 
