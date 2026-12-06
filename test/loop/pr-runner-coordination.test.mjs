@@ -2451,3 +2451,22 @@ test("a handoff keeps a run-context file behind a symlinked .pi directory and st
     await rm(elsewhere, { recursive: true, force: true });
   }
 });
+
+test("a handoff from a main checkout reports handoff_recorded and leaves the run-context file and its run id", async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-run-context-main-")));
+  const runId = "main-checkout-run";
+  const file = path.join(cwd, ".pi", "dev-loop-run-context.json");
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await mkdir(path.join(cwd, ".git"));
+    await mkdir(path.join(cwd, ".pi"));
+    const body = `${JSON.stringify({ runId, mintedAt: "2026-01-01T00:00:00.000Z" }, null, 2)}\n`;
+    await writeFile(file, body, "utf8");
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_recorded", JSON.stringify(handoff));
+    assert.equal(await readFile(file, "utf8"), body);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
