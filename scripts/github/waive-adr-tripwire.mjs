@@ -59,28 +59,32 @@ an unresolvable scan, a standingAuthorizations change, or any other approval.
 Required:
   --repo <owner/name>   Repository slug
   --pr <number>         Pull request number
+Optional:
+  --check               Run every precondition and the waiver re-evaluation, then stop before writing the body
 Output (stdout, JSON):
   { "ok": true, "action": "waiver_written", "repo", "pr", "head", "issue", "line" }
+  with --check: { "ok": true, "action": "waiver_would_be_written", "repo", "pr", "head", "issue", "line" }
 Refusal (stderr, JSON, exit 1; a thrown gh or git failure is reason "writer_error"):
-  { "ok": false, "refused": true, "reason": "<code>", "detail": "..." }
+  { "ok": false, "refused": true, "reason": "<code>", "detail": "...", "recovery"?: "..." }
 ${JQ_OUTPUT_USAGE}`.trim();
 const parseError = buildParseError(USAGE);
 
 export function parseWaiveAdrTripwireCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
+    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, check: { type: "boolean" }, ...JQ_OUTPUT_PARSE_OPTIONS },
     allowPositionals: true,
     strict: false,
     tokens: true,
   });
-  const options = { help: false, repo: undefined, pr: undefined, jq: undefined, silent: false };
+  const options = { help: false, repo: undefined, pr: undefined, check: false, jq: undefined, silent: false };
   for (const token of tokens) {
     if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
     if (token.name === "help") { options.help = true; return options; }
     if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "pr") { options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError); continue; }
+    if (token.name === "check") { options.check = true; continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
@@ -91,8 +95,11 @@ export function parseWaiveAdrTripwireCliArgs(argv) {
 
 const refuse = (reason, detail, extra = {}) => ({ ok: false, refused: true, reason, detail, ...extra });
 
+// The one spec edit ADR 0301 tolerates, with an example for `path`.
+const toleratedEditRecovery = (path) => `the tolerated spec edit is an added backticked contract-doc path inside an existing spec string: add \` (see \`${path}\`)\` at the end of an existing AC / DoD matrix cell of the linked issue, before any trailing punctuation`;
+
 async function defaultFetchPr({ repo, pr }, { env, ghCommand, runChild }) {
-  return ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "body,headRefOid,baseRefName,closingIssuesReferences"], { env, ghCommand, runChild });
+  return ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "body,headRefOid,baseRefName,closingIssuesReferences,isDraft"], { env, ghCommand, runChild });
 }
 
 /** Default branch of --repo as GitHub reports it (never the local origin/HEAD symbolic ref, which any local actor can repoint). */
@@ -330,7 +337,10 @@ export async function waiveAdrTripwire(options, {
   const { matrixInvalid, missing } = pathsMissingFromMatrix(paths, issueBody);
   if (matrixInvalid) return refuse("issue_matrix_invalid", `${issueUnreadable ? `linked issue #${issue} could not be read` : `linked issue #${issue} has no valid AC / DoD matrix`}${unreadableRefs.length > 0 ? ` (unreadable Refs targets: ${unreadableRefs.join(", ")})` : ""}`);
   if (missing.length > 0) {
-    return refuse("contract_doc_not_in_matrix", `contract doc(s) not named as a backticked path in a row of issue #${issue}'s AC / DoD matrix: ${missing.join(", ")}`, { missing });
+    return refuse("contract_doc_not_in_matrix", `contract doc(s) not named as a backticked path in a row of issue #${issue}'s AC / DoD matrix: ${missing.join(", ")}`, {
+      missing,
+      recovery: `${toleratedEditRecovery(missing[0])}${missing.length > 1 ? `; do the same for each path in ${missing.join(", ")}` : ""}, then re-run: pr waive-adr-tripwire --repo ${repo} --pr ${pr} --check. A new matrix row or any other spec edit refuses spec_digest_mismatch (ADR 0301)`,
+    });
   }
 
   const gate = await fetchDraftGateEvidence({ repo, pr, headSha }, gh);
@@ -361,7 +371,15 @@ export async function waiveAdrTripwire(options, {
       : { since: null, historyError: "" };
     if (since === "current" || since === "ok") { matched = true; break; }
     // A recorded-but-stale digest outranks an unrecorded one in the refusal.
-    if (recorded !== null) digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`);
+    if (recorded !== null) {
+      // gate-coordination re-gates only a draft PR with a draft_gate source; no command starts a pre_approval_gate round at a clean head.
+      // A ready PR (isDraft false) with a clean pre-approval marker routes to final approval, so it needs an operator-started round too.
+      const freshRound = name === "draft_gate" && prState.isDraft !== false ?`run loop gate-coordination --repo ${repo} --pr ${pr}` : `operator: request a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
+      const recovery = since === "no_prior_revision"
+        ? `no prior revision of the spec has the recorded digest, so the tolerated edit cannot clear this (${toleratedEditRecovery(paths[0])});${freshRound} (ADR 3843)`
+        : `restore every other spec string to the revision the gate recorded, keeping only an addition of the form \` (see \`${paths[0]}\`)\`${paths.length > 1 ? `, one per path in ${paths.join(", ")}` : ""}, or ${freshRound} (ADR 3843)`;
+      digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`, since === "history_unavailable" ? {} : { recovery });
+    }
     else digestRefusal ??= refuse("spec_digest_unrecorded", `the ${name} for head ${(head ?? headSha).slice(0, 7)} recorded no specDigest`);
   }
   if (!matched) return digestRefusal;
@@ -377,6 +395,7 @@ export async function waiveAdrTripwire(options, {
   if (effective.outcome === "block") {
     return refuse("waiver_ineffective", `the standing-authorization line would not waive the tripwire at head ${headSha.slice(0, 7)} (another adr-tripwire:allow line in the body likely masks it); remove that line in the GitHub UI and re-run`);
   }
+  if (options.check) return { ok: true, action: "waiver_would_be_written", repo, pr, head: headSha, issue, line };
   await editPr(
     { repo, pr, body: nextBody, addAssignees: [], removeAssignees: [] },
     { env, ghCommand, run: runChild, waiverWriter: true, currentBody: body },
