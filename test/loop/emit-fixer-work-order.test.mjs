@@ -3390,3 +3390,12 @@ test("a reclaiming emission whose lock is replaced before publication refuses an
     assert.deepEqual(await readFile(old.planPath), bytes);
   });
 });
+
+test("a narrow allowedPaths grant allows its own segment prefix and denies a sibling file and a longer-named directory", () => {
+  const checkouts = [{ root: "/repo", branch: "main" }, { root: "/repo/wt", branch: "issue-1" }];
+  const grants = [{ branch: "issue-1", allowedPaths: ["src"], outputRef: "/elsewhere/out.json" }];
+  const decide = (targetPath) => decideFixerWriteGuard({ agentType: "fixer", targetPath, checkouts, grants }).decision;
+  assert.equal(decide("/repo/wt/src/a.mjs"), "allow");
+  assert.equal(decide("/repo/wt/README.md"), "deny");
+  assert.equal(decide("/repo/wt/srcx/a.mjs"), "deny");
+});

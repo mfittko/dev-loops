@@ -1199,6 +1199,21 @@ test("importers list a registry that names the touched module path as a string a
   assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["cli/index.mjs"] } });
 });
 
+test("string-path readers bound the match: a longer path, a .bak and a .mjsx name do not claim the touched path, while quoted, ./, ../ and ${ROOT}/ forms do", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    "src/nested.mjs": 'const p = "packages/core/scripts/x.mjs";\n',
+    "src/bak.mjs": 'const p = "scripts/x.mjs.bak";\n',
+    "src/ext.mjs": 'const p = "scripts/x.mjsx";\n',
+    "src/quoted.mjs": 'const p = "scripts/x.mjs";\n',
+    "src/dot.mjs": "run(`node ./scripts/x.mjs`);\n",
+    "src/up.mjs": 'const p = "../scripts/x.mjs";\n',
+    "src/root.mjs": "const p = `${ROOT}/scripts/x.mjs`;\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["src/dot.mjs", "src/quoted.mjs", "src/root.mjs", "src/up.mjs"] } });
+});
+
 test("importers list a tracked workflow file that names a touched script, and a touched non-source path stays without an entry", async () => {
   const root = await trackedRepo({
     "scripts/x.mjs": "export const x = 1;\n",
