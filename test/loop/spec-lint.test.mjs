@@ -766,3 +766,42 @@ test("adr_required_read: superseded and amended records resolve to the latest ac
   }, body);
   assert.deepEqual(found.map((f) => f.id), ["0003", "0011"]);
 });
+
+test("adr_required_read: an empty forecast name from a trailing or doubled comma lists nothing", async () => {
+  for (const files of ["src/hit.mjs,", "src/hit.mjs,,src/b.mjs"]) {
+    const found = await adrRequired({
+      "0001-hit.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+      "0002-none.md": ["Accepted — 2026-01-01", "Names nothing relevant."],
+    }, adrBody(files, ["Row", "evidence"]));
+    assert.deepEqual(found.map((f) => f.id), ["0001"], files);
+  }
+});
+
+test("adr_required_read: a rule ID matches as a bounded literal and only registered IDs count", async () => {
+  const rules = { requiredRules: [{ id: "GATE-EXEC-ROUND-CAP" }, { id: "GATE-EXEC-ROUND-CAP-CHAIN-EXTEND" }], optOutRules: [] };
+  const decisions = {
+    "0001-long.md": ["Accepted — 2026-01-01", "Owns GATE-EXEC-ROUND-CAP-CHAIN-EXTEND."],
+    "0002-short.md": ["Accepted — 2026-01-01", "Owns GATE-EXEC-ROUND-CAP."],
+    "0003-unreg.md": ["Accepted — 2026-01-01", "Mentions ADR-0060 and SHA-256."],
+  };
+  const run = async (row) => (await lintSpec({ body: adrBody("src/x.mjs", [row, "evidence"]), repoRoot: await fixtureRepo({ rules, decisions }) })).findings.filter((f) => f.kind === "adr_required_read");
+  assert.deepEqual((await run("Row `GATE-EXEC-ROUND-CAP`")).map((f) => f.id), ["0002"]);
+  assert.deepEqual((await run("Row `GATE-EXEC-ROUND-CAP-CHAIN-EXTEND`")).map((f) => f.id), ["0001"]);
+  assert.deepEqual(await run("Row ADR-0060 and SHA-256"), []);
+});
+
+test("adr_required_read: findings sort by record number after resolution", async () => {
+  const found = await adrRequired({
+    "0001-old.md": ["Superseded by [0005](0005-new.md)", "Touches src/hit.mjs."],
+    "0003-direct.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+    "0005-new.md": ["Accepted — 2026-01-05", "No match."],
+  }, adrBody("src/hit.mjs", ["Row", "evidence"]));
+  assert.deepEqual(found.map((f) => f.id), ["0003", "0005"]);
+});
+
+test("adr_required_read: an unknown-status record is never listed and a fenced forecast line is ignored", async () => {
+  const decisions = { "0001-odd.md": ["Rejected", "Touches src/hit.mjs."] };
+  assert.deepEqual(await adrRequired(decisions, adrBody("src/hit.mjs", ["Row", "evidence"])), []);
+  const fenced = `${recoverySpec(["Row", "evidence"])}\n## Size forecast\n\n\`\`\`\n- forecast: slice=1 wloc=200 files=src/hit.mjs\n\`\`\`\n`;
+  assert.deepEqual(await adrRequired({ "0002-ok.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."] }, fenced), []);
+});

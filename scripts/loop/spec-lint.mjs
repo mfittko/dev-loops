@@ -56,7 +56,7 @@ simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast"
 contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
 merge_condition_row (a matrix row that holds "operator's size approval" or "gate evidence at the final head"; the id is the 1-based row number; move the condition to the "Merge conditions, outside the checklist:" line after the matrix),
-adr_required_read (an accepted record, uncited by the body, whose text names a forecast files= path or a rule ID cited in a valid AC / DoD matrix row; a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
+adr_required_read (an accepted record, uncited by the body, whose text names a forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -242,20 +242,24 @@ function latestAccepted(id, records, seen = new Set()) {
   return amenders.length === 0 ? [id] : amenders.flatMap((amender) => latestAccepted(amender, records, seen));
 }
 
-/** One finding per accepted record that names a forecast path or a matrix-cited rule ID as a literal string; the grill reads it and cites or disposes it. */
-export function lintAdrRequiredReads(body, records) {
+/** One finding per accepted record that a naming record resolves to; a record names a forecast path or a registered, matrix-cited rule ID as a literal string. The grill reads it and cites or disposes it. */
+export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
   const forecast = extractSection(stripFencedCode(body), "Size forecast") ?? "";
   const matrix = detectAcDodMatrix(body);
   const ruleText = matrix.found && matrix.valid ? matrix.rows.map((row) => `${row.criterion}\n${row.evidence}`).join("\n") : "";
-  const names = new Set([
-    ...forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []),
-    ...(ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => [token, ...(token.match(RULE_ID_SHAPE_RE) ?? [])]),
+  // Rule names read tokens as lintRuleOwnerDocsInMatrix does, keeping only registered IDs.
+  const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
+  const pathNames = forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean);
+  const matchers = new Map([
+    ...pathNames.map((name) => [name, (text) => text.includes(name)]),
+    ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Z0-9-])`).test(text)]),
   ]);
+  const names = new Set(matchers.keys());
   const cited = citedAdrNumbers(body);
   const hits = new Map();
   for (const record of records.values()) {
-    for (const name of names) {
-      if (!record.text.includes(name)) continue;
+    for (const [name, matches] of matchers) {
+      if (!matches(record.text)) continue;
       for (const id of latestAccepted(record.id, records)) {
         if (cited.has(id)) continue;
         const hit = hits.get(id) ?? hits.set(id, new Set()).get(id);
@@ -416,7 +420,7 @@ export async function lintSpec({ body, repoRoot }) {
   const decisionsDir = path.join(repoRoot, "docs", "decisions");
   const records = await indexDecisionRecords(decisionsDir);
   if (records) {
-    findings.push(...lintAdrCitations(body, records), ...lintAdrRequiredReads(body, records));
+    findings.push(...lintAdrCitations(body, records), ...lintAdrRequiredReads(body, records, rules.ids));
     checks.adrs = { status: "ran" };
   } else {
     checks.adrs = { status: "skipped", reason: `no decision records directory at ${decisionsDir}` };
