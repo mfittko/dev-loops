@@ -10,7 +10,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
+const CONTRACT = "skills/docs/gate-fixer-contract.md";
+const JUDGE_RULES = "skills/docs/gate-judge-contract.md";
 
 // The rule's own section: from its marker to the next rule marker.
 function ruleSection(text, id) {
@@ -74,7 +75,7 @@ test("GATE-EXEC-THREAD-DISPOSITION states the act-thread exclusion and that a ga
 });
 
 test("the judge-pass paragraph names the comment target, the act-thread exclusion, and states judge-pass never creates an issue", async () => {
-  const text = await readFile(`${repoRoot}${CONTRACT}`, "utf8");
+  const text = await readFile(`${repoRoot}${JUDGE_RULES}`, "utf8");
   // Located by its literals (the `judge-pass` bridge and the deferral writer), not by an opening sentence.
   const paragraph = text.split("\n\n").find((p) => p.includes("`judge-pass`") && p.includes("`commentDeferredFindings`"));
   assert.ok(paragraph, "the judge-pass deferral paragraph must exist");
@@ -96,7 +97,7 @@ test("MAIN-AGENT-FILING-BLOCKER-ONLY lives in the main-agent contract: new issue
 });
 
 test("the judge `defer` bullets file a new issue only for a blocker, never via create-issue.mjs", async () => {
-  for (const file of [CONTRACT, "agents/judge.agent.md"]) {
+  for (const file of [JUDGE_RULES, "agents/judge.agent.md"]) {
     const text = await readFile(`${repoRoot}${file}`, "utf8");
     const start = text.indexOf("- `defer` — ");
     assert.notEqual(start, -1, `${file}: the judge defer bullet must exist`);
