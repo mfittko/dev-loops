@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted, 2026-12-06 ([issue 3853](https://github.com/mfittko/dev-loops/issues/3853)).
+Accepted, 2026-12-06 ([PR 3860](https://github.com/mfittko/dev-loops/pull/3860), [issue 3853](https://github.com/mfittko/dev-loops/issues/3853)).
 
 Amends [ADR 0052](./0052-adr-tripwire-fail-closed.md) for the trigger set only: the `commit-msg-guard-loosening` trigger type leaves it. The fail-closed ADR-or-waiver rule for the remaining triggers stays in force unchanged.
 
