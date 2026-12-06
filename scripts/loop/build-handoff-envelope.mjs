@@ -18,7 +18,7 @@ import { readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
@@ -216,7 +216,8 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       allWorktreePaths: entries.map((entry) => entry.path) });
     if (!isolation.ok) refuse("pr_worktree_not_isolated", `PR checkout failed worktree isolation: ${isolation.detail}`);
     // Association follows the branch; existing action checks own local versus pushed HEAD authority.
-    return { worktreeCwd: checkout, pr, repo };
+    // Closing references to another repository never bind the unit or feed the refinement read.
+    return { worktreeCwd: checkout, pr: keepSameRepoClosingRefs(pr, repo), repo };
   } catch (error) {
     if (error?.refusal) throw error;
     refuse("pr_worktree_verification_failed", `Cannot verify the existing PR checkout: ${error instanceof Error ? error.message : String(error)}`);
@@ -351,6 +352,11 @@ export async function buildHandoffEnvelopeCli(
   envelopeOptions.worktreeCwd = binding?.worktreeCwd;
   let verifiedResolverOutput = resolverOutput;
   if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
+    const state = binding.pr.mergedAt ? "merged" : String(binding.pr.state ?? "").toLowerCase();
+    if (state !== "open") {
+      throw Object.assign(new Error(`pr_not_open: PR #${binding.pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
+        { reason: "pr_not_open", detail: { state }, recovery: "operator" });
+    }
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
     // Emission rechecks only that the recorded unit is still a live closing issue. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;

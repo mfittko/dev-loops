@@ -2,7 +2,7 @@ import { readFile } from "node:fs/promises";
 import { statSync } from "node:fs";
 import { assertGhSuccess, resolveBodyOrFile, runChild as defaultRunChild } from "../cli/primitives.mjs";
 import { parseJsonText } from "./review-threads.mjs";
-import { parseRepoSlug } from "./repo-slug.mjs";
+import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mjs";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
 
@@ -31,6 +31,33 @@ export function selectPrClosingIssue(pr, selected) {
     throw error;
   }
   return numbers[0] ?? null;
+}
+
+/** The PR with only the closing references in `repo`; a reference with no repository facts counts as local. */
+export function keepSameRepoClosingRefs(pr, repo) {
+  if (!Array.isArray(pr?.closingIssuesReferences)) return pr;
+  return { ...pr, closingIssuesReferences: pr.closingIssuesReferences.filter((ref) => !ref?.repository
+    || repoSlugEquals(`${ref.repository.owner?.login}/${ref.repository.name}`, repo)) };
+}
+
+const ISSUE_PARENT_QUERY = "query($owner:String!,$name:String!,$number:Int!){repository(owner:$owner,name:$name){issue(number:$number){parent{number repository{nameWithOwner}}}}}";
+
+/** gh args for one read of an issue's sub-issue parent; `gh issue view --json` has no parent field. */
+export function buildIssueParentGhArgs({ repo, number }) {
+  const { owner, name } = parseRepoSlug(repo);
+  return [
+    "api", "graphql",
+    "-f", `query=${ISSUE_PARENT_QUERY}`,
+    "-f", `owner=${owner}`,
+    "-f", `name=${name}`,
+    "-F", `number=${number}`,
+    "--jq", ".data.repository.issue.parent",
+  ];
+}
+
+/** The parent issue number when the parent lives in `repo`, else null. */
+export function parseIssueParent(node, repo) {
+  return Number.isInteger(node?.number) && node.number > 0 && repoSlugEquals(node.repository?.nameWithOwner, repo) ? node.number : null;
 }
 
 // ── view-issue ──────────────────────────────────────────────────────────
