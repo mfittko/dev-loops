@@ -55,7 +55,8 @@ size_band_below_min_loc (wloc < minLoc; merge assessment required in the results
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
 contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
-merge_condition_row (a matrix row that holds "operator's size approval" or "gate evidence at the final head"; the id is the 1-based row number; move the condition to the "Merge conditions, outside the checklist:" line after the matrix).
+merge_condition_row (a matrix row that holds "operator's size approval" or "gate evidence at the final head"; the id is the 1-based row number; move the condition to the "Merge conditions, outside the checklist:" line after the matrix),
+adr_required_read (an accepted record, uncited by the body, whose text names a forecast files= path (matched as a repo-relative literal string) or a registered rule ID cited in a valid AC / DoD matrix row (matched as a registered ID); a superseded record resolves to its superseder and an amended one to its in-force amenders; the id is the record number and detail holds the record file and the matched names; cite the record or dispose it in the results comment as "ADR NNNN" with the reason).
 ADR citation forms: "ADR NNNN", "ADR-<digits>" and docs/decisions/NNNN-*.md links.
 
 ${JQ_OUTPUT_USAGE}
@@ -160,7 +161,7 @@ export async function indexDecisionRecords(decisionsDir) {
     const state = /^Proposed\b/.test(root) ? "proposed" : /^Superseded by\b/.test(root) ? "superseded" : isAcceptedOrSuperseded(status) ? "accepted" : "unknown";
     // An Amends sentence may also open the Context section, so it joins the sentences the edge scan reads.
     const contextOpener = /^Amends\b[^\n]*/.exec(extractSection(rest, "Context") ?? "")?.[0] ?? "";
-    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status, contextOpener });
+    records.set(match[1], { id: match[1], file: name, state, statusLine: root, supersededBy: null, amends: new Set(), amendedBy: new Set(), status, contextOpener, text });
   }
   const addEdge = (amender, target) => {
     if (amender === target || !records.has(amender) || !records.has(target)) return;
@@ -229,6 +230,46 @@ export function lintAdrCitations(body, records) {
 }
 
 const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)\s+files=(\S+)\s*$/;
+
+// The accepted record a mention of `id` resolves to: a superseded record goes to its superseder, an amended one to each in-force amender. `seen` guards cycles.
+function latestAccepted(id, records, seen = new Set()) {
+  const record = records.get(id);
+  if (!record || seen.has(id)) return [];
+  seen.add(id);
+  if (record.state === "superseded") return record.supersededBy ? latestAccepted(record.supersededBy, records, seen) : [];
+  if (record.state !== "accepted") return [];
+  const amenders = inForceAmenders(id, record, records);
+  return amenders.length === 0 ? [id] : amenders.flatMap((amender) => latestAccepted(amender, records, seen));
+}
+
+/** One finding per accepted record that a naming record resolves to; a record names a forecast path or a registered, matrix-cited rule ID as a literal string. The grill reads it and cites or disposes it. */
+export function lintAdrRequiredReads(body, records, knownRuleIds = new Set()) {
+  const forecast = extractSection(stripFencedCode(body), "Size forecast") ?? "";
+  const matrix = detectAcDodMatrix(body);
+  const ruleText = matrix.found && matrix.valid ? matrix.rows.map((row) => `${row.criterion}\n${row.evidence}`).join("\n") : "";
+  // Rule names read tokens as lintRuleOwnerDocsInMatrix does, keeping only registered IDs.
+  const ruleNames = (ruleText.match(RULE_ID_CITATION_RE) ?? []).flatMap((token) => knownRuleIds.has(token) ? [token] : (token.match(RULE_ID_SHAPE_RE) ?? []).filter((id) => knownRuleIds.has(id)));
+  const pathNames = forecast.split(/\r?\n/).flatMap((line) => FORECAST_LINE_RE.exec(line)?.[3]?.split(",") ?? []).filter(Boolean);
+  const matchers = new Map([
+    ...pathNames.map((name) => [name, (text) => text.includes(name)]),
+    ...ruleNames.map((name) => [name, (text) => new RegExp(`(?<![A-Z0-9-])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![A-Z0-9-])`).test(text)]),
+  ]);
+  const names = new Set(matchers.keys());
+  const cited = citedAdrNumbers(body);
+  const hits = new Map();
+  for (const record of records.values()) {
+    for (const [name, matches] of matchers) {
+      if (!matches(record.text)) continue;
+      for (const id of latestAccepted(record.id, records)) {
+        if (cited.has(id)) continue;
+        const hit = hits.get(id) ?? hits.set(id, new Set()).get(id);
+        hit.add(name);
+      }
+    }
+  }
+  return [...hits].sort(([a], [b]) => Number(a) - Number(b))
+    .map(([id, matched]) => ({ kind: "adr_required_read", id, detail: { file: records.get(id).file, names: [...names].filter((name) => matched.has(name)) } }));
+}
 // One grammar claims a forecast attempt: a LIST ITEM (marker `-`, `*`, `+`, `N.`, `N)`) whose first token (ignoring `*`, `_`, backtick) is the word `forecast`, or that contains `wloc=` (spaces around `=` allowed). Non-list lines are never claimed. A claimed line that misses FORECAST_LINE_RE is reported, never dropped.
 const FORECAST_BULLET_RE = /^\s*(?:[-*+]|\d+[.)])\s+(?:[*_`]*forecast\b|.*wloc\s*=)/iu;
 
@@ -379,7 +420,7 @@ export async function lintSpec({ body, repoRoot }) {
   const decisionsDir = path.join(repoRoot, "docs", "decisions");
   const records = await indexDecisionRecords(decisionsDir);
   if (records) {
-    findings.push(...lintAdrCitations(body, records));
+    findings.push(...lintAdrCitations(body, records), ...lintAdrRequiredReads(body, records, rules.ids));
     checks.adrs = { status: "ran" };
   } else {
     checks.adrs = { status: "skipped", reason: `no decision records directory at ${decisionsDir}` };
