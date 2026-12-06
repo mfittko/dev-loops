@@ -2,9 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Enforces the commit-message contract AT COMMIT TIME: the opt-in
- * Claude-Session trailer, the no-bare-#N rule, and the conventional-commit
- * subject form were previously prose-only — nothing checked them, so a
+ * Enforces the commit-message contract AT COMMIT TIME: the no-bare-#N rule
+ * and the conventional-commit subject form were previously prose-only — nothing checked them, so a
  * non-compliant commit landed silently. Installed alongside the
  * default-branch guard (see default-branch-guard.mjs), through the same
  * ensure-worktree provisioning path, so it rides into every worktree too.
@@ -43,13 +42,11 @@ const GUARD_MARKER_LINE = new RegExp(`^// ${COMMIT_MSG_GUARD_MARKER}$`, "mu");
  * (string concatenation instead) — a literal backtick would otherwise close
  * THIS OUTER template early.
  */
-export function renderCommitMsgGuardHook({ requireClaudeSession = false } = {}) {
-  // Baked as a boolean literal: the hook reads no env or git config for it.
-  const requireSession = requireClaudeSession === true ? "true" : "false";
+export function renderCommitMsgGuardHook() {
   return String.raw`#!/usr/bin/env node
 // ${COMMIT_MSG_GUARD_MARKER}
-// Enforces the commit-message contract: the opt-in Claude-Session trailer,
-// no bare non-issue #<digits>, and a conventional-commit subject. A
+// Enforces the commit-message contract: no bare non-issue #<digits>, and a
+// conventional-commit subject. A
 // per-commit waiver line (${COMMIT_MSG_WAIVER_MARKER}) skips every check
 // below for a deliberate exception.
 import { readFileSync } from "node:fs";
@@ -81,24 +78,6 @@ if (
 if (/^${COMMIT_MSG_GUARD_MARKER}:allow\b/mu.test(message)) process.exit(0);
 
 const errors = [];
-
-// Baked at install time from the default branch's .devloops.
-const REQUIRE_CLAUDE_SESSION = ${requireSession};
-
-// omp sets OMPCODE=1 and also CLAUDECODE=1 for compatibility, and Codex run
-// from inside Claude Code inherits CLAUDECODE=1. Each has its own marker
-// (OMPCODE, CODEX_THREAD_ID) that outranks CLAUDECODE, so the session check
-// below applies only to a genuine Claude Code commit.
-const isCodex = (process.env.CODEX_THREAD_ID || "").trim() !== "";
-if (
-  REQUIRE_CLAUDE_SESSION &&
-  process.env.OMPCODE !== "1" &&
-  !isCodex &&
-  process.env.CLAUDECODE === "1" &&
-  !/^Claude-Session:\s*\S+/imu.test(message)
-) {
-  errors.push("missing required trailer: Claude-Session: <url> (e.g. Claude-Session: https://claude.ai/code/session_abc123)");
-}
 
 // A genuine "Closes #N" / "Fixes #N" / "Refs #N" reference (optionally a
 // comma/and-joined list, and optionally the trailer colon form "Closes: #N")
@@ -139,7 +118,7 @@ process.exit(0);
  *
  * @param {{ gitDir: string, hooksPathOverride?: string|null }} target
  */
-export function installCommitMsgGuard({ gitDir, hooksPathOverride = null, requireClaudeSession = false }) {
+export function installCommitMsgGuard({ gitDir, hooksPathOverride = null }) {
   const refuse = (reason) => ({ ok: false, installed: false, refreshed: false, skipped: true, reason });
 
   if (typeof hooksPathOverride === "string") {
@@ -172,7 +151,7 @@ export function installCommitMsgGuard({ gitDir, hooksPathOverride = null, requir
   // shared across worktrees, so a direct writeFileSync would be visible
   // mid-write to a concurrent install or a real commit racing this one.
   const tmpPath = path.join(hooksDir, `.commit-msg.tmp-${process.pid}-${Date.now()}`);
-  fs.writeFileSync(tmpPath, renderCommitMsgGuardHook({ requireClaudeSession }), { mode: 0o755 });
+  fs.writeFileSync(tmpPath, renderCommitMsgGuardHook(), { mode: 0o755 });
   fs.chmodSync(tmpPath, 0o755);
   fs.renameSync(tmpPath, hookPath);
 

@@ -1340,10 +1340,11 @@ test("the brief carries the worker rule block and a commit form with its rules",
   assert.equal(brief.workerRules, WORKER_RULE_BLOCK);
   assert.match(brief.commit.template, /^<type>\(<scope>\): <summary>\n/u);
   assert.match(brief.commit.template, /Refs #<issue>/u);
-  assert.match(brief.commit.template, /Co-Authored-By: Claude <model> <noreply@anthropic\.com>/u);
-  assert.match(brief.commit.template, /Claude-Session: <session-url>/u);
   const rules = brief.commit.rules.join("\n");
-  for (const fragment of ["feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build", "Closes, Fixes or Refs", "(#N)", "Co-Authored-By: Codex <model> <noreply@openai.com>", "PRE-PR-BEFORE-FIRST-PUSH", "commit locally and do not push before the pre-PR review record covers the head", "LOCAL-TEST-FIRST-COVERAGE"]) {
+  for (const text of [brief.commit.template, rules]) {
+    assert.doesNotMatch(text, /Co-Authored-By|Claude-Session/u);
+  }
+  for (const fragment of ["feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build", "Closes, Fixes or Refs", "(#N)", "PRE-PR-BEFORE-FIRST-PUSH", "commit locally and do not push before the pre-PR review record covers the head", "LOCAL-TEST-FIRST-COVERAGE"]) {
     assert.ok(rules.includes(fragment), `commit.rules names ${fragment}`);
   }
   const usage = await run(io(), ["--help"]);
@@ -1358,10 +1359,9 @@ test("a commit message filled from commit.template passes the real commit-msg gu
   assert.ok(types.length > 1);
   const fill = (summary, type = "fix") => commit.template
     .replace("<type>", type).replace("<scope>", "roles").replace("<summary>", summary)
-    .replace("<body>", "Explain the change.").replace("<issue>", "3098")
-    .replace("<model>", "Opus 5.5").replace("<session-url>", "https://claude.ai/code/session_abc123");
+    .replace("<body>", "Explain the change.").replace("<issue>", "3098");
   const guard = path.join(root, "commit-msg-guard.mjs");
-  await writeFile(guard, renderCommitMsgGuardHook({ requireClaudeSession: true }));
+  await writeFile(guard, renderCommitMsgGuardHook());
   const check = async (message) => {
     const file = path.join(root, "COMMIT_MSG");
     await writeFile(file, message);

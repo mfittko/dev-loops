@@ -4,6 +4,8 @@
 
 Accepted — 2026-08-30 ([issue 1867](https://github.com/mfittko/dev-loops/issues/1867))
 
+Amended by [ADR 3853](./3853-drop-claude-session-opt-in-and-loosening-trigger.md): the `commit-msg-guard-loosening` trigger type is removed.
+
 Enforces the presence half of [ADR-WORTHY-PERSIST](../../skills/docs/decision-record-contract.md) for a bounded set of mechanically detectable surfaces. The ADR-shape contract (numbering, sections, status, supersede-not-rewrite) and its validator are unchanged.
 
 ## Context
