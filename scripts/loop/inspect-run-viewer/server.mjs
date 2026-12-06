@@ -119,7 +119,17 @@ export async function runResolverForTarget(target, { repoRoot = process.cwd(), t
   // Read-only envelope preview: never claims and must render PRs the operator
   // does not own, so the ownership gate is bypassed like every inspection path.
   const env = { ...process.env, ...runContextEnv("viewer-operator-tool"), DEVLOOPS_OWNERSHIP_BYPASS: "1" };
-  const { stdout, stderr } = await execFileImpl("node", args, { cwd: repoRoot, timeout: timeoutMs, env });
+  let stdout;
+  let stderr;
+  try {
+    ({ stdout, stderr } = await execFileImpl("node", args, { cwd: repoRoot, timeout: timeoutMs, env }));
+  } catch (err) {
+    // A closed or merged PR has no coordinator envelope: startup refuses it with a typed pr_not_open reason.
+    let reason;
+    try { reason = JSON.parse(err?.stderr ?? "").reason; } catch { /* untyped failure */ }
+    if (reason === "pr_not_open") return null;
+    throw err;
+  }
   try {
     return JSON.parse(stdout);
   } catch (_err) {

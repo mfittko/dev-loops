@@ -72,6 +72,46 @@ test("explicit-empty reads settle ok:true with zero counts and none status", asy
   assert.equal(statuses.commitStatus, "none");
 });
 
+test("a lone cancelled check-run keeps the none reading with unsupportedCompleted", async () => {
+  const { checkRuns } = await observe(
+    stubRunChild({
+      checkRuns: { code: 0, stdout: JSON.stringify({ check_runs: [{ name: "platform-go", status: "completed", conclusion: "cancelled" }] }) },
+    }),
+  );
+  assert.equal(checkRuns.visibleSignal.status, "none");
+  assert.equal(checkRuns.visibleSignal.unsupportedCompleted, true);
+});
+
+test("two cancelled same-name runs both stay and read none with unsupportedCompleted", async () => {
+  const run = { name: "platform-go", status: "completed", conclusion: "cancelled" };
+  const { checkRuns } = await observe(
+    stubRunChild({ checkRuns: { code: 0, stdout: JSON.stringify({ check_runs: [run, run] }) } }),
+  );
+  assert.equal(checkRuns.visibleSignal.status, "none");
+  assert.equal(checkRuns.visibleSignal.unsupportedCompleted, true);
+  assert.equal(checkRuns.nonLoopDerivedCount, 2);
+});
+
+test("a cancelled run with an in-progress same-name twin reads pending", async () => {
+  const { checkRuns } = await observe(
+    stubRunChild({
+      checkRuns: {
+        code: 0,
+        stdout: JSON.stringify({
+          check_runs: [
+            { name: "platform-go", status: "completed", conclusion: "cancelled" },
+            { name: "platform-go", status: "in_progress", conclusion: null },
+          ],
+        }),
+      },
+    }),
+  );
+  assert.equal(checkRuns.visibleSignal.status, "pending");
+  assert.equal(checkRuns.fullSignal.unsupportedCompleted, false);
+  assert.equal(checkRuns.rawCount, 2);
+  assert.equal(checkRuns.nonLoopDerivedCount, 1);
+});
+
 test("loop-derived gate-evidence is excluded from counts and surfaced separately", async () => {
   const { checkRuns, statuses } = await observe(
     stubRunChild({

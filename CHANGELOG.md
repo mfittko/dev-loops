@@ -2,6 +2,27 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0-pre.2
+
+### Added
+
+- `loop startup` and the handoff envelope carry the target issue's same-repository sub-issue parent as `parentIssue` (#3181)
+- `dev-loops loop implementation-brief` lists tracked source and workflow files that name a touched module by repo-relative path under `importers` (#3407)
+- `dev-loops loop spec-lint` lists the accepted ADRs that name a forecast file or matrix rule ID as `adr_required_read` findings (#3769)
+
+### Changed
+
+- `emit-fixer-work-order.mjs` drops `--allowed-path`; every fixer work order carries `allowedPaths: ["."]` (#3407)
+- The commit-msg guard no longer requires a `Co-Authored-By` trailer on Claude or Codex commits (#3837)
+
+### Fixed
+
+- `loop startup` and `loop build-envelope` ignore PR closing references to another repository when they bind the target issue and check linked-issue ownership (#3181)
+- `loop startup` and `loop build-envelope` refuse a closed or merged PR with `pr_not_open` before any closing-issue selection, ownership read or claim (#3181)
+- `loop startup` refuses a PR whose body closes a same-repository issue that GitHub does not link, with `closing_reference_disagreement` (#3181)
+- A handoff now clears the lane's saved run id, so the next `loop startup --claim` in that worktree starts a fresh run (#3254)
+- `wait-pr-checks` settles when a cancelled CI job has a same-name job that passed on the same head (#3539)
+
 ## 1.1.0-pre.1
 
 ### Added

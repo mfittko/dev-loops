@@ -17,6 +17,14 @@ test("runResolverForTarget returns null without spawning for a foreign repo", as
   assert.equal(spawns, 0);
 });
 
+test("runResolverForTarget returns null for a typed pr_not_open refusal and rethrows other failures", async () => {
+  const rejecting = (stderr) => async () => { throw Object.assign(new Error("Command failed"), { stderr }); };
+  const base = { repoRoot: "/some/checkout", detectRepoSlugImpl: () => "owner/repo" };
+  const result = await runResolverForTarget({ repo: "owner/repo", pr: 5 }, { ...base, execFileImpl: rejecting(JSON.stringify({ error: "pr_not_open: PR #5 is merged", reason: "pr_not_open", detail: { state: "merged" } })) });
+  assert.equal(result, null);
+  await assert.rejects(runResolverForTarget({ repo: "owner/repo", pr: 5 }, { ...base, execFileImpl: rejecting("boom") }), /Command failed/);
+});
+
 test("runResolverForTarget runs the absolute script path built from import.meta.url", async () => {
   const calls = [];
   const result = await runResolverForTarget(

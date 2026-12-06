@@ -18,7 +18,7 @@ import { readFile } from "node:fs/promises";
 import { realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
 import { detectRepoSlug, normalizeRepoSlug } from "@dev-loops/core/github/repo-slug";
-import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText } from "../_core-helpers.mjs";
 import { requireTokenValue } from "../_cli-primitives.mjs";
@@ -53,6 +53,8 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   Runtime failures:
     { "ok": false, "error": "..." }
+  Typed refusals (pr_not_open: the live PR is no longer open):
+    { "ok": false, "error": "...", "recovery": "...", "reason": "...", "detail": { ... } }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -166,6 +168,14 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     }
     const { pr } = await viewPr({ repo, pr: prNumber,
       fields: "number,url,headRefName,headRefOid,headRepository,headRepositoryOwner,body,isDraft,state,mergedAt,closingIssuesReferences" });
+    // Check state before any worktree lookup: a closed PR's removed checkout must not mask pr_not_open.
+    if (!STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
+      const state = pr.mergedAt ? "merged" : String(pr.state ?? "").toLowerCase();
+      if (state !== "open") {
+        throw Object.assign(new Error(`pr_not_open: PR #${pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
+          { reason: "pr_not_open", detail: { state }, recovery: "operator" });
+      }
+    }
     const headRepo = `${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`;
     const branch = pr.headRefName;
     if (pr.number !== prNumber || typeof pr.url !== "string"
@@ -216,9 +226,10 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
       allWorktreePaths: entries.map((entry) => entry.path) });
     if (!isolation.ok) refuse("pr_worktree_not_isolated", `PR checkout failed worktree isolation: ${isolation.detail}`);
     // Association follows the branch; existing action checks own local versus pushed HEAD authority.
-    return { worktreeCwd: checkout, pr, repo };
+    // Closing references to another repository never bind the unit or feed the refinement read.
+    return { worktreeCwd: checkout, pr: keepSameRepoClosingRefs(pr, repo), repo };
   } catch (error) {
-    if (error?.refusal) throw error;
+    if (error?.refusal || error?.reason === "pr_not_open") throw error;
     refuse("pr_worktree_verification_failed", `Cannot verify the existing PR checkout: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -401,7 +412,9 @@ export async function runCli(
   } catch (err) {
     const msg = err?.refusal
       ? JSON.stringify({ ok: false, refusal: err.refusal, error: err.message })
-      : formatCliError(err);
+      : err?.reason
+        ? JSON.stringify({ ...JSON.parse(formatCliError(err)), reason: err.reason, detail: err.detail })
+        : formatCliError(err);
     stderr.write(`${msg}\n`);
     process.exitCode = 1;
   }

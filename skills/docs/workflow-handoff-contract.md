@@ -196,6 +196,7 @@ interface HandoffEnvelope {
     issue?: number;
     pr?: number;
     linkedPr?: number;
+    parentIssue?: number; // informational same-repository sub-issue parent; grants no authority, not part of unitBoundaries.resume
     branch?: string;
     phase?: string;
   };
