@@ -82,6 +82,7 @@ const CASES = [
   ["rg --pre-glob '*.gz' --pre x \"python3 -c\" docs | wc -l", true],
   ["rg -z \"node -e\" docs | wc -l", true],
   ["rg -nz \"node -e\" docs | wc -l", true],
+  ["rg -zA3 \"node -e\" docs | wc -l", true],
   ["rg --search-zip \"node -e\" docs | head -5", true],
   ["grep \"x\" f | node -e y", true],
   ["grep \"node -e\" skills | head -5; node -e y", true],

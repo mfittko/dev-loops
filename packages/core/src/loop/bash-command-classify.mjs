@@ -1472,7 +1472,7 @@ const overridesConfig = (seg) => seg.words.some((w) => /^(?:-c|--config)|alias\.
  * Structural rule, counted over the whole tree: the command is exactly one `cat`/`tee` heredoc segment, or one root `git commit` segment (bare head) holding exactly one substitution that holds exactly one `cat` segment that writes no file. A top-level `git commit -F -` is not a host. Anything else keeps every heredoc body visible, so a later segment or substitution that runs a written file never sees a blanked body.
  * The host must write no file, carry no env-assignment word and no `-c`/alias override (`substitutionIsInert`); `echo`/`printf` are not hosts. The `cat`/`tee` head is the bare name or a `/bin/` or `/usr/bin/` path, with no env-assignment word and no `<(`/`>(` anywhere in a word.
  * Every other body executes and stays visible.
- * HEADS is the alternation of bare head names a host may have (default `cat|tee`; the merge owner deny adds `jq`, issue 3786).
+ * HEADS is the alternation of bare head names a host may have (default `cat|tee`; the merge owner deny adds `jq`, see `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
  * @returns {object[]}
  */
 function dataHeredocs(segments, heads = "cat|tee") {
@@ -2111,14 +2111,14 @@ export function inlineInterpreterDenyDetail(command) {
 /** Whether segment X is an `rg` command with an option that runs a program: `--pre[=]`, `--pre-glob[=]`, `--search-zip`, or `-z` (alone or in a short cluster such as `-nz`). */
 function rgRunsProgram(x) {
   const words = x.words.filter((w) => !w.op).map((w) => w.value);
-  return words[0] === "rg" && words.some((w) => /^--pre(?:-glob)?(?:=|$)|^--search-zip$|^-[A-Za-z]*z[A-Za-z]*$/.test(w));
+  return words[0] === "rg" && words.some((w) => /^--pre(?:-glob)?(?:=|$)|^--search-zip$|^-[A-Za-z]*z/.test(w));
 }
 
 /**
  * Whether the quoted words of segment S are inert text. A quoted word is inert only behind a text head or a repo script runner; any other head keeps its quoted words visible (origin/main's raw split), so `git bisect run 'x; node -e y'` is still seen.
  * The head must be the bare name (no path, no env prefix) and the command must define no function, since either can rebind the name to a program that runs its quoted words.
  * One structural rule: the command must be a single top-level segment (no `;`, `&&`, `||`, `|`, newline), so no earlier segment can rebind PATH, define a function, or source a file, and no later segment can run what this one writes. The first word is the head, so an assignment word (`PATH=x grep …`) is never a text head.
- * One exception (ADR 3786): a pure pipeline, where every separator is `|` and every stage is a `grep`, `rg`, `cat`, `head`, `tail` or `wc` that passes the same per-stage checks and is not an `rg` stage that runs a program (`rgRunsProgram`), so no stage runs its arguments.
+ * One exception: a pure pipeline, where every separator is `|` and every stage is a `grep`, `rg`, `cat`, `head`, `tail` or `wc` that passes the same per-stage checks and is not an `rg` stage that runs a program (`rgRunsProgram`), so no stage runs its arguments.
  */
 function inertQuoteSegment(tok, s) {
   const stageOk = (x) => writeTargets(x).length === 0 && !x.words.some((w) => /\$\(|`|[<>]\(|\$\{[\s|]/.test(w.raw.replaceAll("\\\n", "")));

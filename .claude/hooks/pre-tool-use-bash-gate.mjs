@@ -146,14 +146,17 @@ function braceExpansions(value) {
 }
 
 // A word that moves tokens between segments (a pipe feeds `xargs`; the others run or define text built elsewhere): the whole-command rule applies.
-const INDIRECTION_WORD_RE = /^(?:xargs|parallel|eval|alias|source|\.)$/;
-// Per-segment rule (issue 3786): run `commandWriteKind` on each segment's own text and deny when any one matches.
+// A shell or interpreter runner (compared by basename) can run text built in another segment.
+const INDIRECTION_WORD_RE = /^(?:xargs|parallel|eval|alias|source|\.|sh|bash|zsh|dash|ksh|fish|node|bun|deno|python|python3|perl|ruby)$/;
+const isIndirectionWord = (value) => INDIRECTION_WORD_RE.test(value.split("/").pop());
+// Per-segment rule: run `commandWriteKind` on each segment's own text and deny when any one matches.
 // Whole-command fallback when a segment boundary cannot be trusted: incomplete parse, `$` or backtick (a variable can carry a token across segments),
-// a heredoc (its body is outside the segment text), or an indirection word. An over-cap brace word makes its segment return "body", so it denies too.
+// `*`, `?` or `[` (a glob can pass a flag), a heredoc (its body is outside the segment text), an indirection word (including a shell or interpreter runner),
+// or a segment command word that holds `/` (a path-run such as `./tmp/s`). An over-cap brace word makes its segment return "body", so it denies too.
 function segmentWriteKind(command) {
   const tok = tokenizeShellCommand(command);
-  const perSegment = !tok.incomplete && tok.segments.length > 1 && !/[$`]/.test(command)
-    && tok.segments.every((s) => s.heredocs.length === 0 && s.words.every((w) => !INDIRECTION_WORD_RE.test(w.value)));
+  const perSegment = !tok.incomplete && tok.segments.length > 1 && !/[$`*?[]/.test(command)
+    && tok.segments.every((s) => s.heredocs.length === 0 && !(s.words[0]?.value.includes("/")) && s.words.every((w) => !isIndirectionWord(w.value)));
   if (!perSegment) return commandWriteKind(command);
   return tok.segments.filter((s) => s.words.length).map((s) => commandWriteKind(command.slice(s.words[0].start, s.words.at(-1).end))).find(Boolean) ?? null;
 }
