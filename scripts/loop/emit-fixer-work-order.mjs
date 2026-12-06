@@ -730,7 +730,9 @@ async function emitPlan({
   const contracts = await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) })));
   const outputRef = path.join(dir, executionIdentity, "fixer-disposition.json");
   // PR-body items of a mixed act list (the plain list, or the list that rides a ci-failure source, after any operator focus extension) belong to the coordinator.
-  const prBodyItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter(isDeltaBodyItem)
+  // An item the operator closed with a defer or reject: decision is not applied (GATE-EXEC-OPERATOR-FOCUS).
+  const operatorClosed = closedFingerprints(operatorFocusRaw);
+  const prBodyItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter((item) => isDeltaBodyItem(item) && !operatorClosed.has(item.fingerprint))
     .map(({ fingerprint, summary, authorizedRemediation }) => ({ fingerprint, summary, ...(typeof authorizedRemediation === "string" && authorizedRemediation.trim() !== "" ? { authorizedRemediation } : {}) }));
   const repoRoot = resolveRepoRoot(cwd);
   const workOrder = {

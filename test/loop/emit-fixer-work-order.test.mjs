@@ -719,6 +719,24 @@ test("a mixed act list names the PR-body fingerprints as coordinator-owned and p
   });
 });
 
+test("a PR-body act item the operator closed with defer or reject: is left out of prBodyItems and the coordinator-owned sentence", async () => {
+  await withFixture(async ({ root, files, emit }) => {
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
+    const focusFile = path.join(root, "tmp", "focus.json");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: BODY_ITEM.fingerprint, decision: "defer" }, { fingerprint: FILELESS_ITEM.fingerprint, decision: "reject: out of scope" }] }));
+    const unit = await emit({ operatorFocusFile: focusFile });
+    assert.deepEqual(unit.prBodyItems, [{ fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary }]);
+    const { mutation } = unit.workOrder.executionRules;
+    assert.ok(mutation.endsWith(`: ${EMPTY_REMEDY_ITEM.fingerprint}`), mutation);
+    assert.ok(!mutation.includes(BODY_ITEM.fingerprint) && !mutation.includes(FILELESS_ITEM.fingerprint));
+    // Every PR-body item closed: no field and no sentence.
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM]));
+    const closed = await emit({ operatorFocusFile: focusFile });
+    assert.equal("prBodyItems" in closed, false);
+    assert.doesNotMatch(closed.workOrder.executionRules.mutation, /coordinator-owned/);
+  });
+});
+
 test("custom-root capture authenticates the canonical receipt and preserves the emission index", async () => {
   await withFixture(async ({ root, wt, emit }) => {
     const tmp = path.join(root, "tmp");
