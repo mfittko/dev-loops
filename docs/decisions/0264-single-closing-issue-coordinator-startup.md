@@ -6,6 +6,8 @@ Accepted — 2026-11-11 (https://github.com/mfittko/dev-loops/issues/3144#issuec
 
 Amended by [issue 3493](https://github.com/mfittko/dev-loops/issues/3493): when --issue n names one of several closing issues, the selector binds that issue; otherwise several closing issues refuse with the candidate list and a recovery command. Emission reads no --issue and accepts the startup-recorded issue while it is still one of the live closing issues; a secondary closing issue linked after startup is ownership-checked at the next startup.
 
+Amended by [3181](./3181-loop-target-model-edge-cases.md): the deferred edge cases (parent identity, foreign closing references, closed or merged PRs, body and link disagreement).
+
 ## Context
 
 [Issue 3144](https://github.com/mfittko/dev-loops/issues/3144) records PR startup losing its closing issue and assuming Copilot ownership, while issue startup derives different ownership and omits draft continuation. The approved slice keeps the existing target schema and lightweight authority checks.

@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
-import { addLocalOrigin, initGitFixture, runGitFixture, resolverTestEnv, writeGhStub, runNode as runNodeHelper } from "../_helpers.mjs";
+import { addLocalOrigin, DEFAULT_TEST_PR_BODY, initGitFixture, runGitFixture, resolverTestEnv, writeGhStub, runNode as runNodeHelper } from "../_helpers.mjs";
 
 import {
   expectedWorktreeBranchRef,
@@ -106,6 +106,86 @@ for (const strategy of ["review", "wait_watch"]) test(`build-handoff-envelope pr
     assert.deepEqual(envelope.target, { kind: "pr", repo: "o/r", pr: 42 });
     assert.deepEqual((await readFile(stub.ghLogPath, "utf8")).trim().split("\n").map(JSON.parse), expectedReads);
     assert.equal(Number(await readFile(stub.counterPath, "utf8")), expectedReads.length);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
+// Real startup on an open PR, then emission against the live PR read (`changePr` rewrites it).
+async function withPrStartup(prChanges, fn) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "build-envelope-pr-"));
+  try {
+    const repoDir = path.join(tempDir, "repo");
+    await mkdir(repoDir);
+    initGitFixture(repoDir, { branch: "main", remote: "https://github.com/o/r.git" });
+    const checkout = path.join(repoDir, "tmp/worktrees/dev-loops/pr-42");
+    runGitFixture(repoDir, ["worktree", "add", "-q", "-b", "pr-target", checkout]);
+    const bin = path.join(tempDir, "bin");
+    await mkdir(bin);
+    const pr = {
+      number: 42, url: "https://github.com/o/r/pull/42", state: "OPEN", isDraft: true, mergedAt: null,
+      headRefName: "pr-target", headRefOid: runGitFixture(checkout, ["rev-parse", "HEAD"]),
+      headRepository: { name: "r" }, headRepositoryOwner: { login: "o" },
+      author: { login: "someone-else" }, assignees: [], body: DEFAULT_TEST_PR_BODY, closingIssuesReferences: [], ...prChanges,
+    };
+    const stub = await writeGhStub(bin, [{ stdout: JSON.stringify(pr) }], { repeatLastOnOverflow: true });
+    const options = { cwd: checkout, env: { ...stub.env, ...resolverTestEnv() } };
+    const startup = await runNodeHelper(path.resolve("cli/index.mjs"), ["loop", "startup", "--pr", "42", "--no-reconcile"], options);
+    assert.equal(startup.code, 0, startup.stderr);
+    const resolved = JSON.parse(startup.stdout);
+    const input = await writeTempJson(tempDir, "startup.json", resolved);
+    await fn({
+      resolved,
+      build: () => runNode(["--input", input, "--repo", "o/r"], options),
+      changePr: (changes) => writeFile(stub.sequencePath, JSON.stringify([{ stdout: JSON.stringify({ ...pr, ...changes }) }])),
+    });
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+}
+
+test("build-handoff-envelope emits a foreign-only PR on the zero-issue path", async () => {
+  await withPrStartup({ closingIssuesReferences: [{ number: 900, repository: { name: "other", owner: { login: "x" } } }] }, async (f) => {
+    assert.equal(f.resolved.canonicalStateSummary.target.issue, null);
+    const built = await f.build();
+    assert.equal(built.code, 0, built.stderr);
+    const envelope = JSON.parse(built.stdout);
+    assert.deepEqual(envelope.target, { kind: "pr", repo: "o/r", pr: 42 });
+    assert.equal(envelope.specSource, "pr_body");
+  });
+}, 30000);
+
+for (const [state, changes] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
+  test(`build-handoff-envelope refuses with pr_not_open when the PR is ${state} after startup`, async () => {
+    await withPrStartup({}, async (f) => {
+      await f.changePr(changes);
+      const built = await f.build();
+      assert.equal(built.code, 1);
+      const refusal = JSON.parse(built.stderr);
+      assert.match(refusal.error, new RegExp(`^pr_not_open: PR #42 is ${state}`));
+      assert.equal(refusal.reason, "pr_not_open");
+      assert.deepEqual(refusal.detail, { state });
+      assert.equal(refusal.recovery, "operator");
+    });
+  }, 30000);
+}
+
+test("build-handoff-envelope carries target.parentIssue and leaves unitBoundaries.resume unchanged", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "build-handoff-envelope-parent-"));
+  try {
+    const plain = makeResolverOutput();
+    const withParent = makeResolverOutput();
+    withParent.bundle.activeArtifact = { ...withParent.bundle.activeArtifact, parentIssue: 40 };
+    const envelopes = [];
+    for (const [name, output] of [["plain.json", plain], ["parent.json", withParent]]) {
+      const result = await runNode(["--input", await writeTempJson(tempDir, name, output), "--repo", "owner/test-repo"]);
+      assert.equal(result.code, 0, result.stderr);
+      envelopes.push(JSON.parse(result.stdout));
+    }
+    assert.equal(Object.hasOwn(envelopes[0].target, "parentIssue"), false);
+    assert.deepEqual(envelopes[1].target, { kind: "issue", repo: "owner/test-repo", issue: 42, parentIssue: 40 });
+    assert.ok(envelopes[1].unitBoundaries?.resume);
+    assert.deepEqual(envelopes[1].unitBoundaries, envelopes[0].unitBoundaries);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
   }
