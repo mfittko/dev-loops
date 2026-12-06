@@ -5,9 +5,9 @@ import path from "node:path";
  * Enforces the commit-message contract AT COMMIT TIME: the no-bare-#N rule
  * and the conventional-commit subject form were previously prose-only —
  * nothing checked them, so a non-compliant commit landed silently. Installed
- * alongside the
- * default-branch guard (see default-branch-guard.mjs), through the same
- * ensure-worktree provisioning path, so it rides into every worktree too.
+ * alongside the default-branch guard (see default-branch-guard.mjs), through
+ * the same ensure-worktree provisioning path, so it rides into every worktree
+ * too.
  *
  * The rendered hook is a single self-contained Node script (ESM: this repo's
  * root package.json is `"type": "module"`, and Node resolves an

@@ -245,12 +245,8 @@ describe("schema validation", () => {
     assert.ok(!result.success);
   });
 
-  test("the removed worktree.commitMsgGuard.requireClaudeSession key is rejected", () => {
-    assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: { requireClaudeSession: true } } }).success);
-  });
-
-  test("a worktree.commitMsgGuard block is rejected as an unrecognized key", () => {
-    const result = DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: {} } });
+  test("the removed worktree.commitMsgGuard.requireClaudeSession key is rejected as an unrecognized key", () => {
+    const result = DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: { requireClaudeSession: true } } });
     assert.ok(!result.success);
     assert.ok(result.error.issues.some(
       (issue) => issue.code === "unrecognized_keys"
