@@ -245,11 +245,14 @@ describe("schema validation", () => {
     assert.ok(!result.success);
   });
 
-  test("worktree.commitMsgGuard.requireClaudeSession accepts only a boolean (#2605)", () => {
-    for (const value of [true, false]) {
-      assert.ok(DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: { requireClaudeSession: value } } }).success);
-    }
-    assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: { requireClaudeSession: "yes" } } }).success);
+  test("the removed worktree.commitMsgGuard.requireClaudeSession key is rejected as an unrecognized key", () => {
+    const result = DevLoopConfigSchema.safeParse({ version: 1, worktree: { commitMsgGuard: { requireClaudeSession: true } } });
+    assert.ok(!result.success);
+    assert.ok(result.error.issues.some(
+      (issue) => issue.code === "unrecognized_keys"
+        && issue.path.join(".") === "worktree"
+        && issue.keys.includes("commitMsgGuard"),
+    ));
   });
 
   test("S6: strategy is a bare enum (flattened, #1404) — an object value is rejected", () => {
