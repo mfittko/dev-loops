@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
-import { mkdir, mkdtemp, open, readFile, rename, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, open, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { constants as fsConstants, realpathSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -32,6 +32,7 @@ import {
   ensureLaneRunContext,
   NATIVE_PI_PARENT_SESSION_MARKER,
   NATIVE_PI_SESSION_MARKER,
+  resolveRunId,
   synthesizePiRunId,
 } from "@dev-loops/core/loop/run-context";
 
@@ -2379,6 +2380,111 @@ test("releaseAsyncRunnerOwnership releases the run-context lane's claim with no 
     const released = await releaseAsyncRunnerOwnership({ ...target, env: {}, cwd });
     assert.equal(released.status, "released", JSON.stringify(released));
     assert.equal(released.runId, runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a handoff deletes the lane run-context file so the successor mints a new run id and a late release is refused", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_recorded", JSON.stringify(handoff));
+    const next = ensureLaneRunContext({ env: {}, cwd });
+    assert.equal(next.minted, true);
+    assert.notEqual(next.runId, runId);
+    await claimRunnerOwnership({ ...target, runId: next.runId, cwd });
+    const late = await releaseRunnerOwnership({ ...target, runId, cwd });
+    assert.equal(late.error, "ownership_lost");
+    const { state } = await loadRunnerCoordinationState({ ...target, cwd });
+    assert.equal(state.activeRun.runId, next.runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("releaseAsyncRunnerOwnership keeps the lane run-context file so the lane still resolves its run id", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const released = await releaseAsyncRunnerOwnership({ ...target, env: {}, cwd });
+    assert.equal(released.status, "released", JSON.stringify(released));
+    const kept = JSON.parse(await readFile(path.join(cwd, ".pi", "dev-loop-run-context.json"), "utf8"));
+    assert.equal(kept.runId, runId);
+    assert.equal(resolveRunId({}, { cwd }), runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a handoff_noop after a release deletes the run-context file that holds its run id", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const released = await releaseAsyncRunnerOwnership({ ...target, env: {}, cwd });
+    assert.equal(released.status, "released", JSON.stringify(released));
+    assert.equal(resolveRunId({}, { cwd }), runId);
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_noop", JSON.stringify(handoff));
+    const next = ensureLaneRunContext({ env: {}, cwd });
+    assert.equal(next.minted, true);
+    assert.notEqual(next.runId, runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a handoff by a run id other than the file's run id leaves the run-context file", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await claimRunnerOwnership({ ...target, runId: "foreign-run", cwd });
+    const handoff = await handoffRunnerOwnership({ ...target, runId: "foreign-run", env: { DEVLOOPS_RUN_ID: "foreign-run" }, cwd });
+    assert.equal(handoff.status, "handoff_recorded", JSON.stringify(handoff));
+    const next = ensureLaneRunContext({ env: {}, cwd });
+    assert.equal(next.minted, false);
+    assert.equal(next.runId, runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
+test("a handoff keeps a run-context file behind a symlinked .pi directory and still reports handoff_recorded", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const elsewhere = await mkdtemp(path.join(os.tmpdir(), "runner-run-context-real-"));
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await rename(path.join(cwd, ".pi"), path.join(elsewhere, ".pi"));
+    await symlink(path.join(elsewhere, ".pi"), path.join(cwd, ".pi"));
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_recorded", JSON.stringify(handoff));
+    const kept = JSON.parse(await readFile(path.join(elsewhere, ".pi", "dev-loop-run-context.json"), "utf8"));
+    assert.equal(kept.runId, runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+    await rm(elsewhere, { recursive: true, force: true });
+  }
+});
+
+test("a handoff from a main checkout reports handoff_recorded and leaves the run-context file and its run id", async () => {
+  const cwd = realpathSync(await mkdtemp(path.join(os.tmpdir(), "runner-run-context-main-")));
+  const runId = "main-checkout-run";
+  const file = path.join(cwd, ".pi", "dev-loop-run-context.json");
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await mkdir(path.join(cwd, ".git"));
+    await mkdir(path.join(cwd, ".pi"));
+    const body = `${JSON.stringify({ runId, mintedAt: "2026-01-01T00:00:00.000Z" }, null, 2)}\n`;
+    await writeFile(file, body, "utf8");
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_recorded", JSON.stringify(handoff));
+    assert.equal(await readFile(file, "utf8"), body);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }

@@ -503,6 +503,29 @@ export function readRunContext({ root, fs = fsDefault }) {
 }
 
 /**
+ * Delete the lane's run-context file when it holds `runId`, so the next `--claim` mints a fresh id.
+ * Best-effort: a redirected path, another run id, no linked worktree or a failed delete leaves the file.
+ *
+ * @param {object} params
+ * @param {string} params.runId
+ * @param {string} params.cwd
+ * @param {typeof import("node:fs")} [params.fs]
+ * @returns {boolean} true when the file was deleted
+ */
+export function clearRunContextForRun({ runId, cwd, fs = fsDefault }) {
+  try {
+    const root = resolveRunContextRoot(cwd, { fs });
+    if (root === null || readRunContext({ root, fs })?.runId !== runId) return false;
+    const file = runContextPath(root);
+    assertNoRedirectedRunContext(file, fs);
+    fs.rmSync(file);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
  * Stamp `lastHeartbeatAt` on this lane's run-context file (stale-lane report, issue 1963).
  * Writes only in a linked worktree whose file `runId` equals the resolved run id, so the
  * read-only startup preview that `loop info` spawns never counts as lane activity. Keeps
