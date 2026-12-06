@@ -4,6 +4,8 @@
 
 Accepted — 2026-10-06 ([PR 2679](https://github.com/mfittko/dev-loops/pull/2679))
 
+Amended by [3843](./3843-amend-0123-stale-draft-gate-spec-digest-reroutes-draft-path.md): a stale draft_gate spec digest routes the draft path instead of `resolve_adr_tripwire`.
+
 ## Context
 
 Amends [0052](./0052-adr-tripwire-fail-closed.md): the tripwire stays fail-closed as 0052 defines it. This record only moves when the result is reported. Record 0052 stays unedited.
