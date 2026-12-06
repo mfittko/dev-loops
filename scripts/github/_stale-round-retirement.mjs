@@ -90,6 +90,16 @@ async function readBodyOnlySupersededDigest(ledgerPath, currentPrBodySha256) {
   }
 }
 
+/** The ledger's recorded `specAuthority.specDigest` when it is a string outside `loadedDigests`; null for an equal, missing or unreadable digest, so those keep the refusal. */
+async function readStaleSpecDigest(ledgerPath, loadedDigests) {
+  try {
+    const recorded = JSON.parse(await readSealed(ledgerPath))?.specAuthority?.specDigest;
+    return typeof recorded === "string" && !loadedDigests.includes(recorded) ? recorded : null;
+  } catch {
+    return null;
+  }
+}
+
 /** {@link readBodyOnlySupersededDigest} over a parsed ledger. The context writer, the detector and the retirement all read the condition here. */
 export function bodyOnlySupersededDigest(log, currentPrBodySha256) {
   if (!/^[0-9a-f]{64}$/.test(String(currentPrBodySha256)) || !/^[0-9a-f]{64}$/.test(String(log?.prBodySha256)) || log.prBodySha256 === currentPrBodySha256) return null;
@@ -130,6 +140,7 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
   // A proven stop under specDecisionOnly keeps the round: the judge re-runs on the existing fan-in ledger (ADR 3531).
   if (specDecisionOnly) return { retiredRound: null, rejudge: { pinnedDigest: stopped.pinnedDigest } };
   const supersededBodies = [];
+  const supersededSpecs = [];
   const seenMarkers = new Set();
   for (const root of verdictRoots) {
     const key = { repo, pr, gate, headSha: head, tmpRoot: root };
@@ -144,6 +155,12 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
       const priorBody = wholeRound || (Array.isArray(bodyReadingUnits) && bodyReadingUnits.length > 0) ? await readBodyOnlySupersededDigest(marker, currentPrBodySha256) : null;
       if (priorBody !== null) {
         supersededBodies.push({ marker, priorBody });
+        continue;
+      }
+      // A whole-round rebuild also retires a ledger whose recorded spec digest differs from every loaded one; the ledger stays as a retained round and every angle reruns.
+      const priorSpec = wholeRound && typeof currentSpecDigest === "string" ? await readStaleSpecDigest(marker, [currentSpecDigest, ...otherSpecDigests]) : null;
+      if (priorSpec !== null) {
+        supersededSpecs.push({ marker, priorSpec });
         continue;
       }
       return {
@@ -166,9 +183,11 @@ async function retireStaleRoundProbed({ repo, pr, gate, headSha, tmpRoot, verdic
     };
   }
   // The ledger moves first: a crash after it leaves a round with no live ledger, which the next rebuild retires as an ordinary stale round that reruns every unit (GATE-EXEC-BODY-ONLY-RERUN).
-  for (const { marker } of supersededBodies) await claimRetainedRound(marker, await nextRetainedPath(marker));
+  for (const { marker } of [...supersededBodies, ...supersededSpecs]) await claimRetainedRound(marker, await nextRetainedPath(marker));
   const reason = supersededBodies.length > 0
     ? `automatic: GATE-EXEC-BODY-ONLY-RERUN, every open act item is a PR-body item and the PR body changed (prBodySha256 ${shortDigest(supersededBodies[0].priorBody)} to ${shortDigest(currentPrBodySha256)}); the ledger is kept as a retained round`
+    : supersededSpecs.length > 0
+    ? `automatic: the posted verdict read a stale spec (specDigest ${shortDigest(supersededSpecs[0].priorSpec)} to ${shortDigest(currentSpecDigest)}); the ledger is kept as a retained round and the whole round reruns`
     : stopped
     ? `automatic: SPEC-AUTHORITY-HUMAN-DECISION-LAST-RESORT stopped the round and the spec changed (specDigest ${shortDigest(stopped.pinnedDigest)} to ${[currentSpecDigest, ...otherSpecDigests].map(shortDigest).join(" or ")}); no verdict was posted`
     : "automatic: the gate context was rebuilt or the round re-emitted at the same head before any verdict was recorded";

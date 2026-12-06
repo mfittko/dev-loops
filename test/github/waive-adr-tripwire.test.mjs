@@ -6,9 +6,10 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import { computeSpecDigest, requireSpecFromBody } from "@dev-loops/core/loop/spec-authority";
-import { isMatrixPathOnlySpecChange, parseWaiveAdrTripwireCliArgs, runCli, waiveAdrTripwire } from "../../scripts/github/waive-adr-tripwire.mjs";
+import { draftGateLedgerHead, isMatrixPathOnlySpecChange, parseWaiveAdrTripwireCliArgs, runCli, specDigestCurrency, waiveAdrTripwire } from "../../scripts/github/waive-adr-tripwire.mjs";
 import { hasSpikePrMarker } from "../../scripts/github/_spike-pr-marker.mjs";
 import { captureStream } from "../_helpers.mjs";
+import { PATH_ONLY_BODY, RECORDED_BODY } from "../fixtures/stale-spec-digest-bodies.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 
@@ -311,6 +312,32 @@ test("a matrix-path-only edit found in the issue edit history keeps the proof va
   const result = await run();
   assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(edits.length, 1);
+});
+
+test("the shared stale-spec body pair (also read by the detector) keeps the proof valid", async () => {
+  const { run } = harness({
+    fetchIssueBody: async () => PATH_ONLY_BODY,
+    readRecordedSpecDigest: async () => computeSpecDigest(requireSpecFromBody(RECORDED_BODY)),
+    fetchIssueBodyHistory: async () => [RECORDED_BODY],
+  });
+  const result = await run();
+  assert.equal(result.ok, true, JSON.stringify(result));
+});
+
+test("draftGateLedgerHead prefers the converged origin, then the carried origin, then the head", () => {
+  assert.equal(draftGateLedgerHead({ convergedFromHeadSha: "c", carriedFrom: "k" }, HEAD), "c");
+  assert.equal(draftGateLedgerHead({ carriedFrom: "k" }, HEAD), "k");
+  assert.equal(draftGateLedgerHead({}, HEAD), HEAD);
+  assert.equal(draftGateLedgerHead(undefined, HEAD), HEAD);
+});
+
+test("specDigestCurrency names how the recorded digest relates to the current body", async () => {
+  const run = (recordedDigest, history, issueBody = ISSUE_BODY) => specDigestCurrency({ recordedDigest, issueBody, triggerPaths: [CONTRACT], fetchHistory: history });
+  assert.deepEqual(await run(DIGEST, async () => []), { since: "current", historyError: "" });
+  assert.equal((await run(PRIOR_DIGEST, async () => [PRIOR_BODY])).since, "ok");
+  assert.equal((await run(PRIOR_DIGEST, async () => [PRIOR_BODY], ISSUE_BODY.replace("Nothing else changes.", "Something else."))).since, "edit_goes_beyond");
+  assert.equal((await run("sha256:stale", async () => [PRIOR_BODY])).since, "no_prior_revision");
+  assert.deepEqual(await run("sha256:stale", async () => { throw new Error("graphql failed"); }), { since: "history_unavailable", historyError: "graphql failed" });
 });
 
 test("a connector word plus a path (the issue 3366 edit) keeps the proof valid; a non-connector word refuses", async () => {
