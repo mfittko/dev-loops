@@ -1756,7 +1756,7 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
  * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
  * it). A foreign owner stops startup with `active_run_exists`; startup never takes over.
  */
-export async function withPrRunnerClaim(result, { pr, repo, cwd }) {
+async function withPrRunnerClaim(result, { pr, repo, cwd }) {
   const runId = result?.runContext?.runId;
   if (pr === undefined || typeof runId !== "string") return result;
   const claim = await claimRunnerOwnership({ repo, pr, runId, cwd });
