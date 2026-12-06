@@ -2,8 +2,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 /**
- * Enforces the commit-message contract AT COMMIT TIME (issue #1869): the
- * attribution trailers, the no-bare-#N rule, and the conventional-commit
+ * Enforces the commit-message contract AT COMMIT TIME: the opt-in
+ * Claude-Session trailer, the no-bare-#N rule, and the conventional-commit
  * subject form were previously prose-only — nothing checked them, so a
  * non-compliant commit landed silently. Installed alongside the
  * default-branch guard (see default-branch-guard.mjs), through the same
@@ -48,7 +48,7 @@ export function renderCommitMsgGuardHook({ requireClaudeSession = false } = {}) 
   const requireSession = requireClaudeSession === true ? "true" : "false";
   return String.raw`#!/usr/bin/env node
 // ${COMMIT_MSG_GUARD_MARKER}
-// Enforces the commit-message contract (issue #1869): attribution trailers,
+// Enforces the commit-message contract: the opt-in Claude-Session trailer,
 // no bare non-issue #<digits>, and a conventional-commit subject. A
 // per-commit waiver line (${COMMIT_MSG_WAIVER_MARKER}) skips every check
 // below for a deliberate exception.
@@ -62,7 +62,7 @@ import { readFileSync } from "node:fs";
 // git commit --fixup/--squash autosquash subject (fixup! ... / squash! ...)
 // is git/tooling-generated, not operator-authored prose, so each is exempt by
 // its own recognizable shape rather than forced through a conventional-commit
-// subject and trailers it was never meant to carry.
+// subject it was never meant to carry.
 const [, , msgPath] = process.argv;
 // git commit -v appends the diff below a scissors line (written with core.commentString, one or more
 // characters) and a translated explanation line that starts with the same prefix; only the text above
@@ -85,23 +85,19 @@ const errors = [];
 // Baked at install time from the default branch's .devloops.
 const REQUIRE_CLAUDE_SESSION = ${requireSession};
 
-// omp sets OMPCODE=1 and also CLAUDECODE=1 for compatibility. Its own marker
-// takes precedence: requiring Claude trailers there would misattribute work.
-// Codex run from inside Claude Code inherits CLAUDECODE=1, so a Codex marker
-// (CODEX_THREAD_ID) outranks it: Codex commits carry Codex attribution only.
-// Genuine Claude Code commits still require attribution; human commits do not.
-const isCodex = process.env.OMPCODE !== "1" && (process.env.CODEX_THREAD_ID || "").trim() !== "";
-if (isCodex) {
-  if (!/^Co-Authored-By:\s*Codex\s+.+\s+<noreply@openai\.com>\s*$/imu.test(message)) {
-    errors.push("missing required trailer: Co-Authored-By: Codex <model> <noreply@openai.com>");
-  }
-} else if (process.env.OMPCODE !== "1" && process.env.CLAUDECODE === "1") {
-  if (!/^Co-Authored-By:\s*Claude\s+.+\s+<noreply@anthropic\.com>\s*$/imu.test(message)) {
-    errors.push("missing required trailer: Co-Authored-By: Claude <model> <noreply@anthropic.com>");
-  }
-  if (REQUIRE_CLAUDE_SESSION && !/^Claude-Session:\s*\S+/imu.test(message)) {
-    errors.push("missing required trailer: Claude-Session: <url> (e.g. Claude-Session: https://claude.ai/code/session_abc123)");
-  }
+// omp sets OMPCODE=1 and also CLAUDECODE=1 for compatibility, and Codex run
+// from inside Claude Code inherits CLAUDECODE=1. Each has its own marker
+// (OMPCODE, CODEX_THREAD_ID) that outranks CLAUDECODE, so the session check
+// below applies only to a genuine Claude Code commit.
+const isCodex = (process.env.CODEX_THREAD_ID || "").trim() !== "";
+if (
+  REQUIRE_CLAUDE_SESSION &&
+  process.env.OMPCODE !== "1" &&
+  !isCodex &&
+  process.env.CLAUDECODE === "1" &&
+  !/^Claude-Session:\s*\S+/imu.test(message)
+) {
+  errors.push("missing required trailer: Claude-Session: <url> (e.g. Claude-Session: https://claude.ai/code/session_abc123)");
 }
 
 // A genuine "Closes #N" / "Fixes #N" / "Refs #N" reference (optionally a
