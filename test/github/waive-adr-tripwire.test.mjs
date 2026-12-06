@@ -636,3 +636,122 @@ test("keeps the spike marker as the last non-empty body line when writing the wa
   assert.equal(hasSpikePrMarker(edits[0].opts.body), true);
 });
 
+const OTHER = "skills/docs/other-contract.md";
+const otherTrigger = { evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: OTHER }] }) };
+
+test("--check on the passing harness returns the real run's line and makes no edit", async () => {
+  const realResult = await harness().run();
+  const { edits, deps } = harness();
+  const result = await waiveAdrTripwire({ ...OPTIONS, check: true }, deps);
+  assert.equal(result.ok, true);
+  assert.equal(result.action, "waiver_would_be_written");
+  assert.equal(result.line, realResult.line);
+  assert.deepEqual({ ...result, action: "waiver_written" }, realResult);
+  assert.equal(edits.length, 0);
+});
+
+const CHECK_REFUSALS = {
+  no_standing_authorization: { readStandingAuthorization: () => ({ inForce: false, state: "missing", detail: "none" }) },
+  base_fetch_failed: { fetchBaseBranch: () => { throw new Error("offline"); } },
+  contract_doc_not_in_matrix: otherTrigger,
+  spec_digest_mismatch: { readRecordedSpecDigest: async () => "sha256:stale" },
+  waiver_ineffective: { evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: CONTRACT }] }) },
+};
+for (const [reason, over] of Object.entries(CHECK_REFUSALS)) {
+  test(`--check returns the real run's ${reason} refusal and makes no edit`, async () => {
+    const real = await assertRefusal(over, reason);
+    const { edits, deps } = harness(over);
+    const result = await waiveAdrTripwire({ ...OPTIONS, check: true }, deps);
+    assert.deepEqual(result, real);
+    assert.equal(edits.length, 0);
+  });
+}
+
+test("the contract_doc_not_in_matrix refusal names the tolerated insertion; detail and missing are unchanged", async () => {
+  const result = await assertRefusal(otherTrigger, "contract_doc_not_in_matrix");
+  assert.ok(result.recovery.includes(`(see \`${OTHER}\`)`), result.recovery);
+  assert.match(result.recovery, /spec_digest_mismatch/u);
+  assert.match(result.recovery, /pr waive-adr-tripwire --repo o\/n --pr 9 --check/u);
+  assert.equal(result.detail, `contract doc(s) not named as a backticked path in a row of issue #7's AC / DoD matrix: ${OTHER}`);
+  assert.deepEqual(result.missing, [OTHER]);
+});
+
+test("the spec_digest_mismatch refusal names the tolerated edit for an edit beyond the tolerance and for no prior revision", async () => {
+  const beyond = ISSUE_BODY.replace("Nothing else changes.", "Something else.");
+  const beyondCase = { readRecordedSpecDigest: async () => PRIOR_DIGEST, fetchIssueBody: async () => beyond, fetchIssueBodyHistory: async () => [PRIOR_BODY] };
+  const beyondResult = await assertRefusal(beyondCase, "spec_digest_mismatch");
+  assert.match(beyondResult.recovery, /^restore every other spec string to the revision the gate recorded, keeping only an addition of the form/u);
+  assert.ok(beyondResult.recovery.includes(`(see \`${CONTRACT}\`)`), beyondResult.recovery);
+  const noPrior = await assertRefusal(historyOf(), "spec_digest_mismatch");
+  assert.match(noPrior.recovery, /^no prior revision of the spec has the recorded digest/u);
+  assert.match(noPrior.recovery, /tolerated edit cannot clear this/u);
+  assert.ok(noPrior.recovery.includes(`(see \`${CONTRACT}\`)`), noPrior.recovery);
+  for (const result of [beyondResult, noPrior]) {
+    assert.match(result.recovery, /loop gate-coordination --repo o\/n --pr 9/u);
+    assert.match(result.detail, /^the draft_gate recorded specDigest /u);
+  }
+});
+
+test("the edit_goes_beyond recovery names every trigger path", async () => {
+  const second = "skills/docs/second-contract.md";
+  const withSecond = ISSUE_BODY.replace("carries the rule text.", `carries the rule text, as does \`${second}\`.`);
+  const priorWithSecond = withSecond.replace(`\`${CONTRACT}\` carries`, "carries").replace(`\`${second}\``, "the second doc");
+  const result = await assertRefusal({
+    evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: CONTRACT }, { type: "contract-doc", path: second }] }),
+    readRecordedSpecDigest: async () => computeSpecDigest(requireSpecFromBody(priorWithSecond)),
+    fetchIssueBody: async () => withSecond.replace("Nothing else changes.", "Something else."),
+    fetchIssueBodyHistory: async () => [priorWithSecond],
+  }, "spec_digest_mismatch");
+  for (const path of [CONTRACT, second]) assert.ok(result.recovery.includes(`one per path in `) && result.recovery.split("one per path in ")[1].includes(path), result.recovery);
+});
+
+test("a stale pre_approval_gate digest names an operator action for a fresh pre_approval_gate round, not gate-coordination", async () => {
+  const result = await assertRefusal({ ...historyOf(), fetchDraftGateEvidence: async () => ({ preApprovalCurrentHeadClean: true }) }, "spec_digest_mismatch");
+  assert.match(result.detail, /^the pre_approval_gate recorded specDigest /u);
+  assert.ok(result.recovery.includes(`operator: request a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
+  assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
+});
+
+test("a stale draft_gate digest on a ready PR names an operator action, not gate-coordination", async () => {
+  const result = await assertRefusal({
+    ...historyOf(),
+    fetchPr: async () => ({ body: PR_BODY, headRefOid: HEAD, baseRefName: "main", isDraft: false, closingIssuesReferences: { nodes: [{ number: 7 }] } }),
+  }, "spec_digest_mismatch");
+  assert.ok(result.recovery.includes(`operator: request a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
+  assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
+});
+
+test("the contract_doc_not_in_matrix recovery covers every missing path", async () => {
+  const second = "skills/docs/second-contract.md";
+  const result = await assertRefusal({ evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: OTHER }, { type: "contract-doc", path: second }] }) }, "contract_doc_not_in_matrix");
+  assert.deepEqual(result.missing, [OTHER, second]);
+  assert.ok(result.recovery.includes(`(see \`${OTHER}\`)`), result.recovery);
+  assert.ok(result.recovery.includes(`for each path in ${OTHER}, ${second}`), result.recovery);
+});
+
+test("a failed history read keeps the spec_digest_mismatch refusal without a recovery", async () => {
+  const result = await assertRefusal({ ...historyOf(PRIOR_BODY), fetchIssueBodyHistory: async () => { throw new Error("graphql failed"); } }, "spec_digest_mismatch");
+  assert.equal(result.recovery, undefined);
+});
+
+test("CLI --check: parses the flag, prints success on stdout with exit 0, and lists the flag in --help", async () => {
+  assert.equal(parseWaiveAdrTripwireCliArgs(["--repo", "o/n", "--pr", "9", "--check"]).check, true);
+  assert.equal(parseWaiveAdrTripwireCliArgs(["--repo", "o/n", "--pr", "9"]).check, false);
+  const { edits, deps } = harness();
+  const stdout = captureStream();
+  const stderr = captureStream();
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "9", "--check"], { stdout, stderr, ...deps }), 0);
+  assert.equal(JSON.parse(stdout.get()).action, "waiver_would_be_written");
+  assert.equal(stderr.get(), "");
+  assert.equal(edits.length, 0);
+  const refusedOut = captureStream();
+  const refusedErr = captureStream();
+  assert.equal(await runCli(["--repo", "o/n", "--pr", "9", "--check"], { stdout: refusedOut, stderr: refusedErr, ...harness(otherTrigger).deps }), 1);
+  assert.equal(JSON.parse(refusedErr.get()).reason, "contract_doc_not_in_matrix");
+  assert.equal(refusedOut.get(), "");
+  const help = captureStream();
+  assert.equal(await runCli(["--help"], { stdout: help, stderr: captureStream() }), 0);
+  assert.match(help.get(), /--check/u);
+  assert.match(help.get(), /waiver_would_be_written/u);
+});
+
