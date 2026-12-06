@@ -442,8 +442,8 @@ test("sanctioned close-gate-findings invocations pass --allowed-refs <governing-
   const invocationDocs = [
     "skills/copilot-pr-followup/SKILL.md",
     ".claude/skills/copilot-pr-followup/SKILL.md",
-    "skills/docs/gate-review-sub-loop-contract.md",
-    ".claude/skills/docs/gate-review-sub-loop-contract.md",
+    "skills/docs/gate-fixer-contract.md",
+    ".claude/skills/docs/gate-fixer-contract.md",
   ];
   for (const relPath of invocationDocs) {
     assertGoverningIssueArgument(await readRepo(relPath), relPath);

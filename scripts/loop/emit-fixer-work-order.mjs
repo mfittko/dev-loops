@@ -77,7 +77,7 @@ const FIXER_REF_RE = /^fixer:([^/\s#]+\/[^/\s#]+)#(\d+):([0-9a-f]{40}|[0-9a-f]{6
 const FIXER_PHASES = ["full"];
 const PLAN_FILE = "fixer-emit-plan.json";
 // Pinned fixer contracts: the work order digest changes when one changes.
-const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-review-sub-loop-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
+export const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-fixer-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
 const VALIDATION_RULE = "Run targeted checks per skills/docs/validation-policy.md VALIDATE-TARGETED-FIRST: read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path, replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `dev-loops gate resolve-validation`; a local full-repository run goes only through `dev-loops gate resolve-validation`";
 // The mirror trees are the generator output; other .claude/ paths are hand-edited and stay outside this rule.

@@ -8,6 +8,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const COORDINATOR_DOCS = [
   "agents/dev-loop.agent.md",
@@ -16,7 +18,7 @@ const COORDINATOR_DOCS = [
   "skills/copilot-pr-followup/SKILL.md",
   "skills/docs/copilot-loop-operations.md",
   "skills/docs/merge-preconditions.md",
-  "skills/docs/gate-review-sub-loop-contract.md",
+  ...GATE_DOCS.map((name) => `skills/docs/${name}`),
 ];
 const ENV_PREFIXED_RUN_ID = /\bDEVLOOPS_RUN_ID=[^\s`]/;
 const EXPORTED_RUN_ID = /\bexport\s+DEVLOOPS_RUN_ID\b/;

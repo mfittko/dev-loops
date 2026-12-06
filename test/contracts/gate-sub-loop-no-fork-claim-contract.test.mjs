@@ -5,7 +5,7 @@ import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.
 test("fresh reviewer configuration routes to the neutral-context and source-read owner", async () => {
   const owner = "skills/docs/gate-review-sub-loop-contract.md";
   assertRuleOwned("GATE-EXEC-BUILD-ONCE-SEED", owner);
-  assertRuleOwned("GATE-EXEC-SOURCE-READ-WORKTREE", owner);
+  assertRuleOwned("GATE-EXEC-SOURCE-READ-WORKTREE", "skills/docs/gate-coordinator-fanout-contract.md");
   const reviewer = await readRepo("agents/review.agent.md");
   assert.equal(parseFrontmatter(reviewer).defaultContext, "fresh");
   assert.ok(extractRelativeMarkdownLinks(reviewer).some(({ rawTarget }) =>

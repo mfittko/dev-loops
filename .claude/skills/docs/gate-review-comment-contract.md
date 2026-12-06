@@ -29,7 +29,7 @@ verdict fields below. With `--findings-ledger`, the same review also carries the
 findings: locatable ones as its inline comments, the rest body-filed in full in the body list.
 Each finding carries an invisible fingerprint+disposition marker that `GATE-EXEC-FINDING-THREADS`
 reads back for cross-round suppression and deferral tracking
-([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#finding-threads-and-disposition)).
+([Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
 No separate verdict issue comment and no separate findings review is posted. Three exceptions exist:
 the opt-in findings comment (`gates.postFindingsComments`, `GATE-COMMENT-IDENTITY-DISJOINT`),
 the once-per-head untrusted-comments-skipped note (`<!-- dev-loops:untrusted-comments-skipped head=<sha> -->`,
@@ -85,7 +85,7 @@ marker never carries `disposition=deferred`, on any track: below the floor it ta
 track (an inline thread when locatable, a visible body entry otherwise). A folded finding creates
 NO gate-authored review thread and never enters `unresolvedGateThreadCount`
 (`GATE-EXEC-FINDING-THREADS`,
-[Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#finding-threads-and-disposition)).
+[Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition)).
 Lowering `inlineSeverityFloor` changes the no-disposition visibility rule and which locatable findings keep an inline thread on a create. The config schema rejects an
 out-of-vocabulary value, including `"high"`. An unrecognized severity fails OPEN (visible), whatever the judge disposition.
 `blockCleanOnFindingSeverities` semantics are unaffected: the verdict is computed upstream from the
@@ -406,7 +406,7 @@ Enforcement at write time and post time:
   check accepts the `overallVerdict` and, on a `--judge-verdict` run with a non-empty judge act
   list, the composed `findings_present` the log persists: the judge only adds
   `act`/`defer`/`reject` dispositions
-  ([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#phase-35--judge-relevance-disposition-1525)).
+  ([Gate judge rules](./gate-judge-contract.md#phase-35--judge-relevance-disposition-1525)).
   After a judge pass the log's `overallVerdict` and `verdict` are `findings_present` whenever the
   judge act list is non-empty (`blocked` stays `blocked`), so a verdict derived from the log is
   `findings_present`. The body-only post of `GATE-EXEC-NO-DEAD-END` still posts `clean` for a fully judged round; a round with an unjudged finding keeps the ledger `overallVerdict`, which is `findings_present` after a judge pass with open act items. A non-review write without `--judge-verdict` refuses `judge_verdict_required`
@@ -435,10 +435,10 @@ Enforcement at write time and post time:
 ## Disposition ledger
 
 `GATE-EXEC-DISPOSITION-LEDGER` owns durable-ledger sequencing and content
-([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#disposition-ledger-and-durable-logging)).
+([Gate fixer rules](./gate-fixer-contract.md#disposition-ledger-and-durable-logging)).
 The visible PR comment is a summary for auditability; the disposition ledger is the
 complete durable record. `GATE-EXEC-FINDING-THREADS` and `GATE-EXEC-THREAD-DISPOSITION`
-([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#finding-threads-and-disposition))
+([Gate fixer rules](./gate-fixer-contract.md#finding-threads-and-disposition))
 own finding threads on the round's own review, and `GATE-EXEC-DEFERRAL-RECORD` owns a deferred
 finding's record.
 
@@ -461,7 +461,7 @@ satisfies the gate.
 ## Behavior requirements
 
 `GATE-EXEC-POST-BEFORE-FIX` owns post-before-fix ordering for both gate boundaries
-([Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger)).
+([Gate coordinator rules](./gate-coordinator-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger)).
 
 ### Draft gate (`draft_gate`) comment requirements
 

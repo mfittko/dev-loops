@@ -13,6 +13,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -57,7 +58,7 @@ test("agents/judge.agent.md leaves the low and nit cap outcomes to GATE-EXEC-LOW
 });
 
 test("the Phase 3.5 judge contract states no severity auto-defer and adjudicates every finding on merits", async () => {
-  const text = await read("skills/docs/gate-review-sub-loop-contract.md");
+  const text = await read("skills/docs/gate-judge-contract.md");
   const section = parseMarkdownSections(text).find(({ bodyLines }) =>
     bodyLines.includes("<!-- rule: GATE-EXEC-JUDGE-PHASE -->"));
   assert.ok(section, "expected the GATE-EXEC-JUDGE-PHASE section");
@@ -76,7 +77,7 @@ const lowDeferGrants = (text) => sentences(text).filter((s) => /from round 1/i.t
 const unexemptedGrants = (text) => lowDeferGrants(text).filter((s) => !(s.includes("`act`") && s.includes("reproduction")));
 
 test("the sub-loop contract carries no round-1 low-defer grant (any reintroduced grant must exempt a judge-acted low)", async () => {
-  const text = await read("skills/docs/gate-review-sub-loop-contract.md");
+  const text = (await Promise.all(GATE_DOCS.map((name) => read(`skills/docs/${name}`)))).join("\n\n");
   assert.deepEqual(lowDeferGrants(text), []);
   assert.deepEqual(unexemptedGrants(text), []);
   // Reworded positive: the exception travels with the allowance in any phrasing.
@@ -99,7 +100,7 @@ test("the operational fixer instructions exempt a judge-acted low from the round
 // --- Calibration half (AC3): a real correctness/fail-open is not labeled low ---
 
 test("the sub-loop contract severity classification calibrates a real correctness/fail-open defect to at least medium", async () => {
-  const text = await read("skills/docs/gate-review-sub-loop-contract.md");
+  const text = await read("skills/docs/gate-coordinator-contract.md");
   assertClaims(text, [["CONSEQUENCE", "correctness", "reachable path", "at least `medium`", "never `low`"]], "contract severity calibration");
 });
 
