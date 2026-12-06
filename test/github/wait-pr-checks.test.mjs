@@ -192,6 +192,48 @@ test("wait-pr-checks exits 0 with status success when all checks pass", async ()
   );
 });
 
+test("wait-pr-checks settles success when a cancelled job has a successful same-name twin", async () => {
+  const sha = "sha-twin";
+  const run = (id, suiteId, conclusion) => ({
+    id,
+    name: "platform-go",
+    head_sha: sha,
+    status: "completed",
+    conclusion,
+    started_at: "2026-11-23T10:00:00Z",
+    completed_at: "2026-11-23T10:05:00Z",
+    app: { slug: "github-actions" },
+    check_suite: { id: suiteId },
+  });
+  const rollup = (conclusion) => ({
+    __typename: "CheckRun",
+    name: "platform-go",
+    status: "COMPLETED",
+    conclusion,
+    workflowName: "ci",
+  });
+  const view = JSON.stringify({ headRefOid: sha, statusCheckRollup: [rollup("CANCELLED"), rollup("SUCCESS")] });
+  await withPollingGh(
+    [
+      { stdout: view },
+      { stdout: JSON.stringify([{ total_count: 2, check_runs: [run(1, 11, "cancelled"), run(2, 12, "success")] }]) },
+      { stdout: JSON.stringify([{ state: "pending", total_count: 0, statuses: [] }]) },
+    ],
+    async (runChild) => {
+      const stdout = makeStream();
+      const code = await runCli(
+        ["--repo", "owner/repo", "--pr", "7", "--poll", "1", "--timeout", "5"],
+        { stdout, stderr: makeStream(), env: {}, ghCommand: "gh", runChild, delayImpl: async () => {}, now: () => 1_000 },
+      );
+      assert.equal(code, 0);
+      const result = JSON.parse(stdout.text());
+      assert.equal(result.status, "success");
+      assert.equal(result.ciStatus, "success");
+      assert.equal(result.settled, true);
+    },
+  );
+});
+
 test("wait-pr-checks exits 1 immediately with status failure when a check fails", async () => {
   await withGhStub(
     [
