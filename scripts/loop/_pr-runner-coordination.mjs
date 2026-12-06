@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 import process from "node:process";
 import { normalizeRepoSlug as coreNormalizeRepoSlug, parseRepoSlugParts } from "@dev-loops/core/github/repo-slug";
-import { resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
+import { clearRunContextForRun, resolveRunId, resolveRuntimeHarness } from "@dev-loops/core/loop/run-context";
 import { renderCliText } from "@dev-loops/core/loop/cli-command";
 import { WATCH_KINDS } from "@dev-loops/core/loop/watcher-exclusivity";
 import {
@@ -858,6 +858,7 @@ export async function releaseRunnerOwnership({
       history: [...state.history, { type: "release", runId: normalizedRunId, at: now }],
     };
     await saveRunnerStateFile(resolvedPath, nextState);
+    clearRunContextForRun({ runId: normalizedRunId, cwd });
     return {
       ok: true,
       status: "released",
@@ -915,6 +916,7 @@ export async function handoffRunnerOwnership({
       history: [...state.history, { type: "handoff", runId: verifiedRunId, at: now }],
     };
     await saveRunnerStateFile(resolvedPath, nextState);
+    clearRunContextForRun({ runId: verifiedRunId, cwd });
     return { ok: true, status: "handoff_recorded", ...target, activeRun: null,
       previousRun: nextState.previousRun, exitSignals: nextState.exitSignals };
   });
