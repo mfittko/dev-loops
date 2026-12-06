@@ -1489,6 +1489,20 @@ test("ensure: re-attaching a left-behind local branch fast-forwards it to the ba
   }
 });
 
+test("ensure: --base HEAD resolves in the main checkout, so a behind branch really fast-forwards", async () => {
+  const repo = makeRepo();
+  try {
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3902 });
+    repo.git("worktree", "remove", "--force", first.path);
+    const mainSha = advanceMain(repo.git, "next");
+    const res = await ensureWorktree({ repoRoot: repo.root, issue: 3902, base: "HEAD" }, { installDeps: () => ({ ok: true }) });
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(repo.git("-C", res.path, "rev-parse", "HEAD").trim(), mainSha);
+  } finally {
+    repo.cleanup();
+  }
+});
+
 // A left-behind local branch (no own commits) forked from its remote branch, which main has since
 // merged through a merge commit: the fast-forward resolves the fork, so no `diverged` is reported.
 function makeMergedRemoteFork(issue) {
