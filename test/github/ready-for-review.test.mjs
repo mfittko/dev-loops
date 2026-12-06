@@ -672,7 +672,7 @@ test("#2381: the refusal text for an open nit thread names the close-gate-findin
     assert.equal(result.code, 1);
     assert.match(result.stderr, /1 open nit thread\(s\): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/i);
     assert.doesNotMatch(result.stderr, /rerun close-gate-findings/i);
-    assert.match(result.stderr, /a fixed act nit closes through the fixed-act close at the next gate round/);
+    assert.match(result.stderr, /a fixed act nit closes through the fixed-act close at the next clean gate verdict post/);
     assert.doesNotMatch(result.stderr, /open defect thread\(s\)/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
   } finally {
@@ -722,8 +722,8 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.match(all, /2 open defect thread\(s\)/);
   assert.match(all, /whose judge disposition is ambiguous or unrecorded needs an operator decision/);
   assert.match(all, /a question the judge deferred \(ADR 0345\) is closed by that same close/);
-  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next settled gate round does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
-  assert.match(all, /a fixed act nit closes through the fixed-act close at the next gate round; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs/);
+  assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
+  assert.match(all, /a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs/);
   assert.match(all, /an unjudged thread needs a judge rerun, except a pr_body act thread/);
   assert.doesNotMatch(all, /left undisposed/);
   const fallback = describeUnresolvedGateThreadReasons({ question: 0, nit: 0, other: 0 }, 5);

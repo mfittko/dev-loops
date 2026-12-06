@@ -656,8 +656,8 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
   const reviewHeads = new Map();
   for (const e of Array.isArray(provenance?.perAngle) ? provenance.perAngle : []) {
     if (!e || typeof e.angle !== "string") continue;
-    if (!e.carriedFromHead) reviewHeads.set(e.angle, headSha);
-    else if (e.carriedVerdict === "clean" && typeof e.carriedFromHead === "string") reviewHeads.set(e.angle, e.carriedFromHead);
+    if (e.carriedFromHead === undefined) reviewHeads.set(e.angle, headSha);
+    else if (!reviewHeads.has(e.angle) && e.carriedVerdict === "clean" && typeof e.carriedFromHead === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(e.carriedFromHead)) reviewHeads.set(e.angle, e.carriedFromHead);
   }
   const { closed, dispositionFailures } = await runActClosePass(
     { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
@@ -670,6 +670,8 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
       for (const memberFp of fps) {
         if (findings.some((f) => f && findingFingerprintMatches(f, memberFp))) return false;
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: reviewHead, tmpRoot, repoRoot, fp: memberFp }))) return false;
+        // A carried angle also needs the act evidence to sit at a head other than the current one, so a same-head act ledger keeps the thread open.
+        if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp: memberFp }))) return false;
       }
       return reviewHead;
     },

@@ -2359,7 +2359,7 @@ const FRESH_PERF = { perAngle: [{ angle: "perf", reviewer: "review-a" }] };
 // clean ledger sits between the act ledger and the current head (the PR 3846 shape, ADR 3852).
 const MID_HEAD = "d".repeat(40);
 
-async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false, gate = "draft_gate", angle, carried }, check) {
+async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {}, verdict = "findings_present", provenance = FRESH_PERF, ledgerFindings = [], threads, ambiguousSibling = false, gate = "draft_gate", angle, carried, sameHeadAct = false }, check) {
   const actFinding = angle ? { ...FIXED_ACT_FINDING, angle } : FIXED_ACT_FINDING;
   if (angle) provenance = { perAngle: [{ angle, reviewer: "review-a" }] };
   const thread = threads ?? [openWfnThread({ commentId: 6004, fp: fingerprintFinding(actFinding), angle })];
@@ -2373,7 +2373,10 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       const a = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
       runGitFixture(repoRoot, ["commit", "-q", "--allow-empty", "-m", "fix"]);
       const b = runGitFixture(repoRoot, ["rev-parse", "HEAD"]);
-      if (carried) provenance = { perAngle: [{ angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : MID_HEAD, carriedVerdict: carried.verdict ?? "clean" }] };
+      if (carried) {
+        const entry = { angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : MID_HEAD, carriedVerdict: carried.verdict ?? "clean" };
+        provenance = { perAngle: carried.afterFresh ? [{ angle: entry.angle, reviewer: "review-a" }, entry] : [entry] };
+      }
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
       await mkdir(findingsDir, { recursive: true });
@@ -2385,6 +2388,9 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       );
       if (carried?.from === "M") {
         await writeFile(path.join(findingsDir, `${gate}-${MID_HEAD}.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: MID_HEAD, verdict: "clean", loggedAt: "2026-09-11T00:00:00.000Z", findings: carried.midFindings ?? [] }), "utf8");
+      }
+      if (sameHeadAct) {
+        await writeFile(path.join(findingsDir, `${gate}-${b}.round-1.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: b, verdict: "findings_present", loggedAt: "2026-09-12T00:00:00.000Z", findings: [{ ...actFinding, judgeDisposition: "act", judgeRationale: "fix it" }] }), "utf8");
       }
       if (ambiguousSibling) {
         await writeFile(path.join(findingsDir, `${gate}-${a}.round-2.json`), JSON.stringify({ repo: REPO, pr: PR, gate, headSha: a, verdict: "findings_present", findings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "reject", judgeRationale: "no" }] }), "utf8");
@@ -2414,7 +2420,7 @@ const FIXED_ACT_LEAVE_OPEN = [
   ["the act ledger records no head", { priorHead: "none" }],
   ["the current round is blocked", { verdict: "blocked" }],
   ["the current round has no provenance for the angle", { provenance: null }],
-  ["the angle is carried from an earlier head", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "a".repeat(40) }] } }],
+  ["the angle is carried with no carriedVerdict", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "a".repeat(40) }] } }],
   ["the current ledger raises the finding again", { ledgerFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act" }] }],
   ["the prior act carries remedyKind evidence_only", { priorFinding: { remedyKind: "evidence_only" } }],
   ["the prior disposition is reject", { priorFinding: { judgeDisposition: "reject" } }],
@@ -2431,14 +2437,21 @@ test("the fixed-act close resolves a thread whose angle the clean round carried 
   await fixedActCase({ verdict: "clean", carried: { from: "M" } }, { ...closesWith(1), replyIncludes: [`head ${MID_HEAD}`] });
 });
 
+// A carried entry after a fresh entry for the same angle never overwrites the fresh review head: the mid ledger acts on the fingerprint, so an overwrite would keep the thread open.
+test("the fixed-act close keeps the fresh review head when a carried entry for the same angle follows it", async () => {
+  await fixedActCase({ verdict: "clean", carried: { from: "M", afterFresh: true, midFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] } }, closesWith(1));
+});
+
 const FIXED_ACT_CARRIED_LEAVE_OPEN = [
   ["the carried head is the act round's own head", { carried: { from: "A" } }],
   ["the carried verdict is not clean", { carried: { from: "M", verdict: "findings_present" } }],
   ["the carried head's ledger carries the fingerprint as act", { carried: { from: "M", midFindings: [{ ...FIXED_ACT_FINDING, judgeDisposition: "act", judgeRationale: "fix it" }] } }],
+  ["a same-head act ledger written after the carried head's ledger exists", { carried: { from: "M" }, sameHeadAct: true }],
+  ["the carried head is not a full hex SHA", { provenance: { perAngle: [{ angle: "perf", carriedFromHead: "HEAD~1", carriedVerdict: "clean" }] } }],
 ];
 for (const [name, options] of FIXED_ACT_CARRIED_LEAVE_OPEN) {
   test(`the fixed-act close leaves the thread open when ${name}`, async () => {
-    await fixedActCase({ verdict: "clean", ...options }, { closes: false, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.equal(result.unresolvedGateThreadCount, 1); } });
+    await fixedActCase({ verdict: "clean", ...options }, { closes: false, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.equal(result.unresolvedGateThreadCount, 1); assert.deepEqual(result.dispositionFailures ?? [], []); } });
   });
 }
 

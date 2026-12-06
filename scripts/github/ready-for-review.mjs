@@ -113,7 +113,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const reasons = [];
   if (question > 0) {
     reasons.push(
-      `${question} question thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next settled gate round does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
+      `${question} question thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
     );
   }
   if (nit > 0) {
@@ -123,13 +123,13 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // the next gate round does not raise again; gate-review-sub-loop-contract.md,
     // NON_DEFECT_SEVERITIES in gate-fanin.mjs). An unjudged nit needs a judge rerun.
     reasons.push(
-      `${nit} open nit thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next gate round; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs`,
+      `${nit} open nit thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs`,
     );
   }
   if (other > 0) {
     // A judge-rejected or judge-deferred medium or low, and an evidence-only
-    // judge act, is closed by a close-gate-findings rerun (ADR 0144). An
-    // act thread closes through the fixed-act close at the next gate round once
+    // judge act, is closed by the close of the next clean gate verdict post (ADR 0144). An
+    // act thread closes through the fixed-act close at that post once
     // its fix is pushed; an unjudged thread needs a judge rerun. Only a
     // judge-rejected high is cleared by neither remedy and stays on the
     // operator path.

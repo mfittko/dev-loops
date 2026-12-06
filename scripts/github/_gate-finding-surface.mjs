@@ -1641,7 +1641,8 @@ export async function findJudgeDispositionForFingerprint({ repo, pr, gate, headS
 
 // GATE-EXEC-THREAD-DISPOSITION: the one prior-act test of the fixed-act close and of the coordinator's route to it. True when the newest
 // ledger of `gate` that carries `fp` is a judge `act` code finding (no remedy kind) recorded at a head other than `headSha` (a push or a
-// rebase moved the head). Both callers pass the gate whose round runs next, so the route predicts exactly what that round's close reads.
+// rebase moved the head). Both callers pass the gate whose round runs next. The close passes the angle's review head (the carried head for a
+// carried angle) and also the current head; the coordinator route passes the current head.
 export async function isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp }) {
   const prior = await findJudgeDispositionForFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp });
   return Boolean(prior && !prior.ambiguous && prior.disposition === "act" && !prior.remedyKind && prior.headSha && prior.headSha.toLowerCase() !== headSha.toLowerCase());

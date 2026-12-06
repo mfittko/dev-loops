@@ -10,7 +10,7 @@ Amends [ADR 3651](./3651-close-gate-threads-after-a-fix-pass.md) for the fresh-r
 
 ADR 3651 keeps the fresh-round condition of the fixed-act close: the current round must have reviewed the thread's angle fresh. A `findings_present` verdict post runs no close. The clean round is the only round whose verdict post runs the close.
 
-On PR 3846 the clean round carried the input-validation angle from an earlier head (`carriedFromHead`, `carriedVerdict: clean`). That angle had run fresh and clean at a head after the act round. The close skipped the thread, `pr ready-for-review` refused, and no agent route led out, because the classifier denies `close-gate-findings.mjs` for agents. The operator resolved the thread by hand.
+On PR 3846 the clean round carried the input-validation angle from an earlier head (`carriedFromHead`, `carriedVerdict: clean`). That angle had run fresh or been carried clean at a head after the act round. The close skipped the thread, `pr ready-for-review` refused, and no agent route led out, because the classifier denies `close-gate-findings.mjs` for agents. The operator resolved the thread by hand.
 
 Source: [issue 3852](https://github.com/mfittko/dev-loops/issues/3852).
 
@@ -18,10 +18,11 @@ Source: [issue 3852](https://github.com/mfittko/dev-loops/issues/3852).
 
 1. The fixed-act close accepts an angle reviewed fresh in the current round, or carried with `carriedVerdict: clean` from a head other than the act ledger's head.
 2. The review head of an angle is the current head for a fresh angle and `carriedFromHead` for a carried angle. The pass runs the existing newest-act-ledger check against the review head instead of the current head.
-3. The current-ledger and act-disposition conditions stay. A thread whose fingerprint the current ledger carries, or whose newest ledger carrying it sits at the review head, stays open.
-4. The fixed-act reply names the review head as the head whose round did not raise the finding again.
-5. The close reads ledger evidence only. It reads no fixer handoff record and checks no fix-commit containment.
-6. The `pr ready-for-review` refusal names the close that the next clean gate verdict post runs through the dev-loop gate route, and no manual `close-gate-findings` run.
+3. The current-ledger and act-disposition conditions stay. A thread whose fingerprint the current ledger carries, or whose newest ledger carrying it sits at the review head or at the current head, stays open.
+4. A carried head counts only as a full 40- or 64-hex SHA, and a carried entry never overrides a fresh entry for the same angle.
+5. The fixed-act reply names the review head as the head whose round did not raise the finding again.
+6. The close reads ledger evidence only. It reads no fixer handoff record and checks no fix-commit containment.
+7. The `pr ready-for-review` refusal names the close that the next clean gate verdict post runs through the dev-loop gate route, and no manual `close-gate-findings` run.
 
 Rejected: a close keyed on the fixer handoff record (an ephemeral claim of the fixer that adds no evidence beyond a clean review at a later head), a close on `findings_present` posts (it changes the post contract and does not help when the clean round carries the angle), and an agent-runnable `close-gate-findings` command (it routes around the classifier denial and leaves the skip in place).
 
