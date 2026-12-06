@@ -647,26 +647,40 @@ async function runEvidenceOnlyClosePass({ repo, pr, gate, headSha, round, thread
 
 // Fixed act close (GATE-EXEC-THREAD-DISPOSITION): the full-phase fix pass posts no reply and resolves no thread, so a
 // later round that judged the fix closes the thread of a judge-act code finding it does not raise again. Only a settled round
-// (verdict clean or findings_present) that freshly reviewed the thread's angle counts, and only prior-ledger act evidence whose
-// head differs from the current head (a push or a rebase moved it after the act round). A marker the current ledger still
+// (verdict clean or findings_present) that reviewed the thread's angle fresh or carried it clean counts, and only prior-ledger act evidence whose
+// head differs from the angle's review head and from the current head (a push or a rebase moved it after the act round). A marker the current ledger still
 // carries stays with the fixer, and the two remedy kinds above keep their own passes.
 async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, verdict, provenance, allowedRefs = [] }, gh) {
   if (verdict !== "clean" && verdict !== "findings_present") return { fixedActClosed: 0, dispositionFailures: [] };
-  const freshAngles = new Set((Array.isArray(provenance?.perAngle) ? provenance.perAngle : []).filter((e) => e && typeof e.angle === "string" && !e.carriedFromHead).map((e) => e.angle));
+  // Review head per angle: the current head for a fresh angle, carriedFromHead for an angle carried clean (ADR 3852).
+  const reviewHeads = new Map();
+  for (const e of Array.isArray(provenance?.perAngle) ? provenance.perAngle : []) {
+    if (!e || typeof e.angle !== "string") continue;
+    if (e.carriedFromHead === undefined) reviewHeads.set(e.angle, headSha);
+    else if (!reviewHeads.has(e.angle) && e.carriedVerdict === "clean" && typeof e.carriedFromHead === "string" && /^(?:[0-9a-f]{40}|[0-9a-f]{64})$/i.test(e.carriedFromHead)) reviewHeads.set(e.angle, e.carriedFromHead);
+  }
   const { closed, dispositionFailures } = await runActClosePass(
     { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
-      if (!freshAngles.has(marker.angle)) return false;
+      const primaryHead = reviewHeads.get(marker.angle);
+      if (!primaryHead) return false;
+      // Each member is checked against its own angle's review head (a merged thread can mix fresh and carried angles).
+      const memberAngles = new Map();
+      for (const m of thread.body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) if (!memberAngles.has(m[1])) memberAngles.set(m[1], m[3]);
       const fps = new Set([marker.fp]);
       collectFingerprints(thread.body, fps);
       for (const memberFp of fps) {
+        const reviewHead = reviewHeads.get(memberAngles.get(memberFp) ?? marker.angle);
+        if (!reviewHead) return false;
         if (findings.some((f) => f && findingFingerprintMatches(f, memberFp))) return false;
+        if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: reviewHead, tmpRoot, repoRoot, fp: memberFp }))) return false;
+        // A carried angle also needs the act evidence to sit at a head other than the current one, so a same-head act ledger keeps the thread open.
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp: memberFp }))) return false;
       }
-      return true;
+      return primaryHead;
     },
-    (marker, summary) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge in an earlier round, the head moved, and the round at head ${headSha} did not raise it again.`,
+    (marker, summary, reviewHead) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge in an earlier round, the head moved, and the round at head ${reviewHead} did not raise it again.`,
   );
   return { fixedActClosed: closed, dispositionFailures };
 }
