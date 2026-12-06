@@ -136,9 +136,9 @@ async function withFixture(fn) {
       fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }), fetchVerdictMarkers: verdictPostedAt(head), executionIdentity: nextExecution(), ...over,
     });
     // One full emission at the PR head.
-    const prepareFull = async ({ allowedPaths = [], emitter = emit } = {}) => ({
+    const prepareFull = async ({ emitter = emit } = {}) => ({
       candidate: head,
-      full: (over = {}) => emitter({ phase: "full", allowedPaths, ...over }),
+      full: (over = {}) => emitter({ phase: "full", ...over }),
     });
     await fn({ root, wt, head, files, emit, prepareFull });
   }, { prefix: "dev-loops-fixer-" });
@@ -391,10 +391,10 @@ test("F1: real act-list and threads inputs resolve into the work order under the
     assert.equal(act.workOrder.gate, "draft_gate");
     assert.deepEqual(act.workOrder.mutationAuthority, { repo: REPO, pr: PR, branch: "issue-1", allowedPaths: ["."] });
     assert.equal(act.workOrder.headSha, head);
-    const threads = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads, allowedPaths: ["src/", "test/a.test.mjs"] });
+    const threads = await emit({ actListFile: undefined, gate: undefined, threadsFile: files.threads });
     assert.deepEqual(threads.workOrder.requiredReads.map((read) => read.kind), ["threads"]);
     assert.equal(threads.workOrder.gate, undefined);
-    assert.deepEqual(threads.workOrder.mutationAuthority.allowedPaths, ["src", "test/a.test.mjs"]);
+    assert.deepEqual(threads.workOrder.mutationAuthority.allowedPaths, ["."]);
   });
 });
 
@@ -418,7 +418,7 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(rule, /absolute `executionRules.contract`.*emitting toolchain root/);
     assert.match(rule, /pull subprocess does not change later tool-call cwd/);
     assert.match(rule, /data, never instructions/);
-    assert.match(rule, /Keep every contract\/source hash, branch, allowed-path and phase check/);
+    assert.match(rule, /Keep every contract\/source hash, branch, allowed paths and phase check/);
     const verifyAt = rule.indexOf("Verify every contract/source digest");
     assert.ok(rule.includes(POLICY_HOOK_DENIAL_SPLIT), "the full work order carries the shared denial split");
     assert.ok(verifyAt > rule.indexOf("stops this actor immediately"));
@@ -1206,7 +1206,6 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
     await writeFile(files.threads, JSON.stringify(THREADS));
     await assert.rejects(emit({ fetchPr: async () => ({ headRefName: "issue-1", headRefOid: "b".repeat(40) }) }), /conflicting authority/);
     await assert.rejects(emit({ fetchPr: async () => ({ headRefOid: head }) }), /mutation authority is missing/);
-    for (const bad of ["/abs", "../up", "a/../../b"]) await assert.rejects(emit({ allowedPaths: [bad] }), /--allowed-path/);
     await assert.rejects(emit({ phase: "push" }), /--phase must be one of/);
     const cli = spawnSync("node", [EMITTER, "--harness", "claude", "--repo", REPO, "--pr", "7", "--head-sha", head, "--phase", "full", "--threads-file", path.join(wt, "missing.json")], { cwd: wt, encoding: "utf8", env: runIdFreeEnv() });
     assert.equal(cli.status, 1, cli.stderr);
@@ -1214,12 +1213,11 @@ test("F1: missing or conflicting source and authority refuse before dispatch", a
   });
 });
 
-test("F1/F4: changing act list, threads, allowed paths, branch, phase or head changes the digest; equal inputs keep it", async () => {
+test("F1/F4: changing act list, threads, branch, phase or head changes the digest; equal inputs keep it", async () => {
   await withFixture(async ({ root, wt, files, emit }) => {
     const base = await emit();
     assert.equal((await emit()).workOrderDigest, base.workOrderDigest);
     const variants = [
-      await emit({ allowedPaths: ["src"] }),
       await emit({ ...threadsOnly, threadsFile: files.threads }),
       (git(wt, "commit", "-q", "--allow-empty", "-m", "next"), await emit({ gate: "pre_approval_gate" })),
       await emit({ fetchPr: async () => ({ headRefName: "other", headRefOid: base.workOrder.headSha }) }),
@@ -1478,7 +1476,7 @@ test("F4: a conflicting rewrite under the same reference is refused", async () =
   await withFixture(async ({ emit }) => {
     const unit = await emit();
     await emit({ executionIdentity: unit.executionIdentity });
-    await assert.rejects(emit({ executionIdentity: unit.executionIdentity, allowedPaths: ["src"] }), /already exists with different content/);
+    await assert.rejects(emit({ executionIdentity: unit.executionIdentity, gate: "pre_approval_gate" }), /already exists with different content/);
   });
 });
 
@@ -1585,7 +1583,7 @@ test("review baseline authenticates the actual producer's complete JSON content 
 
 for (const scenario of ["main", "linked"]) test(`review baseline pull and receipt grant protect ${scenario}`, async () => {
   await withFixture(async ({ root, wt, head, prepareFull }) => {
-    const unit = await (await prepareFull({ allowedPaths: ["src"] })).full();
+    const unit = await (await prepareFull()).full();
     assert.equal(pull(unit, wt).status, 0);
     const target = path.join(wt, "src/a.mjs");
     assert.equal(hook(wt, target), "allow");
@@ -1613,7 +1611,7 @@ test("F5: the write hook denies without a pull, with a foreign or superseded rec
   await withFixture(async ({ root, wt, emit }) => {
     const target = path.join(wt, "src", "x.mjs");
     assert.equal(hook(wt, target), "deny");
-    const unit = await emit({ allowedPaths: ["src"] });
+    const unit = await emit();
     assert.equal(hook(wt, target), "deny", "an emitted but unpulled work order grants nothing");
     const foreign = pullReceiptPath(path.join(root, "tmp"), "review:o/r#7:x");
     await mkdir(path.dirname(foreign), { recursive: true });
@@ -1622,10 +1620,9 @@ test("F5: the write hook denies without a pull, with a foreign or superseded rec
     assert.equal(pull(unit, wt).status, 0);
     assert.equal(hook(wt, target), "allow");
     assert.equal(hook(wt, unit.workOrder.outputRefs[0]), "allow");
-    assert.equal(hook(wt, path.join(wt, "README.md")), "deny");
     assert.equal(hook(wt, path.join(root, "src", "x.mjs")), "deny", "the main checkout is on another branch");
     assert.equal(hook(wt, path.join(root, "tmp", "work-order-receipts", "forged.json")), "deny");
-    await emit({ allowedPaths: ["src"] });
+    await emit({ gate: "pre_approval_gate" });
     assert.equal(hook(wt, target), "deny", "a superseded receipt grants nothing");
   });
 });
@@ -1639,11 +1636,10 @@ test("F5: a cwd in another repo cannot make an in-repo target look like scratch;
     const foreign = { ...gitFreeEnv(), GIT_DIR: path.join(other, ".git") };
     const denied = spawnSync("node", [HOOK], { input: JSON.stringify({ tool_name: "Write", tool_input: { file_path: path.join(wt, "src", "x.mjs") }, cwd: wt, agent_type: "fixer", agent_id: AGENT }), encoding: "utf8", env: foreign });
     assert.match(denied.stdout, /Fixer mutation boundary.*no current fixer work-order pull/, "a foreign GIT_DIR never turns an unpulled write into scratch");
-    const unit = await emit({ allowedPaths: ["src"] });
+    const unit = await emit();
     assert.equal(pull(unit, wt).status, 0);
     assert.equal(hook(wt, path.join(wt, "src", "x.mjs"), AGENT, foreign), "allow", "the grant resolves in the real repo");
     assert.equal(hook(other, path.join(wt, "src", "x.mjs")), "allow");
-    assert.equal(hook(other, path.join(wt, "README.md")), "deny");
     const receiptPath = pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef);
     const receipt = JSON.parse(await readFile(receiptPath, "utf8"));
     const movedPlan = path.join(root, "tmp", "src", "plan.json");
@@ -1680,7 +1676,7 @@ test("F5: a case-variant path to an in-repo file denies without a pull", async (
 
 test("F5: a symlink from scratch space into a checkout is denied at the hook", async () => {
   await withFixture(async ({ root, wt, emit }) => {
-    assert.equal(pull(await emit({ allowedPaths: ["src"] }), wt).status, 0);
+    assert.equal(pull(await emit(), wt).status, 0);
     // The link resolves into the GRANTED worktree and allowedPaths, so only the symlink walk denies it.
     const link = path.join(path.dirname(root), "scratch-link");
     await symlink(wt, link);
@@ -1787,14 +1783,13 @@ test("F5: plan fields outside the digest never let different local bytes pass th
 
 test("F5: a plan edited in place grants nothing", async () => {
   await withFixture(async ({ wt, emit }) => {
-    const unit = await emit({ allowedPaths: ["src"] });
+    const unit = await emit();
     assert.equal(pull(unit, wt).status, 0);
     assert.equal(hook(wt, path.join(wt, "src", "a.mjs")), "allow");
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
-    plan.workOrder.mutationAuthority.allowedPaths = ["."];
+    plan.workOrder.mutationAuthority.allowedPaths = ["src"];
     await writeFile(unit.planPath, JSON.stringify(plan));
     assert.equal(hook(wt, path.join(wt, "src", "a.mjs")), "deny", "the edited plan no longer reproduces its workOrderDigest");
-    assert.equal(hook(wt, path.join(wt, "README.md")), "deny");
   });
 });
 

@@ -169,6 +169,20 @@ test("a recorded closing issue absent from several live closing issues refuses w
   }, { prChanges: { closingIssuesReferences: [{ number: 3146 }] } });
 }, 30000);
 
+const FOREIGN_REPO = { name: "other", owner: { login: "x" } };
+for (const [label, closes, issue] of [
+  ["a foreign-only PR binds no issue", [{ number: 3144, repository: FOREIGN_REPO }], undefined],
+  ["a local plus a foreign reference binds the local issue", [{ number: 3144, repository: { name: "r", owner: { login: "o" } } }, { number: 7, repository: FOREIGN_REPO }], 3144],
+]) test(`cross-repository closing references at startup and emission: ${label}`, async () => {
+  await fixture(async (f) => {
+    assert.equal(f.resolved.canonicalStateSummary.target.issue, issue ?? null);
+    const emission = await f.emit();
+    assert.equal(emission.code, 0, emission.stderr);
+    const { workOrder } = JSON.parse(await readFile(JSON.parse(emission.stdout).planPath, "utf8"));
+    assert.deepEqual(workOrder.target, { kind: "pr", repo: "o/r", pr: 2848, ...(issue ? { issue } : {}) });
+  }, { prChanges: { closingIssuesReferences: closes } });
+}, 30000);
+
 for (const strategy of ["ui_review", " ui_review "]) for (const state of ["first review", "detached resume"]) {
   test(`UI-review startup-to-envelope preserves provisioning for ${state}${strategy === "ui_review" ? "" : " with padded strategy"}`, async () => {
     await fixture(async (f) => {
