@@ -411,7 +411,7 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
     }
   }
   try {
-    runGit(gitCommand, ["merge", "--ff-only", base], target);
+    runGit(gitCommand, ["merge", "--ff-only", "--no-autostash", base], target);
     return report(true);
   } catch (err) {
     warn("fast-forward refused", err);

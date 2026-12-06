@@ -1628,6 +1628,31 @@ test("ensure: a fast-forward git refuses stays fail-soft with one WARN", async (
   }
 });
 
+test("ensure: merge.autoStash=true does not let the fast-forward rewrite a conflicting tracked edit", async () => {
+  const repo = makeRepo();
+  try {
+    writeFileSync(path.join(repo.root, "clash.txt"), "base");
+    repo.git("add", "-A");
+    advanceMain(repo.git, "add clash");
+    repo.git("config", "merge.autoStash", "true");
+    const first = await ensureWorktree({ repoRoot: repo.root, issue: 3908 });
+    const before = repo.git("-C", first.path, "rev-parse", "HEAD").trim();
+    writeFileSync(path.join(repo.root, "clash.txt"), "incoming");
+    repo.git("add", "-A");
+    advanceMain(repo.git, "change clash");
+    writeFileSync(path.join(first.path, "clash.txt"), "local edit");
+    const { res, warns } = await ensureWithWarns({ repoRoot: repo.root, issue: 3908 });
+    assert.equal(res.ok, true);
+    assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: false });
+    assert.equal(repo.git("-C", first.path, "rev-parse", "HEAD").trim(), before);
+    assert.equal(readFileSync(path.join(first.path, "clash.txt"), "utf8"), "local edit");
+    assert.equal(repo.git("stash", "list").trim(), "");
+    assert.equal(warns.length, 1);
+  } finally {
+    repo.cleanup();
+  }
+});
+
 test("ensure: an unresolvable base skips the sync with one WARN and no baseSync", async () => {
   const repo = makeRepo();
   try {
