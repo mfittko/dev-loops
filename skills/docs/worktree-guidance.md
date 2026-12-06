@@ -182,19 +182,11 @@ guard above (reported separately, as `commitMsgGuard` in the result, since it
 guards message CONTENT rather than a branch). It enforces the commit-message
 contract at commit time instead of leaving it to agent discipline:
 
-- A Claude-authored commit (`CLAUDECODE=1` without `OMPCODE=1` or a non-empty `CODEX_THREAD_ID`) carries
-  `Co-Authored-By: Claude <model> <noreply@anthropic.com>` in every
-  repository, and carries a `Claude-Session:` trailer only when the
-  repository opts in (the key bullet below). omp sets `OMPCODE=1` alongside
-  a compatibility `CLAUDECODE=1`; its own marker takes precedence. A Codex-authored
-  commit (non-empty `CODEX_THREAD_ID`, even with an inherited `CLAUDECODE=1`)
-  carries `Co-Authored-By: Codex <model> <noreply@openai.com>` instead of
-  the Claude trailers. A Claude Code session started from a Codex shell
-  inherits `CODEX_THREAD_ID`, a known limitation: such a commit needs the
-  operator-only waiver line, so an agent in that session stops and hands the
-  commit to the operator.
-  Plain human commits are exempt from the Claude-specific trailers. All
-  commits still undergo the subject and issue-reference checks below.
+- The `Claude-Session:` trailer check applies only when the repository opts in
+  (the key bullet below), `CLAUDECODE=1` is set, `OMPCODE=1` is not set, and
+  `CODEX_THREAD_ID` is empty, whitespace-only or unset. omp sets `OMPCODE=1` alongside a
+  compatibility `CLAUDECODE=1`, and its own marker takes precedence. All
+  commits undergo the subject and issue-reference checks below.
 - The key `worktree.commitMsgGuard.requireClaudeSession` opts a repository in
   to the `Claude-Session:` check. Its default is `false`. The value is read
   only from the `.devloops` family (`.devloops`, `.devloops.yaml`,
@@ -209,8 +201,8 @@ contract at commit time instead of leaving it to agent discipline:
   non-boolean value, so an unreadable policy never loosens the guard.
   `ensure-worktree.mjs` bakes the value into the hook at install time and the
   hook reads nothing at commit time, so a change takes effect on the next
-  `ensure-worktree.mjs` run. Claude-specific `Co-Authored-By` enforcement,
-  bare issue reference and subject checks do not depend on the key's value.
+  `ensure-worktree.mjs` run. The bare issue reference and subject checks do not
+  depend on the key's value.
   An agent may add the key as
   `true`. An agent never sets the key to `false`, never removes it, never
   changes `origin/HEAD` or a remote-tracking ref to change the read, and never
