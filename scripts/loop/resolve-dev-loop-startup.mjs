@@ -36,6 +36,7 @@ import {
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
 import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { claimRunnerOwnership, RUNNER_OWNERSHIP_ERROR } from "./_pr-runner-coordination.mjs";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
 import { closingRefs } from "./_slice-linkage.mjs";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
@@ -109,6 +110,9 @@ Optional modifier:
                  that later commands resolve without DEVLOOPS_RUN_ID. Outside a
                  linked worktree with no resolvable run id, --claim returns
                  needs_reconcile with the loop ensure-worktree command.
+                 --pr --claim also takes the PR runner claim for that run id
+                 (reported as runnerClaim); another run's claim returns
+                 needs_reconcile with reason active_run_exists. --issue takes none.
   --review       With --pr only: route the PR to the read-only review strategy
                  instead of the default continue_on_pr path. Requires no
                  ownership. Rejected without --pr, or combined with --issue/
@@ -1748,6 +1752,18 @@ export function withClaimRunContext(result, { claim, env, cwd, repoRoot = cwd, i
   const nextAction = `\`loop startup --claim\` must run from the lane's linked worktree: ${cwd} is not one, so no run-context file can be written and later gate writers would return skipped_no_async_run_id. Run \`dev-loops-run --repo-root ${root} cli/index.mjs loop ensure-worktree --repo-root ${root} ${flag} ${n}\` to create or reuse the worktree at ${worktree}, then re-run \`loop startup ${flag} ${n} --claim\` from there.`;
   return buildNeedsReconcileStartupResult(result.bundle ?? {}, nextAction, result.bundle?.pendingRetrospectives);
 }
+/**
+ * `--pr --claim` also takes the PR runner claim for the lane run id (a handoff may have released
+ * it). A foreign owner stops startup with `active_run_exists`; startup never takes over.
+ */
+async function withPrRunnerClaim(result, { pr, repo, cwd }) {
+  const runId = result?.runContext?.runId;
+  if (pr === undefined || typeof runId !== "string") return result;
+  const claim = await claimRunnerOwnership({ repo, pr, runId, cwd });
+  if (claim.ok) return { ...result, runnerClaim: { status: claim.status, runId } };
+  if (claim.error !== RUNNER_OWNERSHIP_ERROR.ACTIVE_RUN_EXISTS) throw new Error(claim.message);
+  return { ...buildNeedsReconcileStartupResult(result.bundle ?? {}, claim.message, result.bundle?.pendingRetrospectives), reason: claim.error };
+}
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, adapter = createPiAdapter() } = {}) {
   const sessionCwd = adapter.getCwd();
   const options = parseResolveDevLoopStartupCliArgs(argv);
@@ -1840,12 +1856,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     });
   }
   try { refreshRunContextHeartbeat({ env: adapter.getEnv(), cwd: sessionCwd }); } catch { /* best-effort lane heartbeat (#1963) */ }
-  const result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
+  let result = withClaimRunContext(buildResolveDevLoopStartupResult(input, {
     asyncStartMode,
     adapter,
     config: devLoopConfig,
     claim: options.claim,
   }), { claim: options.claim, env: adapter.getEnv(), cwd: sessionCwd, repoRoot, issue: options.issue, pr: options.pr });
+  if (options.claim && result.ok === true) {
+    result = await withPrRunnerClaim(result, { pr: options.pr, repo: detectRepoSlug(repoRoot), cwd: sessionCwd });
+  }
   if (result.ok === false) {
     process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout: stderr, stderr });
     return;
