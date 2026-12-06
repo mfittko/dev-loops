@@ -27,7 +27,7 @@ the sub-loop MUST NOT depend on any fork primitive or the Workflow tool. Concret
    The PR body is the separate round-bound `pr-body` read (`GATE-EXEC-BODY-ONLY-RERUN`).
 2. Seed each independent fresh-context reviewer by reference: its work order carries the
    invariant prefix with the `requiredReads` manifest and every angle in its emitted unit
-   ([Phase 2](gate-coordinator-fanout-rules.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle)).
+   ([Phase 2](gate-coordinator-fanout-contract.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle)).
    The reviewer MUST read every required read in full before judgment. The context builder
    and the emitter MUST NOT clip or truncate correctness-critical evidence with an ellipsis
    to fit a prompt; a reference to the full artifact controls the size instead. A summary
@@ -35,7 +35,7 @@ the sub-loop MUST NOT depend on any fork primitive or the Workflow tool. Concret
 3. Fan-in consolidates the per-angle findings unchanged.
 
 Provider cache reuse is optional;
-briefing layout and byte identity remain mandatory under `GATE-EXEC-BRIEFING-PREFIX` below.
+briefing layout and byte identity remain mandatory under `GATE-EXEC-BRIEFING-PREFIX` in [Briefing composition](gate-coordinator-fanout-contract.md#briefing-composition-invariant-prefix-first).
 
 This contract owns the **execution shape** of gate-review work. It does not own:
 - which review angles a specific gate runs (that stays in the skill)
@@ -68,19 +68,19 @@ Both gates run the identical phases with their own review angles.
 
 | Actor | Actor docs | Read-set source | Line budget |
 | --- | --- | --- | --- |
-| gate coordinator | [`gate-coordinator-rules.md`](gate-coordinator-rules.md), [`gate-coordinator-fanout-rules.md`](gate-coordinator-fanout-rules.md) | `agents/gate-coordinator.agent.md` plus the rendered `gate runbook` output | 200 |
-| judge | [`gate-judge-rules.md`](gate-judge-rules.md) | `JUDGE_CONTRACTS` in `scripts/loop/emit-judge-work-order.mjs` | 300 |
-| fixer | [`gate-fixer-rules.md`](gate-fixer-rules.md) | `FIXER_CONTRACTS` in `scripts/loop/emit-fixer-work-order.mjs` | 750 |
+| gate coordinator | [`gate-coordinator-contract.md`](gate-coordinator-contract.md), [`gate-coordinator-fanout-contract.md`](gate-coordinator-fanout-contract.md) | `agents/gate-coordinator.agent.md` plus the rendered `gate runbook` output | 200 |
+| judge | [`gate-judge-contract.md`](gate-judge-contract.md) | `JUDGE_CONTRACTS` in `scripts/loop/emit-judge-work-order.mjs` | 300 |
+| fixer | [`gate-fixer-contract.md`](gate-fixer-contract.md) | `FIXER_CONTRACTS` in `scripts/loop/emit-fixer-work-order.mjs` | 750 |
 
 `test/contracts/gate-actor-read-set-contract.test.mjs` fails on a top-level `skills/docs/*.md` file over 600 lines and on a read set over its budget in this table.
 
 ### Phase 3.5 judge relevance disposition {#phase-35--judge-relevance-disposition-1525}
 
-The rules of this phase live in [Phase 3.5 — Judge: relevance disposition](gate-judge-rules.md#phase-35--judge-relevance-disposition-1525).
+The rules of this phase live in [Phase 3.5 — Judge: relevance disposition](gate-judge-contract.md#phase-35--judge-relevance-disposition-1525).
 
 ### Finding thread disposition {#finding-threads-and-disposition}
 
-The rules of this section live in [Finding threads and disposition](gate-fixer-rules.md#finding-threads-and-disposition).
+The rules of this section live in [Finding threads and disposition](gate-fixer-contract.md#finding-threads-and-disposition).
 
 ### Phase 5 — Repeat until clean
 
@@ -123,12 +123,12 @@ The decision is a pure, deterministic, fail-closed seam — `resolveAngleCarryFo
 
 **Delta basis — base-relative incremental (issue #2292).** The touched-surface delta is the two-dot tree diff `git diff A..B` (files changed since the reviewed head A) MINUS files that only a merged base changed: an incremental file stays when it differs from the base at head B, or when the merged base (`merge-base(A, base)..base`) did not touch it (a PR-side revert or delete toward the base stays PR-own, and so counts for carry-forward), computed by `captureMainRelativeChangedFilesSince` in `scripts/lib/git-delta.mjs`. The exclusion ref is the CONFIGURED base branch (`origin/<resolveBaseBranch(config)>`: `workflow.baseBranch`, else the auto-detected default; `origin/main` by default), never a hardcoded `origin/main`. The delta stays two-dot, never three-dot, and never the absolute `merge-base(base,B)...B` PR diff: two-dot `A..B` never omits a file that differs between A and B (so a divergent non-fast-forward advance cannot carry an angle whose surface changed), and the INCREMENTAL delta keeps an angle untouched *since head A* carried even when the PR touched it in an earlier round. The base-relative exclusion drops files a base-move only INTEGRATES from already-merged base commits: on a base-move re-gate those files are byte-identical to the base and contribute NO touched surface, so every eligible angle carries forward (unless the unreduced `A..B` list contains a dev-loop config-source path, see the config-source paragraph below) and the Copilot convergence carry carries forward (it uses the reduced delta and does not consult config sources) instead of deadlocking against the Copilot round cap (`request-copilot-review.mjs` applies the same exclusion at the operational round-cap path, passing `deltaComplete`). Fail-closed is preserved: a genuine new PR-own commit whose head content differs from the base still forces re-review, and when the base branch does not resolve the exclusion is skipped (the delta falls back to plain `A..B` and an empty delta still fails closed). Renames that a base-move only replays from the base are excluded too, so they do not force the RENAME_ONLY angles to re-run.
 
-**Feeding the plan into the Phase 1 dispatch preflight.** After carry resolution, a conductor MUST rebuild the new-head context after the plan is written, adding `--carried-angles <json>` (using `plan.carried[].angle`) only when `plan.carried` is not empty. Phase 1 ran before Phase 1.2, so its existing artifact cannot reflect carry until rebuilt; see Phase 3's dispatch-count rule. The first build ran before the plan existed, so only the rebuild reads the keyed plan and adds a `mustRerun` angle outside `resolvedAngles` (an orphan angle). The union adds only an angle with a resolvable prompt whose configured entries are not all disabled (a disabled-entry angle is skipped unless the latest closed round findings log of this gate records a judge `act` item of that angle, so the fixed-act close can resolve its thread, issue 3817), in the configured casing, and records an `added` or skipped rationale row (issue 3647). Both this writer and `consolidate-fanin.mjs` accept angle-name arrays for different purposes:
+**Feeding the plan into the Phase 1 dispatch preflight.** After carry resolution, a conductor MUST rebuild the new-head context after the plan is written, adding `--carried-angles <json>` (using `plan.carried[].angle`) only when `plan.carried` is not empty. Phase 1 ran before Phase 1.2, so its existing artifact cannot reflect carry until rebuilt; see the dispatch-count rule in [Phase 3](gate-coordinator-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger). The first build ran before the plan existed, so only the rebuild reads the keyed plan and adds a `mustRerun` angle outside `resolvedAngles` (an orphan angle). The union adds only an angle with a resolvable prompt whose configured entries are not all disabled (a disabled-entry angle is skipped unless the latest closed round findings log of this gate records a judge `act` item of that angle, so the fixed-act close can resolve its thread, issue 3817), in the configured casing, and records an `added` or skipped rationale row (issue 3647). Both this writer and `consolidate-fanin.mjs` accept angle-name arrays for different purposes:
 
 - The context writer narrows `fanout.preflight.requiredReviewers` / `pendingGroups`, never the ledger. It strips each carried angle from its cap-split dispatch unit (so a stripped unit stays a subset of ONE recorded unit, never crossing a `-partN` boundary) and drops a unit left with no angles, so a fix that the resolver proves clear of the carried angles re-dispatches only uncarried angles, in only the units that still hold one. A stripped angle is recorded as carried provenance and writes no sentinel; a dropped unit writes none either. Counts are dispatch units under grouped dispatch and angles under per-angle dispatch. The resolver's carried set is unchanged. It takes no proof argument: the caller MUST use the resolver's proven result. It refuses configured mandatory and hardcoded `ALWAYS_INCLUDE` angles (exit 1), but does not reject unmapped names.
 - Fan-in requires `--carry-forward-plan-file` as independent proof before upserting the prior verdict and findings. Its Phase 3 proof checks also reject unmapped names.
 
-**Disposition memory in the same rebuild (issue 2175, issue 2528).** Every head-bump re-gate rebuild of the Phase 1 context artifact, partial-carry or FULL-fallback (`carried: []`, where ambiguity or a fail-closed default forces every angle to re-run), carries the cumulative `reject`/`defer` dispositions of the gate's closed prior rounds to every re-running reviewer with no extra flag (see "Disposition memory into a re-running reviewer's briefing" above). The fallback rebuild passes no `--carried-angles` and still seeds the read.
+**Disposition memory in the same rebuild (issue 2175, issue 2528).** Every head-bump re-gate rebuild of the Phase 1 context artifact, partial-carry or FULL-fallback (`carried: []`, where ambiguity or a fail-closed default forces every angle to re-run), carries the cumulative `reject`/`defer` dispositions of the gate's closed prior rounds to every re-running reviewer with no extra flag (see "Disposition memory into a re-running reviewer's briefing" in [Gate judge rules](gate-judge-contract.md)). The fallback rebuild passes no `--carried-angles` and still seeds the read.
 
 **Review-surface mapping.** An angle's review surface is the set of file "surface kinds" whose change could implicate it, derived from the single source of truth for change-category → angle relevance (`CATEGORY_ANGLE_MAP`) via each file's `classifyFile` kind (`code` | `docs` | `config` | `test` | `ci` | `asset`):
 
@@ -183,7 +183,7 @@ The sub-loop execution shape can be referenced programmatically via these fields
 |---|---|---|
 | `subLoopPhases` | `[preamble, fanout, fanin, fix, repeat]` | Ordered sub-loop phases |
 | `contextBuilderRequired` | `true` | Preamble phase must include fresh-context context-builder |
-| `worktreeIsolationProhibited` | `true` | See Phase 1 |
+| `worktreeIsolationProhibited` | `true` | See [Phase 1](gate-coordinator-contract.md#phase-1--preamble-context-builder) |
 | `fixRetryUntilClean` | `true` | Blocking-severity findings trigger fix → retry until synthesis is clean |
 | `separateChains` | `true` | Each gate runs an independent chain with its own disposition ledger |
 

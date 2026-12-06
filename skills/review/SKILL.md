@@ -40,7 +40,7 @@ bare `/loop-review` form is dev-loops-repo-local (repo-local
 
 ## What it runs
 
-Read [Gate-review sub-loop contract](../docs/gate-review-sub-loop-contract.md), [gate coordinator rules](../docs/gate-coordinator-rules.md) and [gate coordinator fan-out rules](../docs/gate-coordinator-fanout-rules.md) before execution. Reuse their context, fan-out and fan-in procedure with `--gate review` through every stage; run the judge phase ([Phase 3.5](../docs/gate-judge-rules.md#phase-35--judge-relevance-disposition-1525)) between fan-in and the verdict post, and stop after verdict-post and the submit choice, before fix or repeat phases.
+Read [Gate-review sub-loop contract](../docs/gate-review-sub-loop-contract.md), [gate coordinator rules](../docs/gate-coordinator-contract.md) and [gate coordinator fan-out rules](../docs/gate-coordinator-fanout-contract.md) before execution. Reuse their context, fan-out and fan-in procedure with `--gate review` through every stage; run the judge phase ([Phase 3.5](../docs/gate-judge-contract.md#phase-35--judge-relevance-disposition-1525)) between fan-in and the verdict post, and stop after verdict-post and the submit choice, before fix or repeat phases.
 
 When the `review` route runs inside a `dev-loop` agent (`loop startup --pr <n> --review`), that
 agent dispatches one `gate-coordinator` agent for the round. The `gate-coordinator` agent runs
