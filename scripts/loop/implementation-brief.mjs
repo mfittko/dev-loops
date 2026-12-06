@@ -445,13 +445,17 @@ function specifierCandidates(joined, importerIsTs) {
   return candidates;
 }
 
-/** Whether source names a repo-relative path as a token: `packages/core/<path>`, `<path>.bak` and `<path>x` do not count; `./<path>`, `../<path>` and `${ROOT}/<path>` do. */
+/**
+ * Whether source names a repo-relative path as a token: `<path>.bak` and `<path>x` do not count.
+ * Accepted prefixes, source reader: `./`, `../`, `${ROOT}/` and `${{ ... }}/`; `packages/core/<path>` is rejected.
+ * Accepted prefixes, workflow reader: the same, plus directory segments (`trusted/<path>`).
+ */
 function namesRepoPath(source, relPath, isWorkflow) {
   const escaped = relPath.replace(PATH_TOKEN_ESCAPE_RE, "\\$&");
   // The token starts at a boundary (not inside a longer name such as `backup.scripts/x.mjs`), after an optional `./`, `../` or `${ROOT}/` prefix.
   // A workflow runs a script from a checkout prefix (`trusted/scripts/x.mjs`), so only workflows accept directory segments before the path.
   const dirs = isWorkflow ? "(?:[\\w.-]+/)*" : "";
-  const prefix = `(?:(?:\\.{1,2}/)+|\\$\\{[^}]*\\}/)?${dirs}`;
+  const prefix = `(?:(?:\\.{1,2}/)+|\\$\\{\\{[^}]*\\}\\}/|\\$\\{[^}]*\\}/)?${dirs}`;
   return new RegExp(`(?<![\\p{L}\\p{N}_.\\-~/])${prefix}${escaped}(?![\\p{L}\\p{N}_\\-/~])(?!\\.[\\p{L}\\p{N}_/\\-])`, "u").test(source);
 }
 

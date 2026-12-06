@@ -1252,10 +1252,12 @@ test("a tracked workflow that runs the touched script from a checkout prefix is 
     "scripts/x.mjs": "export const x = 1;\n",
     ".github/workflows/gate.yml": "steps:\n  - run: node trusted/scripts/x.mjs\n",
     ".github/workflows/bak.yml": "steps:\n  - run: node trusted/scripts/x.mjs.bak\n",
+    ".github/workflows/expr.yml": "steps:\n  - run: node ${{ github.workspace }}/scripts/x.mjs\n",
+    ".github/workflows/exprbak.yml": "steps:\n  - run: node ${{ github.workspace }}/scripts/x.mjs.bak\n",
     "src/prefixed.mjs": 'const p = "trusted/scripts/x.mjs";\n',
   });
   const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
-  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/gate.yml"] } });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/expr.yml", ".github/workflows/gate.yml"] } });
 });
 
 test("a reader that imports and names the touched path appears once, and string-path readers share the cap of 50", async () => {
