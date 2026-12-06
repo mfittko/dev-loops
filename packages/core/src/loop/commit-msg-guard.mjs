@@ -3,8 +3,9 @@ import path from "node:path";
 
 /**
  * Enforces the commit-message contract AT COMMIT TIME: the no-bare-#N rule
- * and the conventional-commit subject form were previously prose-only — nothing checked them, so a
- * non-compliant commit landed silently. Installed alongside the
+ * and the conventional-commit subject form were previously prose-only —
+ * nothing checked them, so a non-compliant commit landed silently. Installed
+ * alongside the
  * default-branch guard (see default-branch-guard.mjs), through the same
  * ensure-worktree provisioning path, so it rides into every worktree too.
  *
@@ -46,9 +47,9 @@ export function renderCommitMsgGuardHook() {
   return String.raw`#!/usr/bin/env node
 // ${COMMIT_MSG_GUARD_MARKER}
 // Enforces the commit-message contract: no bare non-issue #<digits>, and a
-// conventional-commit subject. A
-// per-commit waiver line (${COMMIT_MSG_WAIVER_MARKER}) skips every check
-// below for a deliberate exception.
+// conventional-commit subject. A per-commit waiver line
+// (${COMMIT_MSG_WAIVER_MARKER}) skips every check below for a deliberate
+// exception.
 import { readFileSync } from "node:fs";
 
 // git invokes commit-msg with ONLY the message-file path (unlike

@@ -29,14 +29,9 @@ after(() => {
 
 // Scrubbed, not inherited: an ambient DEVLOOPS_ALLOW_MAIN (the guard's own
 // documented release/reconcile override) would make the guard-refusal
-// assertions below pass for the wrong reason. CLAUDECODE is scrubbed for the
-// same reason — this suite runs under Claude Code itself, so it would
-// otherwise leak in and make the commit-msg guard's (issue #1869)
-// agent-authored trailer requirement fire for a reason that has nothing to
-// do with what any test here actually exercises.
+// assertions below pass for the wrong reason.
 const REPO_GIT_ENV = { ...process.env };
 delete REPO_GIT_ENV.DEVLOOPS_ALLOW_MAIN;
-delete REPO_GIT_ENV.CLAUDECODE;
 
 // A git command runner bound to `cwd`, with test identity pre-configured —
 // the "define a git() lambda, then set user.email/user.name" pattern
@@ -243,6 +238,7 @@ test("ensure: reuse is idempotent (second call reuses, no error)", async () => {
     assert.equal(first.commitMsgGuard.installed, true);
     assert.equal(second.commitMsgGuard.ok, true);
     assert.equal(second.commitMsgGuard.refreshed, true);
+    assert.equal("requireClaudeSession" in second.commitMsgGuard, false);
   } finally {
     repo.cleanup();
   }
@@ -1247,19 +1243,6 @@ test("ensure: refusal reason JSON-escapes a special-character core.hooksPath val
       !existsSync(path.join(repo.root, ".git", "hooks", "pre-commit")),
       "no hook written where git would never read it",
     );
-  } finally {
-    repo.cleanup();
-  }
-});
-
-test("the commit-msg guard installs on create and refreshes on reuse, with no session-policy field", async () => {
-  const repo = makeRepo();
-  try {
-    const first = await ensureWorktree({ repoRoot: repo.root, issue: 6008 });
-    const second = await ensureWorktree({ repoRoot: repo.root, issue: 6008 });
-    assert.equal(first.commitMsgGuard.installed, true);
-    assert.equal(second.commitMsgGuard.refreshed, true);
-    assert.equal("requireClaudeSession" in second.commitMsgGuard, false);
   } finally {
     repo.cleanup();
   }

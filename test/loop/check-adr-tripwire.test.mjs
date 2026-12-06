@@ -721,24 +721,6 @@ test("round-5 fix pinned: same-line following marker bounds the modality window"
   assert.equal(m.get("R-TWO"), "must");
 });
 
-test("evaluateAdrTripwire: a real key-less .devloops shadowing an unchanged .devloops.yaml with a standingAuthorizations block is a policy trigger", async () => {
-  const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-policy-shadow-"));
-  try {
-    const fixture = path.join(tmp, "repo");
-    await mkdir(fixture, { recursive: true });
-    execSync("git init -q -b main && git config user.email t@t && git config user.name t", { cwd: fixture, stdio: "ignore" });
-    await writeFile(path.join(fixture, ".devloops.yaml"), POLICY_HEAD);
-    execSync("git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
-    await writeFile(path.join(fixture, DEVLOOPS_CONFIG_PATH), "version: 1\n");
-    execSync("git add . && git commit -qm head", { cwd: fixture, stdio: "ignore" });
-    const r = await evaluateAdrTripwire({ base: "base", head: "HEAD", repoRoot: fixture });
-    assert.equal(r.outcome, "block");
-    assert.ok(r.triggers.some((t) => t.type === "standing-authorizations-change"));
-  } finally {
-    await rm(tmp, { recursive: true, force: true });
-  }
-});
-
 // ---------------------------------------------------------------------------
 // ADR-TRIPWIRE-STANDING-WAIVER: head-pinned standing lines and the
 // standingAuthorizations policy trigger
@@ -874,6 +856,24 @@ test("deleting a shadowing .devloops that exposes a shadowed standingAuthorizati
   });
   assert.equal(r.outcome, "block");
   assert.ok(r.triggers.some((t) => t.type === "standing-authorizations-change"));
+});
+
+test("evaluateAdrTripwire: a real key-less .devloops shadowing an unchanged .devloops.yaml with a standingAuthorizations block is a policy trigger", async () => {
+  const tmp = await mkdtemp(path.join(os.tmpdir(), "adr-policy-shadow-"));
+  try {
+    const fixture = path.join(tmp, "repo");
+    await mkdir(fixture, { recursive: true });
+    execSync("git init -q -b main && git config user.email t@t && git config user.name t", { cwd: fixture, stdio: "ignore" });
+    await writeFile(path.join(fixture, ".devloops.yaml"), POLICY_HEAD);
+    execSync("git add . && git commit -qm base && git branch base", { cwd: fixture, stdio: "ignore" });
+    await writeFile(path.join(fixture, DEVLOOPS_CONFIG_PATH), "version: 1\n");
+    execSync("git add . && git commit -qm head", { cwd: fixture, stdio: "ignore" });
+    const r = await evaluateAdrTripwire({ base: "base", head: "HEAD", repoRoot: fixture });
+    assert.equal(r.outcome, "block");
+    assert.ok(r.triggers.some((t) => t.type === "standing-authorizations-change"));
+  } finally {
+    await rm(tmp, { recursive: true, force: true });
+  }
 });
 
 test("evaluateAdrTripwire: base contents are read at the merge base, not the base tip", async () => {

@@ -78,12 +78,18 @@ test("installs the commit-msg hook into an empty hooks dir, executable and marke
   }
 });
 
-test("a non-agent commit (CLAUDECODE unset) is not forced to carry a Claude trailer", async () => {
+test("the rendered hook carries no session-trailer check and a trailer-less commit passes", async () => {
   const { dir, gitDir } = await repoFixture();
   try {
     installCommitMsgGuard({ gitDir });
-    const result = commitAttempt(dir, "fix(gate): do the thing", {});
-    assert.equal(result.blocked, false, `expected a human commit to pass without trailers: ${result.stderr}`);
+    const hook = fs.readFileSync(path.join(gitDir, "hooks", "commit-msg"), "utf8");
+    for (const removed of ["REQUIRE_CLAUDE_SESSION", "Claude-Session", "CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"]) {
+      assert.equal(hook.includes(removed), false, `hook must not mention ${removed}`);
+    }
+    for (const env of [{}, { CLAUDECODE: "1" }]) {
+      const result = commitAttempt(dir, "fix(gate): do the thing", env);
+      assert.equal(result.blocked, false, result.stderr);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
@@ -373,21 +379,6 @@ test("refuses to install into a linked worktree's own gitdir, not the common one
   } finally {
     await rm(dir, { recursive: true, force: true });
     await rm(linked, { recursive: true, force: true });
-  }
-});
-
-test("the rendered hook carries no session-trailer check and a trailer-less commit passes", async () => {
-  const { dir, gitDir } = await repoFixture();
-  try {
-    installCommitMsgGuard({ gitDir });
-    const hook = fs.readFileSync(path.join(gitDir, "hooks", "commit-msg"), "utf8");
-    for (const removed of ["REQUIRE_CLAUDE_SESSION", "Claude-Session", "CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"]) {
-      assert.equal(hook.includes(removed), false, `hook must not mention ${removed}`);
-    }
-    const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
-    assert.equal(result.blocked, false, result.stderr);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
   }
 });
 

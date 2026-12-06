@@ -71,10 +71,10 @@ the shared gate config extension-defaults.yaml, a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
 devloops config source (.devloops or its .yaml/.yml/.json variant) whose
 GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
-maxLines/riskPaths, gates.fanout.sizeTiers),
-and a changed standingAuthorizations block. Instead of the record, the PR body
-may carry the one-line waiver marker 'adr-tripwire:allow <reason>'
-(not for standingAuthorizations). Emits pass | block.
+maxLines/riskPaths, gates.fanout.sizeTiers), and a changed
+standingAuthorizations block. Instead of the record, the PR body may carry the
+one-line waiver marker 'adr-tripwire:allow <reason>' (not for
+standingAuthorizations). Emits pass | block.
 
 Required:
   --base <ref>          Git ref to diff against (git diff <ref>...<head>)

@@ -1365,7 +1365,7 @@ test("a commit message filled from commit.template passes the real commit-msg gu
   const check = async (message) => {
     const file = path.join(root, "COMMIT_MSG");
     await writeFile(file, message);
-    return spawnSync(process.execPath, [guard, file], { encoding: "utf8", env: { ...process.env, CLAUDECODE: "1", CODEX_THREAD_ID: "", OMPCODE: "" }, timeout: 20000 });
+    return spawnSync(process.execPath, [guard, file], { encoding: "utf8", timeout: 20000 });
   };
   for (const type of types) assert.equal((await check(fill("add the rule block", type))).status, 0, type);
   const refused = await check(fill("add the rule block (#3098)"));
