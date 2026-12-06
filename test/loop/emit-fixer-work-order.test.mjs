@@ -657,6 +657,64 @@ test("an all-body act list refuses in the full phase", async () => {
   });
 });
 
+const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
+const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
+const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the rollout note", judgeDisposition: "act" });
+
+test("a checkout with scripts/run-bun-test.mjs gets one test-runner sentence in Validation, rendered per harness", async () => {
+  await withFixture(async ({ wt, emit }) => {
+    await mkdir(path.join(wt, "scripts"), { recursive: true });
+    await writeFile(path.join(wt, "scripts", "run-bun-test.mjs"), "");
+    const claude = await emit({ harness: "claude" });
+    const pi = await emit({ harness: "pi" });
+    assert.match(claude.workOrder.executionRules.validation, /dev-loops-run --repo-root <checkout> scripts\/run-bun-test\.mjs <files>/);
+    assert.match(claude.workOrder.executionRules.validation, /never `bun test` or `node --test`/);
+    assert.match(pi.workOrder.executionRules.validation, /scripts\/run-bun-test\.mjs <files>/);
+    assert.doesNotMatch(pi.workOrder.executionRules.validation, /dev-loops-run/);
+    for (const unit of [claude, pi]) {
+      const text = await readFile(unit.promptPath, "utf8");
+      assert.ok(text.includes(unit.workOrder.executionRules.validation), "the rendered Validation line carries the sentence");
+    }
+  });
+});
+
+test("a checkout without scripts/run-bun-test.mjs gets no test-runner sentence", async () => {
+  await withFixture(async ({ emit }) => {
+    const unit = await emit({ harness: "claude" });
+    assert.doesNotMatch(unit.workOrder.executionRules.validation, /run-bun-test|bun test|node --test/);
+  });
+});
+
+test("a mixed act list names the PR-body fingerprints as coordinator-owned and prints prBodyItems", async () => {
+  await withFixture(async ({ root, wt, head, files }) => {
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM]));
+    const bin = path.join(root, "tmp", "bin");
+    await mkdir(bin, { recursive: true });
+    await writeFile(path.join(bin, "gh"), ghStubScript(head));
+    chmodSync(path.join(bin, "gh"), 0o755);
+    const env = { ...runIdFreeEnv({ DEVLOOPS_AGENT_OVERRIDES: undefined }), PATH: `${bin}${path.delimiter}${process.env.PATH}` };
+    const run = (actList) => JSON.parse(spawnSync("node", [EMITTER, "--harness", "claude", "--repo", REPO, "--pr", String(PR), "--head-sha", head, "--phase", "full", "--act-list-file", actList, "--gate", "draft_gate"], { cwd: wt, encoding: "utf8", env }).stdout);
+    const out = run(files.actList);
+    assert.equal(out.ok, true, JSON.stringify(out));
+    assert.deepEqual(out.prBodyItems, [
+      { fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY },
+      { fingerprint: FILELESS_ITEM.fingerprint, summary: FILELESS_ITEM.summary },
+    ]);
+    const plan = JSON.parse(await readFile(out.planPath, "utf8"));
+    assert.equal(plan.workOrder.prBodyItems, undefined, "the work order carries no prBodyItems field");
+    const { mutation } = plan.workOrder.executionRules;
+    assert.ok(mutation.includes(BODY_ITEM.fingerprint) && mutation.includes(FILELESS_ITEM.fingerprint) && !mutation.includes(ACT_REF));
+    assert.match(mutation, /coordinator-owned.*neither fix nor decline/);
+    assert.ok((await readFile(plan.promptPath, "utf8")).includes(mutation), "the rendered Mutation authority line carries the sentence");
+    // No PR-body item: no field and no sentence.
+    await writeFile(files.actList, JSON.stringify(ACT));
+    const plain = run(files.actList);
+    assert.equal(plain.ok, true, JSON.stringify(plain));
+    assert.equal("prBodyItems" in plain, false);
+    assert.doesNotMatch(JSON.parse(await readFile(plain.planPath, "utf8")).workOrder.executionRules.mutation, /coordinator-owned/);
+  });
+});
+
 test("custom-root capture authenticates the canonical receipt and preserves the emission index", async () => {
   await withFixture(async ({ root, wt, emit }) => {
     const tmp = path.join(root, "tmp");
