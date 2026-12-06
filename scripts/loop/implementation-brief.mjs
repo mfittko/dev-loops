@@ -102,14 +102,14 @@ offline) in each touched path's directory and in scripts/lib/; inline names stop
 ${INVENTORY_CHAR_LIMIT} characters and the remaining modules are listed by path only in
 "overflowModules".
 "importers" has one entry per existing touched source file (.mjs/.cjs/.js/.ts): the sorted
-tracked files that import it by relative specifier, capped at ${IMPORTERS_LIMIT} with
-"importersTruncated": true beyond; an empty "files" list means no tracked file imports it by relative specifier. String-path
-references (such as the cli/index.mjs registry) and package-name imports are not listed. A non-source
+tracked files that import it by relative specifier or name its repo-relative path as a string
+(such as the cli/index.mjs registry or a .github/workflows file), capped at ${IMPORTERS_LIMIT} with
+"importersTruncated": true beyond; an empty "files" list means no tracked source or workflow file imports or names it. Package-name imports are not listed. A non-source
 touched path and an unresolved touched path (a planned file that does not exist yet) have
 no entry. When git ls-files fails (including a non-git --repo-root nested in another work
 tree), "helperInventory" is empty, "importers" is null and "findings" carries
 importers_unavailable with the reason. Check each listed importer before hand-back and search
-for string-path and package-name references yourself.
+for package-name references yourself.
 
 "selfCheck" holds the constraints the developer applies while writing each change
 (PRE-PR-DEVELOPER-SELF-CHECK); it is not a review pass after the code. "angles" is one
@@ -138,6 +138,7 @@ target resolves outside --repo-root; 2 malformed skills/docs/required-rules.json
 an unreadable body file, or another runtime error.`;
 
 const SOURCE_FILE_RE = /\.(?:mjs|cjs|js|ts)$/u;
+const WORKFLOW_FILE_RE = /^\.github\/workflows\/[^/]+\.ya?ml$/u;
 const EXPORT_DECL_RE = /^export\s+(?:async\s+)?(?:function\*?|const|let|var|class|interface|type|enum|abstract\s+class)\s+([A-Za-z_$][\w$]*)/gmu;
 const EXPORT_LIST_RE = /^export\s*(?:type\s*)?\{([^}]*)\}/gmu;
 // A string literal is an import specifier only when the code just before it is import syntax.
@@ -371,8 +372,9 @@ function exportedNames(source) {
 }
 
 /**
- * Tracked source files, from one offline `git ls-files`. The inventory and the
- * importers both read this list: it matches names case-exactly, holds no
+ * Tracked source files (`files`) and `.github/workflows` files (`workflows`),
+ * from one offline `git ls-files`. The inventory reads `files`; the importers
+ * read both. The list matches names case-exactly, holds no
  * untracked or ignored file and keeps an entry only when its fully resolved real
  * path is a file under the root (so nothing beneath a directory symlink that
  * leaves the root is read), so two checkouts of one commit agree. GIT_CEILING_DIRECTORIES stops git from
@@ -389,7 +391,8 @@ async function trackedSourceFiles(root, rootReal) {
   }
   // A filesystem error on a tracked entry is a runtime error (exit 2), not a git failure.
   const files = [];
-  for (const file of stdout.split("\0").filter((entry) => SOURCE_FILE_RE.test(entry)).sort()) {
+  const workflows = [];
+  for (const file of stdout.split("\0").filter((entry) => SOURCE_FILE_RE.test(entry) || WORKFLOW_FILE_RE.test(entry)).sort()) {
     // An entry counts only when its real path (every path component resolved) is a
     // file inside the root; a gitlink, directory or missing entry is skipped.
     const target = path.join(root, ...file.split("/"));
@@ -398,9 +401,9 @@ async function trackedSourceFiles(root, rootReal) {
       throw error;
     });
     if (real === null || !real.startsWith(rootReal + path.sep) || !(await stat(real)).isFile()) continue;
-    files.push(file);
+    (SOURCE_FILE_RE.test(file) ? files : workflows).push(file);
   }
-  return { files };
+  return { files, workflows };
 }
 
 /** Exported names of the tracked source modules beside each touched path and in scripts/lib/. */
@@ -442,15 +445,28 @@ function specifierCandidates(joined, importerIsTs) {
   return candidates;
 }
 
-/** Tracked files that import each existing touched source module by relative specifier. */
-async function importersByModule(root, touchedPaths, resolved, tracked) {
+/** Whether source names a repo-relative path as a token: `packages/core/<path>`, `<path>.bak` and `<path>x` do not count; `./<path>`, `../<path>` and `${ROOT}/<path>` do. */
+function namesRepoPath(source, relPath, isWorkflow) {
+  const escaped = relPath.replace(PATH_TOKEN_ESCAPE_RE, "\\$&");
+  // The token starts at a boundary (not inside a longer name such as `backup.scripts/x.mjs`), after an optional `./`, `../` or `${ROOT}/` prefix.
+  // A workflow runs a script from a checkout prefix (`trusted/scripts/x.mjs`), so only workflows accept directory segments before the path.
+  const dirs = isWorkflow ? "(?:[\\w.-]+/)*" : "";
+  const prefix = `(?:(?:\\.{1,2}/)+|\\$\\{[^}]*\\}/)?${dirs}`;
+  return new RegExp(`(?<![\\p{L}\\p{N}_.\\-~/])${prefix}${escaped}(?![\\p{L}\\p{N}_\\-/~])(?!\\.[\\p{L}\\p{N}_/\\-])`, "u").test(source);
+}
+
+/** Tracked files that import (by relative specifier) or name (by repo-relative path, in a source or workflow file) each existing touched source module. */
+async function importersByModule(root, touchedPaths, resolved, tracked, workflows) {
   if (tracked === null) return null;
   const targets = touchedPaths.filter((relPath) => resolved.get(relPath) === "file" && SOURCE_FILE_RE.test(relPath));
   if (targets.length === 0) return {};
   const found = new Map(targets.map((target) => [target, []]));
-  for (const file of tracked) {
+  for (const file of [...tracked, ...workflows].sort()) {
     const source = await readTextOrNull(path.join(root, ...file.split("/")));
     if (source == null) continue;
+    // A string-path reader names the module by its repo-relative path (registry, workflow step).
+    for (const [target, hit] of found) if (file !== target && namesRepoPath(source, target, WORKFLOW_FILE_RE.test(file)) && !hit.includes(file)) hit.push(file);
+    if (!SOURCE_FILE_RE.test(file)) continue;
     for (const specifier of relativeSpecifiers(source)) {
       const resolvedSpecifier = path.posix.join(path.posix.dirname(file), specifier);
       for (const candidate of specifierCandidates(resolvedSpecifier, file.endsWith(".ts"))) {
@@ -636,7 +652,7 @@ export async function buildImplementationBrief({ body = "", repoRoot = process.c
     adrNeed: adrNeed === "" ? ADR_NEED_UNSTATED : adrNeed,
     adrTripwirePaths: touchedPaths.filter(matchesAdrTripwire),
     helperInventory: await helperInventory(root, touchedPaths, resolved, trackedSources.files),
-    importers: await importersByModule(root, touchedPaths, resolved, trackedSources.files),
+    importers: await importersByModule(root, touchedPaths, resolved, trackedSources.files, trackedSources.workflows),
     selfCheck: await selfCheck(root, declared, copilotFile),
     requiredReads: [...REQUIRED_READS],
     workerRules: WORKER_RULE_BLOCK,
