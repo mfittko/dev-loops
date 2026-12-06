@@ -339,7 +339,7 @@ export async function waiveAdrTripwire(options, {
   if (missing.length > 0) {
     return refuse("contract_doc_not_in_matrix", `contract doc(s) not named as a backticked path in a row of issue #${issue}'s AC / DoD matrix: ${missing.join(", ")}`, {
       missing,
-      recovery: `${toleratedEditRecovery(missing[0])}, then re-run: pr waive-adr-tripwire --repo ${repo} --pr ${pr} --check. A new matrix row or any other spec edit refuses spec_digest_mismatch (ADR 0301)`,
+      recovery: `${toleratedEditRecovery(missing[0])}${missing.length > 1 ? `; do the same for each path in ${missing.join(", ")}` : ""}, then re-run: pr waive-adr-tripwire --repo ${repo} --pr ${pr} --check. A new matrix row or any other spec edit refuses spec_digest_mismatch (ADR 0301)`,
     });
   }
 
@@ -371,9 +371,14 @@ export async function waiveAdrTripwire(options, {
       : { since: null, historyError: "" };
     if (since === "current" || since === "ok") { matched = true; break; }
     // A recorded-but-stale digest outranks an unrecorded one in the refusal.
-    if (recorded !== null) digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`, since === "history_unavailable" ? {} : {
-      recovery: `${toleratedEditRecovery(paths[0])}. Any other spec edit needs a fresh gate round: run loop gate-coordination --repo ${repo} --pr ${pr} (ADR 3843)`,
-    });
+    if (recorded !== null) {
+      // gate-coordination re-gates only a draft PR with a draft_gate source; a stale pre_approval_gate needs its own round.
+      const freshRound = name === "draft_gate" ? `run loop gate-coordination --repo ${repo} --pr ${pr}` : `run a fresh pre_approval_gate round at head ${headSha.slice(0, 7)}`;
+      const recovery = since === "no_prior_revision"
+        ? `no prior revision of the spec has the recorded digest, so the tolerated edit cannot clear this; ${freshRound} (ADR 3843)`
+        : `restore every other spec string to the revision the gate recorded, keeping only an addition of the form \` (see \`${paths[0]}\`)\`, or ${freshRound} (ADR 3843)`;
+      digestRefusal = refuse("spec_digest_mismatch", `the ${name} recorded specDigest ${recorded}, but issue #${issue} now yields ${currentSpecDigest} (${since === "edit_goes_beyond" ? "the edit goes beyond added matrix trigger contract-doc paths" : since === "history_unavailable" ? `the issue edit history could not be fetched: ${historyError}` : "no prior issue body revision has that digest"})`, since === "history_unavailable" ? {} : { recovery });
+    }
     else digestRefusal ??= refuse("spec_digest_unrecorded", `the ${name} for head ${(head ?? headSha).slice(0, 7)} recorded no specDigest`);
   }
   if (!matched) return digestRefusal;

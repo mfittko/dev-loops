@@ -678,16 +678,32 @@ test("the contract_doc_not_in_matrix refusal names the tolerated insertion; deta
 
 test("the spec_digest_mismatch refusal names the tolerated edit for an edit beyond the tolerance and for no prior revision", async () => {
   const beyond = ISSUE_BODY.replace("Nothing else changes.", "Something else.");
-  const cases = [
-    { readRecordedSpecDigest: async () => PRIOR_DIGEST, fetchIssueBody: async () => beyond, fetchIssueBodyHistory: async () => [PRIOR_BODY] },
-    historyOf(),
-  ];
-  for (const over of cases) {
-    const result = await assertRefusal(over, "spec_digest_mismatch");
-    assert.ok(result.recovery.includes(`(see \`${CONTRACT}\`)`), result.recovery);
+  const beyondCase = { readRecordedSpecDigest: async () => PRIOR_DIGEST, fetchIssueBody: async () => beyond, fetchIssueBodyHistory: async () => [PRIOR_BODY] };
+  const beyondResult = await assertRefusal(beyondCase, "spec_digest_mismatch");
+  assert.match(beyondResult.recovery, /^restore every other spec string to the revision the gate recorded, keeping only an addition of the form/u);
+  assert.ok(beyondResult.recovery.includes(`(see \`${CONTRACT}\`)`), beyondResult.recovery);
+  const noPrior = await assertRefusal(historyOf(), "spec_digest_mismatch");
+  assert.match(noPrior.recovery, /^no prior revision of the spec has the recorded digest/u);
+  assert.match(noPrior.recovery, /tolerated edit cannot clear this/u);
+  for (const result of [beyondResult, noPrior]) {
     assert.match(result.recovery, /loop gate-coordination --repo o\/n --pr 9/u);
     assert.match(result.detail, /^the draft_gate recorded specDigest /u);
   }
+});
+
+test("a stale pre_approval_gate digest names a fresh pre_approval_gate round, not gate-coordination", async () => {
+  const result = await assertRefusal({ ...historyOf(), fetchDraftGateEvidence: async () => ({ preApprovalCurrentHeadClean: true }) }, "spec_digest_mismatch");
+  assert.match(result.detail, /^the pre_approval_gate recorded specDigest /u);
+  assert.ok(result.recovery.includes(`run a fresh pre_approval_gate round at head ${HEAD.slice(0, 7)}`), result.recovery);
+  assert.ok(!result.recovery.includes("gate-coordination"), result.recovery);
+});
+
+test("the contract_doc_not_in_matrix recovery covers every missing path", async () => {
+  const second = "skills/docs/second-contract.md";
+  const result = await assertRefusal({ evaluateAdrTripwire: async () => ({ outcome: "block", triggers: [{ type: "contract-doc", path: OTHER }, { type: "contract-doc", path: second }] }) }, "contract_doc_not_in_matrix");
+  assert.deepEqual(result.missing, [OTHER, second]);
+  assert.ok(result.recovery.includes(`(see \`${OTHER}\`)`), result.recovery);
+  assert.ok(result.recovery.includes(`for each path in ${OTHER}, ${second}`), result.recovery);
 });
 
 test("a failed history read keeps the spec_digest_mismatch refusal without a recovery", async () => {
