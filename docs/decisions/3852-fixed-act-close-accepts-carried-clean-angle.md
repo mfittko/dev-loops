@@ -19,7 +19,7 @@ Source: [issue 3852](https://github.com/mfittko/dev-loops/issues/3852).
 1. The fixed-act close accepts an angle reviewed fresh in the current round, or carried with `carriedVerdict: clean` from a head other than the act ledger's head.
 2. The review head of an angle is the current head for a fresh angle and `carriedFromHead` for a carried angle. The pass runs the existing newest-act-ledger check against the review head and also against the current head.
 3. The current-ledger and act-disposition conditions stay. A thread whose fingerprint the current ledger carries, or whose newest ledger carrying it sits at the review head or at the current head, stays open.
-4. A carried head counts only as a full 40- or 64-hex SHA, and a carried entry never overrides a fresh entry for the same angle.
+4. The close accepts a carried head only in the form of a full 40- or 64-hex SHA. A fresh entry for the same angle wins over a carried entry.
 5. The fixed-act reply names the review head as the head whose round did not raise the finding again.
 6. The close reads ledger evidence only. It reads no fixer handoff record and checks no fix-commit containment.
 7. The `pr ready-for-review` refusal names the close that the next clean gate verdict post runs through the dev-loop gate route, and no manual `close-gate-findings` run.
