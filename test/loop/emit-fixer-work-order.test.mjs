@@ -660,6 +660,7 @@ test("an all-body act list refuses in the full phase", async () => {
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
 const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the rollout note", judgeDisposition: "act" });
+const EMPTY_REMEDY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the test plan", judgeDisposition: "act", authorizedRemediation: "  " });
 
 test("a checkout with scripts/run-bun-test.mjs gets one test-runner sentence in Validation, rendered per harness", async () => {
   await withFixture(async ({ wt, emit }) => {
@@ -687,7 +688,7 @@ test("a checkout without scripts/run-bun-test.mjs gets no test-runner sentence",
 
 test("a mixed act list names the PR-body fingerprints as coordinator-owned and prints prBodyItems", async () => {
   await withFixture(async ({ root, wt, head, files }) => {
-    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM]));
+    await writeFile(files.actList, JSON.stringify([...ACT, BODY_ITEM, FILELESS_ITEM, EMPTY_REMEDY_ITEM]));
     const bin = path.join(root, "tmp", "bin");
     await mkdir(bin, { recursive: true });
     await writeFile(path.join(bin, "gh"), ghStubScript(head));
@@ -699,13 +700,16 @@ test("a mixed act list names the PR-body fingerprints as coordinator-owned and p
     assert.deepEqual(out.prBodyItems, [
       { fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY },
       { fingerprint: FILELESS_ITEM.fingerprint, summary: FILELESS_ITEM.summary },
+      { fingerprint: EMPTY_REMEDY_ITEM.fingerprint, summary: EMPTY_REMEDY_ITEM.summary },
     ]);
     const plan = JSON.parse(await readFile(out.planPath, "utf8"));
     assert.equal(plan.workOrder.prBodyItems, undefined, "the work order carries no prBodyItems field");
     const { mutation } = plan.workOrder.executionRules;
     assert.ok(mutation.includes(BODY_ITEM.fingerprint) && mutation.includes(FILELESS_ITEM.fingerprint) && !mutation.includes(ACT_REF));
-    assert.match(mutation, /coordinator-owned.*neither fix nor decline/);
-    assert.ok((await readFile(plan.promptPath, "utf8")).includes(mutation), "the rendered Mutation authority line carries the sentence");
+    assert.match(mutation, /coordinator-owned and excluded from the task above: do not fix them, do not decline them and do not act on an operator focus decision/);
+    const rendered = await readFile(plan.promptPath, "utf8");
+    assert.ok(rendered.includes(mutation), "the rendered Mutation authority line carries the sentence");
+    assert.ok(rendered.includes("contains. These PR-body"), "the base sentence ends before the PR-body sentence starts");
     // No PR-body item: no field and no sentence.
     await writeFile(files.actList, JSON.stringify(ACT));
     const plain = run(files.actList);
@@ -2496,6 +2500,19 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     await writeFile(fx.files.actList, "[]");
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), /not a non-empty judge-pass --out array/);
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: undefined }), /--act-list-file needs --gate/);
+  });
+});
+
+test("a --ci-file order with a mixed --act-list-file names the PR-body fingerprints as coordinator-owned and returns prBodyItems", async () => {
+  await withFixture(async (fx) => {
+    const mixed = [...ACT, BODY_ITEM];
+    await writeFile(fx.files.actList, JSON.stringify(mixed));
+    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, mixed);
+    const unit = await emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" });
+    assert.deepEqual(unit.prBodyItems, [{ fingerprint: BODY_ITEM.fingerprint, summary: BODY_ITEM.summary, authorizedRemediation: BODY_REMEDY }]);
+    const { mutation } = unit.workOrder.executionRules;
+    assert.ok(mutation.includes(BODY_ITEM.fingerprint) && !mutation.includes(ACT_REF));
+    assert.match(mutation, /coordinator-owned and excluded from the task above/);
   });
 });
 
