@@ -1430,6 +1430,7 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
@@ -1496,6 +1497,7 @@ test("buildAutoResolvedInput with local-first tracker source still hits the owne
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({
@@ -2207,16 +2209,22 @@ for (const flag of ["--review", "--ui-review"]) {
   });
 }
 
-for (const [label, closes, linked] of [["no GitHub link", [], 735], ["GitHub link B", [{ number: 900 }], 900]]) {
+for (const [label, closes, linked, claim] of [
+  ["no GitHub link", [], 735, true],
+  ["GitHub link B", [{ number: 900 }], 900, true],
+  ["GitHub link B on a viewer-assigned PR without --claim", [{ number: 900 }], 900, false],
+]) {
   test(`a body Closes #735 with ${label} refuses with closing_reference_disagreement before any claim`, async () => {
     await withTempDir(async (tempDir) => {
       await initRepoWithOrigin(tempDir);
+      const assignees = claim ? [] : [{ login: "test-viewer" }];
       const stub = await writeGhStubHelper(tempDir, [
-        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ assignees: [], closingIssuesReferences: closes, body: "Closes #735" })) },
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ assignees, closingIssuesReferences: closes, body: "Closes #735" })) },
         { assertArgs: ["issue", "view", String(linked)], stdout: OWN_ASSIGNEES },
         VIEWER,
+        parentEntry(linked, null),
       ], { matchMode: "claims", logCalls: true });
-      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
+      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
         error.message.startsWith("closing_reference_disagreement:") && error.reason === "closing_reference_disagreement"
         && JSON.stringify(error.detail) === JSON.stringify({ body: [735], github: closes.map(({ number }) => number) })
         && error.recovery.startsWith("dev-loops pr edit --repo mfittko/dev-loops --pr 740 "));
@@ -2237,6 +2245,29 @@ test("a GitHub closing link the body does not name binds that issue", async () =
     assert.equal(buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) }).currentState.target.issue, 735);
   });
 });
+
+// The spawned CLI reaches the direct-run catch, which prints the typed reason and detail.
+for (const [reason, facts, detail] of [
+  ["pr_not_open", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }, { state: "merged" }],
+  ["closing_reference_disagreement", { closingIssuesReferences: [{ number: 900 }], body: "Closes #735" }, { body: [735], github: [900] }],
+]) test(`the startup CLI prints ${reason} with its reason and detail`, async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr(facts)) },
+      { assertArgs: ["issue", "view", "900"], stdout: OWN_ASSIGNEES },
+      VIEWER,
+      parentEntry(900, null),
+    ], { matchMode: "claims" });
+    const result = await runNodeHelper(scriptPath, ["--pr", "740"], { cwd: tempDir, env: gatedEnv(stub) });
+    assert.equal(result.code, 1, result.stderr);
+    const failure = JSON.parse(result.stderr.trim().split("\n").at(-1));
+    assert.equal(failure.ok, false);
+    assert.equal(failure.reason, reason);
+    assert.deepEqual(failure.detail, detail);
+    assert.ok(failure.error.startsWith(`${reason}:`));
+  });
+}, 30000);
 
 test("buildAutoResolvedInput detects Copilot authorship from linked PR author", async () => {
   await withTempDir(async (tempDir) => {
@@ -2314,6 +2345,7 @@ test("--issue assigned_to_other fails closed naming the foreign assignee (no rea
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2339,6 +2371,7 @@ test("--issue: a claim-contested race's raced-past loser sees only the tiebreak 
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "tiebreak-winner" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "raced-past-loser" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2357,6 +2390,7 @@ test("--issue unassigned fails closed naming the exact claim command (no readine
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2440,6 +2474,7 @@ test("--issue fails closed with a distinct reason when the viewer login cannot b
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone" }] }) },
       { assertArgs: ["api", "user"], exitCode: 1, stderr: "gh: not authenticated\n" },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2551,6 +2586,7 @@ test("--issue --claim on a foreign-assigned issue refuses and performs no write"
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       viewerEntry,
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2603,6 +2639,7 @@ test("--pr --claim with a foreign-owned linked issue refuses before any claim wr
       },
       { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2653,6 +2690,7 @@ test("--issue --claim with a failing assignees read refuses and performs no writ
       { assertArgs: ["issue", "view", "511", "assignees"], exitCode: 1, stderr: "timeout" },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
       { assertArgs: ["issue", "edit", "511"], stdout: "" },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2674,6 +2712,7 @@ test("--pr --claim with an unreadable linked issue refuses and performs no write
       { assertArgs: ["issue", "view", "41"], exitCode: 1, stderr: "timeout" },
       { assertArgs: ["pr", "edit", "740"], stdout: "" },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2681,6 +2720,27 @@ test("--pr --claim with an unreadable linked issue refuses and performs no write
     assert.match(result.stderr, /linked issue #?41 could not be read/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-pr-linked-readfail-" });
+});
+
+for (const route of ["--issue", "--pr"]) test(`${route} --claim with a failing parent read refuses and performs no write`, async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const entries = route === "--issue"
+      ? [noLinkedPrGraphqlEntry(),
+        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) }]
+      : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
+        { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) }];
+    const ghStub = await writeGhStubHelper(tempDir, [...entries, viewerEntry,
+      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issue.parent"], exitCode: 1, stderr: "timeout" },
+      { assertArgs: [route.slice(2), "edit"], stdout: "" },
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNode([route, route === "--issue" ? "511" : "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /issue\.parent/);
+    assert.equal(await editCalls(ghStub), 0);
+  }, { prefix: "resolve-dev-loop-claim-parent-readfail-" });
 });
 
 test("--issue --claim on a closed unassigned issue does not claim", async () => {
@@ -2691,6 +2751,7 @@ test("--issue --claim on a closed unassigned issue does not claim", async () => 
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "CLOSED" }) },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2709,6 +2770,7 @@ test("--issue --claim fails closed when the claim write fails", async () => {
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
       { assertArgs: ["issue", "edit", "511"], exitCode: 1, stderr: "boom" },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2727,6 +2789,7 @@ test("--pr --claim on a foreign PR with a foreign linked issue prints the PR for
       },
       { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "other-dev" }] }) },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -3234,6 +3297,7 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
       { assertArgs: ["api", "graphql", "number=12", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "12", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "alice" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "bob" }) },
+      parentEntry(12),
     ], { matchMode: "claims" });
 
     // Call 1: viewer is alice, issue #12 is assigned to alice -> sole owner,
@@ -3272,6 +3336,7 @@ test("--issue co-assigned to the viewer AND another human is contested (assigned
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }, { login: "someone-else" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -3302,6 +3367,7 @@ test("--pr continuation fails closed when the PR's linked issue is assigned to a
       },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--pr", "740"], {
       cwd: tempDir,

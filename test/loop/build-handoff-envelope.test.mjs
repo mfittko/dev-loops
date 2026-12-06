@@ -163,6 +163,8 @@ for (const [state, changes] of [["closed", { state: "CLOSED" }], ["merged", { st
       assert.equal(built.code, 1);
       const refusal = JSON.parse(built.stderr);
       assert.match(refusal.error, new RegExp(`^pr_not_open: PR #42 is ${state}`));
+      assert.equal(refusal.reason, "pr_not_open");
+      assert.deepEqual(refusal.detail, { state });
       assert.equal(refusal.recovery, "operator");
     });
   }, 30000);

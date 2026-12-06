@@ -33,7 +33,10 @@ export function selectPrClosingIssue(pr, selected) {
   return numbers[0] ?? null;
 }
 
-/** The PR with only the closing references in `repo`; a reference with no repository facts counts as local. */
+/**
+ * The PR with only the closing references in `repo`. A reference with no repository facts counts as local.
+ * A reference whose repository lacks an owner login or a name cannot match `repo` and counts as foreign.
+ */
 export function keepSameRepoClosingRefs(pr, repo) {
   if (!Array.isArray(pr?.closingIssuesReferences)) return pr;
   return { ...pr, closingIssuesReferences: pr.closingIssuesReferences.filter((ref) => !ref?.repository

@@ -53,6 +53,8 @@ Error output (stderr, JSON):
     { "ok": false, "error": "...", "usage": "..." }
   Runtime failures:
     { "ok": false, "error": "..." }
+  Typed refusals (pr_not_open: the live PR is no longer open):
+    { "ok": false, "error": "...", "recovery": "...", "reason": "...", "detail": { ... } }
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -407,7 +409,9 @@ export async function runCli(
   } catch (err) {
     const msg = err?.refusal
       ? JSON.stringify({ ok: false, refusal: err.refusal, error: err.message })
-      : formatCliError(err);
+      : err?.reason
+        ? JSON.stringify({ ...JSON.parse(formatCliError(err)), reason: err.reason, detail: err.detail })
+        : formatCliError(err);
     stderr.write(`${msg}\n`);
     process.exitCode = 1;
   }

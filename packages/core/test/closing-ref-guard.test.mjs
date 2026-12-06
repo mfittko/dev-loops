@@ -9,6 +9,28 @@ import {
   resolveExpectedIssueFromPrContext,
   resolveClosingRefMismatch,
 } from "../src/github/closing-ref-guard.mjs";
+import { keepSameRepoClosingRefs, parseIssueParent } from "../src/github/issue-ops.mjs";
+
+test("keepSameRepoClosingRefs keeps local and fact-less references and drops foreign or partial ones", () => {
+  const local = { number: 1, repository: { name: "Dev-Loops", owner: { login: "MFittko" } } };
+  const bare = { number: 2 };
+  const foreign = { number: 3, repository: { name: "dev-loops", owner: { login: "other" } } };
+  const noOwner = { number: 4, repository: { name: "dev-loops" } };
+  const pr = { closingIssuesReferences: [local, null, bare, foreign, noOwner] };
+  assert.deepEqual(keepSameRepoClosingRefs(pr, "mfittko/dev-loops").closingIssuesReferences, [local, null, bare]);
+  const noList = { body: "" };
+  assert.equal(keepSameRepoClosingRefs(noList, "mfittko/dev-loops"), noList);
+});
+
+for (const [label, node, expected] of [
+  ["a case-variant same-repository parent", { number: 700, repository: { nameWithOwner: "MFittko/Dev-Loops" } }, 700],
+  ["a foreign parent", { number: 700, repository: { nameWithOwner: "other/repo" } }, null],
+  ["a string number", { number: "700", repository: { nameWithOwner: "mfittko/dev-loops" } }, null],
+  ["a missing nameWithOwner", { number: 700, repository: {} }, null],
+  ["no parent", null, null],
+]) test(`parseIssueParent returns ${expected} for ${label}`, () => {
+  assert.equal(parseIssueParent(node, "mfittko/dev-loops"), expected);
+});
 
 test("extractClosingIssueNumber reads Closes/Fixes and null otherwise", () => {
   assert.equal(extractClosingIssueNumber("Closes #123"), 123);

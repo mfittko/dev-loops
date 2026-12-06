@@ -1042,6 +1042,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
     // never shells out, so this peek costs no extra gh calls.
+    // The parent read runs before any claim write, so a failed read leaves no assignment. A grill stop starts no unit and reads no parent.
+    if (!issueReadinessReason) attachParentIssue(result.currentState.target, repo, repoRoot, env);
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
@@ -1072,8 +1074,6 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         });
       }
     }
-    // A grill stop starts no unit, so it reads no parent (the gated grill stop above returns before here too).
-    if (!issueReadinessReason) attachParentIssue(result.currentState.target, repo, repoRoot, env);
     return result;
   }
   let artifactState;
@@ -1091,7 +1091,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     ), repo);
     artifactState = prJson.mergedAt ? "merged" : mapGhState(prJson.state);
     prAssignees = prJson.assignees || [];
-    prDraft = prJson.isDraft === true && artifactState === "open";
+    prDraft = prJson.isDraft === true;
     prRead = true;
   } catch {
     // A plain review is ownership-exempt, so unlike the gated strategies the
@@ -1142,6 +1142,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       authorization: "authorized",
     },
   };
+  // The parent read runs before any claim write, so a failed read leaves no assignment.
+  if (closingIssue !== null) attachParentIssue(result.currentState.target, repo, repoRoot, env);
   // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
   // the pure routing evaluator would select for this canonical state
   // (review/ui_review for their explicit selectors, one of the
@@ -1164,7 +1166,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       // Copilot-first flow governs them, and their path stays immune to
       // viewer-login resolution entirely. Read-only; with --claim it runs
       // BEFORE the claim write so a refusal leaves no assignment behind.
-      const claimNow = claim && prRead && artifactState === "open" && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
+      const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
       const checkLinkedIssues = ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
           let linkedIssueAssignees;
@@ -1218,7 +1220,6 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       ownershipGatePassed = true;
     }
   }
-  if (closingIssue !== null) attachParentIssue(result.currentState.target, repo, repoRoot, env);
   // Draft-start route: an existing draft PR is a valid start target. The
   // Copilot handoff pre-flight stops on `pr_draft` by design (Copilot-only
   // path), so the plain --pr route points the entrypoint at the gate-coordination
@@ -1232,7 +1233,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     return { ...result, draftStart: buildDraftStart({ repo, pr }) };
   }
   // Ready-start route (issue 3105 AC49): a ready PR past the ownership gate is loop-owned by claim, whatever its author.
-  if (prRead && artifactState === "open" && !prDraft && !review && !uiReview && !copilotAssigned && ownershipGatePassed) {
+  if (prRead && !prDraft && !review && !uiReview && !copilotAssigned && ownershipGatePassed) {
     return { ...result, readyStart: buildReadyStart({ repo, pr }) };
   }
   return result;
@@ -1879,7 +1880,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    // A typed startup refusal also carries its reason and detail.
+    const text = formatCliError(error);
+    process.stderr.write(`${error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text}\n`);
     process.exitCode = 1;
   });
 }
