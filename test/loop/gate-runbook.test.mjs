@@ -7,14 +7,18 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { CONTRACT_FILE, CONTRACT_PINS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
+const FANOUT_FILE = "gate-coordinator-fanout-contract.md";
 const contract = readFileSync(path.join(DOCS, CONTRACT_FILE), "utf8");
+const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-contract.md"), "utf8");
+const fanoutRules = readFileSync(path.join(DOCS, FANOUT_FILE), "utf8");
+const docsText = GATE_DOCS.map((n) => readFileSync(path.join(DOCS, n), "utf8")).join("\n");
 const built = buildGateRunbook();
 const runbook = built.runbook;
 test("Codex retains a final tool recheck after the pre-claim capability check", () => {
@@ -76,7 +80,7 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   ]);
   for (const { name, script } of runbookCommands()) assert.ok(existsSync(path.join(ROOT, script)), `${name} runs no script: ${script}`);
   for (const [contractText, runbookText] of CONTRACT_PINS) {
-    assert.ok(contract.includes(contractText), `the contract no longer holds: ${contractText}`);
+    assert.ok(docsText.includes(contractText), `the contract no longer holds: ${contractText}`);
     assert.ok(runbook.includes(runbookText), `the runbook no longer projects: ${runbookText}`);
   }
   // Inputs the contract owns: the fan-in ledger feeds the judge emit and the judge pass, and the enriched ledger feeds the log.
@@ -119,8 +123,8 @@ test("AC1: the runbook pins the exact command sequence and each contract-owned i
   assert.match(runbook, /Waves \(GATE-EXEC-FANOUT-CAPACITY[^)]*\)\. Split the emitted units into waves of at most `maxConcurrent`/);
   assert.match(runbook, /gate wait-for-units --emit-plan "\$G\/\$GATE-\$H\.emit-plan\.json" --unit <scope> --timeout 540`/);
   assert.match(runbook, /gate wait-for-units --judge-plan <planPath> --timeout 540`/);
-  assert.ok(contract.includes("wait-for-units --emit-plan <path> [--unit <scope>]"), "contract no longer shows the --emit-plan/--unit join");
-  assert.match(contract, /maxConcurrent/);
+  assert.ok(fanoutRules.includes("wait-for-units --emit-plan <path> [--unit <scope>]"), "contract no longer shows the --emit-plan/--unit join");
+  assert.match(fanoutRules, /maxConcurrent/);
   const agent = readFileSync(path.join(ROOT, "agents/gate-coordinator.agent.md"), "utf8");
   assert.match(agent, /gate runbook/);
   assert.match(agent, /only required read/);
@@ -200,7 +204,7 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
   }
   for (const id of runbookRuleIds(runbook)) assert.ok(marked.has(id), `${id} has no rule marker`);
   // Owned by the coordinator: named in its own rule body, in its agent definition, or listed here.
-  const body = contract.split("<!-- rule: GATE-EXEC-GATE-COORDINATOR -->")[1].split(/<!-- rule: /)[0];
+  const body = coordinatorRules.split("<!-- rule: GATE-EXEC-GATE-COORDINATOR -->")[1].split(/<!-- rule: /)[0];
   const agent = readFileSync(path.join(ROOT, "agents/gate-coordinator.agent.md"), "utf8");
   const listed = ["GATE-EXEC-OPERATOR-FOCUS", "GATE-EXEC-REVIEWER-BUDGET-PREFLIGHT", "GATE-EXEC-BUILD-ONCE-SEED", "GATE-EXEC-FANOUT-SEQUENTIAL-FALLBACK", "GATE-EXEC-COLLECTABLE-DISPATCH", "GATE-EXEC-EXECUTION-RECORD", "GATE-EXEC-FANOUT-CAPACITY", "GATE-EXEC-FIRST-WAVE-RELEASE", "GATE-EXEC-FANOUT-DISPATCH-EMIT", "GATE-EXEC-VALIDATION-RESOLUTION", "GATE-EXEC-ANGLE-CARRY-FORWARD", "GATE-EXEC-CARRY-FORWARD-PLAN-REQUIRED", "GATE-EXEC-ARTIFACT-HEAD-STAMP", "GATE-EXEC-DISPOSITION-LEDGER", "GATE-EXEC-PROPORTIONALITY", "GATE-EXEC-LIGHT-ESCALATION", "GATE-EXEC-ROUND-RETIREMENT", "GATE-EXEC-NO-DEAD-END", "GATE-EXEC-DISPATCH-RETRY-BACKOFF", "RECOVERY-COMMAND-REQUIRED"];
   const owned = new Set([...`${body}\n${agent}`.match(RULE_ID), ...listed].filter((id) => id.startsWith("GATE-EXEC-") || id === "RECOVERY-COMMAND-REQUIRED"));
@@ -233,13 +237,25 @@ test("AC3: a contract that loses a pinned phrase fails closed as contract_drift"
   const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
   try {
     cpSync(DOCS, dir, { recursive: true });
-    writeFileSync(path.join(dir, CONTRACT_FILE), contract.replaceAll("30s/60s/120s", "a backoff schedule"));
+    writeFileSync(path.join(dir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
     const result = run(["--docs-dir", dir]);
     assert.equal(result.status, 1);
     const body = JSON.parse(result.stderr);
     assert.equal(body.reason, "contract_drift");
     assert.match(body.error, /30s\/60s\/120s/);
     assert.match(body.recovery, /^operator: /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC3: a pin that only a non-gate doc holds still fails closed as contract_drift", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
+  try {
+    cpSync(DOCS, dir, { recursive: true });
+    writeFileSync(path.join(dir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
+    writeFileSync(path.join(dir, "anti-patterns.md"), "30s/60s/120s\n", { flag: "a" });
+    assert.equal(JSON.parse(run(["--docs-dir", dir]).stderr).reason, "contract_drift");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -302,8 +318,8 @@ test("AC5: a missing contract or an unresolved rule marker fails closed with an 
     assert.ok(missingBody.recovery.endsWith(`rerun ${RUNBOOK_COMMAND}.`));
 
     cpSync(DOCS, dir, { recursive: true });
-    const stripped = readFileSync(path.join(dir, CONTRACT_FILE), "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", "");
-    writeFileSync(path.join(dir, CONTRACT_FILE), stripped);
+    const stripped = readFileSync(path.join(dir, FANOUT_FILE), "utf8").replace("<!-- rule: GATE-EXEC-HARNESS-JOIN -->", "");
+    writeFileSync(path.join(dir, FANOUT_FILE), stripped);
     const unresolved = run(["--docs-dir", dir]);
     assert.notEqual(unresolved.status, 0);
     const body = JSON.parse(unresolved.stderr);
@@ -315,6 +331,22 @@ test("AC5: a missing contract or an unresolved rule marker fails closed with an 
       assert.doesNotMatch(recovery, /dev-loops gate runbook/);
       assert.match(recovery, /dev-loops-run --repo-root <checkout> cli\/index\.mjs gate runbook/);
     }
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC4: a docs directory that lacks an actor gate doc refuses contract_missing and names that file", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
+  try {
+    cpSync(DOCS, dir, { recursive: true });
+    rmSync(path.join(dir, FANOUT_FILE));
+    const result = run(["--docs-dir", dir]);
+    assert.equal(result.status, 1);
+    const body = JSON.parse(result.stderr);
+    assert.equal(body.reason, "contract_missing");
+    assert.ok(body.error.includes(path.join(dir, FANOUT_FILE)), "the error names the missing actor doc");
+    assert.ok(body.recovery.includes(path.join(dir, FANOUT_FILE)), "the recovery names the missing actor doc");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

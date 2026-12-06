@@ -1,9 +1,10 @@
 #!/usr/bin/env node
 /**
  * gate-runbook: print the gate coordinator's round runbook. The runbook is a short, ordered, hand-written
- * projection of `skills/docs/gate-review-sub-loop-contract.md`: every step names the rule IDs that own it.
- * It is not generated from the contract text. The generator fails closed when the contract is missing, when a
- * named rule has no marker in the canonical docs, or when a pinned contract phrase (CONTRACT_PINS) is gone.
+ * projection of the five gate docs that `GATE_DOCS` lists (the core `skills/docs/gate-review-sub-loop-contract.md`
+ * and the four actor docs): every step names the rule IDs that own it. It is not generated from their text.
+ * The generator fails closed when a gate doc is missing, when a named rule has no marker in the canonical docs,
+ * or when a pinned phrase (CONTRACT_PINS) is gone from the joined text of the gate docs.
  * Drift limit: only the pinned phrases and the named rule markers are tracked. A contract edit that touches
  * no pin does not reach the runbook, so the contract stays canonical and a pin is added with each new
  * load-bearing command argument or stop value.
@@ -17,7 +18,7 @@ import { isDirectCliRun } from "../_core-helpers.mjs";
 import { isDevLoopsCheckout, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
-Print the gate coordinator round runbook, a pinned projection of skills/docs/gate-review-sub-loop-contract.md.
+Print the gate coordinator round runbook, a pinned projection of the five gate docs that GATE_DOCS lists (pins are checked against their joined text).
 Refusal (stderr, JSON, exit 1): { "ok": false, "refused": true, "reason": "contract_missing" | "rule_unresolved" | "contract_drift", "error": "...", "recovery": "..." }
 Argument error (stderr, text, exit 1): the argument error message and this usage, with no JSON envelope
   -h, --help         Print this usage
@@ -25,6 +26,8 @@ Argument error (stderr, text, exit 1): the argument error message and this usage
   --repo, --pr, --gate, --head-sha  The round values: pass all four to print $W, $R, $N, $GATE, $H, $SLUG, $G, $F, $A, $D and $CONTRACT as literals (paths absolute under the launcher cwd root) and the review and judge subagent_type for this checkout`;
 
 export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
+/** The five gate docs, the core first; the pins are checked against these only. */
+export const GATE_DOCS = [CONTRACT_FILE, "gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md"];
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
 const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
@@ -52,7 +55,7 @@ export const CONTRACT_PINS = [
 
 const renderRunbook = (docsDir) => String.raw`# Gate round runbook
 
-You run one \`draft_gate\`, \`pre_approval_gate\` or \`review\` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). Read only this runbook. For a rule ID named here run \`grep -n 'rule: <rule ID>' "$D"/*.md\`, then read a bounded range. The contract \`$CONTRACT\` is canonical; this runbook loosens none of its rules.
+You run one \`draft_gate\`, \`pre_approval_gate\` or \`review\` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). Read only this runbook. For a rule ID named here run \`grep -n 'rule: <rule ID>' "$D"/*.md\`, then read a bounded range. The gate docs in \`$D\` are canonical; this runbook loosens none of their rules.
 
 On the \`review\` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit \`--ci-file\` (step 7), \`--spec-authority\` (steps 10 and 14) and every judge flag, and write the log from \`$F/ledger.json\` (step 14). Omit \`actList\`, \`specAuthorityIdentity\` and \`judgeSummary\` from the result.
 
@@ -167,10 +170,11 @@ function markedRuleIds(docsDir) {
 }
 
 export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
-  const contract = path.join(docsDir, CONTRACT_FILE);
   const rerun = `then rerun ${RUNBOOK_COMMAND}.`;
-  if (!existsSync(contract)) {
-    return refuse("contract_missing", `The gate contract is missing: ${contract}`, `operator: reinstall the dev-loops package or restore ${contract} from the dev-loops source checkout, ${rerun}`);
+  const gateDocs = GATE_DOCS.map((file) => path.join(docsDir, file));
+  const missing = gateDocs.find((file) => !existsSync(file));
+  if (missing) {
+    return refuse("contract_missing", `The gate contract is missing: ${missing}`, `operator: reinstall the dev-loops package or restore ${missing} from the dev-loops source checkout, ${rerun}`);
   }
   const marked = markedRuleIds(docsDir);
   // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
@@ -178,10 +182,10 @@ export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   if (unresolved.length > 0) {
     return refuse("rule_unresolved", `The runbook names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update scripts/loop/gate-runbook.mjs to the current rule ID, ${rerun}`);
   }
-  const text = readFileSync(contract, "utf8");
+  const text = gateDocs.map((file) => readFileSync(file, "utf8")).join("\n");
   const drifted = CONTRACT_PINS.map(([pin]) => pin).filter((pin) => !text.includes(pin));
   if (drifted.length > 0) {
-    return refuse("contract_drift", `The contract no longer holds pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
+    return refuse("contract_drift", `The gate docs no longer hold pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
   }
   return { ok: true, runbook: renderRunbook(docsDir) };
 }

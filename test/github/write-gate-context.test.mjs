@@ -3099,7 +3099,7 @@ test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token d
 const SIBLING_SWEEP_CLAUSE = "After a finding in a function, check the opposite direction, concurrent invocation and alternate input forms for that function, and check that a fix covers every call site.";
 
 test("sibling sweep: the clause and its rule ID exist once in the contract and the brief emits them byte-identically in the full prefix and every scoped variant", async () => {
-  const contract = await readFile(path.resolve(import.meta.dirname, "../../skills/docs/gate-review-sub-loop-contract.md"), "utf8");
+  const contract = await readFile(path.resolve(import.meta.dirname, "../../skills/docs/gate-coordinator-contract.md"), "utf8");
   assert.equal(contract.split("<!-- rule: GATE-REVIEW-SIBLING-SWEEP -->").length - 1, 1, "rule marker once");
   assert.equal(contract.split(SIBLING_SWEEP_CLAUSE).length - 1, 1, "clause text once");
   const extractSection = (text) => {
