@@ -121,7 +121,7 @@ Output (stdout, JSON):
                "requireClaudeSession": bool }            // commit-message
                // contract guard's install result (best-effort; see
                // installCommitMsgGuard) — always present, on both the create
-               // and reuse paths. Enforces the attribution trailers, the
+               // and reuse paths. Enforces the opt-in Claude-Session trailer, the
                // no-bare-#N rule, and the conventional-commit subject form.
   }
 

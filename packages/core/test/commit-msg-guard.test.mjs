@@ -135,11 +135,10 @@ test("a standalone Codex commit (no CLAUDECODE) passes without a trailer; only a
   });
 });
 
-test("CLAUDECODE alone passes without a co-author trailer; OMPCODE passes with a Codex marker", async () => {
+test("CLAUDECODE alone passes without a co-author trailer", async () => {
   await withHook({}, (dir) => {
     const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
     assert.equal(result.blocked, false, result.stderr);
-    assert.equal(commitAttempt(dir, "fix(gate): do the thing", { OMPCODE: "1", CODEX_THREAD_ID: "t" }).blocked, false);
   });
 });
 
