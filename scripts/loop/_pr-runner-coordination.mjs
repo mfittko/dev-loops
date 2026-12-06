@@ -898,6 +898,7 @@ export async function handoffRunnerOwnership({
     const raw = await loadRunnerStateFile(resolvedPath);
     const state = raw === null ? null : normalizeRunnerCoordinationState(raw, { repo: normalizedRepo, pr: normalizedPr });
     if (!state?.activeRun) {
+      clearRunContextForRun({ runId: verifiedRunId, cwd });
       return { ok: true, status: "handoff_noop", ...target, activeRun: null,
         previousRun: state?.previousRun ?? null, exitSignals: state?.exitSignals ?? [] };
     }

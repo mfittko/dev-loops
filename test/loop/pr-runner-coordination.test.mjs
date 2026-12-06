@@ -2420,6 +2420,24 @@ test("releaseAsyncRunnerOwnership keeps the lane run-context file so the lane st
   }
 });
 
+test("a handoff_noop after a release deletes the run-context file that holds its run id", async () => {
+  const { cwd, runId } = await laneWorktreeWithRunContext();
+  const target = { repo: "owner/repo", pr: 3254 };
+  try {
+    await claimRunnerOwnership({ ...target, runId, cwd });
+    const released = await releaseAsyncRunnerOwnership({ ...target, env: {}, cwd });
+    assert.equal(released.status, "released", JSON.stringify(released));
+    assert.equal(resolveRunId({}, { cwd }), runId);
+    const handoff = await handoffRunnerOwnership({ ...target, runId, env: {}, cwd });
+    assert.equal(handoff.status, "handoff_noop", JSON.stringify(handoff));
+    const next = ensureLaneRunContext({ env: {}, cwd });
+    assert.equal(next.minted, true);
+    assert.notEqual(next.runId, runId);
+  } finally {
+    await rm(cwd, { recursive: true, force: true });
+  }
+});
+
 test("a handoff by a run id other than the file's run id leaves the run-context file", async () => {
   const { cwd, runId } = await laneWorktreeWithRunContext();
   const target = { repo: "owner/repo", pr: 3254 };
