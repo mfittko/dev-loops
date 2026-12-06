@@ -168,6 +168,14 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     }
     const { pr } = await viewPr({ repo, pr: prNumber,
       fields: "number,url,headRefName,headRefOid,headRepository,headRepositoryOwner,body,isDraft,state,mergedAt,closingIssuesReferences" });
+    // Check state before any worktree lookup: a closed PR's removed checkout must not mask pr_not_open.
+    if (!STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
+      const state = pr.mergedAt ? "merged" : String(pr.state ?? "").toLowerCase();
+      if (state !== "open") {
+        throw Object.assign(new Error(`pr_not_open: PR #${pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
+          { reason: "pr_not_open", detail: { state }, recovery: "operator" });
+      }
+    }
     const headRepo = `${pr.headRepositoryOwner?.login}/${pr.headRepository?.name}`;
     const branch = pr.headRefName;
     if (pr.number !== prNumber || typeof pr.url !== "string"
@@ -221,7 +229,7 @@ async function resolvePrWorktree(bundle, repoRoot, repoSlug) {
     // Closing references to another repository never bind the unit or feed the refinement read.
     return { worktreeCwd: checkout, pr: keepSameRepoClosingRefs(pr, repo), repo };
   } catch (error) {
-    if (error?.refusal) throw error;
+    if (error?.refusal || error?.reason === "pr_not_open") throw error;
     refuse("pr_worktree_verification_failed", `Cannot verify the existing PR checkout: ${error instanceof Error ? error.message : String(error)}`);
   }
 }
@@ -354,11 +362,6 @@ export async function buildHandoffEnvelopeCli(
   envelopeOptions.worktreeCwd = binding?.worktreeCwd;
   let verifiedResolverOutput = resolverOutput;
   if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
-    const state = binding.pr.mergedAt ? "merged" : String(binding.pr.state ?? "").toLowerCase();
-    if (state !== "open") {
-      throw Object.assign(new Error(`pr_not_open: PR #${binding.pr.number} is ${state}; fail closed before emission. Reopen the PR or start a new target.`),
-        { reason: "pr_not_open", detail: { state }, recovery: "operator" });
-    }
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
     // Emission rechecks only that the recorded unit is still a live closing issue. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;
