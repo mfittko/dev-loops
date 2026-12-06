@@ -13,6 +13,7 @@ import { readFile } from "node:fs/promises";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
@@ -76,7 +77,7 @@ const lowDeferGrants = (text) => sentences(text).filter((s) => /from round 1/i.t
 const unexemptedGrants = (text) => lowDeferGrants(text).filter((s) => !(s.includes("`act`") && s.includes("reproduction")));
 
 test("the sub-loop contract carries no round-1 low-defer grant (any reintroduced grant must exempt a judge-acted low)", async () => {
-  const text = (await Promise.all(["gate-review-sub-loop-contract", "gate-coordinator-contract", "gate-coordinator-fanout-contract", "gate-judge-contract", "gate-fixer-contract"].map((name) => read(`skills/docs/${name}.md`)))).join("\n\n");
+  const text = (await Promise.all(GATE_DOCS.map((name) => read(`skills/docs/${name}`)))).join("\n\n");
   assert.deepEqual(lowDeferGrants(text), []);
   assert.deepEqual(unexemptedGrants(text), []);
   // Reworded positive: the exception travels with the allowance in any phrasing.

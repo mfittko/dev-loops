@@ -226,7 +226,7 @@ required contexts include `gate-evidence` and exclude all three jobs.
 
 The server-side check verifies the same visible verdict fields as the client-side
 tooling, including the light-mode inline exception
-([Gate Review Sub-Loop Contract](./gate-coordinator-fanout-contract.md#light-mode-inline-acceptance-under-threshold-micro-prs))
+([Gate coordinator fan-out rules](./gate-coordinator-fanout-contract.md#light-mode-inline-acceptance-under-threshold-micro-prs))
 and the [review-proportionality non-overridable floors](./gate-coordinator-fanout-contract.md#review-proportionality-dispatch-plan-non-overridable-floors).
 It recomputes the risk-path and size-outcome floors from the merge-base diff with plain
 `git`/`check-size-budget.mjs` reads, so that re-verify runs even under

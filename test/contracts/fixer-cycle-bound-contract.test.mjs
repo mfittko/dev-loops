@@ -5,6 +5,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
 const NUMBER = String.raw`(?:\d+|one|two|three|four|five|six)`;
 const FIXED_CAP = new RegExp(
@@ -42,7 +44,7 @@ test("no agent, skill or brief imposes a fixed fixer-cycle cap", async () => {
 });
 
 test("the gate contract carries no retry-cycle maximum", async () => {
-  const text = (await Promise.all(["gate-review-sub-loop-contract", "gate-coordinator-contract", "gate-coordinator-fanout-contract", "gate-judge-contract", "gate-fixer-contract"].map((name) => readFile(path.join(repoRoot, `skills/docs/${name}.md`), "utf8")))).join("\n");
+  const text = (await Promise.all(GATE_DOCS.map((name) => readFile(path.join(repoRoot, `skills/docs/${name}`), "utf8")))).join("\n");
   assert.doesNotMatch(text, /Maximum retry cycles/i);
 });
 

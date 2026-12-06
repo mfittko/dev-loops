@@ -405,7 +405,7 @@ binary, or leading git global options (`-C`, `-c`, `--git-dir=`, `--work-tree=`)
 `WORKTREE-STALE-BASE-REMEDY`: When `origin/<base>` has commits the PR branch lacks, the remedy is
 merge and re-check. Never rebase a pushed branch and never force-push it: merge `origin/<base>`,
 push the merge and re-check at the new head. The merge procedure is owned by `GATE-EXEC-BASE-REFRESH` in
-[Gate review sub-loop contract](gate-coordinator-contract.md#base-refresh-before-a-gate-round).
+[Gate coordinator rules](gate-coordinator-contract.md#base-refresh-before-a-gate-round).
 Run `dev-loops-run --repo-root <worktree> scripts/loop/pre-write-remote-freshness-guard.mjs --base <base>`
 before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatch. A `draft_gate` round needs no base merge. The guard script exits nonzero with
 `base_stale_integrate_first`, the newer commits and any `foreignFiles` (files that differ from

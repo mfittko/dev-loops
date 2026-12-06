@@ -3,7 +3,7 @@ import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 const RULE = "GATE-REVIEW-COMMENT-TRUST";
 const ADR = "docs/decisions/0238-comment-text-from-non-maintainers-never-reaches-an-agent.md";
 
-test("ADR 0238 exists and GATE-REVIEW-COMMENT-TRUST has one owner in the gate review sub-loop contract", async () => {
+test("ADR 0238 exists and GATE-REVIEW-COMMENT-TRUST has one owner in the gate fixer contract", async () => {
   assert.match(await readRepo(ADR), /0238/);
   const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   assert.equal(owner.split(`<!-- rule: ${RULE} -->`).length - 1, 1);

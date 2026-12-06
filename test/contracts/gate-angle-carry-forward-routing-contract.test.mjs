@@ -1,5 +1,6 @@
 import { access } from "node:fs/promises";
 import { extractRelativeMarkdownLinks } from "../../scripts/docs/validate-links.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { parseMarkdownSections } from "../../packages/core/src/loop/issue-refinement-artifact.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
@@ -183,7 +184,7 @@ test("the fixer persona derives no disposition from severity without a judge ver
   const persona = (await readRepo("agents/fixer.agent.md")).replace(/\s+/g, " ");
   assert.match(persona, /When no judge verdict is present, the findings stay unjudged\. You derive no disposition from severity/);
   assert.doesNotMatch(persona, /severity-based disposition/);
-  const contract = (await Promise.all([SUB_LOOP_CONTRACT, FANOUT_RULES, JUDGE_RULES, FIXER_RULES, "skills/docs/gate-coordinator-contract.md"].map(readRepo))).join(" ").replace(/\s+/g, " ");
+  const contract = (await Promise.all(GATE_DOCS.map((name) => readRepo(`skills/docs/${name}`)))).join(" ").replace(/\s+/g, " ");
   assert.doesNotMatch(contract, /falls back to the severity-based/);
 });
 

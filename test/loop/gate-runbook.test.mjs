@@ -336,6 +336,22 @@ test("AC5: a missing contract or an unresolved rule marker fails closed with an 
   }
 });
 
+test("AC4: a docs directory that lacks an actor gate doc refuses contract_missing and names that file", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
+  try {
+    cpSync(DOCS, dir, { recursive: true });
+    rmSync(path.join(dir, FANOUT_FILE));
+    const result = run(["--docs-dir", dir]);
+    assert.equal(result.status, 1);
+    const body = JSON.parse(result.stderr);
+    assert.equal(body.reason, "contract_missing");
+    assert.ok(body.error.includes(path.join(dir, FANOUT_FILE)), "the error names the missing actor doc");
+    assert.ok(body.recovery.includes(path.join(dir, FANOUT_FILE)), "the recovery names the missing actor doc");
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
 test("AC5: an uppercase hyphenated docs directory name is not read as a rule ID and the real path is printed", () => {
   const base = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
   const dir = path.join(base, "MY-DOCS-DIR");

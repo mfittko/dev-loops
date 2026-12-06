@@ -35,17 +35,17 @@ test("extractOwnedText falls back to the next line when the marker sits alone", 
   );
 });
 
-test("GATE-EXEC-FINDINGS-LOG-QUARANTINE is owned by the gate review sub-loop contract and registered (#2969)", () => {
+test("GATE-EXEC-FINDINGS-LOG-QUARANTINE is owned by the gate coordinator fan-out contract and registered (#2969)", () => {
   assertRuleOwned("GATE-EXEC-FINDINGS-LOG-QUARANTINE", "skills/docs/gate-coordinator-fanout-contract.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-FINDINGS-LOG-QUARANTINE"/);
 });
 
-test("GATE-EXEC-OPERATOR-FOCUS is owned by the gate review sub-loop contract and registered (#2635)", () => {
+test("GATE-EXEC-OPERATOR-FOCUS is owned by the gate coordinator contract and registered (#2635)", () => {
   assertRuleOwned("GATE-EXEC-OPERATOR-FOCUS", "skills/docs/gate-coordinator-contract.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-OPERATOR-FOCUS"/);
 });
 
-test("GATE-EXEC-BODY-ONLY-RERUN is owned by the gate review sub-loop contract, registered and names its clauses", () => {
+test("GATE-EXEC-BODY-ONLY-RERUN is owned by the gate coordinator fan-out contract, registered and names its clauses", () => {
   assertRuleOwned("GATE-EXEC-BODY-ONLY-RERUN", "skills/docs/gate-coordinator-fanout-contract.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-BODY-ONLY-RERUN"/);
   const rule = extractOwnedText(readFileSync(new URL("../../skills/docs/gate-coordinator-fanout-contract.md", import.meta.url), "utf8"), "GATE-EXEC-BODY-ONLY-RERUN");

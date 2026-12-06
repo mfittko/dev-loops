@@ -3,6 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
@@ -10,7 +11,7 @@ const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 const CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
 const COORD = "skills/docs/gate-coordinator-contract.md";
 const FANOUT = "skills/docs/gate-coordinator-fanout-contract.md";
-const ALL_GATE_DOCS = [CONTRACT, COORD, FANOUT, "skills/docs/gate-judge-contract.md", "skills/docs/gate-fixer-contract.md"];
+const ALL_GATE_DOCS = GATE_DOCS.map((name) => `skills/docs/${name}`);
 
 // The full rule paragraph: from its marker to the next rule marker or heading.
 function ruleBlock(content, id) {

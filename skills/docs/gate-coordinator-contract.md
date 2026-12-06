@@ -300,7 +300,7 @@ newly blocked.
 <!-- rule: GATE-EXEC-EMIT-PLAN-KEY -->
 `GATE-EXEC-EMIT-PLAN-KEY`: when `consolidate-fanin.mjs` is invoked with the
 `--emit-plan <path>` (required once the head has dispatch-prompt records, else fan-in fails closed; the keyed `<gate>-<headSha>.emit-plan.json`
-artifact from `GATE-EXEC-FANOUT-DISPATCH-EMIT` above), the plan's embedded
+artifact from `GATE-EXEC-FANOUT-DISPATCH-EMIT` in [Gate coordinator fan-out rules](gate-coordinator-fanout-contract.md)), the plan's embedded
 round key (`gate`, `headSha`) MUST match the round being consolidated — checked
 with `GATE-EXEC-ARTIFACT-HEAD-STAMP`'s own trim+lowercase head compare — and a
 mismatch, a missing/malformed key field, an unreadable/non-JSON plan, or a plan
@@ -401,7 +401,7 @@ Consolidation:
   - `blocked`: the gate could not complete or a hard blocker prevented a verdict
 
 Ledger content and write-before-comment sequencing are owned by
-`GATE-EXEC-DISPOSITION-LEDGER` below.
+`GATE-EXEC-DISPOSITION-LEDGER` in [Gate fixer rules](gate-fixer-contract.md#disposition-ledger-and-durable-logging).
 
 <!-- rule: GATE-EXEC-POST-BEFORE-FIX -->
 `GATE-EXEC-POST-BEFORE-FIX`: The round's findings MUST be visible on the PR **before** the
@@ -409,7 +409,7 @@ fix cycle in Phase 4 begins, so they are auditable and Copilot/humans are aware 
 Fixes MUST NOT be applied until that trail exists. The trail is the round's own verdict
 review (`GATE-COMMENT-SINGLE-SURFACE`): its inline finding comments plus the body-filed
 findings under the verdict fields, posted by `upsert-checkpoint-verdict.mjs --findings-ledger
---spec-authority <identity-path>` (the same identity artifact from the Spec-context seam above,
+--spec-authority <identity-path>` (the same identity artifact from the Spec-context seam in [Gate judge rules](gate-judge-contract.md),
 threaded onto the posted verdict record by default — issue 2008 / ADR 0061 AC1) in one call, so
 the findings and the verdict land together and no separate post step can be
 skipped or reordered. The disposition ledger is written before that post

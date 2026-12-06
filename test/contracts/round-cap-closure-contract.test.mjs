@@ -2,6 +2,8 @@ import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { test } from "bun:test";
 
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
+
 // ADR 0208 (#2462 slice 8): GATE-EXEC-ROUND-CAP states the cap round fixed goes ready; the closure round (count cap+1) is gone from the rule.
 const read = (rel) => readFile(new URL(`../../${rel}`, import.meta.url), "utf8");
 
@@ -33,7 +35,8 @@ test("the judge brief names the round after cap round N on draft_gate and pre_ap
 // ADR 0324: the cap exit rule is gone; the draft exit is the clean scoped final round of GATE-EXEC-CAP-BRAKES.
 test("the draft cap exit rule is deleted and GATE-EXEC-CAP-BRAKES names the draft default 2 and the scoped draft exit; the low-nit sentence names the scoped round", async () => {
   const contract = await read("skills/docs/gate-review-sub-loop-contract.md");
-  assert.ok(!contract.includes(["GATE-EXEC-ROUND-CAP", "EXIT"].join("-")), "the cap exit rule and every reference are gone");
+  const gateText = (await Promise.all(GATE_DOCS.map((name) => read(`skills/docs/${name}`)))).join("\n");
+  assert.ok(!gateText.includes(["GATE-EXEC-ROUND-CAP", "EXIT"].join("-")), "the cap exit rule and every reference are gone");
   const brakes = contract.split("<!-- rule: GATE-EXEC-CAP-BRAKES -->")[1].split("\n")[1];
   for (const text of ["(default 2, `0` disables the cap)", "(2) Growth:"]) assert.ok(brakes.includes(text), text);
   // AC4: the rule carries no ADR 0324 sentence; GATE-EXEC-ROUND-CAP states the draft exit and the enforcementNote carries the growth-read detail.
@@ -41,7 +44,7 @@ test("the draft cap exit rule is deleted and GATE-EXEC-CAP-BRAKES names the draf
   assert.ok(contract.includes("A draft PR goes ready only on clean current-head `draft_gate` evidence (ADR 0324)."), "GATE-EXEC-ROUND-CAP states the draft exit");
   assert.ok((await read("skills/docs/required-rules.json")).includes("forecastWlocs in spec-lint.mjs"), "the growth-read detail lives in the enforcementNote");
   assert.ok(!brakes.includes("slice 2"), "no slice sentence is left");
-  assert.ok(!contract.includes("Any refusal keeps the full round."), "the unqualified sentence is gone");
+  assert.ok(!gateText.includes("Any refusal keeps the full round."), "the unqualified sentence is gone");
   assert.ok(!(await read("skills/copilot-pr-followup/SKILL.md")).includes("Below the cap a refusal keeps the full round"), "the duplicated sentence is gone");
   const adr = await read("docs/decisions/0324-draft-cap-two-and-scoped-draft-exit.md");
   assert.ok(adr.includes("Amends ADR 0322, ADR 0320 and ADR 0208"));

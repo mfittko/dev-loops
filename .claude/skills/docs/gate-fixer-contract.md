@@ -4,7 +4,7 @@ The gate fixer owns these rules for the Phase 4 fix pass and the durable disposi
 
 ### Phase 4 — Fix
 
-If the judge act list is non-empty (a round with an unjudged finding and no act item has none, and then the verdict follows the fan-in severity rule above):
+If the judge act list is non-empty (a round with an unjudged finding and no act item has none, and then the verdict follows the fan-in severity rule in [Phase 3 of the gate coordinator rules](gate-coordinator-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger)):
 
 - The coordinator emits the fixer work order with `scripts/loop/emit-fixer-work-order.mjs
   --repo <owner/name> --pr <n> --head-sha <headRefOid> --phase full
@@ -62,7 +62,7 @@ node scripts/github/write-gate-findings-log.mjs \
   --judge-verdict <verdict-path>   # or inline: --findings '[{"severity":"high","angle":"scope","summary":"...","files":["path.mjs"],"line":42,"disposition":"accepted-for-fix"}]'
 ```
 
-The conductor's fan-out round omits `--execution-mode` on this call: the writer derives `fanout_fanin` from the keyed emit plan, which activates the CLI's own write-time provenance fail-closed guard (distinct from `detect-checkpoint-evidence.mjs`'s read-time `requireFanoutProvenance` check described above).
+The conductor's fan-out round omits `--execution-mode` on this call: the writer derives `fanout_fanin` from the keyed emit plan, which activates the CLI's own write-time provenance fail-closed guard (distinct from `detect-checkpoint-evidence.mjs`'s read-time `requireFanoutProvenance` check described in [Execution mode and fan-out evidence enforcement](gate-coordinator-fanout-contract.md#execution-mode-and-fan-out-evidence-enforcement)).
 
 `--findings-file` reads the same JSON from a file (identical validation); use it for any non-trivial ledger so the array never rides a shell string, and pass the `consolidate-fanin` CLI's `--ledger-out <path>` wrapper (`{ overallVerdict, findings, verifiedItems?, provenance? }`; `provenance?` is present only with `--emit-plan`) to `judge-pass` and `post-gate-findings.mjs`, with no hand extraction; the durable write takes the `judge-pass --ledger-out` file (the Phase 3.5 write). `verifiedItems` is present only when non-empty: it holds the head-bound union of the `acceptance-criteria` and `pr-checklist` artifacts' `verifiedItems`, and the ledger carries it to the tick in step 5 of [Acceptance Criteria Verification](acceptance-criteria-verification.md). On the sanctioned fan-out path the writer reads provenance, `verifiedItems` and `overallVerdict` from the keyed fan-in ledger and applies the correspondence guard owned by `GATE-EXEC-EMIT-PLAN-KEY` to the keyed emit plan, so a `--findings-file` wrapper cannot override them. `write-gate-findings-log.mjs` threads the ledger/wrapper `overallVerdict` (the consolidator's computed verdict; after a `--judge-verdict` pass it persists `findings_present` whenever the judge act list is non-empty, ADR 0275) into the durable ledger, so a `--verdict` that matches neither the consolidator's verdict nor, on a `--judge-verdict` run with an open act item, the composed `findings_present` is refused at write time and by `upsert-checkpoint-verdict.mjs` (#1616, `GATE-COMMENT-VERDICT-VALUES`), and with the keyed fan-in ledger present the verdict is derived from it (passing no `--verdict` is valid). `post-gate-findings.mjs` unwraps and ignores `overallVerdict`. Both tools default a missing `disposition` to `unjudged`, whatever the severity.
 
