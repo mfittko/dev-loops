@@ -177,7 +177,7 @@ The lifecycle distinguishes three evidence classes:
    - current-head `pre_approval_gate` evidence when final approval readiness is required
 
 3. **durable disposition ledger** — owned by `GATE-EXEC-DISPOSITION-LEDGER`
-   (see [Checkpoint Review Chain Contract](./gate-review-sub-loop-contract.md#disposition-ledger-and-durable-logging))
+   (see [Checkpoint Review Chain Contract](./gate-fixer-rules.md#disposition-ledger-and-durable-logging))
 
 ### Precedence rules
 
