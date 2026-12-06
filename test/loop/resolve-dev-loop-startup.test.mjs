@@ -29,6 +29,7 @@ import {
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
 import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
+import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -5386,4 +5387,113 @@ test("startup carries grillState equal to the detector's state and reason, and -
     });
     assert.equal(JSON.parse((await runNode(["--input", inputPath], { cwd: tempDir })).stdout).grillState, undefined);
   }, { prefix: "resolve-dev-loop-grill-state-" });
+});
+
+// Issue 3848: `--pr --claim` takes the PR runner claim for the lane run id.
+const RUNNER_REPO = "mfittko/dev-loops";
+const runnerStatePath = (cwd, pr = 740) => defaultRunnerCoordinationFilePathForTarget({ repo: RUNNER_REPO, pr }, cwd);
+async function runPrStartup(tempDir, runId, argv = ["--pr", "740", "--claim"], extraEnv = {}) {
+  // A fresh stub dir per run: a claims-mode stub is single-use.
+  const ghStub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
+    {
+      assertArgs: ["pr", "view", "740"],
+      stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "" }),
+    },
+    viewerEntry,
+  ], { matchMode: "claims" });
+  const result = await runNode(argv, { cwd: tempDir, env: { ...claimEnv(ghStub), DEVLOOPS_RUN_ID: runId, ...extraEnv } });
+  assert.equal(result.code, 0, result.stderr);
+  return JSON.parse(result.stdout);
+}
+
+test("--pr --claim after a handoff (activeRun null) takes a new runner claim", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "old-run", cwd: tempDir });
+    await handoffRunnerOwnership({ repo: RUNNER_REPO, pr: 740, env: { DEVLOOPS_RUN_ID: "old-run" }, cwd: tempDir });
+    const parsed = await runPrStartup(tempDir, "lane-run");
+    assert.deepEqual(parsed.runnerClaim, { status: "claimed_new", runId: "lane-run" });
+    assert.equal(JSON.parse(readFileSync(runnerStatePath(tempDir), "utf8")).activeRun.runId, "lane-run");
+  }, { prefix: "resolve-dev-loop-runner-claim-handoff-" });
+});
+
+test("--pr --claim with no runner state takes the claim; a repeat by the same run refreshes it", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const first = await runPrStartup(tempDir, "lane-run");
+    assert.deepEqual(first.runnerClaim, { status: "claimed_new", runId: "lane-run" });
+    const second = await runPrStartup(tempDir, "lane-run");
+    assert.deepEqual(second.runnerClaim, { status: "refreshed", runId: "lane-run" });
+    assert.notEqual(second.bundleKind, "needs_reconcile");
+  }, { prefix: "resolve-dev-loop-runner-claim-new-" });
+});
+
+test("--pr --claim with a foreign runner owner stops with active_run_exists and leaves the state unchanged", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "owner-run", cwd: tempDir });
+    const before = readFileSync(runnerStatePath(tempDir), "utf8");
+    const parsed = await runPrStartup(tempDir, "lane-run");
+    assert.equal(parsed.bundleKind, "needs_reconcile");
+    assert.equal(parsed.reason, "active_run_exists");
+    assert.match(parsed.nextAction, /already owned by run owner-run/);
+    assert.equal(parsed.runnerClaim, undefined);
+    assert.equal(readFileSync(runnerStatePath(tempDir), "utf8"), before);
+  }, { prefix: "resolve-dev-loop-runner-claim-foreign-" });
+});
+
+test("--pr --claim with a corrupt runner state file fails closed with exit 1 and no started result", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    await claimRunnerOwnership({ repo: RUNNER_REPO, pr: 740, runId: "old-run", cwd: tempDir });
+    await writeFile(runnerStatePath(tempDir), "{not json", "utf8");
+    const ghStub = await writeGhStubHelper(await mkdtemp(path.join(tempDir, "stub-")), [
+      {
+        assertArgs: ["pr", "view", "740"],
+        stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "" }),
+      },
+      viewerEntry,
+    ], { matchMode: "claims" });
+    const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: { ...claimEnv(ghStub), DEVLOOPS_RUN_ID: "lane-run" } });
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout.trim(), "");
+  }, { prefix: "resolve-dev-loop-runner-claim-corrupt-" });
+});
+
+test("--pr --claim with no resolvable run id stops with needs_reconcile and writes no runner state", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    // asyncStartMode: allowed lets the detached start pass the async-context check without a run id.
+    await writeFile(path.join(tempDir, ".devloops"), "version: 1\nworkflow:\n  asyncStartMode: allowed\n", "utf8");
+    const parsed = await runPrStartup(tempDir, undefined);
+    assert.equal(parsed.bundleKind, "needs_reconcile");
+    assert.throws(() => readFileSync(runnerStatePath(tempDir), "utf8"), { code: "ENOENT" });
+  }, { prefix: "resolve-dev-loop-runner-claim-norunid-" });
+});
+
+test("a --pr start without --claim writes no runner state", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const parsed = await runPrStartup(tempDir, "lane-run", ["--pr", "740"]);
+    assert.equal(parsed.runnerClaim, undefined);
+    assert.throws(() => readFileSync(runnerStatePath(tempDir), "utf8"), { code: "ENOENT" });
+  }, { prefix: "resolve-dev-loop-runner-claim-noflag-" });
+});
+
+test("--issue --claim writes no runner state", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const ghStub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+      viewerEntry,
+      parentEntry(511),
+    ], { matchMode: "claims" });
+    const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).runnerClaim, undefined);
+    assert.equal(readdirSync(tempDir).includes(".pi") && readdirSync(path.join(tempDir, ".pi")).includes("runner-coordination"), false);
+  }, { prefix: "resolve-dev-loop-runner-claim-issue-" });
 });
