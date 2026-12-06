@@ -28,6 +28,7 @@ import {
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
+import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
 function assertOperatorBriefing(parsed) {
@@ -118,6 +119,10 @@ const linkedPrGraphql = (prNumber) => JSON.stringify({
         repository: { nameWithOwner: "mfittko/dev-loops" } } }] } } } },
 });
 const noLinkedPrGraphqlEntry = () => ({ assertArgs: ["api", "graphql"], stdout: NO_LINKED_PR_GRAPHQL });
+// Startup reads the bound issue's sub-issue parent once; `parent` null means no parent.
+const PARENT_QUERY_ARG = `query=${ISSUE_PARENT_QUERY}`;
+const parentEntry = (issue, parent = null) => ({ assertArgs: ["api", "graphql", `number=${issue}`, PARENT_QUERY_ARG],
+  stdout: JSON.stringify({ data: { repository: { issue: { parent } } } }) });
 
 test("parseResolveDevLoopStartupCliArgs rejects missing --input", () => {
   assert.throws(() => parseResolveDevLoopStartupCliArgs([]), /--input .* is required/i);
@@ -1428,6 +1433,7 @@ test("buildAutoResolvedInput fails closed (not-claimed) when the issue read fail
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({ issue: 999999, cwd: tmp, env: { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } }),
@@ -1494,6 +1500,7 @@ test("buildAutoResolvedInput with local-first tracker source still hits the owne
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=999999", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "999999", "assignees"], exitCode: 1, stderr: "gh: not found\n" },
+      parentEntry(999999),
     ], { matchMode: "claims" });
     assert.throws(
       () => buildAutoResolvedInput({
@@ -1622,18 +1629,22 @@ test("runCli --issue resolves linked-PR detection module-relative even when the 
 test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill when a comment is newer than the latest grill", async () => {
   const acBody = grilledFacts().body;
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\nsimplicity-review: 0 findings, 0 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" };
-  const resolveWith = async (comments) => withTempDir(async (tempDir) => {
+  const resolveWith = async (comments, { grillStop = false } = {}) => withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
         stdout: JSON.stringify({ body: acBody, lastEditedAt: null, comments: { nodes: comments } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
-    ], { matchMode: "claims" });
-    return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+      ...(grillStop ? [] : [parentEntry(735)]),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+    // ADR 3181 decision 1: a grill stop reads no parent.
+    if (grillStop) assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
+    return input;
   }, { prefix: "resolve-dev-loop-spec-changed-" });
 
-  const changed = await resolveWith([results, { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" }]);
+  const changed = await resolveWith([results, { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" }], { grillStop: true });
   assert.equal(changed.issueReadiness, "needs_clarification");
   assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
   assert.equal(changed.warnings, undefined);
@@ -1698,6 +1709,7 @@ test("3462: a clean body with an AC / DoD matrix and no 'Acceptance Criteria' he
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
         stdout: JSON.stringify({ body: grilledFacts().body, lastEditedAt: null, comments: { nodes: [results] } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
   }, { prefix: "resolve-dev-loop-prose-ready-" });
@@ -1763,6 +1775,7 @@ test("3472: a linked-doc-only body is ready when the linked doc exists in the re
       noLinkedPrGraphqlEntry(),
       grillGraphqlEntry({ body: PROSE_BODY }),
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     return buildAutoResolvedInput({ issue: 735, cwd: tempDir, claim: false, targetPreference: "prefer_local", env: { ...stub.env, ...resolverTestEnv() } });
   }, { prefix: "resolve-dev-loop-linked-doc-" });
@@ -1776,6 +1789,7 @@ test("3462: a clean grill proceeds on prefer_local, with and without --lightweig
       noLinkedPrGraphqlEntry(),
       grillGraphqlEntry({}),
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "735", ...extra], { cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
     assert.equal(result.code, 0, result.stderr);
@@ -1818,6 +1832,7 @@ test("3462: a clean grill proceeds on prefer_github_first with a viewer-owned is
       grillGraphqlEntry({}),
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env: { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) } });
     assert.equal(input.issueReadiness, "ready");
@@ -1834,12 +1849,13 @@ test("3462 AC3: resuming an issue with an open PR reads no grill facts and does 
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(prData) },
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
     ], { matchMode: "claims", logCalls: true });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
     const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
     assert.equal(input.issueReadinessReason, undefined);
     assert.equal(input.currentState.target.pr, 740);
-    assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /number=735/);
+    assert.doesNotMatch(await readFile(stub.ghLogPath, "utf8"), /issueOrPullRequest/);
     assert.notEqual(buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }).selectedStrategy, "none");
   }, { prefix: "resolve-dev-loop-grill-resume-" });
 });
@@ -1952,6 +1968,8 @@ for (const author of ["some-human-dev", "app/other-bot", "copilot-swe-agent", "a
         { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
         { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
         { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+        parentEntry(735),
+        parentEntry(735),
       ], { matchMode: "claims" });
       const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
       const fromIssue = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env });
@@ -2001,6 +2019,7 @@ for (const [label, issue, foreign, check] of [
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       ...closes.map(({ number }) => ({ assertArgs: ["issue", "view", String(number)],
         stdout: JSON.stringify(number === foreign ? { assignees: [{ login: "foreign-dev" }] } : own) })),
+      parentEntry(issue),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
     check(() => buildAutoResolvedInput({ issue, cwd: tempDir, env }));
@@ -2017,6 +2036,7 @@ test("--issue on a PR closing 7 and 42 routes like the PR closing only 42", asyn
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(pr) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       ...closes.map(({ number }) => ({ assertArgs: ["issue", "view", String(number)], stdout: JSON.stringify(own) })),
+      parentEntry(42),
     ], { matchMode: "claims" });
     const env = { ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
     return buildResolveDevLoopStartupResult(buildAutoResolvedInput({ issue: 42, cwd: tempDir, env }), { cwd: tempDir, env });
@@ -2086,6 +2106,175 @@ test("body-only closing references remain foreign-ownership guards without becom
   });
 });
 
+// Loop-target model: parent identity, cross-repository references, closed PRs and body/link disagreement.
+const OWN_ASSIGNEES = JSON.stringify({ assignees: [{ login: "test-viewer" }] });
+const VIEWER = { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) };
+const FOREIGN_REPO = { name: "repo", owner: { login: "other" } };
+const openPr = (facts) => ({ author: { login: "test-viewer" }, state: "OPEN", mergedAt: null, isDraft: true,
+  assignees: [{ login: "test-viewer" }], closingIssuesReferences: [], body: "", ...facts });
+const gatedEnv = (stub) => ({ ...stub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }) });
+const loggedCalls = async (stub) => (await readFile(stub.ghLogPath, "utf8")).trim().split("\n").filter(Boolean).map((line) => JSON.parse(line));
+
+async function startChild(entrypoint, parent) {
+  return withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const entries = entrypoint === "issue"
+      ? [noLinkedPrGraphqlEntry(), grillGraphqlEntry({}), { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN_ASSIGNEES }]
+      : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ closingIssuesReferences: [{ number: 735 }] })) },
+        { assertArgs: ["issue", "view", "735", "assignees"], stdout: OWN_ASSIGNEES }];
+    const stub = await writeGhStubHelper(tempDir, [...entries, VIEWER, parentEntry(735, parent)], { matchMode: "claims" });
+    const env = gatedEnv(stub);
+    const input = buildAutoResolvedInput(entrypoint === "issue"
+      ? { issue: 735, cwd: tempDir, targetPreference: "prefer_github_first", env }
+      : { pr: 740, cwd: tempDir, env });
+    return { input, result: buildResolveDevLoopStartupResult(input, { cwd: tempDir, env }) };
+  });
+}
+
+for (const [label, parent, expected] of [
+  ["a same-repository parent", { number: 700, repository: { nameWithOwner: "mfittko/dev-loops" } }, 700],
+  ["no parent", null, undefined],
+  ["a parent in another repository", { number: 700, repository: { nameWithOwner: "other/repo" } }, undefined],
+]) test(`issue and PR entrypoints bind the child slice issue with ${label}`, async () => {
+  for (const entrypoint of ["issue", "pr"]) {
+    const { input, result } = await startChild(entrypoint, parent);
+    const { target } = input.currentState;
+    assert.equal(target.issue, 735, entrypoint);
+    assert.equal(target.parentIssue, expected, entrypoint);
+    assert.equal(Object.hasOwn(target, "parentIssue"), expected !== undefined, entrypoint);
+    assert.equal(result.bundle.activeArtifact.parentIssue, expected, entrypoint);
+    assert.equal(result.canonicalStateSummary.target.parentIssue, expected, entrypoint);
+  }
+});
+
+test("a Refs slice-line PR binds no target issue from the body line and reads no parent", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ body: "Refs #735 [slice: s1]" })) },
+      { assertArgs: ["issue", "view", "735"], stdout: OWN_ASSIGNEES },
+      VIEWER,
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    assert.equal(input.currentState.target.issue, null);
+    assert.equal(Object.hasOwn(input.currentState.target, "parentIssue"), false);
+    assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
+  });
+});
+
+for (const [label, closes, body, issue] of [
+  ["a foreign-only PR takes the zero-issue path", [{ number: 900, repository: FOREIGN_REPO }], "", null],
+  ["a local plus a foreign reference binds the local issue", [{ number: 735 }, { number: 7, repository: FOREIGN_REPO }], "", 735],
+  ["a foreign reference with a local issue's number binds nothing", [{ number: 735, repository: FOREIGN_REPO }], "Closes other/repo#735", null],
+]) test(`cross-repository closing references: ${label}`, async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ closingIssuesReferences: closes, body })) },
+      VIEWER,
+      ...(issue ? [{ assertArgs: ["issue", "view", String(issue)], stdout: OWN_ASSIGNEES }, parentEntry(issue, null)] : []),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
+    assert.equal(input.currentState.target.issue, issue);
+    const viewed = (await loggedCalls(stub)).filter((args) => args[0] === "issue" && args[1] === "view").map((args) => Number(args[2]));
+    assert.deepEqual(viewed, issue ? [issue] : []);
+  });
+});
+
+for (const [state, facts] of [["closed", { state: "CLOSED" }], ["merged", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }]]) {
+  test(`coordinator startup on a ${state} PR refuses with pr_not_open before selection, ownership reads and any claim`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const stub = await writeGhStubHelper(tempDir, [
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ ...facts, assignees: [],
+          closingIssuesReferences: [{ number: 42 }, { number: 7 }], body: "Closes #900" })) },
+      ], { matchMode: "claims", logCalls: true });
+      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }), (error) =>
+        error.message.startsWith("pr_not_open:") && error.reason === "pr_not_open"
+        && error.detail?.state === state && error.recovery === "operator");
+      assert.deepEqual((await loggedCalls(stub)).map((args) => args.slice(0, 2)), [["pr", "view"]]);
+    });
+  });
+}
+
+for (const flag of ["--review", "--ui-review"]) {
+  test(`${flag} on a closed PR keeps today's result`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const stub = await writeGhStubHelper(tempDir, [
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ state: "CLOSED", closingIssuesReferences: [{ number: 735 }] })) },
+        VIEWER,
+      ], { matchMode: "claims" });
+      const result = await runNode(["--pr", "740", flag], { cwd: tempDir, env: gatedEnv(stub) });
+      assert.equal(result.code, 0, result.stderr);
+      const parsed = JSON.parse(result.stdout);
+      assert.doesNotMatch(result.stdout + result.stderr, /pr_not_open/);
+      assert.equal(parsed.canonicalStateSummary.artifactState, "closed");
+      assert.equal(parsed.canonicalStateSummary.target.issue, null);
+    });
+  });
+}
+
+for (const [label, closes, linked, claim] of [
+  ["no GitHub link", [], 735, true],
+  ["GitHub link B", [{ number: 900 }], 900, true],
+  ["GitHub link B on a viewer-assigned PR without --claim", [{ number: 900 }], 900, false],
+]) {
+  test(`a body Closes #735 with ${label} refuses with closing_reference_disagreement before any claim`, async () => {
+    await withTempDir(async (tempDir) => {
+      await initRepoWithOrigin(tempDir);
+      const assignees = claim ? [] : [{ login: "test-viewer" }];
+      const stub = await writeGhStubHelper(tempDir, [
+        { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ assignees, closingIssuesReferences: closes, body: "Closes #735" })) },
+        { assertArgs: ["issue", "view", String(linked)], stdout: OWN_ASSIGNEES },
+        VIEWER,
+        parentEntry(linked, null),
+      ], { matchMode: "claims", logCalls: true });
+      assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim, env: gatedEnv(stub) }), (error) =>
+        error.message.startsWith("closing_reference_disagreement:") && error.reason === "closing_reference_disagreement"
+        && JSON.stringify(error.detail) === JSON.stringify({ body: [735], github: closes.map(({ number }) => number) })
+        && error.recovery.startsWith("dev-loops pr edit --repo mfittko/dev-loops --pr 740 "));
+      assert.equal((await loggedCalls(stub)).some((args) => args[1] === "edit"), false);
+    });
+  });
+}
+
+test("a GitHub closing link the body does not name binds that issue", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ closingIssuesReferences: [{ number: 735 }] })) },
+      { assertArgs: ["issue", "view", "735"], stdout: OWN_ASSIGNEES },
+      VIEWER,
+      parentEntry(735, null),
+    ], { matchMode: "claims" });
+    assert.equal(buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) }).currentState.target.issue, 735);
+  });
+});
+
+// The spawned CLI reaches the direct-run catch, which prints the typed reason and detail.
+for (const [reason, facts, detail] of [
+  ["pr_not_open", { state: "MERGED", mergedAt: "2026-11-01T00:00:00Z" }, { state: "merged" }],
+  ["closing_reference_disagreement", { closingIssuesReferences: [{ number: 900 }], body: "Closes #735" }, { body: [735], github: [900] }],
+]) test(`the startup CLI prints ${reason} with its reason and detail`, async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr(facts)) },
+      { assertArgs: ["issue", "view", "900"], stdout: OWN_ASSIGNEES },
+      VIEWER,
+      parentEntry(900, null),
+    ], { matchMode: "claims" });
+    const result = await runNodeHelper(scriptPath, ["--pr", "740"], { cwd: tempDir, env: gatedEnv(stub) });
+    assert.equal(result.code, 1, result.stderr);
+    const failure = JSON.parse(result.stderr.trim().split("\n").at(-1));
+    assert.equal(failure.ok, false);
+    assert.equal(failure.reason, reason);
+    assert.deepEqual(failure.detail, detail);
+    assert.ok(failure.error.startsWith(`${reason}:`));
+  });
+}, 30000);
+
 test("buildAutoResolvedInput detects Copilot authorship from linked PR author", async () => {
   await withTempDir(async (tempDir) => {
     execFileSync("git", ["init"], { cwd: tempDir, stdio: "ignore" });
@@ -2099,6 +2288,7 @@ test("buildAutoResolvedInput detects Copilot authorship from linked PR author", 
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "735"], {
       cwd: tempDir,
@@ -2125,6 +2315,7 @@ test("buildAutoResolvedInput detects external_human authorship from linked PR au
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "some-human-dev" }, state: "OPEN", assignees: [{ login: "test-viewer" }], closingIssuesReferences: [{ number: 735 }] }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(735),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "735"], {
       cwd: tempDir,
@@ -2160,6 +2351,7 @@ test("--issue assigned_to_other fails closed naming the foreign assignee (no rea
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2185,6 +2377,7 @@ test("--issue: a claim-contested race's raced-past loser sees only the tiebreak 
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "tiebreak-winner" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "raced-past-loser" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2203,6 +2396,7 @@ test("--issue unassigned fails closed naming the exact claim command (no readine
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2226,6 +2420,7 @@ test("--issue assigned to the viewer (assigned_to_me) proceeds", async () => {
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2285,6 +2480,7 @@ test("--issue fails closed with a distinct reason when the viewer login cannot b
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "someone" }] }) },
       { assertArgs: ["api", "user"], exitCode: 1, stderr: "gh: not authenticated\n" },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -2327,6 +2523,7 @@ test("--issue --claim on an unassigned issue claims once and proceeds", async ()
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       { assertArgs: ["issue", "edit", "511", "--repo", "mfittko/dev-loops", "--add-assignee", "@me"], stdout: "" },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], {
       cwd: tempDir,
@@ -2395,6 +2592,7 @@ test("--issue --claim on a foreign-assigned issue refuses and performs no write"
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       viewerEntry,
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2447,6 +2645,7 @@ test("--pr --claim with a foreign-owned linked issue refuses before any claim wr
       },
       { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2467,7 +2666,7 @@ test("--pr --claim on a closed unassigned PR does not claim", async () => {
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(await editCalls(ghStub), 0);
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /not claimed by any contributor and --claim was not applied/);
+    assert.match(result.stderr, /^pr_not_open: PR #740 is closed/);
     assert.doesNotMatch(result.stderr, /re-run the same command/);
   }, { prefix: "resolve-dev-loop-claim-pr-closed-" });
 });
@@ -2497,6 +2696,7 @@ test("--issue --claim with a failing assignees read refuses and performs no writ
       { assertArgs: ["issue", "view", "511", "assignees"], exitCode: 1, stderr: "timeout" },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
       { assertArgs: ["issue", "edit", "511"], stdout: "" },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2518,6 +2718,7 @@ test("--pr --claim with an unreadable linked issue refuses and performs no write
       { assertArgs: ["issue", "view", "41"], exitCode: 1, stderr: "timeout" },
       { assertArgs: ["pr", "edit", "740"], stdout: "" },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2525,6 +2726,27 @@ test("--pr --claim with an unreadable linked issue refuses and performs no write
     assert.match(result.stderr, /linked issue #?41 could not be read/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-pr-linked-readfail-" });
+});
+
+for (const route of ["--issue", "--pr"]) test(`${route} --claim with a failing parent read refuses and performs no write`, async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const entries = route === "--issue"
+      ? [noLinkedPrGraphqlEntry(),
+        { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+        { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+        { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) }]
+      : [{ assertArgs: ["pr", "view", "740"], stdout: JSON.stringify({ author: { login: "copilot-swe-agent" }, state: "OPEN", mergedAt: null, assignees: [], closingIssuesReferences: [{ number: 511 }], body: "" }) },
+        { assertArgs: ["issue", "view", "511"], stdout: JSON.stringify({ assignees: [] }) }];
+    const ghStub = await writeGhStubHelper(tempDir, [...entries, viewerEntry,
+      { assertArgs: ["api", "graphql", "number=511", PARENT_QUERY_ARG], exitCode: 1, stderr: "timeout" },
+      { assertArgs: [route.slice(2), "edit"], stdout: "" },
+    ], { matchMode: "claims", logCalls: true });
+    const result = await runNode([route, route === "--issue" ? "511" : "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
+    assert.equal(result.code, 1);
+    assert.match(result.stderr, /parent\{number/);
+    assert.equal(await editCalls(ghStub), 0);
+  }, { prefix: "resolve-dev-loop-claim-parent-readfail-" });
 });
 
 test("--issue --claim on a closed unassigned issue does not claim", async () => {
@@ -2535,6 +2757,7 @@ test("--issue --claim on a closed unassigned issue does not claim", async () => 
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "CLOSED" }) },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2553,6 +2776,7 @@ test("--issue --claim fails closed when the claim write fails", async () => {
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
       { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
       { assertArgs: ["issue", "edit", "511"], exitCode: 1, stderr: "boom" },
+      parentEntry(511),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--issue", "511", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2571,6 +2795,7 @@ test("--pr --claim on a foreign PR with a foreign linked issue prints the PR for
       },
       { assertArgs: ["issue", "view", "41"], stdout: JSON.stringify({ assignees: [{ login: "other-dev" }] }) },
       viewerEntry,
+      parentEntry(41),
     ], { matchMode: "claims", logCalls: true });
     const result = await runNode(["--pr", "740", "--claim"], { cwd: tempDir, env: claimEnv(ghStub) });
     assert.equal(result.code, 1);
@@ -2677,16 +2902,15 @@ test("#2456: --pr on an existing draft PR routes into draft_gate instead of the 
   }, { prefix: "resolve-dev-loop-draft-start-" });
 });
 
-test("#2456: --pr on a non-draft, merged-draft, closed-draft, or Copilot-assigned draft PR and --review/--ui-review on a draft PR carry no draftStart", async () => {
+// A merged or closed draft PR refuses with pr_not_open on the coordinator route (see the pr_not_open tests).
+test("#2456: --pr on a non-draft or Copilot-assigned draft PR and --review/--ui-review on a draft PR carry no draftStart", async () => {
   const viewer = [{ login: "test-viewer" }];
   const copilot = [{ login: "copilot-swe-agent" }];
   for (const [pr, extra] of [
     [{ state: "OPEN", isDraft: false, mergedAt: null, assignees: viewer }, []],
     [{ state: "OPEN", isDraft: true, mergedAt: null, assignees: viewer }, ["--review"]],
-    [{ state: "MERGED", isDraft: true, mergedAt: "2026-09-01T00:00:00Z", assignees: viewer }, []],
     [{ state: "OPEN", isDraft: true, mergedAt: null, assignees: copilot }, []],
     [{ state: "OPEN", isDraft: true, mergedAt: null, assignees: viewer }, ["--ui-review"]],
-    [{ state: "CLOSED", isDraft: true, mergedAt: null, assignees: viewer }, []],
   ]) {
     await withTempDir(async (tempDir) => {
       await initRepoWithOrigin(tempDir);
@@ -2732,6 +2956,7 @@ test("3105 AC49: a ready, viewer-assigned PR carries readyStart whatever its aut
         { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
         { assertArgs: ["issue", "view", "3105"], stdout: JSON.stringify({ assignees: viewer }) },
         { assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) },
+        parentEntry(3105),
       ], { matchMode: "claims" });
       const env = { ...ghStub.env, ...resolverTestEnv(bypass ? {} : { DEVLOOPS_OWNERSHIP_BYPASS: undefined }) };
       const result = await runNode(["--pr", "3239", ...extra], { cwd: tempDir, env });
@@ -3040,6 +3265,7 @@ test("PR assigned to copilot skips the linked-issue ownership check entirely", a
           body: "",
         }),
       },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--pr", "740"], {
       cwd: tempDir,
@@ -3070,12 +3296,14 @@ test("viewer-login memo is reset per buildAutoResolvedInput invocation (no stale
       { assertArgs: ["api", "graphql", "number=12", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "12", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "alice" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "alice" }) },
+      parentEntry(12),
     ], { matchMode: "claims" });
     const ghStubBob = await writeGhStubHelper(tempDirBob, [
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=12", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "12", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "alice" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "bob" }) },
+      parentEntry(12),
     ], { matchMode: "claims" });
 
     // Call 1: viewer is alice, issue #12 is assigned to alice -> sole owner,
@@ -3114,6 +3342,7 @@ test("--issue co-assigned to the viewer AND another human is contested (assigned
       { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }, { login: "someone-else" }] }) },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--issue", "511"], {
       cwd: tempDir,
@@ -3144,6 +3373,7 @@ test("--pr continuation fails closed when the PR's linked issue is assigned to a
       },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--pr", "740"], {
       cwd: tempDir,
@@ -3177,6 +3407,7 @@ test("--pr continuation proceeds when the linked issue is merely unassigned (onl
       },
       { assertArgs: ["api", "user"], stdout: JSON.stringify({ login: "test-viewer" }) },
       { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      parentEntry(511),
     ], { matchMode: "claims" });
     const result = await runNode(["--pr", "740"], {
       cwd: tempDir,
@@ -5026,6 +5257,7 @@ const grillStub = (tempDir, facts, assignees = []) => writeGhStubHelper(tempDir,
   noLinkedPrGraphqlEntry(),
   grillGraphqlEntry(facts),
   { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees }) },
+  parentEntry(735),
 ], { matchMode: "claims" });
 
 for (const [label, slug, ok] of [["matching", "mfittko/dev-loops", true], ["case-insensitive", "MFittko/Dev-Loops", true], ["mismatching", "other/repo", false]]) {

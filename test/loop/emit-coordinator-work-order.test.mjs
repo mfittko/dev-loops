@@ -60,6 +60,30 @@ test("3105 AC49: the coordinator order passes the bundle nextAction through, her
   }, { prefix: "emit-coordinator-ready-" });
 });
 
+test("emit-coordinator-work-order forwards the pr_not_open reason and detail when the PR closed after startup", async () => {
+  await withTempDir(async (tempDir) => {
+    const git = (...args) => execFileSync("git", args, { cwd: tempDir, encoding: "utf8" }).trim();
+    git("init", "--quiet");
+    git("remote", "add", "origin", "git@github.com:mfittko/dev-loops.git");
+    git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "--quiet", "--allow-empty", "-m", "init");
+    git("worktree", "add", "--quiet", "-b", "issue-3105", path.join(tempDir, "tmp", "worktrees", "issue-3105"));
+    const prData = {
+      number: 3239, url: "https://github.com/mfittko/dev-loops/pull/3239", headRefName: "issue-3105", headRefOid: git("rev-parse", "HEAD"),
+      headRepository: { name: "dev-loops" }, headRepositoryOwner: { login: "mfittko" }, state: "CLOSED", isDraft: false, mergedAt: null, closingIssuesReferences: [{ number: 3105 }], body: "",
+    };
+    const ghStub = await writeGhStub(tempDir, [{ assertArgs: ["pr", "view", "3239"], stdout: JSON.stringify(prData) }], { matchMode: "claims" });
+    const readyStart = buildReadyStart({ repo: "mfittko/dev-loops", pr: 3239 });
+    const bundle = { ...resolverOutput.bundle, activeArtifact: { kind: "pr", issue: 3105, pr: 3239, branch: "issue-3105", phase: null }, selectedStrategy: "external_pr_followup", nextAction: readyStart.nextAction };
+    const input = path.join(tempDir, "startup.json");
+    await writeFile(input, JSON.stringify({ ok: true, nextAction: readyStart.nextAction, readyStart, bundle }));
+    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "mfittko/dev-loops"], { cwd: tempDir, env: ghStub.env });
+    assert.equal(result.code, 1);
+    const out = JSON.parse(result.stdout);
+    assert.equal(out.refusal, "pr_not_open");
+    assert.deepEqual(out.detail, { state: "closed" });
+  }, { prefix: "emit-coordinator-closed-" });
+});
+
 test("C1 emit-coordinator-work-order rejects brief, overrides and payload flags", async () => {
   for (const flag of ["--brief", "--overrides", "--payload", "--summary-file"]) {
     const result = await runNode(["--input", "x.json", flag, "text"]);

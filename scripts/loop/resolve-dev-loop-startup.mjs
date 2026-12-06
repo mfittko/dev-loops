@@ -35,8 +35,9 @@ import {
   classifyOwnership,
   ownershipNeedsViewerLogin,
 } from "@dev-loops/core/github/ownership-helpers";
-import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { buildIssueParentGhArgs, keepSameRepoClosingRefs, parseIssueParent, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { resolveLinkedIssuesFromPr } from "./detect-pr-gate-coordination-state.mjs";
+import { closingRefs } from "./_slice-linkage.mjs";
 import { configLoadFailure, countLightModeFiles, lightModeCapState, loadDevLoopConfig, normalizeToBareBranch, resolveBaseBranch, resolveIssuelessEnabled, resolveLightMode, resolveWorkflowConfig, touchesConfigSource } from "@dev-loops/core/config";
 import { repoLinkedDocResolver } from "./detect-issue-refinement-artifact.mjs";
 import { detectScope, detectWorkingTreeChangedFiles } from "./detect-change-scope.mjs";
@@ -419,6 +420,15 @@ function ghJson(args, cwd, env = process.env) {
   } catch (err) {
     throw ghCommandFailed(err);
   }
+}
+// A typed startup refusal: the message starts with the reason token.
+function startupRefusal(reason, message, detail, recovery) {
+  return Object.assign(new Error(`${reason}: ${message}`), { reason, detail, recovery });
+}
+// Adds the same-repository sub-issue parent to a target that binds an issue. Informational only: no authority.
+function attachParentIssue(target, repo, repoRoot, env) {
+  const parentIssue = parseIssueParent(ghJson(buildIssueParentGhArgs({ repo, number: target.issue }), repoRoot, env), repo);
+  if (parentIssue !== null) target.parentIssue = parentIssue;
 }
 // Bounds the best-effort `git fetch` below so a slow/offline remote can never
 // delay startup indefinitely.
@@ -1032,6 +1042,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     // (read-only inspection, e.g. info.mjs) skips enforcement entirely,
     // regardless of strategy — resolveAuthoritativeStartupResumeBundle itself
     // never shells out, so this peek costs no extra gh calls.
+    // The parent read runs before any claim write, so a failed read leaves no assignment. A grill stop starts no unit and reads no parent.
+    if (!issueReadinessReason) attachParentIssue(result.currentState.target, repo, repoRoot, env);
     if (!ownershipGateBypassed(env)) {
       const peekedStrategy = resolveAuthoritativeStartupResumeBundle(result).selectedStrategy ?? "none";
       if (ownershipGateAppliesToStrategy(peekedStrategy)) {
@@ -1071,14 +1083,15 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   let prRead = false;
   let prJson;
   try {
-    prJson = ghJson(
+    // Closing references to another repository never bind a target or feed the ownership guard.
+    prJson = keepSameRepoClosingRefs(ghJson(
       ["pr", "view", String(pr), "--repo", repo, "--json", "author,state,mergedAt,assignees,closingIssuesReferences,body,isDraft"],
       repoRoot,
       env,
-    );
+    ), repo);
     artifactState = prJson.mergedAt ? "merged" : mapGhState(prJson.state);
     prAssignees = prJson.assignees || [];
-    prDraft = prJson.isDraft === true && artifactState === "open";
+    prDraft = prJson.isDraft === true;
     prRead = true;
   } catch {
     // A plain review is ownership-exempt, so unlike the gated strategies the
@@ -1093,6 +1106,10 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
   }
   if (!review && !uiReview && !prRead) {
     throw new Error(`PR #${pr} could not be read; fail closed — do not guess routing ownership.${claim ? " --claim was not applied." : ""}`);
+  }
+  if (!review && !uiReview && artifactState !== "open") {
+    throw startupRefusal("pr_not_open", `PR #${pr} is ${artifactState}; a coordinator starts only on an open PR. Reopen the PR or start a new target.${claim ? " --claim was not applied." : ""}`,
+      { state: artifactState }, "operator");
   }
   if (!review && !uiReview && !prJson?.author?.login) {
     throw new Error(`PR #${pr} author could not be read; fail closed — do not guess routing ownership.`);
@@ -1125,6 +1142,8 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       authorization: "authorized",
     },
   };
+  // The parent read runs before any claim write, so a failed read leaves no assignment.
+  if (closingIssue !== null) attachParentIssue(result.currentState.target, repo, repoRoot, env);
   // Scoped single-contributor ownership gate (ADR 0042): peek the strategy
   // the pure routing evaluator would select for this canonical state
   // (review/ui_review for their explicit selectors, one of the
@@ -1147,7 +1166,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       // Copilot-first flow governs them, and their path stays immune to
       // viewer-login resolution entirely. Read-only; with --claim it runs
       // BEFORE the claim write so a refusal leaves no assignment behind.
-      const claimNow = claim && prRead && artifactState === "open" && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
+      const claimNow = claim && prRead && prOwnership.state === OWNERSHIP_STATE.UNASSIGNED;
       const checkLinkedIssues = ({ strict = false } = {}) => {
         for (const linkedIssueNumber of prOwnership.state === OWNERSHIP_STATE.ASSIGNED_TO_COPILOT ? [] : linkedIssueNumbers) {
           let linkedIssueAssignees;
@@ -1170,7 +1189,20 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
           }
         }
       };
-      if (claimNow) checkLinkedIssues({ strict: true });
+      // A body closing reference GitHub does not link refuses; a GitHub link the body omits is accepted.
+      const checkClosingRefAgreement = () => {
+        const github = (prJson.closingIssuesReferences ?? []).map((ref) => ref?.number);
+        const body = closingRefs(prJson.body, repo).filter((ref) => ref.repo === "").map((ref) => ref.number);
+        if (body.some((number) => !github.includes(number))) {
+          throw startupRefusal("closing_reference_disagreement",
+            `PR #${pr}'s body closes ${body.map((n) => `#${n}`).join(", ")} but GitHub links ${github.length ? github.map((n) => `#${n}`).join(", ") : "no issue"}; fail closed. Correct the body's closing reference (or link the issue on GitHub), then re-run startup.`,
+            { body, github }, `dev-loops pr edit --repo ${repo} --pr ${pr} --body-file <corrected-body.md>`);
+        }
+      };
+      if (claimNow) {
+        checkLinkedIssues({ strict: true });
+        checkClosingRefAgreement();
+      }
       enforceOwnershipGate(prOwnership, {
         describeArtifact: `PR #${pr}`,
         claimCommand: `dev-loops-run scripts/github/edit-pr.mjs --repo ${repo} --pr ${pr} --add-assignee @me`,
@@ -1181,7 +1213,10 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
         env,
         reviewRouteHint,
       });
-      if (!claimNow) checkLinkedIssues();
+      if (!claimNow) {
+        checkLinkedIssues();
+        checkClosingRefAgreement();
+      }
       ownershipGatePassed = true;
     }
   }
@@ -1198,7 +1233,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
     return { ...result, draftStart: buildDraftStart({ repo, pr }) };
   }
   // Ready-start route (issue 3105 AC49): a ready PR past the ownership gate is loop-owned by claim, whatever its author.
-  if (prRead && artifactState === "open" && !prDraft && !review && !uiReview && !copilotAssigned && ownershipGatePassed) {
+  if (prRead && !prDraft && !review && !uiReview && !copilotAssigned && ownershipGatePassed) {
     return { ...result, readyStart: buildReadyStart({ repo, pr }) };
   }
   return result;
@@ -1483,6 +1518,16 @@ export function buildLightweightIssuelessInput({ config, cwd }) {
     },
   };
 }
+// Routing keeps only the target's identity fields; re-attach the informational parent for the envelope.
+function withParentIssue(bundle, parentIssue) {
+  if (!Number.isInteger(parentIssue) || parentIssue < 1) return bundle;
+  const add = (target) => (target ? { ...target, parentIssue } : target);
+  return {
+    ...bundle,
+    ...(bundle.activeArtifact ? { activeArtifact: add(bundle.activeArtifact) } : {}),
+    ...(bundle.canonicalState ? { canonicalState: { ...bundle.canonicalState, target: add(bundle.canonicalState.target) } } : {}),
+  };
+}
 export function summarizeCanonicalState(bundle) {
   return {
     target: bundle.canonicalState?.target ?? null,
@@ -1598,7 +1643,7 @@ export function buildResolveDevLoopStartupResult(input, {
   if (checkpointState !== undefined) {
     input = { ...input, retrospectiveCheckpointState: checkpointState };
   }
-  const bundle = resolveAuthoritativeStartupResumeBundle(input);
+  const bundle = withParentIssue(resolveAuthoritativeStartupResumeBundle(input), input.currentState?.target?.parentIssue);
   // GRILL-SUBLOOP-SPEC-CHANGED-SINCE-GRILL: every target preference stops and
   // routes back to the grill (prefer_local never reads issueReadiness).
   if (issueReadinessReason === SPEC_CHANGE_READ_FAILED_REASON) {
@@ -1835,7 +1880,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
 }
 if (isDirectCliRun(import.meta.url)) {
   runCli().catch((error) => {
-    process.stderr.write(`${formatCliError(error)}\n`);
+    // A typed startup refusal also carries its reason and detail.
+    const text = formatCliError(error);
+    process.stderr.write(`${error?.reason ? JSON.stringify({ ...JSON.parse(text), reason: error.reason, detail: error.detail }) : text}\n`);
     process.exitCode = 1;
   });
 }
