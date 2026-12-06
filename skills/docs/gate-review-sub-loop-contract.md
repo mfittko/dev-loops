@@ -74,11 +74,11 @@ Both gates run the identical phases with their own review angles.
 
 `test/contracts/gate-actor-read-set-contract.test.mjs` fails on a top-level `skills/docs/*.md` file over 600 lines and on a read set over its budget in this table.
 
-### Phase 3.5 judge relevance disposition {#phase-35--judge-relevance-disposition-1525}
+### Phase 3.5 — Judge: relevance disposition (#1525)
 
 The rules of this phase live in [Phase 3.5 — Judge: relevance disposition](gate-judge-contract.md#phase-35--judge-relevance-disposition-1525).
 
-### Finding thread disposition {#finding-threads-and-disposition}
+### Finding threads and disposition
 
 The rules of this section live in [Finding threads and disposition](gate-fixer-contract.md#finding-threads-and-disposition).
 
