@@ -107,6 +107,9 @@ test("a cancelled run with an in-progress same-name twin reads pending", async (
     }),
   );
   assert.equal(checkRuns.visibleSignal.status, "pending");
+  assert.equal(checkRuns.fullSignal.unsupportedCompleted, false);
+  assert.equal(checkRuns.rawCount, 2);
+  assert.equal(checkRuns.nonLoopDerivedCount, 1);
 });
 
 test("loop-derived gate-evidence is excluded from counts and surfaced separately", async () => {

@@ -53,7 +53,7 @@ No detector path produces `"crediblyGreen"`, and gate-evidence exclusion never p
 
 - `checkRunsStatus` — normalized head-scoped check-runs status (`success` | `failure` | `pending` | `none`)
 - `commitStatus` — normalized head-scoped commit-status status (`success` | `failure` | `pending` | `none`)
-- optional `checkRunsUnsupportedCompleted` — `true` when the current-head check-runs probe observed an unsupported/non-success completed conclusion (for example `CANCELLED`); see the merged current-head exception below
+- optional `checkRunsUnsupportedCompleted` — `true` when the current-head check-runs probe observed an unsupported/non-success completed conclusion (for example `CANCELLED`, unless the head carries a same-name check-run that is not cancelled, see the cancelled-twin rule below); see the merged current-head exception below
 
 ## Output
 
@@ -74,5 +74,7 @@ The rollup precedence is fixed and policy-agnostic for ordinary normalized statu
 4. `none`
 
 Completed `SKIPPED` and `NEUTRAL` check-run conclusions count as non-blocking success-like signals. A completed `CANCELLED` check does not count as a successful readiness signal by itself; cancelled-only snapshots normalize to `none` so CI-dependent gates do not advance on cancelled work. Legacy successful `StatusContext` rollup entries also normalize to `success` instead of being mistaken for pending work.
+
+Cancelled-twin rule: the head check-runs reader (`observeHeadCiSignals` in `scripts/github/observe-head-ci.mjs`) drops a cancelled check-run when the head carries a same-name check-run that is not cancelled. A cancelled run with no such twin keeps the `none` reading with `checkRunsUnsupportedCompleted=true`.
 
 Merged current-head exception: when `checkRunsUnsupportedCompleted=true` and `checkRunsStatus` is `"none"`, the merged `overallStatus` stays `none` even if `commitStatus` is `success`.
