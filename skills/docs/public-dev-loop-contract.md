@@ -67,7 +67,7 @@ The public router consumes one canonical current state with these top-level dime
 
 | Field | Meaning |
 |---|---|
-| `target` | active artifact: `issue` \| `pr` \| `local_branch` \| `local_phase`; issue targets may include `linkedPr` when an existing PR is authoritative |
+| `target` | active artifact: `issue` \| `pr` \| `local_branch` \| `local_phase`; issue targets may include `linkedPr` when an existing PR is authoritative; issue and PR targets may include the optional informational `parentIssue` (same-repository GitHub sub-issue parent, no authority) |
 | `ownership` | durable owner or strategy family currently responsible for the artifact: `local` \| `copilot` \| `external_human` \| `reviewer` \| `maintainer` \| `user` |
 | `nextActor` | immediate actor expected to take the next step; it may differ from `ownership` during review, approval, or handoff states |
 | `status` | `active` \| `waiting` \| `blocked` \| `approval_ready` \| `merge_ready` \| `done` |
