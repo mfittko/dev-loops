@@ -858,7 +858,6 @@ export async function releaseRunnerOwnership({
       history: [...state.history, { type: "release", runId: normalizedRunId, at: now }],
     };
     await saveRunnerStateFile(resolvedPath, nextState);
-    clearRunContextForRun({ runId: normalizedRunId, cwd });
     return {
       ok: true,
       status: "released",

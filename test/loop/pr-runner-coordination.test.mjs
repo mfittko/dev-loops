@@ -32,6 +32,7 @@ import {
   ensureLaneRunContext,
   NATIVE_PI_PARENT_SESSION_MARKER,
   NATIVE_PI_SESSION_MARKER,
+  resolveRunId,
   synthesizePiRunId,
 } from "@dev-loops/core/loop/run-context";
 
@@ -2404,16 +2405,16 @@ test("a handoff deletes the lane run-context file so the successor mints a new r
   }
 });
 
-test("releaseAsyncRunnerOwnership deletes the lane run-context file so the next startup mints a new run id", async () => {
+test("releaseAsyncRunnerOwnership keeps the lane run-context file so the lane still resolves its run id", async () => {
   const { cwd, runId } = await laneWorktreeWithRunContext();
   const target = { repo: "owner/repo", pr: 3254 };
   try {
     await claimRunnerOwnership({ ...target, runId, cwd });
     const released = await releaseAsyncRunnerOwnership({ ...target, env: {}, cwd });
     assert.equal(released.status, "released", JSON.stringify(released));
-    const next = ensureLaneRunContext({ env: {}, cwd });
-    assert.equal(next.minted, true);
-    assert.notEqual(next.runId, runId);
+    const kept = JSON.parse(await readFile(path.join(cwd, ".pi", "dev-loop-run-context.json"), "utf8"));
+    assert.equal(kept.runId, runId);
+    assert.equal(resolveRunId({}, { cwd }), runId);
   } finally {
     await rm(cwd, { recursive: true, force: true });
   }
