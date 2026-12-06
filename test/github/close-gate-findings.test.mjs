@@ -2378,7 +2378,7 @@ async function fixedActCase({ priorHead = "A", priorExtra = {}, priorFinding = {
       if (carried) {
         const entry = { angle: angle ?? "perf", carriedFromHead: carried.from === "A" ? a : MID_HEAD, carriedVerdict: carried.verdict ?? "clean" };
         const fresh = { angle: entry.angle, reviewer: "review-a" };
-        provenance = { perAngle: carried.afterFresh ? [fresh, entry] : carried.beforeFresh ? [entry, fresh] : [entry] };
+        provenance = { perAngle: [...(carried.afterFresh ? [fresh, entry] : carried.beforeFresh ? [entry, fresh] : [entry]), ...(carried.extra ?? [])] };
       }
       await writeFile(ledgerPath, JSON.stringify(makeLedger({ gate, headSha: b, verdict, provenance, findings: ledgerFindings })), "utf8");
       const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
@@ -2478,6 +2478,15 @@ test("the fixed-act close leaves a merged thread open when one member is raised 
   // The prior ledger acts on both members, so only the re-raise loop keeps the thread open.
   const priorActs = [FIXED_ACT_FINDING, other].map((f) => ({ ...f, judgeDisposition: "act", judgeRationale: "fix it" }));
   await fixedActCase({ threads: [thread], priorExtra: { findings: priorActs }, provenance: { perAngle: [{ angle: "perf", reviewer: "review-a" }, { angle: "correctness", reviewer: "review-b" }] }, ledgerFindings: [{ ...other, judgeDisposition: "act" }] }, { closes: false, assert: (result) => { assert.equal(result.fixedActClosed, 0); assert.deepEqual(result.dispositionFailures ?? [], []); } });
+});
+
+// Each member is checked against its own angle's review head: perf is carried clean from M, correctness (re-raised as act at M) is fresh at the current head.
+test("the fixed-act close checks a merged thread's members against their own angle's review head", async () => {
+  const other = { severity: "worth-fixing-now", angle: "correctness", summary: "second member claim" };
+  const body = `${buildFindingMarker({ fp: fingerprintFinding(FIXED_ACT_FINDING), severity: "worth-fixing-now", angle: "perf", round: 1 })}\n${buildFindingMarker({ fp: fingerprintFinding(other), severity: "worth-fixing-now", angle: "correctness", round: 1 })}\n**Problem:** merged`;
+  const thread = threadNode({ id: "THREAD_D", commentId: 6004, body });
+  const priorActs = [FIXED_ACT_FINDING, other].map((f) => ({ ...f, judgeDisposition: "act", judgeRationale: "fix it" }));
+  await fixedActCase({ threads: [thread], verdict: "clean", priorExtra: { findings: priorActs }, carried: { from: "M", midFindings: [{ ...other, judgeDisposition: "act", judgeRationale: "fix it" }], extra: [{ angle: "correctness", reviewer: "review-b" }] } }, closesWith(1));
 });
 
 test("the fixed-act close leaves a thread open when the prior ledger lookup is ambiguous", async () => {

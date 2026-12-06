@@ -663,17 +663,22 @@ async function runFixedActClosePass({ repo, pr, gate, headSha, round, threads, s
     { label: "fixed act", repo, pr, threads, snapshot, login, allowedRefs },
     gh,
     async (thread, marker) => {
-      const reviewHead = reviewHeads.get(marker.angle);
-      if (!reviewHead) return false;
+      const primaryHead = reviewHeads.get(marker.angle);
+      if (!primaryHead) return false;
+      // Each member is checked against its own angle's review head (a merged thread can mix fresh and carried angles).
+      const memberAngles = new Map();
+      for (const m of thread.body.matchAll(new RegExp(FINDING_MARKER_RE.source, "gm"))) if (!memberAngles.has(m[1])) memberAngles.set(m[1], m[3]);
       const fps = new Set([marker.fp]);
       collectFingerprints(thread.body, fps);
       for (const memberFp of fps) {
+        const reviewHead = reviewHeads.get(memberAngles.get(memberFp) ?? marker.angle);
+        if (!reviewHead) return false;
         if (findings.some((f) => f && findingFingerprintMatches(f, memberFp))) return false;
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha: reviewHead, tmpRoot, repoRoot, fp: memberFp }))) return false;
         // A carried angle also needs the act evidence to sit at a head other than the current one, so a same-head act ledger keeps the thread open.
         if (!(await isStaleJudgeActFingerprint({ repo, pr, gate, headSha, tmpRoot, repoRoot, fp: memberFp }))) return false;
       }
-      return reviewHead;
+      return primaryHead;
     },
     (marker, summary, reviewHead) => `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge in an earlier round, the head moved, and the round at head ${reviewHead} did not raise it again.`,
   );
