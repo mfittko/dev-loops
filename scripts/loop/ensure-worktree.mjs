@@ -766,8 +766,9 @@ export async function ensureWorktree(
     // whatever the operator last happened to fetch — the same repo state
     // must not answer differently purely based on fetch timing.
     const fetchDegraded = fetchCandidatesDegraded(gitCommand, root, remoteCandidates);
-    const diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
     const baseSync = syncReusedBranchToBase(gitCommand, root, target, remoteCandidates, wantBranch, effectiveBase);
+    // After the fast-forward, so the report describes the branch the result returns.
+    const diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
     // After the fast-forward, so the refresh sees the lockfile the branch now carries.
     const deps = refreshDepsIfChanged(target, installDeps);
     const summary = await provision({ worktreePath: target, repoRoot: root });
@@ -822,8 +823,9 @@ export async function ensureWorktree(
     // report it so the caller can decide, instead of masking a
     // rewrite-in-progress remote (or a stale local branch) as an ordinary
     // re-attach.
-    diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
+    // Sync first, so the divergence check reads the post-fast-forward branch.
     baseSync = syncReusedBranchToBase(gitCommand, root, target, remoteCandidates, wantBranch, effectiveBase);
+    diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
   } else {
     const foundRemote = findExistingRemoteBranch(gitCommand, root, remoteCandidates, wantBranch);
     if (foundRemote) {

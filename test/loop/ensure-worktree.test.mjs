@@ -1471,14 +1471,62 @@ test("ensure: re-attaching a left-behind local branch fast-forwards it to the ba
   try {
     const first = await ensureWorktree({ repoRoot: repo.root, issue: 3901 });
     repo.git("worktree", "remove", "--force", first.path);
-    const mainSha = advanceMain(repo.git);
-    const res = await ensureWorktree({ repoRoot: repo.root, issue: 3901 });
+    writeFileSync(path.join(repo.root, "bun.lock"), BUN_LOCK);
+    repo.git("add", "-A");
+    const mainSha = advanceMain(repo.git, "lock");
+    const seen = [];
+    const res = await ensureWorktree(
+      { repoRoot: repo.root, issue: 3901 },
+      { installDeps: (cwd) => { seen.push(existsSync(path.join(cwd, "bun.lock"))); return { ok: true }; } },
+    );
     assert.equal(res.created, true);
     assert.equal(res.branchOrigin, "reused-local");
     assert.deepEqual(res.baseSync, { base: "origin/main", behind: 1, ahead: 0, fastForwarded: true });
     assert.equal(repo.git("-C", res.path, "rev-parse", "HEAD").trim(), mainSha);
+    assert.deepEqual(seen, [true], "the install saw the fast-forwarded lockfile");
   } finally {
     repo.cleanup();
+  }
+});
+
+// A left-behind local branch (no own commits) forked from its remote branch, which main has since
+// merged through a merge commit: the fast-forward resolves the fork, so no `diverged` is reported.
+function makeMergedRemoteFork(issue) {
+  const origin = makeOriginRepo();
+  const branch = `issue-${issue}`;
+  publishBranch(origin.originGit, branch, "remote-side work");
+  origin.originGit("commit", "-q", "--allow-empty", "-m", "main moves on");
+  const { root, git } = cloneRepo(origin.tmp, origin.originDir);
+  git("branch", branch, "main");
+  const mergeIntoMain = () => origin.originGit("merge", "-q", "--no-ff", "-m", "merge", branch);
+  return { origin, root, git, mergeIntoMain };
+}
+
+test("ensure: re-attaching a branch whose fork was merged into the base reports no divergence", async () => {
+  const fork = makeMergedRemoteFork(3904);
+  try {
+    fork.mergeIntoMain();
+    const res = await ensureWorktree({ repoRoot: fork.root, issue: 3904 });
+    assert.equal(res.branchOrigin, "reused-local");
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(res.diverged, undefined);
+  } finally {
+    fork.origin.cleanup();
+  }
+});
+
+test("ensure: reusing a worktree whose fork was merged into the base reports no divergence", async () => {
+  const fork = makeMergedRemoteFork(3905);
+  try {
+    const first = await ensureWorktree({ repoRoot: fork.root, issue: 3905 });
+    assert.ok(first.diverged, "before the merge the fork is real");
+    fork.mergeIntoMain();
+    const res = await ensureWorktree({ repoRoot: fork.root, issue: 3905 });
+    assert.equal(res.reused, true);
+    assert.equal(res.baseSync.fastForwarded, true);
+    assert.equal(res.diverged, undefined);
+  } finally {
+    fork.origin.cleanup();
   }
 });
 
