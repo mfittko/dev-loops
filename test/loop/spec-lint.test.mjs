@@ -716,3 +716,97 @@ test("forecastWlocs returns the wloc of every forecast line under Size forecast,
   assert.deepEqual(forecastWlocs("## Problem\n\n- forecast: slice=1 wloc=999 files=a.mjs\n"), []);
   assert.deepEqual(forecastWlocs("## Size forecast\n\n```\n- forecast: slice=1 wloc=50 files=a.mjs\n```\n"), []);
 });
+
+const adrBody = (files, ...rows) => `${recoverySpec(...rows)}\n## Simplest design\n\nMinimal.\n\n## Size forecast\n\n- forecast: slice=1 wloc=200 files=${files}\n`;
+const adrRequired = async (decisions, body, cited = "") => (await lintSpec({ body: `${body}${cited}`, repoRoot: await fixtureRepo({ decisions }) })).findings.filter((f) => f.kind === "adr_required_read");
+
+test("adr_required_read: a path match, a rule-ID match, one finding for two names and none for a non-matching record", async () => {
+  const body = adrBody("src/hit.mjs,src/other.mjs", ["Row `KNOWN-RULE-ID`", "evidence"]);
+  const found = await adrRequired({
+    "0001-path.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs only."],
+    "0002-rule.md": ["Accepted — 2026-01-01", "Owns KNOWN-RULE-ID."],
+    "0003-both.md": ["Accepted — 2026-01-01", "Names src/hit.mjs, src/other.mjs and KNOWN-RULE-ID."],
+    "0004-none.md": ["Accepted — 2026-01-01", "Names nothing relevant."],
+  }, body);
+  assert.deepEqual(found.map((f) => f.id), ["0001", "0002", "0003"]);
+  assert.deepEqual(found[0].detail, { file: "0001-path.md", names: ["src/hit.mjs"] });
+  assert.deepEqual(found[1].detail, { file: "0002-rule.md", names: ["KNOWN-RULE-ID"] });
+  assert.deepEqual(found[2].detail, { file: "0003-both.md", names: ["src/hit.mjs", "src/other.mjs", "KNOWN-RULE-ID"] });
+});
+
+test("adr_required_read: the usage text lists the kind", async () => {
+  const out = buffer();
+  await main(["--help"], { stdout: out.stream, stderr: buffer().stream });
+  assert.match(out.read(), /adr_required_read/);
+});
+
+test("adr_required_read: a record the body cites in any accepted form is not listed", async () => {
+  const decisions = {
+    "0001-a.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+    "0002-b.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+    "0003-c.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+  };
+  const body = adrBody("src/hit.mjs", ["Row", "evidence"]);
+  assert.deepEqual((await adrRequired(decisions, body)).map((f) => f.id), ["0001", "0002", "0003"]);
+  assert.deepEqual((await adrRequired(decisions, body, "\nSee ADR 0001, ADR-0002 and docs/decisions/0003-c.md.\n")).map((f) => f.id), []);
+});
+
+test("adr_required_read: superseded and amended records resolve to the latest accepted record; proposed is never listed", async () => {
+  const body = adrBody("src/hit.mjs", ["Row", "evidence"]);
+  const text = "Touches src/hit.mjs.";
+  const found = await adrRequired({
+    "0001-old.md": ["Superseded by [0002](0002-mid.md)", text],
+    "0002-mid.md": ["Superseded by [0003](0003-new.md)", "No match."],
+    "0003-new.md": ["Accepted — 2026-01-03", "No match."],
+    "0010-base.md": ["Accepted — 2026-01-01", text],
+    "0011-amender.md": ["Accepted — 2026-01-02", "Amends ADR 0010."],
+    "0020-draft.md": ["Proposed", text],
+    "0030-cycle-a.md": ["Superseded by [0031](0031-cycle-b.md)", text],
+    "0031-cycle-b.md": ["Superseded by [0030](0030-cycle-a.md)", text],
+  }, body);
+  assert.deepEqual(found.map((f) => f.id), ["0003", "0011"]);
+});
+
+test("adr_required_read: an empty forecast name from a trailing or doubled comma lists nothing", async () => {
+  for (const files of ["src/hit.mjs,", "src/hit.mjs,,src/b.mjs"]) {
+    const found = await adrRequired({
+      "0001-hit.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+      "0002-none.md": ["Accepted — 2026-01-01", "Names nothing relevant."],
+    }, adrBody(files, ["Row", "evidence"]));
+    assert.deepEqual(found.map((f) => f.id), ["0001"], files);
+  }
+});
+
+test("adr_required_read: a registered rule ID cited only in prose outside the matrix lists nothing", async () => {
+  const body = adrBody("src/x.mjs", ["Row without a rule", "evidence"]).replace("Minimal.", "Minimal. Mentions KNOWN-RULE-ID.");
+  assert.deepEqual(await adrRequired({ "0001-rule.md": ["Accepted — 2026-01-01", "Owns KNOWN-RULE-ID."] }, body), []);
+});
+
+test("adr_required_read: a rule ID matches as a bounded literal and only registered IDs count", async () => {
+  const rules = { requiredRules: [{ id: "GATE-EXEC-ROUND-CAP" }, { id: "GATE-EXEC-ROUND-CAP-CHAIN-EXTEND" }], optOutRules: [] };
+  const decisions = {
+    "0001-long.md": ["Accepted — 2026-01-01", "Owns GATE-EXEC-ROUND-CAP-CHAIN-EXTEND."],
+    "0002-short.md": ["Accepted — 2026-01-01", "Owns GATE-EXEC-ROUND-CAP."],
+    "0003-unreg.md": ["Accepted — 2026-01-01", "Mentions ADR-0060 and SHA-256."],
+  };
+  const run = async (row) => (await lintSpec({ body: adrBody("src/x.mjs", [row, "evidence"]), repoRoot: await fixtureRepo({ rules, decisions }) })).findings.filter((f) => f.kind === "adr_required_read");
+  assert.deepEqual((await run("Row `GATE-EXEC-ROUND-CAP`")).map((f) => f.id), ["0002"]);
+  assert.deepEqual((await run("Row `GATE-EXEC-ROUND-CAP-CHAIN-EXTEND`")).map((f) => f.id), ["0001"]);
+  assert.deepEqual(await run("Row ADR-0060 and SHA-256"), []);
+});
+
+test("adr_required_read: findings sort by record number after resolution", async () => {
+  const found = await adrRequired({
+    "0001-old.md": ["Superseded by [0005](0005-new.md)", "Touches src/hit.mjs."],
+    "0003-direct.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."],
+    "0005-new.md": ["Accepted — 2026-01-05", "No match."],
+  }, adrBody("src/hit.mjs", ["Row", "evidence"]));
+  assert.deepEqual(found.map((f) => f.id), ["0003", "0005"]);
+});
+
+test("adr_required_read: an unknown-status record is never listed and a fenced forecast line is ignored", async () => {
+  const decisions = { "0001-odd.md": ["Rejected", "Touches src/hit.mjs."] };
+  assert.deepEqual(await adrRequired(decisions, adrBody("src/hit.mjs", ["Row", "evidence"])), []);
+  const fenced = `${recoverySpec(["Row", "evidence"])}\n## Size forecast\n\n\`\`\`\n- forecast: slice=1 wloc=200 files=src/hit.mjs\n\`\`\`\n`;
+  assert.deepEqual(await adrRequired({ "0002-ok.md": ["Accepted — 2026-01-01", "Touches src/hit.mjs."] }, fenced), []);
+});
