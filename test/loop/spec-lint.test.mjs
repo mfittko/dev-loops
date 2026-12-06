@@ -777,6 +777,11 @@ test("adr_required_read: an empty forecast name from a trailing or doubled comma
   }
 });
 
+test("adr_required_read: a registered rule ID cited only in prose outside the matrix lists nothing", async () => {
+  const body = adrBody("src/x.mjs", ["Row without a rule", "evidence"]).replace("Minimal.", "Minimal. Mentions KNOWN-RULE-ID.");
+  assert.deepEqual(await adrRequired({ "0001-rule.md": ["Accepted — 2026-01-01", "Owns KNOWN-RULE-ID."] }, body), []);
+});
+
 test("adr_required_read: a rule ID matches as a bounded literal and only registered IDs count", async () => {
   const rules = { requiredRules: [{ id: "GATE-EXEC-ROUND-CAP" }, { id: "GATE-EXEC-ROUND-CAP-CHAIN-EXTEND" }], optOutRules: [] };
   const decisions = {
