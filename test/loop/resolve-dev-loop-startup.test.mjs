@@ -1629,19 +1629,22 @@ test("runCli --issue resolves linked-PR detection module-relative even when the 
 test("AC5 (3127): --issue reports needs_clarification / spec_changed_since_grill when a comment is newer than the latest grill", async () => {
   const acBody = grilledFacts().body;
   const results = { body: "## 🔬 Grill / refinement results\n\nNo gaps were found.\n\nsimplicity-review: 0 findings, 0 corrected, 0 rejected", createdAt: "2026-11-06T10:00:00Z" };
-  const resolveWith = async (comments) => withTempDir(async (tempDir) => {
+  const resolveWith = async (comments, { grillStop = false } = {}) => withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
       noLinkedPrGraphqlEntry(),
       { assertArgs: ["api", "graphql", "number=735", ".data.repository.issueOrPullRequest"],
         stdout: JSON.stringify({ body: acBody, lastEditedAt: null, comments: { nodes: comments } }) },
       { assertArgs: ["issue", "view", "735", "assignees"], stdout: JSON.stringify({ assignees: [{ login: "test-viewer" }] }) },
-      parentEntry(735),
-    ], { matchMode: "claims" });
-    return buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+      ...(grillStop ? [] : [parentEntry(735)]),
+    ], { matchMode: "claims", logCalls: true });
+    const input = buildAutoResolvedInput({ issue: 735, cwd: tempDir, env: { ...stub.env, ...resolverTestEnv() } });
+    // ADR 3181 decision 1: a grill stop reads no parent.
+    if (grillStop) assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
+    return input;
   }, { prefix: "resolve-dev-loop-spec-changed-" });
 
-  const changed = await resolveWith([results, { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" }]);
+  const changed = await resolveWith([results, { body: "Decision: also cover the PR surface.", createdAt: "2026-11-06T11:00:00Z" }], { grillStop: true });
   assert.equal(changed.issueReadiness, "needs_clarification");
   assert.equal(changed.issueReadinessReason, "spec_changed_since_grill");
   assert.equal(changed.warnings, undefined);

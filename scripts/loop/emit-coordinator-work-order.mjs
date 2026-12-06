@@ -36,7 +36,7 @@ must stop dispatch without dropping overrides or launching an inherited replacem
 After the exact pull, verify/read codexBootstrap
 contracts from the emitting toolchain before scoped work. Native dispatch has no cwd argument.
 ${JQ_OUTPUT_USAGE}
-Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error} on failure (refusal is unsupported_adapter or invalid_entry for a refused emit) (nothing under --silent).
+Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error,detail?} on failure (refusal is unsupported_adapter, invalid_entry or pr_not_open for a refused emit) (nothing under --silent).
 A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
@@ -185,11 +185,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
   // One failure shape: {ok:false,refusal?,error} on stdout unless --silent; --fields and --jq never apply to a failure.
-  const fail = (error, stderrText, refusal) => {
+  const fail = (error, stderrText, refusal, detail) => {
     // Without parsed values, scan argv itself: a missing option value would make a non-strict parse swallow --silent.
     const terminator = argv.indexOf("--");
     const silent = values?.silent ?? argv.slice(0, terminator < 0 ? undefined : terminator).some((a) => a === "--silent" || a === "-s");
-    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error })}\n`);
+    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}) })}\n`);
     stderr.write(`${stderrText}\n`);
     return 1;
   };
@@ -232,7 +232,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     return emitResult(out, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal);
+    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal ?? err?.reason, err?.detail);
   }
 }
 
