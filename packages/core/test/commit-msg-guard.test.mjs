@@ -89,7 +89,7 @@ test("rejects an agent-authored commit missing the attribution trailers", async 
     installCommitMsgGuard({ gitDir, requireClaudeSession: true });
     const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
     assert.equal(result.blocked, true);
-    assert.match(result.stderr, /missing required trailer: Co-Authored-By/);
+    assert.doesNotMatch(result.stderr, /Co-Authored-By/);
     assert.match(result.stderr, /missing required trailer: Claude-Session/);
     // The rejection must echo a CONCRETE expected-format example so the author
     // never has to grep the docs to learn the trailer's shape (issue #1959).
@@ -111,39 +111,34 @@ test("a non-agent commit (CLAUDECODE unset) is not forced to carry a Claude trai
   }
 });
 
-test("a Codex marker outranks inherited CLAUDECODE and requires only the Codex trailer", async () => {
+test("a Codex marker outranks inherited CLAUDECODE: no co-author or session trailer is required", async () => {
   const env = { CLAUDECODE: "1", CODEX_THREAD_ID: "thread-1" };
   await withHook({ requireClaudeSession: true }, (dir) => {
-    const ok = commitAttempt(dir, "fix(gate): codex work\n\nCo-Authored-By: Codex gpt-5 <noreply@openai.com>", env);
-    assert.equal(ok.blocked, false, ok.stderr);
     const bare = commitAttempt(dir, "fix(gate): more codex work", env);
-    assert.equal(bare.blocked, true);
-    assert.match(bare.stderr, /Co-Authored-By: Codex <model> <noreply@openai\.com>/);
-    const claudeOnly = commitAttempt(dir, "fix(gate): claude trailer\n\nCo-Authored-By: Claude x <noreply@anthropic.com>", env);
-    assert.equal(claudeOnly.blocked, true);
-    assert.match(claudeOnly.stderr, /Co-Authored-By: Codex/);
+    assert.equal(bare.blocked, false, bare.stderr);
   });
-});
-
-test("a standalone Codex commit (no CLAUDECODE) requires the Codex trailer; a blank marker is not Codex", async () => {
   await withHook({}, (dir) => {
-    const env = { CODEX_THREAD_ID: "t" };
-    const bare = commitAttempt(dir, "fix(gate): xx", env);
-    assert.equal(bare.blocked, true);
-    assert.match(bare.stderr, /Co-Authored-By: Codex <model> <noreply@openai\.com>/);
-    assert.equal(commitAttempt(dir, "fix(gate): xx\n\nCo-Authored-By: Codex gpt-5 <noreply@openai.com>", env).blocked, false);
-    assert.equal(commitAttempt(dir, "fix(gate): xx", { CODEX_THREAD_ID: " " }).blocked, false);
-    const padded = commitAttempt(dir, "fix(gate): xx", { CODEX_THREAD_ID: " t " });
-    assert.equal(padded.blocked, true);
-    assert.match(padded.stderr, /Co-Authored-By: Codex/);
+    const bare = commitAttempt(dir, "fix(gate): more codex work", env);
+    assert.equal(bare.blocked, false, bare.stderr);
   });
 });
 
-test("CLAUDECODE without a Codex marker still requires Claude trailers; OMPCODE skips both", async () => {
+test("a standalone Codex commit (no CLAUDECODE) passes without a trailer; only a non-blank marker outranks CLAUDECODE", async () => {
+  await withHook({}, (dir) => {
+    assert.equal(commitAttempt(dir, "fix(gate): xx", { CODEX_THREAD_ID: "t" }).blocked, false);
+  });
+  await withHook({ requireClaudeSession: true }, (dir) => {
+    const blank = commitAttempt(dir, "fix(gate): xx", { CLAUDECODE: "1", CODEX_THREAD_ID: " " });
+    assert.equal(blank.blocked, true);
+    assert.match(blank.stderr, /missing required trailer: Claude-Session/);
+    assert.equal(commitAttempt(dir, "fix(gate): xx", { CLAUDECODE: "1", CODEX_THREAD_ID: " t " }).blocked, false);
+  });
+});
+
+test("CLAUDECODE alone passes without a co-author trailer; OMPCODE passes with a Codex marker", async () => {
   await withHook({}, (dir) => {
     const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
-    assert.equal(result.blocked, true);
-    assert.match(result.stderr, /Co-Authored-By: Claude/);
+    assert.equal(result.blocked, false, result.stderr);
     assert.equal(commitAttempt(dir, "fix(gate): do the thing", { OMPCODE: "1", CODEX_THREAD_ID: "t" }).blocked, false);
   });
 });
@@ -492,15 +487,12 @@ for (const [envName, env] of Object.entries(ENVS)) {
           assert.equal(commitAttempt(dir, SUBJECT, env).blocked, false);
           return;
         }
-        const noCoAuthor = commitAttempt(dir, SUBJECT, env);
-        assert.equal(noCoAuthor.blocked, true);
-        assert.match(noCoAuthor.stderr, /missing required trailer: Co-Authored-By/);
-        assert.equal(noCoAuthor.stderr.includes("Claude-Session") || noCoAuthor.stderr.includes("claude.ai"), required);
-        assert.equal(noCoAuthor.stderr.includes("requireClaudeSession"), false);
-        const coAuthorOnly = commitAttempt(dir, `${SUBJECT}${CO_AUTHOR}`, env);
-        assert.equal(coAuthorOnly.blocked, required, coAuthorOnly.stderr);
-        if (required) assert.match(coAuthorOnly.stderr, /missing required trailer: Claude-Session/);
-        assert.equal(commitAttempt(dir, `${SUBJECT}${CO_AUTHOR}${SESSION_LINE}`, env).blocked, false);
+        const bare = commitAttempt(dir, SUBJECT, env);
+        assert.equal(bare.blocked, required, bare.stderr);
+        assert.equal(bare.stderr.includes("Co-Authored-By"), false);
+        assert.equal(bare.stderr.includes("Claude-Session") || bare.stderr.includes("claude.ai"), required);
+        assert.equal(bare.stderr.includes("requireClaudeSession"), false);
+        assert.equal(commitAttempt(dir, `${SUBJECT}\n\n${SESSION_LINE}`, env).blocked, false);
       });
     });
   }
