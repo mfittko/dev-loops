@@ -1220,6 +1220,21 @@ test("string-path readers bound the match: a longer path, a .bak and a .mjsx nam
   assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["src/dot.mjs", "src/quoted.mjs", "src/root.mjs", "src/up.mjs"] } });
 });
 
+test("string-path readers reject a dotted prefix, a ./ directory segment, a trailing ~ and a trailing non-ASCII letter", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    "src/prefix.mjs": 'const p = "backup.scripts/x.mjs";\n',
+    "src/segment.mjs": 'const p = "packages/core/./scripts/x.mjs";\n',
+    "src/tilde.mjs": 'const p = "scripts/x.mjs~";\n',
+    "src/accent.mjs": 'const p = "scripts/x.mjsé";\n',
+    "src/ok.mjs": 'const p = "scripts/x.mjs";\n',
+    ".github/workflows/dotted.yml": "steps:\n  - run: node backup.scripts/x.mjs\n",
+    ".github/workflows/tilde.yml": "steps:\n  - run: node trusted/scripts/x.mjs~\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["src/ok.mjs"] } });
+});
+
 test("importers list a tracked workflow file that names a touched script, and a touched non-source path stays without an entry", async () => {
   const root = await trackedRepo({
     "scripts/x.mjs": "export const x = 1;\n",
