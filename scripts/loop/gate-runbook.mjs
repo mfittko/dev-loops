@@ -158,10 +158,10 @@ export function runbookRuleIds(text = renderRunbook(DEFAULT_DOCS_DIR)) {
 }
 
 /** Rule IDs that carry a `<!-- rule: ID -->` marker in any doc under `docsDir`. */
-function markedRuleIds(docsDir) {
+function markedRuleIds(texts) {
   const ids = new Set();
-  for (const file of readdirSync(docsDir).filter((name) => name.endsWith(".md"))) {
-    for (const match of readFileSync(path.join(docsDir, file), "utf8").matchAll(/<!--\s*rule:\s*([A-Z0-9-]+)\s*-->/g)) ids.add(match[1]);
+  for (const text of texts) {
+    for (const match of text.matchAll(/<!--\s*rule:\s*([A-Z0-9-]+)\s*-->/g)) ids.add(match[1]);
   }
   return ids;
 }
@@ -172,16 +172,17 @@ export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   if (!existsSync(contract)) {
     return refuse("contract_missing", `The gate contract is missing: ${contract}`, `operator: reinstall the dev-loops package or restore ${contract} from the dev-loops source checkout, ${rerun}`);
   }
-  const marked = markedRuleIds(docsDir);
+  const texts = readdirSync(docsDir).filter((name) => name.endsWith(".md")).map((file) => readFileSync(path.join(docsDir, file), "utf8"));
+  const marked = markedRuleIds(texts);
   // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
   const unresolved = runbookRuleIds(renderRunbook("docs")).filter((id) => !marked.has(id));
   if (unresolved.length > 0) {
     return refuse("rule_unresolved", `The runbook names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update scripts/loop/gate-runbook.mjs to the current rule ID, ${rerun}`);
   }
-  const text = readFileSync(contract, "utf8");
+  const text = texts.join("\n");
   const drifted = CONTRACT_PINS.map(([pin]) => pin).filter((pin) => !text.includes(pin));
   if (drifted.length > 0) {
-    return refuse("contract_drift", `The contract no longer holds pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
+    return refuse("contract_drift", `The gate docs no longer hold pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
   }
   return { ok: true, runbook: renderRunbook(docsDir) };
 }

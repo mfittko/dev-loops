@@ -210,7 +210,7 @@ test("generated bundled docs and templates carry neither a bare invocation nor t
     if (BARE_DEV_LOOPS_NS_RE.test(content) || content.includes("<dev-loops-package-root>")) violations.push(file);
   }
   assert.deepEqual(violations, [], `unrewritten invocation in bundled files:\n${violations.join("\n")}`);
-  for (const file of [".claude/skills/dev-loop/SKILL.md", ".claude/skills/docs/gate-review-sub-loop-contract.md"]) {
+  for (const file of [".claude/skills/dev-loop/SKILL.md", ".claude/skills/docs/gate-coordinator-rules.md"]) {
     assert.ok(
       fs.readFileSync(path.join(repoRoot, file), "utf8").includes("dev-loops-run cli/index.mjs gate consolidate-fanin"),
       `${file} must show the launcher fan-in form`,

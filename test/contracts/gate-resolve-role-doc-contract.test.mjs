@@ -30,7 +30,7 @@ test("Codex ordinary and pre-push callers forward native overrides without fallb
 const REVIEWER_SURFACES = [
   "agents/review.agent.md",
   "skills/copilot-pr-followup/SKILL.md",
-  "skills/docs/gate-review-sub-loop-contract.md",
+  "skills/docs/gate-coordinator-fanout-rules.md",
   "skills/docs/gate-review-comment-contract.md",
   "scripts/github/emit-fanout-dispatch.mjs",
 ];
@@ -40,7 +40,7 @@ const REVIEWER_SURFACES = [
 const EDITED_SURFACE_MIRRORS = {
   "agents/review.agent.md": ".claude/agents/review.md",
   "skills/copilot-pr-followup/SKILL.md": ".claude/skills/copilot-pr-followup/SKILL.md",
-  "skills/docs/gate-review-sub-loop-contract.md": ".claude/skills/docs/gate-review-sub-loop-contract.md",
+  "skills/docs/gate-coordinator-fanout-rules.md": ".claude/skills/docs/gate-coordinator-fanout-rules.md",
   "skills/docs/gate-review-comment-contract.md": ".claude/skills/docs/gate-review-comment-contract.md",
 };
 

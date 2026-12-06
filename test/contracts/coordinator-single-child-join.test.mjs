@@ -6,7 +6,7 @@ const read = (file) => readFileSync(new URL(`../../${file}`, import.meta.url), "
 const JOIN = "gate wait-for-units --artifact <hand-back path>";
 
 test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end and Pi sentences", () => {
-  const contract = read("skills/docs/gate-review-sub-loop-contract.md");
+  const contract = read("skills/docs/gate-coordinator-fanout-rules.md");
   assert.ok(contract.includes("<!-- rule: COORDINATOR-SINGLE-CHILD-JOIN -->"));
   assert.ok(contract.indexOf("COORDINATOR-SINGLE-CHILD-JOIN -->") > contract.indexOf("rule: GATE-EXEC-HARNESS-JOIN"));
   assert.match(contract, /The hand-back path must not exist at dispatch: each fixer emission gets its own path, and the coordinator never reuses a hand-back path\./);
@@ -30,7 +30,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN is registered and carries the no-turn-end an
 const FALLBACK = "COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK";
 
 test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows the join rule and names the Pi equivalent", () => {
-  const contract = read("skills/docs/gate-review-sub-loop-contract.md");
+  const contract = read("skills/docs/gate-coordinator-fanout-rules.md");
   assert.ok(contract.includes(`<!-- rule: ${FALLBACK} -->`));
   assert.ok(contract.indexOf(`rule: ${FALLBACK} -->`) > contract.indexOf("rule: COORDINATOR-SINGLE-CHILD-JOIN -->"));
   assert.match(contract, /after one `timeout` outcome of the fixer join, the coordinator ends its turn once to receive the fixer's completion notification\. It treats the final completion notification as the join, re-runs the same `--artifact` join once with `--timeout 0`/);
@@ -55,7 +55,7 @@ test("COORDINATOR-SINGLE-CHILD-JOIN-NOTIFICATION-FALLBACK is registered, follows
 });
 
 test("the fallback sends a ci_pending hand-back without a report to the verifier's recovery, and ADR 0334 amends ADR 0223 item 1", () => {
-  const contract = read("skills/docs/gate-review-sub-loop-contract.md");
+  const contract = `${read("skills/docs/gate-coordinator-fanout-rules.md")}\n${read("skills/docs/gate-fixer-rules.md")}`;
   assert.match(contract, /After a `ci_pending` hand-back with no report that carries the verifier's `ci_pending` refusal text \(a step 5 or 6 refusal\), the coordinator follows the recovery in that text with the order's emitted `--check` step \(it restates no command; ADR 0334\)\. When that `--check` run refuses `ci_pending` again, the coordinator hands back `ci_pending` with the refusal text\. A step 3 `ci_pending` hand-back carries no refusal text: the coordinator acts on the typed code and never runs the `--check` step\./);
   assert.match(contract, /a step 5 refusal or `ok:false`, a step 6 `ci_pending` refusal, or a crash\)/);
   assert.match(contract, /on a thrown refusal other than `ci_pending`, `refused` with the error text; ADR 0223, ADR 0334/);
@@ -66,14 +66,14 @@ test("the fallback sends a ci_pending hand-back without a report to the verifier
 });
 
 test("the interim-notification bullet and the bounded-wait fixer bullet are pinned", () => {
-  const contract = read("skills/docs/gate-review-sub-loop-contract.md");
+  const contract = read("skills/docs/gate-coordinator-fanout-rules.md");
   assert.match(contract, /Claude Code interim notification: .*The Claude Code "report has not been delivered" prompt during that turn end is not a forced hand-back: the dev-loop coordinator answers it with a plain-text pause that names the child by agent id and `joinRef`, and calls no `SubagentHandback` while the child runs \(`COORDINATOR-HANDBACK-ONE-REPORT`/);
   assert.doesNotMatch(contract, /handback-send-enforce/);
   assert.match(contract, /The fixer delivery wait \(`wait-pr-checks`, 540 s requested\) is re-issued on `pending` and is never replaced by raw `gh pr checks` or `gh run watch`/);
 });
 
 test("each routed --artifact join command carries the --after reference", () => {
-  for (const file of ["skills/docs/gate-review-sub-loop-contract.md", "skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-coordinator-fanout-rules.md", "skills/docs/pre-pr-review-contract.md", "skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
     const text = read(file);
     for (let at = text.indexOf("gate wait-for-units --artifact"); at >= 0; at = text.indexOf("gate wait-for-units --artifact", at + 1)) {
       assert.match(text.slice(at, at + 160), /--after /, `${file} at ${at}`);
@@ -82,7 +82,7 @@ test("each routed --artifact join command carries the --after reference", () => 
 });
 
 test("the routed fixer dispatch prose names the --artifact join command", () => {
-  for (const file of ["skills/docs/gate-review-sub-loop-contract.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-coordinator-fanout-rules.md","skills/local-implementation/SKILL.md", "skills/copilot-pr-followup/SKILL.md", "skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"]) {
     assert.ok(read(file).includes(JOIN), file);
   }
 });
@@ -99,7 +99,7 @@ test("each routed sentence that gives the --artifact join carries the Claude Cod
 });
 
 test("the harness-join bullet and the dev-loop agent no longer join the fixer through the completion notification", () => {
-  for (const file of ["skills/docs/gate-review-sub-loop-contract.md", "agents/dev-loop.agent.md"]) {
+  for (const file of ["skills/docs/gate-coordinator-fanout-rules.md", "agents/dev-loop.agent.md"]) {
     const text = read(file);
     assert.doesNotMatch(text, /developer and fixer/, file);
     assert.doesNotMatch(text, /developer or fixer completion notification/, file);

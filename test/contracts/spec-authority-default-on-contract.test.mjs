@@ -31,7 +31,7 @@ const AC1_REQUIRED_TOKENS = [
 // the test (not silently widen the section to the whole document tail), or the
 // guard's section-scoping degrades with no failing test to catch it.
 function extractPhase35(content, endBoundary, docName) {
-  if (docName === "skills/docs/gate-review-sub-loop-contract.md") {
+  if (docName === "skills/docs/gate-judge-rules.md") {
     const section = parseMarkdownSections(content).find(({ bodyLines }) =>
       bodyLines.includes("<!-- rule: GATE-EXEC-JUDGE-PHASE -->"));
     assert.ok(section, "missing judge-owned section");
@@ -50,7 +50,7 @@ function extractPhase35(content, endBoundary, docName) {
 
 test("judge section selection accepts renamed headings without borrowing sibling flags", () => {
   const marker = "<!-- rule: GATE-EXEC-JUDGE-PHASE -->";
-  const path = "skills/docs/gate-review-sub-loop-contract.md";
+  const path = "skills/docs/gate-judge-rules.md";
   for (const heading of ["Judge", "Relevance disposition"]) {
     assert.equal(extractPhase35(`### ${heading}\n${marker}\n--spec-file\n### Next\n--prior-approvals`, null, path), `${marker}\n--spec-file`);
   }
@@ -66,11 +66,11 @@ test("skills/dev-loop/SKILL.md pins default-on spec-authority wiring in the gate
   }
 });
 
-test("skills/docs/gate-review-sub-loop-contract.md pins default-on spec-authority wiring in the gate flow (issue 2008)", async () => {
-  const contract = await readRepo("skills/docs/gate-review-sub-loop-contract.md");
-  const section = extractPhase35(contract, /\n## /, "skills/docs/gate-review-sub-loop-contract.md");
+test("skills/docs/gate-judge-rules.md pins default-on spec-authority wiring in the gate flow (issue 2008)", async () => {
+  const contract = await readRepo("skills/docs/gate-judge-rules.md");
+  const section = extractPhase35(contract, /\n## /, "skills/docs/gate-judge-rules.md");
   for (const token of REQUIRED_TOKENS) {
-    assert.ok(section.includes(token), `gate-review-sub-loop-contract.md Phase 3.5 section should reference ${token}`);
+    assert.ok(section.includes(token), `gate-judge-rules.md Phase 3.5 section should reference ${token}`);
   }
 });
 
@@ -82,10 +82,10 @@ test("skills/dev-loop/SKILL.md pins the AC1 identity-out producer + --spec-autho
   }
 });
 
-test("skills/docs/gate-review-sub-loop-contract.md pins the AC1 identity-out producer + --spec-authority fan-out to every durable record writer (issue 2008)", async () => {
-  const contract = await readRepo("skills/docs/gate-review-sub-loop-contract.md");
-  const section = extractPhase35(contract, /\n## /, "skills/docs/gate-review-sub-loop-contract.md");
+test("skills/docs/gate-judge-rules.md pins the AC1 identity-out producer + --spec-authority fan-out to every durable record writer (issue 2008)", async () => {
+  const contract = await readRepo("skills/docs/gate-judge-rules.md");
+  const section = extractPhase35(contract, /\n## /, "skills/docs/gate-judge-rules.md");
   for (const token of AC1_REQUIRED_TOKENS) {
-    assert.ok(section.includes(token), `gate-review-sub-loop-contract.md Phase 3.5 section should reference ${token}`);
+    assert.ok(section.includes(token), `gate-judge-rules.md Phase 3.5 section should reference ${token}`);
   }
 });

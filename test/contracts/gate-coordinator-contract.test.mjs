@@ -8,7 +8,8 @@ import { renderPiAgent } from "../../extension/sync-packaged-agents.ts";
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 
-const CONTRACT_DOC = "skills/docs/gate-review-sub-loop-contract.md";
+const CONTRACT_DOC = "skills/docs/gate-coordinator-rules.md";
+const FANOUT_DOC = "skills/docs/gate-coordinator-fanout-rules.md";
 const MARKER = "<!-- rule: GATE-EXEC-GATE-COORDINATOR -->";
 
 // The rule's own section: from its marker to the next `### ` heading, so the
@@ -105,8 +106,8 @@ test("the rule states the typed-observation stop on head change, unrecovered dis
 });
 
 test("the rule states the fail-closed fan-out-unavailable path and never degrading to inline review", async () => {
-  const content = await readRepo(CONTRACT_DOC);
-  const section = ruleSection(content);
+  const section = ruleSection(await readRepo(CONTRACT_DOC));
+  const content = await readRepo(FANOUT_DOC);
   assertClaims(section, [["`FANOUT_UNAVAILABLE_MESSAGE`", "fails closed", "never degrades", "inline"]], "fail-closed signal");
 
   const failClosedIdx = content.indexOf("### Fail-closed: fan-out unavailable");
@@ -161,11 +162,11 @@ test("the Claude surfaces mirror the rule id and gate-coordinator wording", asyn
   assert.match(claudeAgent, /gate coordinator/, "expected .claude/agents/dev-loop.md to name the gate coordinator");
   assert.match(claudeAgent, /GATE-EXEC-GATE-COORDINATOR/, "expected .claude/agents/dev-loop.md to link the rule");
 
-  const claudeContract = await readRepo(".claude/skills/docs/gate-review-sub-loop-contract.md");
+  const claudeContract = await readRepo(".claude/skills/docs/gate-coordinator-rules.md");
   assert.match(
     claudeContract,
     /GATE-EXEC-GATE-COORDINATOR/,
-    "expected .claude/skills/docs/gate-review-sub-loop-contract.md to carry the rule id",
+    "expected .claude/skills/docs/gate-coordinator-rules.md to carry the rule id",
   );
 });
 
@@ -231,7 +232,7 @@ test("every gate-coordinator dispatch site names the gate-coordinator agent", as
     assert.match(subLoop, /`gate-coordinator` agent/, `${file}: sub-loop bullet`);
     assert.match(childSpawn, /`gate-coordinator` agent/, `${file}: child-spawning bullet`);
   }
-  for (const file of [CONTRACT_DOC, ".claude/skills/docs/gate-review-sub-loop-contract.md"]) {
+  for (const file of [CONTRACT_DOC, ".claude/skills/docs/gate-coordinator-rules.md"]) {
     assert.match(ruleSection(await readRepo(file)), /`gate-coordinator` agent/, `${file}: rule section`);
   }
   for (const file of ["skills/copilot-pr-followup/SKILL.md", ".claude/skills/copilot-pr-followup/SKILL.md"]) {
@@ -284,7 +285,7 @@ test("the rule states the step 0 check, the no-emitter wording and the detail fo
   assert.match(section, STEP0);
   assert.match(section, /before `gate resolve-validation`, `write-gate-context\.mjs`, the carry-forward resolver and `emit-fanout-dispatch\.mjs`/);
   assert.match(section, /no emitter call, no round id/);
-  const failClosed = collapse((await readRepo(CONTRACT_DOC)).split("### Fail-closed: fan-out unavailable")[1].split("\n## ")[0]);
+  const failClosed = collapse((await readRepo(FANOUT_DOC)).split("### Fail-closed: fan-out unavailable")[1].split("\n## ")[0]);
   assert.match(failClosed, /`Agent`/);
   assert.match(failClosed, /`subagent`/);
   assert.match(failClosed, /only when the harness exposes the depth/);

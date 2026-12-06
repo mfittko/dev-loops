@@ -42,12 +42,12 @@ test("no agent, skill or brief imposes a fixed fixer-cycle cap", async () => {
 });
 
 test("the gate contract carries no retry-cycle maximum", async () => {
-  const text = await readFile(path.join(repoRoot, "skills/docs/gate-review-sub-loop-contract.md"), "utf8");
+  const text = (await Promise.all(["gate-review-sub-loop-contract", "gate-coordinator-rules", "gate-coordinator-fanout-rules", "gate-judge-rules", "gate-fixer-rules"].map((name) => readFile(path.join(repoRoot, `skills/docs/${name}.md`), "utf8")))).join("\n");
   assert.doesNotMatch(text, /Maximum retry cycles/i);
 });
 
 test("the gate contract states the fixer-cycle bound", async () => {
-  const text = (await readFile(path.join(repoRoot, "skills/docs/gate-review-sub-loop-contract.md"), "utf8")).replace(/\s+/g, " ");
+  const text = (await readFile(path.join(repoRoot, "skills/docs/gate-coordinator-rules.md"), "utf8")).replace(/\s+/g, " ");
   assert.match(text, /<!-- rule: GATE-EXEC-FIXER-CYCLE-BOUND -->/);
   assert.match(text, /`GATE-EXEC-FIXER-CYCLE-BOUND` \(parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`\): No contract, agent brief or orchestrator brief sets a fixed fixer-cycle cap\. .{0,120}new `high` finding, .{0,20}size-band growth past the forecast .{0,20}`draft_gate` round cap stops it\. The cap round of `GATE-EXEC-ROUND-CAP` still runs the fixer.{0,80}round N\+1 is the scoped final round of `GATE-EXEC-CAP-BRAKES` \(ADR 0324\)/);
 });

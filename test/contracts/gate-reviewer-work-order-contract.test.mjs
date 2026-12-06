@@ -8,6 +8,9 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 const CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
+const COORD = "skills/docs/gate-coordinator-rules.md";
+const FANOUT = "skills/docs/gate-coordinator-fanout-rules.md";
+const ALL_GATE_DOCS = [CONTRACT, COORD, FANOUT, "skills/docs/gate-judge-rules.md", "skills/docs/gate-fixer-rules.md"];
 
 // The full rule paragraph: from its marker to the next rule marker or heading.
 function ruleBlock(content, id) {
@@ -50,17 +53,16 @@ function assertClaims(block, claims, label) {
 }
 
 test("BUILD-ONCE-SEED and FANOUT-DISPATCH-EMIT describe reference seeding via requiredReads, without the old verbatim-seeding clauses", () => {
-  const contract = read(CONTRACT);
-  for (const id of ["GATE-EXEC-BUILD-ONCE-SEED", "GATE-EXEC-FANOUT-DISPATCH-EMIT"]) {
-    assertRuleOwned(id, CONTRACT);
-    assertClaims(ruleBlock(contract, id), [["requiredReads", "reference seeding"]], id);
+  for (const [id, doc] of [["GATE-EXEC-BUILD-ONCE-SEED", CONTRACT], ["GATE-EXEC-FANOUT-DISPATCH-EMIT", FANOUT]]) {
+    assertRuleOwned(id, doc);
+    assertClaims(ruleBlock(read(doc), id), [["requiredReads", "reference seeding"]], id);
   }
-  for (const pattern of OLD_VERBATIM_SEEDING) assert.doesNotMatch(collapse(contract), pattern);
+  for (const pattern of OLD_VERBATIM_SEEDING) assert.doesNotMatch(collapse(ALL_GATE_DOCS.map(read).join("\n")), pattern);
 });
 
 test("the old pointer-seeded non-compliance clause is scoped to prefix pointers: reference seeding of the bulk evidence is compliant", () => {
   assertClaims(
-    ruleBlock(read(CONTRACT), "GATE-EXEC-BRIEFING-PREFIX"),
+    ruleBlock(read(FANOUT), "GATE-EXEC-BRIEFING-PREFIX"),
     [["requiredReads", "GATE-EXEC-BUILD-ONCE-SEED", "compliant"]],
     "GATE-EXEC-BRIEFING-PREFIX",
   );
@@ -75,12 +77,12 @@ test("contract forbids clipped/ellipsis evidence and requires a full referenced 
 });
 
 test("contract: correctness MUST NOT depend on a provider cache hit", () => {
-  assertClaims(ruleBlock(read(CONTRACT), "GATE-EXEC-FIRST-WAVE-RELEASE"), [["MUST NOT", "provider cache hit"]], "GATE-EXEC-FIRST-WAVE-RELEASE");
+  assertClaims(ruleBlock(read(COORD), "GATE-EXEC-FIRST-WAVE-RELEASE"), [["MUST NOT", "provider cache hit"]], "GATE-EXEC-FIRST-WAVE-RELEASE");
 });
 
 test("contract: the first wave is released immediately, with no primer or lead-reviewer barrier", () => {
-  assertRuleOwned("GATE-EXEC-FIRST-WAVE-RELEASE", CONTRACT);
-  assertClaims(ruleBlock(read(CONTRACT), "GATE-EXEC-FIRST-WAVE-RELEASE"), [
+  assertRuleOwned("GATE-EXEC-FIRST-WAVE-RELEASE", COORD);
+  assertClaims(ruleBlock(read(COORD), "GATE-EXEC-FIRST-WAVE-RELEASE"), [
     ["MUST release", "first reviewer wave", "immediately"],
     ["primer", "lead reviewer", "precedes", "wave"],
     ["optional", "non-semantic"],
@@ -89,7 +91,7 @@ test("contract: the first wave is released immediately, with no primer or lead-r
 });
 
 test("the retired primer rules are gone from the contract and the registry; the identity guards stay registered", () => {
-  const contract = read(CONTRACT);
+  const contract = ALL_GATE_DOCS.map(read).join("\n");
   const registry = JSON.parse(read("skills/docs/required-rules.json")).requiredRules.map((r) => (typeof r === "string" ? r : r.id));
   for (const retired of ["GATE-EXEC-PRIME", "GATE-EXEC-PRIMER-EVIDENCE"]) {
     assert.equal(contract.includes(`<!-- rule: ${retired} -->`), false, `${retired} marker retired`);
@@ -103,7 +105,7 @@ test("the retired primer rules are gone from the contract and the registry; the 
 });
 
 test("per-harness delivery: Pi and Claude relay only the compact work-order reference; the child reads the evidence", () => {
-  const contract = read(CONTRACT);
+  const contract = read(FANOUT);
   const table = contract.slice(contract.indexOf("**Per-harness delivery.**"), contract.indexOf("**Content inlining.**"));
   const piRow = table.split("\n").find((line) => line.startsWith("| Code-driven Pi"));
   const claudeRow = table.split("\n").find((line) => line.startsWith("| Agent-driven Claude Code"));
@@ -136,7 +138,7 @@ test("ADR 0086 records reference seeding as an accepted amendment of ADR 0021", 
 });
 
 test("`.adjacentCode` is an optional navigation aid on every prose surface, never a required full read", () => {
-  for (const rel of [CONTRACT, "agents/review.agent.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
+  for (const rel of [FANOUT, "agents/review.agent.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
     const text = collapse(read(rel));
     assert.doesNotMatch(text, /required `\.adjacentCode`|`\.adjacentCode` is required/, `${rel} must not require .adjacentCode`);
     assertClaims(text, [["`.adjacentCode`", "optional"]], `${rel} names .adjacentCode optional`);

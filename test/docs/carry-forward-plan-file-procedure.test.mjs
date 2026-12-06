@@ -3,10 +3,12 @@ import { readFileSync } from "node:fs";
 import { test } from "bun:test";
 
 const read = (path) => readFileSync(new URL(`../../${path}`, import.meta.url), "utf8");
-const DOCS = ["skills/copilot-pr-followup/SKILL.md", "skills/docs/gate-review-sub-loop-contract.md"];
+const COORDINATOR_DOCS = ["skills/docs/gate-coordinator-rules.md", "skills/docs/gate-coordinator-fanout-rules.md"];
+const DOCS = ["skills/copilot-pr-followup/SKILL.md", COORDINATOR_DOCS.join("+")];
+const readDoc = (doc) => doc.split("+").map(read).join("\n");
 
 // Issue 3436: the gate procedure names one carry-forward input form, the file form, for every step.
-for (const doc of ["skills/docs/gate-review-sub-loop-contract.md", "scripts/loop/gate-runbook.mjs"]) {
+for (const doc of ["skills/docs/gate-review-sub-loop-contract.md", ...COORDINATOR_DOCS, "scripts/loop/gate-runbook.mjs"]) {
   test(`${doc} has no inline --carry-forward-plan without the -file suffix`, () => {
     for (const line of read(doc).split("\n")) {
       assert.ok(!/--carry-forward-plan(?!-file)/.test(line), `inline form in: ${line.slice(0, 120)}`);
@@ -17,7 +19,7 @@ for (const doc of ["skills/docs/gate-review-sub-loop-contract.md", "scripts/loop
 // Issue 3415: the gate procedure passes the plan file path, because inline plan JSON puts finding text on the command line.
 for (const doc of DOCS) {
   test(`${doc} passes --carry-forward-plan-file in the Phase 2 emitter and Phase 3 fan-in lines, never inline plan JSON`, () => {
-    const lines = read(doc).split("\n");
+    const lines = readDoc(doc).split("\n");
     const fileLines = lines.filter((line) => line.includes("--carry-forward-plan-file"));
     assert.ok(fileLines.some((line) => line.includes("--pending")), "Phase 2 emitter line");
     assert.ok(fileLines.some((line) => line.includes("--carried-angles")), "Phase 3 fan-in line");

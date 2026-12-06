@@ -9,7 +9,9 @@ import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleB
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 
-const GATE_DOC = "skills/docs/gate-review-sub-loop-contract.md";
+const GATE_DOC = "skills/docs/gate-coordinator-rules.md";
+const FANOUT_DOC = "skills/docs/gate-coordinator-fanout-rules.md";
+const GATE_DOCS = ["skills/docs/gate-review-sub-loop-contract.md", GATE_DOC, FANOUT_DOC, "skills/docs/gate-judge-rules.md", "skills/docs/gate-fixer-rules.md"];
 const COPILOT_SKILL = "skills/copilot-pr-followup/SKILL.md";
 
 // From a rule marker to the next `### ` heading.
@@ -94,7 +96,7 @@ const definesCleanBySeverity = (chunk) => /`clean`|\bclean pass\b/.test(chunk) &
 const severityOnlyCleanChunks = (content) => chunksOf(content).filter((chunk) => definesCleanBySeverity(chunk) && !/act list/.test(chunk));
 
 test("no clean definition in the gate contract is severity-only (ADR 0089)", async () => {
-  const content = await readRepo(GATE_DOC);
+  const content = (await Promise.all(GATE_DOCS.map((doc) => readRepo(doc)))).join("\n\n");
   assert.deepEqual(severityOnlyCleanChunks(content), []);
   // Presence floor: the verdict bullet, the clean-pass bullets/rule and the exit-table row all define clean by severity.
   assert.ok(chunksOf(content).filter(definesCleanBySeverity).length >= 3, "expected the clean definitions to be found");
@@ -129,7 +131,7 @@ test("GATE-EXEC-VALIDATION-RESOLUTION names the verdict writer as its enforcemen
 });
 
 test("GATE-EXEC-NO-CWD-DEPENDENCE cites WORKTREE-SCRIPT-LAUNCHER-CWD by ID", async () => {
-  const section = passageWith(await readRepo(GATE_DOC), "<!-- rule: GATE-EXEC-NO-CWD-DEPENDENCE -->");
+  const section = passageWith(await readRepo(FANOUT_DOC), "<!-- rule: GATE-EXEC-NO-CWD-DEPENDENCE -->");
   assert.match(section, /`WORKTREE-SCRIPT-LAUNCHER-CWD`/);
 });
 

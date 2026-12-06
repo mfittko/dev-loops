@@ -144,11 +144,11 @@ test("cited rule IDs reach the judge with their text and owning doc (issue 3092)
     const plan = await emitJudgeWorkOrder(await seed(root, { findingsFile }));
     assert.deepEqual(plan.workOrder.citedRules.map((rule) => rule.id).sort(), ["GATE-EXEC-LOW-ROUND-FLOOR", "STYLE-SINGLE-OWNER"]);
     const rule = plan.workOrder.citedRules.find((r) => r.id === "GATE-EXEC-LOW-ROUND-FLOOR");
-    assert.equal(rule.doc, "skills/docs/gate-review-sub-loop-contract.md");
+    assert.equal(rule.doc, "skills/docs/gate-judge-rules.md");
     assert.match(rule.text, /A `low` cluster is fixed in `draft_gate` round 1/);
     const text = await readFile(plan.promptPath, "utf8");
     assert.match(text, /## Cited rules/);
-    assert.match(text, /\| `GATE-EXEC-LOW-ROUND-FLOOR` \| skills\/docs\/gate-review-sub-loop-contract\.md \| .*A `low` cluster is fixed in `draft_gate` round 1/);
+    assert.match(text, /\| `GATE-EXEC-LOW-ROUND-FLOOR` \| skills\/docs\/gate-judge-rules\.md \| .*A `low` cluster is fixed in `draft_gate` round 1/);
     const row = text.split("\n").find((line) => line.startsWith("| `STYLE-SINGLE-OWNER`"));
     assert.equal(row.split(/(?<!\\)\|/).length - 2, 3);
     assert.doesNotMatch(row, /\\\|\s*\|$/);

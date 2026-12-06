@@ -36,19 +36,19 @@ test("extractOwnedText falls back to the next line when the marker sits alone", 
 });
 
 test("GATE-EXEC-FINDINGS-LOG-QUARANTINE is owned by the gate review sub-loop contract and registered (#2969)", () => {
-  assertRuleOwned("GATE-EXEC-FINDINGS-LOG-QUARANTINE", "skills/docs/gate-review-sub-loop-contract.md");
+  assertRuleOwned("GATE-EXEC-FINDINGS-LOG-QUARANTINE", "skills/docs/gate-coordinator-fanout-rules.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-FINDINGS-LOG-QUARANTINE"/);
 });
 
 test("GATE-EXEC-OPERATOR-FOCUS is owned by the gate review sub-loop contract and registered (#2635)", () => {
-  assertRuleOwned("GATE-EXEC-OPERATOR-FOCUS", "skills/docs/gate-review-sub-loop-contract.md");
+  assertRuleOwned("GATE-EXEC-OPERATOR-FOCUS", "skills/docs/gate-coordinator-rules.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-OPERATOR-FOCUS"/);
 });
 
 test("GATE-EXEC-BODY-ONLY-RERUN is owned by the gate review sub-loop contract, registered and names its clauses", () => {
-  assertRuleOwned("GATE-EXEC-BODY-ONLY-RERUN", "skills/docs/gate-review-sub-loop-contract.md");
+  assertRuleOwned("GATE-EXEC-BODY-ONLY-RERUN", "skills/docs/gate-coordinator-fanout-rules.md");
   assert.match(readFileSync(new URL("../../skills/docs/required-rules.json", import.meta.url), "utf8"), /"id": "GATE-EXEC-BODY-ONLY-RERUN"/);
-  const rule = extractOwnedText(readFileSync(new URL("../../skills/docs/gate-review-sub-loop-contract.md", import.meta.url), "utf8"), "GATE-EXEC-BODY-ONLY-RERUN");
+  const rule = extractOwnedText(readFileSync(new URL("../../skills/docs/gate-coordinator-fanout-rules.md", import.meta.url), "utf8"), "GATE-EXEC-BODY-ONLY-RERUN");
   for (const needle of ["pr-body", "pr_body_stale", "ADR 0256", "always"]) assert.ok(rule.includes(needle), needle);
 });
 
@@ -56,6 +56,7 @@ test("the gate contract states the retained-round rule on the round cap and the 
   const contract = readFileSync(new URL("../../skills/docs/gate-review-sub-loop-contract.md", import.meta.url), "utf8");
   const cap = extractOwnedText(contract, "GATE-EXEC-ROUND-CAP");
   for (const needle of [".round-<n>.json", "isInRoundRewrite", "resolveGateRound"]) assert.ok(cap.includes(needle), needle);
-  const memory = contract.split("\n").find((line) => line.startsWith("**Disposition memory into a re-running reviewer's briefing"));
+  const judgeRules = readFileSync(new URL("../../skills/docs/gate-judge-rules.md", import.meta.url), "utf8");
+  const memory = judgeRules.split("\n").find((line) => line.startsWith("**Disposition memory into a re-running reviewer's briefing"));
   assert.ok(memory.includes(".round-<n>.json"));
 });
