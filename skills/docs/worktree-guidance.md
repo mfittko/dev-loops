@@ -70,11 +70,16 @@ local, remote }` report on both paths instead of picking a side. A
 `--single-branch` clone lacks remote-tracking refs for other branches, so an
 unfetched remote branch can still fall through to `created-from-base`.
 
-It prints `{ ok, path, created|reused, base?, branchOrigin, diverged?,
+It prints `{ ok, path, created|reused, base?, branchOrigin, diverged?, baseSync?,
 fetchDegraded?, provision: { actions, summary }, deps?, warning?, guard }`. `base` appears only on
 create; `provision` is the full `provisionWorktree()` result; `fetchDegraded: true`
 means at least one candidate remote's fetch failed, so branch resolution used the
-refs already present. Provisioning is fail-soft; a `git worktree add` failure is
+refs already present. On a local-branch reuse (both reuse sites), a branch that is
+behind the resolved base and has no commits of its own is fast-forwarded to the base,
+and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branch with
+commits of its own, a branch whose same-named remote branch has commits the base lacks,
+or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
+is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
 a hard error. A newly created worktree first runs `bun install --frozen-lockfile` inside it when a `bun.lock` exists and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; a failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
