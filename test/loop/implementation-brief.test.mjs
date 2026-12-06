@@ -1012,6 +1012,12 @@ test("importers lists the sorted tracked files that import a touched module, and
   });
 });
 
+test("a touched module that names its own repo-relative path is not its own importer", async () => {
+  const root = await trackedRepo({ "scripts/x.mjs": 'const USAGE = "node scripts/x.mjs --help";\n' });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [] } });
+});
+
 test("importers match extensionless, directory-index and .js-for-.ts relative specifiers, and reject near misses", async () => {
   const root = await trackedRepo({
     "src/a.cjs": "module.exports = 1;\n",
@@ -1187,6 +1193,82 @@ test("exactly 50 importers are listed without importersTruncated", async () => {
   const entry = brief.importers["src/a.mjs"];
   assert.equal(entry.files.length, 50);
   assert.equal("importersTruncated" in entry, false);
+});
+
+test("importers list a registry that names the touched module path as a string and imports nothing", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    "cli/index.mjs": 'const registry = { x: "scripts/x.mjs" };\n',
+    "src/unrelated.mjs": 'const y = "scripts/xy.txt";\n',
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["cli/index.mjs"] } });
+});
+
+test("string-path readers bound the match: a longer path, a .bak and a .mjsx name do not claim the touched path, while quoted, ./, ../ and ${ROOT}/ forms do", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    "src/nested.mjs": 'const p = "packages/core/scripts/x.mjs";\n',
+    "src/bak.mjs": 'const p = "scripts/x.mjs.bak";\n',
+    "src/ext.mjs": 'const p = "scripts/x.mjsx";\n',
+    "src/quoted.mjs": 'const p = "scripts/x.mjs";\n',
+    "src/dot.mjs": "run(`node ./scripts/x.mjs`);\n",
+    "src/up.mjs": 'const p = "../scripts/x.mjs";\n',
+    "src/root.mjs": "const p = `${ROOT}/scripts/x.mjs`;\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["src/dot.mjs", "src/quoted.mjs", "src/root.mjs", "src/up.mjs"] } });
+});
+
+test("string-path readers reject a dotted prefix, a ./ directory segment, a trailing ~ and a trailing non-ASCII letter", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    "src/prefix.mjs": 'const p = "backup.scripts/x.mjs";\n',
+    "src/segment.mjs": 'const p = "packages/core/./scripts/x.mjs";\n',
+    "src/tilde.mjs": 'const p = "scripts/x.mjs~";\n',
+    "src/accent.mjs": 'const p = "scripts/x.mjsé";\n',
+    "src/ok.mjs": 'const p = "scripts/x.mjs";\n',
+    ".github/workflows/dotted.yml": "steps:\n  - run: node backup.scripts/x.mjs\n",
+    ".github/workflows/tilde.yml": "steps:\n  - run: node trusted/scripts/x.mjs~\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: ["src/ok.mjs"] } });
+});
+
+test("importers list a tracked workflow file that names a touched script, and a touched non-source path stays without an entry", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    ".github/workflows/ci.yml": "steps:\n  - run: node scripts/x.mjs\n",
+    ".github/workflows/other.yaml": "steps:\n  - run: node scripts/x.mjs\n",
+    ".github/workflows/skip.txt": "scripts/x.mjs\n",
+    "docs/readme.md": "scripts/x.mjs\n",
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs", "docs/readme.md"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/ci.yml", ".github/workflows/other.yaml"] } });
+});
+
+test("a tracked workflow that runs the touched script from a checkout prefix is listed, while a source file with that prefix is not", async () => {
+  const root = await trackedRepo({
+    "scripts/x.mjs": "export const x = 1;\n",
+    ".github/workflows/gate.yml": "steps:\n  - run: node trusted/scripts/x.mjs\n",
+    ".github/workflows/bak.yml": "steps:\n  - run: node trusted/scripts/x.mjs.bak\n",
+    ".github/workflows/expr.yml": "steps:\n  - run: node ${{ github.workspace }}/scripts/x.mjs\n",
+    ".github/workflows/exprbak.yml": "steps:\n  - run: node ${{ github.workspace }}/scripts/x.mjs.bak\n",
+    "src/prefixed.mjs": 'const p = "trusted/scripts/x.mjs";\n',
+  });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [".github/workflows/expr.yml", ".github/workflows/gate.yml"] } });
+});
+
+test("a reader that imports and names the touched path appears once, and string-path readers share the cap of 50", async () => {
+  const files = { "src/a.mjs": "export const a = 1;\n", "use/both.mjs": 'import { a } from "../src/a.mjs";\nconst p = "src/a.mjs";\n' };
+  for (let i = 0; i < 55; i += 1) files[`use/u${String(i).padStart(2, "0")}.mjs`] = 'const p = "src/a.mjs";\n';
+  const root = await trackedRepo(files);
+  const entry = (await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["src/a.mjs"] })).importers["src/a.mjs"];
+  assert.equal(entry.files.length, 50);
+  assert.equal(entry.importersTruncated, true);
+  assert.equal(entry.files.filter((f) => f === "use/both.mjs").length, 1);
+  assert.deepEqual(entry.files, [...entry.files].sort());
 });
 
 test("the brief carries selfCheck with the config-sourced checklist items of the selected angles (finalStep on P2, CS1, CS2), one condensed constraint line per applicable angle, and no classes without logs or an export", async () => {

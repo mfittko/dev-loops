@@ -300,6 +300,8 @@ function deriveTarget(bundle, repo) {
     if (phase) target.phase = phase;
     if (validIssue) target.issue = artifact.issue;
   }
+  // The sub-issue parent is informational: it grants no authority and stays out of the resume identity.
+  if (Number.isInteger(artifact.parentIssue) && artifact.parentIssue > 0) target.parentIssue = artifact.parentIssue;
 
   return target;
 }
