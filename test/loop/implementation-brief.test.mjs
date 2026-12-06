@@ -1012,6 +1012,12 @@ test("importers lists the sorted tracked files that import a touched module, and
   });
 });
 
+test("a touched module that names its own repo-relative path is not its own importer", async () => {
+  const root = await trackedRepo({ "scripts/x.mjs": 'const USAGE = "node scripts/x.mjs --help";\n' });
+  const brief = await buildImplementationBrief({ body: MATRIX, repoRoot: root, paths: ["scripts/x.mjs"] });
+  assert.deepEqual(brief.importers, { "scripts/x.mjs": { files: [] } });
+});
+
 test("importers match extensionless, directory-index and .js-for-.ts relative specifiers, and reject near misses", async () => {
   const root = await trackedRepo({
     "src/a.cjs": "module.exports = 1;\n",
