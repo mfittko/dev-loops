@@ -307,6 +307,15 @@ test("GRILL-SPEC-LINT: Step 2 runs spec-lint and Step 5 refuses grill-clean over
   assert.ok(registry.requiredRules.some((entry) => (entry.id ?? entry) === "GRILL-SPEC-LINT"));
 });
 
+test("GRILL-SPEC-LINT: an undisposed adr_required_read finding blocks the zero-iteration exit and grill-clean", () => {
+  const step1 = skill.split("## Step 1")[1]?.split("## Step 2")[0] ?? "";
+  const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
+  const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
+  assert.match(step2, /`adr_required_read`[^.]*is a gap\. The grill resolves it by citing the record in the body, or by disposing it in the results comment with a line that names the record as `ADR NNNN` and the reason it does not apply/);
+  assert.match(step1, /or an undisposed `adr_required_read` finding, means the target is NOT a zero-iteration exit/);
+  assert.match(step5, /An undisposed `adr_required_read` finding also blocks `grill-clean`/);
+});
+
 test("GRILL-SPEC-LINT: a matrix-less issue is re-linted on the synthesized body before grill-clean", () => {
   const step2 = skill.split("## Step 2 — Detect gaps")[1]?.split("## Step 3")[0] ?? "";
   const step5 = skill.split("## Step 5 — Emit verdict")[1]?.split("## Idempotency")[0] ?? "";
