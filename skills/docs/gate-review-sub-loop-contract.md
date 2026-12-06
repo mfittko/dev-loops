@@ -609,7 +609,7 @@ of stale/bad seeding, MUST retire the round FIRST. When no verdict is posted at 
 head (no findings log; a fan-in ledger alone is no posted verdict, ADR 0336), Phase 1's builder retires the undispatched or finished round
 automatically on a prefix-byte change, and a full `emit-fanout-dispatch.mjs` emission
 does the same (see Automatic retirement above). When a findings log exists, both refuse with a
-`recovery` field that names the explicit command below, except for the two cases named after it: a PR-body-only edit and a posted PR-body-only round. The stopped spec-decision round
+`recovery` field that names the explicit command below, except for the three cases named after it: a PR-body-only edit, a posted PR-body-only round and a posted round whose recorded spec digest is stale (ADR 3843). The stopped spec-decision round
 (ADR 0333) keeps one trigger of its own, the unchanged-bytes rebuild, when all three hold at the
 full head: no findings log in any verdict root; the round's judge plan names a
 `spec-authority-verdict.json` that holds a `spec_cannot_decide` decision; and the plan-pinned
