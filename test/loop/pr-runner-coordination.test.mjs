@@ -2125,7 +2125,8 @@ async function feedStateFileReads(filePath, contents, { timeoutMs = Math.floor(r
       // A non-blocking read-write open releases a writer or reader open that waits on the current FIFO.
       try { (await open(filePath, fsConstants.O_RDWR | fsConstants.O_NONBLOCK)).close(); } catch { /* nothing pending */ }
       // test hook: lets a test force the released writer to finish first; the timeout still fires if it throws
-      try { await afterRelease?.(writer); } finally { reject(timeoutError); }
+      // a hook error is swallowed so the async timer callback never rejects unhandled; only the named timeout error is reported
+      try { await afterRelease?.(writer); } catch { /* reported by the timeout below */ } finally { reject(timeoutError); }
     }, timeoutMs);
   });
   let watched = Promise.resolve();
