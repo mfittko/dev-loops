@@ -25,7 +25,7 @@ for (const file of ["agents/judge.agent.md", ".claude/agents/judge.md"]) {
 
 // The documented emit path supplies the round the judge needs for the medium fix window.
 test("the documented emit-judge-work-order invocations carry --round", async () => {
-  for (const file of ["skills/docs/gate-judge-rules.md", "skills/copilot-pr-followup/SKILL.md", ".claude/skills/docs/gate-judge-rules.md", ".claude/skills/copilot-pr-followup/SKILL.md"]) {
+  for (const file of ["skills/docs/gate-judge-contract.md", "skills/copilot-pr-followup/SKILL.md", ".claude/skills/docs/gate-judge-contract.md", ".claude/skills/copilot-pr-followup/SKILL.md"]) {
     const text = await readFile(`${repoRoot}${file}`, "utf8");
     assert.match(text, /--round <n>/, file);
   }

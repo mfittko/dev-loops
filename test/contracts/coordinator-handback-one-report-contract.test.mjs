@@ -6,7 +6,7 @@ import { collectContractMarkdownFiles, findEmbeddedRuleBodies } from "../../scri
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 
 const MAIN = "skills/docs/main-agent-contract.md";
-const GATE = "skills/docs/gate-coordinator-fanout-rules.md";
+const GATE = "skills/docs/gate-coordinator-fanout-contract.md";
 const ONE = "COORDINATOR-HANDBACK-ONE-REPORT";
 const READ = "MAIN-AGENT-COORDINATOR-REPORT-READ";
 

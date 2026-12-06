@@ -8,9 +8,9 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const read = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
 const CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
-const COORD = "skills/docs/gate-coordinator-rules.md";
-const FANOUT = "skills/docs/gate-coordinator-fanout-rules.md";
-const ALL_GATE_DOCS = [CONTRACT, COORD, FANOUT, "skills/docs/gate-judge-rules.md", "skills/docs/gate-fixer-rules.md"];
+const COORD = "skills/docs/gate-coordinator-contract.md";
+const FANOUT = "skills/docs/gate-coordinator-fanout-contract.md";
+const ALL_GATE_DOCS = [CONTRACT, COORD, FANOUT, "skills/docs/gate-judge-contract.md", "skills/docs/gate-fixer-contract.md"];
 
 // The full rule paragraph: from its marker to the next rule marker or heading.
 function ruleBlock(content, id) {
@@ -140,7 +140,8 @@ test("ADR 0086 records reference seeding as an accepted amendment of ADR 0021", 
 test("`.adjacentCode` is an optional navigation aid on every prose surface, never a required full read", () => {
   for (const rel of [FANOUT, "agents/review.agent.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
     const text = collapse(read(rel));
-    assert.doesNotMatch(text, /required `\.adjacentCode`|`\.adjacentCode` is required/, `${rel} must not require .adjacentCode`);
+    const absent = rel === FANOUT ? collapse(ALL_GATE_DOCS.map(read).join("\n")) : text;
+    assert.doesNotMatch(absent, /required `\.adjacentCode`|`\.adjacentCode` is required/, `${rel} must not require .adjacentCode`);
     assertClaims(text, [["`.adjacentCode`", "optional"]], `${rel} names .adjacentCode optional`);
   }
 });

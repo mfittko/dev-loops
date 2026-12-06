@@ -24,9 +24,9 @@ function assertDispatchKeyRequirement(content) {
 
 test("batch dispatch keys and collectable fan-out have one canonical owner", async () => {
   for (const id of ["GATE-EXEC-FANOUT-DISPATCH-KEY", "GATE-EXEC-COLLECTABLE-DISPATCH"]) {
-    assertRuleOwned(id, "skills/docs/gate-coordinator-fanout-rules.md");
+    assertRuleOwned(id, "skills/docs/gate-coordinator-fanout-contract.md");
   }
-  assertDispatchKeyRequirement(await readRepo("skills/docs/gate-coordinator-fanout-rules.md"));
+  assertDispatchKeyRequirement(await readRepo("skills/docs/gate-coordinator-fanout-contract.md"));
   // Ownership is not agent compliance or Pi's runs.all validation. Existing
   // gate-fanin/evidence tests exercise mode refusal; dispatch-key and
   // stop-on-failure instructions also require semantic review.
@@ -37,7 +37,7 @@ test("batch dispatch keys and collectable fan-out have one canonical owner", asy
 const ownerDoc = (requirement, trailer = "") => `## Owner\n\n<!-- rule: GATE-EXEC-FANOUT-DISPATCH-KEY -->\n${requirement}.\n${trailer}`;
 
 test("dispatch-key requirement accepts reflow but cannot borrow a sibling's payload", async () => {
-  const real = dispatchKeyRequirement(await readRepo("skills/docs/gate-coordinator-fanout-rules.md"));
+  const real = dispatchKeyRequirement(await readRepo("skills/docs/gate-coordinator-fanout-contract.md"));
   // Reworded positives: reflowed, and reordered around the same protected tokens.
   assertDispatchKeyRequirement(ownerDoc(real.replace(/ /g, "\n")));
   assertDispatchKeyRequirement(ownerDoc("A batch reviewer dispatch through `runs.all` MUST carry on each item a unique,\nnon-empty `key`"));

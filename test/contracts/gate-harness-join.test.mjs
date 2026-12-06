@@ -1,7 +1,7 @@
 // Prose guards for GATE-EXEC-HARNESS-JOIN and the Claude Code gate-unit join command.
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
-const GATE_DOC = "skills/docs/gate-coordinator-fanout-rules.md";
+const GATE_DOC = "skills/docs/gate-coordinator-fanout-contract.md";
 const rule = async () => {
   const content = await readRepo(GATE_DOC);
   const start = content.indexOf("<!-- rule: GATE-EXEC-HARNESS-JOIN -->");

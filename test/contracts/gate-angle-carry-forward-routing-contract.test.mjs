@@ -29,9 +29,9 @@ import {
 
 const SKILL = "skills/copilot-pr-followup/SKILL.md";
 const SUB_LOOP_CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
-const FANOUT_RULES = "skills/docs/gate-coordinator-fanout-rules.md";
-const JUDGE_RULES = "skills/docs/gate-judge-rules.md";
-const FIXER_RULES = "skills/docs/gate-fixer-rules.md";
+const FANOUT_RULES = "skills/docs/gate-coordinator-fanout-contract.md";
+const JUDGE_RULES = "skills/docs/gate-judge-contract.md";
+const FIXER_RULES = "skills/docs/gate-fixer-contract.md";
 
 // Include wrapped paragraphs, but never borrow a command from a sibling step
 // or the following section. Heading wording is not used to find the boundary.
@@ -112,7 +112,7 @@ test("copilot-pr-followup Phase 2 routes to the owned fan-out procedure and pend
   const skill = await readRepo(SKILL);
   const line = extractStep(skill, "2", SKILL);
   const links = extractRelativeMarkdownLinks(line).map(({ rawTarget }) => rawTarget);
-  assert.ok(links.includes("../docs/gate-coordinator-fanout-rules.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle"));
+  assert.ok(links.includes("../docs/gate-coordinator-fanout-contract.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle"));
   assertRuleOwned("GATE-EXEC-ANGLE-CARRY-FORWARD", SUB_LOOP_CONTRACT);
   assertRuleOwned("GATE-EXEC-FANOUT-DISPATCH-EMIT", FANOUT_RULES);
   assertMatchesAll(line, PHASE_2_ROUTING, `${SKILL} Phase 2 step`);
@@ -169,7 +169,7 @@ function assertJudgeBridge(step) {
 test("fan-in routes judged findings through the spec-bound act-list bridge", async () => {
   const step = extractStep(await readRepo(SKILL), "3", SKILL);
   assertJudgeBridge(step);
-  assert.ok(extractRelativeMarkdownLinks(step).some(({ rawTarget }) => rawTarget === "../docs/gate-judge-rules.md#phase-35--judge-relevance-disposition-1525"));
+  assert.ok(extractRelativeMarkdownLinks(step).some(({ rawTarget }) => rawTarget === "../docs/gate-judge-contract.md#phase-35--judge-relevance-disposition-1525"));
   assertRuleOwned("GATE-EXEC-JUDGE-AUTHORITY-SPLIT", JUDGE_RULES);
   assertJudgeBridge(step.replace("Before the durable write", "Before persisting findings").replace(/\. /g, ".\n   "));
   for (const changed of [
@@ -183,7 +183,7 @@ test("the fixer persona derives no disposition from severity without a judge ver
   const persona = (await readRepo("agents/fixer.agent.md")).replace(/\s+/g, " ");
   assert.match(persona, /When no judge verdict is present, the findings stay unjudged\. You derive no disposition from severity/);
   assert.doesNotMatch(persona, /severity-based disposition/);
-  const contract = (await Promise.all([SUB_LOOP_CONTRACT, FANOUT_RULES, JUDGE_RULES, FIXER_RULES, "skills/docs/gate-coordinator-rules.md"].map(readRepo))).join(" ").replace(/\s+/g, " ");
+  const contract = (await Promise.all([SUB_LOOP_CONTRACT, FANOUT_RULES, JUDGE_RULES, FIXER_RULES, "skills/docs/gate-coordinator-contract.md"].map(readRepo))).join(" ").replace(/\s+/g, " ");
   assert.doesNotMatch(contract, /falls back to the severity-based/);
 });
 
@@ -244,7 +244,7 @@ test("local-implementation developer loop prescribes no gate angle retry scoping
 
 test("Phase 2 routes known-findings reads to the full-body helper and disposition owner", async () => {
   const step = extractStep(await readRepo(SKILL), "2", SKILL);
-  const owner = "../docs/gate-fixer-rules.md#finding-threads-and-disposition";
+  const owner = "../docs/gate-fixer-contract.md#finding-threads-and-disposition";
   const command = "node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>";
   const assertRead = (text) => {
     assert.ok([...text.matchAll(/`([^`]+)`/g)].some((match) => match[1] === command));

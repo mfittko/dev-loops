@@ -10,8 +10,8 @@ import { fileURLToPath } from "node:url";
 import { test } from "bun:test";
 
 const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const CONTRACT = "skills/docs/gate-fixer-rules.md";
-const JUDGE_RULES = "skills/docs/gate-judge-rules.md";
+const CONTRACT = "skills/docs/gate-fixer-contract.md";
+const JUDGE_RULES = "skills/docs/gate-judge-contract.md";
 
 // The rule's own section: from its marker to the next rule marker.
 function ruleSection(text, id) {

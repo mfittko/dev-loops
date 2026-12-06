@@ -8,12 +8,12 @@ import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleB
 
 const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), "utf8");
 const OWNERS = {
-  "GATE-EXEC-JUDGE-PRIME-AUTHORITY": "skills/docs/gate-judge-rules.md",
-  "GATE-EXEC-LOW-ROUND-FLOOR": "skills/docs/gate-judge-rules.md",
-  "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE": "skills/docs/gate-judge-rules.md",
-  "GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH": "skills/docs/gate-judge-rules.md",
+  "GATE-EXEC-JUDGE-PRIME-AUTHORITY": "skills/docs/gate-judge-contract.md",
+  "GATE-EXEC-LOW-ROUND-FLOOR": "skills/docs/gate-judge-contract.md",
+  "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE": "skills/docs/gate-judge-contract.md",
+  "GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH": "skills/docs/gate-judge-contract.md",
   "ADR-OVER-WAIVER": "skills/docs/decision-record-contract.md",
-  "GATE-EXEC-FIXER-CYCLE-BOUND": "skills/docs/gate-coordinator-rules.md",
+  "GATE-EXEC-FIXER-CYCLE-BOUND": "skills/docs/gate-coordinator-contract.md",
 };
 const RULE_OUTCOME = {
   "GATE-EXEC-JUDGE-PRIME-AUTHORITY": /the judge decides it/,

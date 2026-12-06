@@ -17,7 +17,7 @@ test("GATE-EXEC-ROUND-CAP states the cap-round fix and defers the round after th
 });
 
 test("GATE-EXEC-FIXER-CYCLE-BOUND names the draft_gate round cap and no closure round", async () => {
-  const contract = await read("skills/docs/gate-coordinator-rules.md");
+  const contract = await read("skills/docs/gate-coordinator-contract.md");
   const line = contract.split("\n").find((l) => l.startsWith("`GATE-EXEC-FIXER-CYCLE-BOUND`"));
   assert.ok(line.includes("`GATE-EXEC-ROUND-CAP`"));
   assert.ok(!/closure/i.test(line));

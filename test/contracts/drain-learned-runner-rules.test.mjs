@@ -9,9 +9,9 @@ import { collectContractMarkdownFiles, extractRuleDefinitions, findEmbeddedRuleB
 import { assert, fromRepoRoot, readRepo, test } from "../imported-assets-helpers.mjs";
 import { assertRuleOwned, assertRulePresent } from "./_rule-helpers.mjs";
 
-const GATE_DOC = "skills/docs/gate-coordinator-rules.md";
-const FANOUT_DOC = "skills/docs/gate-coordinator-fanout-rules.md";
-const GATE_DOCS = ["skills/docs/gate-review-sub-loop-contract.md", GATE_DOC, FANOUT_DOC, "skills/docs/gate-judge-rules.md", "skills/docs/gate-fixer-rules.md"];
+const GATE_DOC = "skills/docs/gate-coordinator-contract.md";
+const FANOUT_DOC = "skills/docs/gate-coordinator-fanout-contract.md";
+const GATE_DOCS = ["skills/docs/gate-review-sub-loop-contract.md", GATE_DOC, FANOUT_DOC, "skills/docs/gate-judge-contract.md", "skills/docs/gate-fixer-contract.md"];
 const COPILOT_SKILL = "skills/copilot-pr-followup/SKILL.md";
 
 // From a rule marker to the next `### ` heading.

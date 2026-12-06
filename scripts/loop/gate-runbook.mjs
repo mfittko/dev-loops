@@ -25,6 +25,8 @@ Argument error (stderr, text, exit 1): the argument error message and this usage
   --repo, --pr, --gate, --head-sha  The round values: pass all four to print $W, $R, $N, $GATE, $H, $SLUG, $G, $F, $A, $D and $CONTRACT as literals (paths absolute under the launcher cwd root) and the review and judge subagent_type for this checkout`;
 
 export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
+/** The five gate docs, the core first; the pins are checked against these only. */
+export const GATE_DOCS = [CONTRACT_FILE, "gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md"];
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
 const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
@@ -52,7 +54,7 @@ export const CONTRACT_PINS = [
 
 const renderRunbook = (docsDir) => String.raw`# Gate round runbook
 
-You run one \`draft_gate\`, \`pre_approval_gate\` or \`review\` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). Read only this runbook. For a rule ID named here run \`grep -n 'rule: <rule ID>' "$D"/*.md\`, then read a bounded range. The contract \`$CONTRACT\` is canonical; this runbook loosens none of its rules.
+You run one \`draft_gate\`, \`pre_approval_gate\` or \`review\` round for one PR at one head (GATE-EXEC-GATE-COORDINATOR). Read only this runbook. For a rule ID named here run \`grep -n 'rule: <rule ID>' "$D"/*.md\`, then read a bounded range. The gate docs in \`$D\` are canonical; this runbook loosens none of their rules.
 
 On the \`review\` gate run no judge and no lifecycle step: skip steps 2b, 4, 5, 6 and 11 to 13, omit \`--ci-file\` (step 7), \`--spec-authority\` (steps 10 and 14) and every judge flag, and write the log from \`$F/ledger.json\` (step 14). Omit \`actList\`, \`specAuthorityIdentity\` and \`judgeSummary\` from the result.
 
@@ -157,7 +159,7 @@ export function runbookRuleIds(text = renderRunbook(DEFAULT_DOCS_DIR)) {
   return [...new Set(text.match(RULE_ID_PATTERN) ?? [])].sort();
 }
 
-/** Rule IDs that carry a `<!-- rule: ID -->` marker in any doc under `docsDir`. */
+/** Rule IDs that carry a `<!-- rule: ID -->` marker in any of the given doc texts. */
 function markedRuleIds(texts) {
   const ids = new Set();
   for (const text of texts) {
@@ -179,7 +181,7 @@ export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
   if (unresolved.length > 0) {
     return refuse("rule_unresolved", `The runbook names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update scripts/loop/gate-runbook.mjs to the current rule ID, ${rerun}`);
   }
-  const text = texts.join("\n");
+  const text = GATE_DOCS.map((file) => path.join(docsDir, file)).filter((file) => existsSync(file)).map((file) => readFileSync(file, "utf8")).join("\n");
   const drifted = CONTRACT_PINS.map(([pin]) => pin).filter((pin) => !text.includes(pin));
   if (drifted.length > 0) {
     return refuse("contract_drift", `The gate docs no longer hold pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);

@@ -223,7 +223,7 @@ test("issue 3414 ac:3 judge-pass --out and the ci_red recovery name the same act
   const ACT = "tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json";
   const recovery = validateCoordinatorHandback({ pr: 7, head: HEAD, nextAction: "run_draft_gate", workerRunning: false, verdictRefusal: { reason: "ci_red" } }).recovery;
   assert.ok(recovery.includes(ACT), "VERDICT_REFUSAL_RECOVERY names the act-list path");
-  for (const file of [MAIN, "skills/copilot-pr-followup/SKILL.md", "skills/docs/gate-judge-rules.md"]) {
+  for (const file of [MAIN, "skills/copilot-pr-followup/SKILL.md", "skills/docs/gate-judge-contract.md"]) {
     assert.ok((await readRepo(file)).includes(ACT), `${file} names the act-list path`);
   }
 });

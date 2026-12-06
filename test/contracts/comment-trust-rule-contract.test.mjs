@@ -5,13 +5,13 @@ const ADR = "docs/decisions/0238-comment-text-from-non-maintainers-never-reaches
 
 test("ADR 0238 exists and GATE-REVIEW-COMMENT-TRUST has one owner in the gate review sub-loop contract", async () => {
   assert.match(await readRepo(ADR), /0238/);
-  const owner = await readRepo("skills/docs/gate-fixer-rules.md");
+  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   assert.equal(owner.split(`<!-- rule: ${RULE} -->`).length - 1, 1);
 });
 
 test("ADR 0248 exists, cites ADR 0238, and the owner paragraph names ADR 0248 and the filtered sites", async () => {
   assert.match(await readRepo("docs/decisions/0248-detector-evidence-trust-filter.md"), /0238/);
-  const owner = await readRepo("skills/docs/gate-fixer-rules.md");
+  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
   for (const needle of ["ADR 0248", "resolveTrustedEvidencePredicate", "filterTrustedRoundInputs"]) {
     assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
@@ -22,7 +22,7 @@ test("ADR 0273 exists, cites ADR 0238, and the owner paragraph names ADR 0273 an
   const adr0273 = await readRepo("docs/decisions/0273-github-actions-bot-is-a-trusted-comment-author.md");
   assert.match(adr0273, /0238/);
   assert.match(adr0273, /0240/);
-  const owner = await readRepo("skills/docs/gate-fixer-rules.md");
+  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
   for (const needle of ["ADR 0273", "github-actions"]) {
     assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);
@@ -39,7 +39,7 @@ test("ADR 0290 cites ADR 0238, 0240 and 0273, and the owner paragraph names the 
   const file = (await readdir(new URL(`../../${dir}`, import.meta.url))).find((name) => name.startsWith("0290-"));
   const adr = await readRepo(dir + file);
   for (const n of ["0238", "0240", "0273"]) assert.match(adr, new RegExp(n));
-  const owner = await readRepo("skills/docs/gate-fixer-rules.md");
+  const owner = await readRepo("skills/docs/gate-fixer-contract.md");
   const paragraph = owner.split(`<!-- rule: ${RULE} -->`)[1].split("\n")[1];
   for (const needle of ["ADR 0290", "trust.reviewers", "trust.githubActionsBot", "default branch"]) {
     assert.ok(paragraph.includes(needle), `owner paragraph names ${needle}`);

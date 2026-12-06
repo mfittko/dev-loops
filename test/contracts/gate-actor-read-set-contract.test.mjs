@@ -5,26 +5,33 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { FIXER_CONTRACTS } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { JUDGE_CONTRACTS } from "../../scripts/loop/emit-judge-work-order.mjs";
-import { buildGateRunbook } from "../../scripts/loop/gate-runbook.mjs";
+import { GATE_DOCS, buildGateRunbook } from "../../scripts/loop/gate-runbook.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const read = (rel) => readFileSync(path.join(root, rel), "utf8");
-const lines = (text) => text.split("\n").length;
+// A final newline ends the last line; it does not start another.
+const lines = (t) => t.split("\n").length - (t.endsWith("\n") ? 1 : 0);
 const CORE = "skills/docs/gate-review-sub-loop-contract.md";
-const GATE_DOC = /gate-review-sub-loop-contract\.md|gate-[a-z-]+-rules\.md/g;
-// A gate-*-rules.md doc named by a fixer or judge file must be that actor's own.
+const TABLE_HEADER = "| Actor | Actor docs | Read-set source | Line budget |";
+// A gate doc named by a fixer or judge file must be the core or that actor's own.
 const OWN_DOCS = {
-  coordinator: ["gate-coordinator-rules.md", "gate-coordinator-fanout-rules.md"],
-  judge: ["gate-judge-rules.md"],
-  fixer: ["gate-fixer-rules.md"],
+  coordinator: ["gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md"],
+  judge: ["gate-judge-contract.md"],
+  fixer: ["gate-fixer-contract.md"],
 };
 
-/** Parse the actor table of the core: actor name to line budget. */
+/** Parse the actor table of the core: actor name to line budget. Reads the rows under the header up to the first non-table line. */
 function parseBudgets(core) {
+  const rows = core.split("\n");
+  const start = rows.indexOf(TABLE_HEADER);
+  assert.ok(start >= 0, `the core has no actor table header: ${TABLE_HEADER}`);
   const budgets = {};
-  for (const row of core.split("\n").filter((line) => /^\| (gate coordinator|judge|fixer) \|/.test(line))) {
-    const cells = row.split("|").map((cell) => cell.trim());
-    budgets[cells[1]] = /^\d+$/.test(cells.at(-2)) ? Number(cells.at(-2)) : NaN;
+  for (const row of rows.slice(start + 2)) {
+    if (!row.startsWith("|")) break;
+    const cells = row.replace(/^\||\|$/g, "").split("|").map((cell) => cell.trim());
+    assert.equal(cells.length, 4, `actor table row has ${cells.length} cells, not 4: ${row}`);
+    assert.ok(!(cells[0] in budgets), `actor table lists ${cells[0]} twice`);
+    budgets[cells[0]] = /^\d+$/.test(cells[3]) ? Number(cells[3]) : NaN;
   }
   return budgets;
 }
@@ -51,8 +58,12 @@ test("each gate actor read set stays within its line budget", () => {
   }
 });
 
-test("the budget parser yields NaN for a malformed budget cell", () => {
-  assert.ok(Number.isNaN(parseBudgets("| judge | a | b | many |\n").judge));
+test("the budget parser yields NaN for a malformed budget cell and rejects a duplicate actor or a wrong cell count", () => {
+  const table = (...rows) => `${TABLE_HEADER}\n| --- | --- | --- | --- |\n${rows.join("\n")}\n\n| judge | a | b | 9 |\n`;
+  assert.ok(Number.isNaN(parseBudgets(table("| judge | a | b | many |")).judge));
+  assert.equal(parseBudgets(table("| judge | a | b | 5 |")).judge, 5);
+  assert.throws(() => parseBudgets(table("| judge | a | b | 1 |", "| judge | a | b | 2 |")), /twice/);
+  assert.throws(() => parseBudgets(table("| judge | a | 1 |")), /not 4/);
 });
 
 test("each gate actor names only the core and its own gate docs", () => {
@@ -62,9 +73,9 @@ test("each gate actor names only the core and its own gate docs", () => {
     fixer: { agent: "agents/fixer.agent.md", contracts: FIXER_CONTRACTS },
   };
   for (const [actor, { agent, contracts }] of Object.entries(sources)) {
-    const allowed = new Set(["gate-review-sub-loop-contract.md", ...OWN_DOCS[actor]]);
-    const named = [...contracts.join("\n").matchAll(GATE_DOC), ...read(agent).matchAll(GATE_DOC)];
-    for (const [doc] of named) {
+    const allowed = new Set([GATE_DOCS[0], ...OWN_DOCS[actor]]);
+    const text = `${contracts.join("\n")}\n${read(agent)}`;
+    for (const doc of GATE_DOCS.filter((name) => text.includes(name))) {
       assert.ok(allowed.has(doc), `${actor} names ${doc}, which is not the core or a ${actor} doc`);
     }
   }

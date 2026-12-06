@@ -7,18 +7,18 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 
 import { SUBCOMMAND_ROUTES } from "../../cli/index.mjs";
-import { CONTRACT_FILE, CONTRACT_PINS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
+import { CONTRACT_FILE, CONTRACT_PINS, GATE_DOCS, RUNBOOK_COMMAND, buildGateRunbook, runbookRuleIds } from "../../scripts/loop/gate-runbook.mjs";
 import { decideAgentDispatch } from "../../packages/core/src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../../packages/core/src/loop/bash-command-classify.mjs";
 import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 const DOCS = path.join(ROOT, "skills/docs");
-const FANOUT_FILE = "gate-coordinator-fanout-rules.md";
+const FANOUT_FILE = "gate-coordinator-fanout-contract.md";
 const contract = readFileSync(path.join(DOCS, CONTRACT_FILE), "utf8");
-const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-rules.md"), "utf8");
+const coordinatorRules = readFileSync(path.join(DOCS, "gate-coordinator-contract.md"), "utf8");
 const fanoutRules = readFileSync(path.join(DOCS, FANOUT_FILE), "utf8");
-const docsText = readdirSync(DOCS).filter((n) => n.endsWith(".md")).map((n) => readFileSync(path.join(DOCS, n), "utf8")).join("\n");
+const docsText = GATE_DOCS.map((n) => readFileSync(path.join(DOCS, n), "utf8")).join("\n");
 const built = buildGateRunbook();
 const runbook = built.runbook;
 test("Codex retains a final tool recheck after the pre-claim capability check", () => {
@@ -244,6 +244,18 @@ test("AC3: a contract that loses a pinned phrase fails closed as contract_drift"
     assert.equal(body.reason, "contract_drift");
     assert.match(body.error, /30s\/60s\/120s/);
     assert.match(body.recovery, /^operator: /);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("AC3: a pin that only a non-gate doc holds still fails closed as contract_drift", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "gate-runbook-"));
+  try {
+    cpSync(DOCS, dir, { recursive: true });
+    writeFileSync(path.join(dir, FANOUT_FILE), fanoutRules.replaceAll("30s/60s/120s", "a backoff schedule"));
+    writeFileSync(path.join(dir, "anti-patterns.md"), "30s/60s/120s\n", { flag: "a" });
+    assert.equal(JSON.parse(run(["--docs-dir", dir]).stderr).reason, "contract_drift");
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }

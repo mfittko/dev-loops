@@ -8,8 +8,8 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const readRepo = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
-const GATE_CONTRACT = "skills/docs/gate-judge-rules.md";
-const COORDINATOR_RULES = "skills/docs/gate-coordinator-rules.md";
+const GATE_CONTRACT = "skills/docs/gate-judge-contract.md";
+const COORDINATOR_RULES = "skills/docs/gate-coordinator-contract.md";
 
 function ruleText(file, id) {
   const text = readRepo(file);
