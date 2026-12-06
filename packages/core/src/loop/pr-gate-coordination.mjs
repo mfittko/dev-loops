@@ -1153,7 +1153,8 @@ function evaluatePrGateCoordinationCore(input = {}) {
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
   // A draft PR goes ready only on clean current-head draft_gate evidence whose recorded spec is still current.
-  const draftReady = draftGate.currentHeadClean && input.draftGateSpecStale !== true;
+  const draftGateSpecStale = draftGate.currentHeadClean && input.draftGateSpecStale === true;
+  const draftReady = draftGate.currentHeadClean && !draftGateSpecStale;
 
   const allowedNextActions = [];
   const forbiddenActions = [];
@@ -1554,7 +1555,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
       reason: draftReady
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
-        : (input.draftGateSpecStale === true
+        : (draftGateSpecStale
           ? "The PR is still draft, and the clean `draft_gate` verdict records a spec digest that is stale beyond the ADR 0301 tolerance, so a fresh `draft_gate` round runs at this head."
           : draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."

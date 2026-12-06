@@ -4471,6 +4471,18 @@ test("early surface: a stale draft_gate spec with a tripwire block routes a fres
   assert.match(result.reason, /stale beyond the ADR 0301 tolerance/u);
 });
 
+test("early surface: a stale spec flag without a clean current-head verdict keeps the non-stale reason", () => {
+  const result = draftAt({ clean: false, adrTripwire: ADR_BLOCK, draftGateSpecStale: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.doesNotMatch(result.reason, /stale beyond the ADR 0301 tolerance/u);
+});
+
+test("early surface: a clean but spec-stale verdict with pending CI routes the CI wait", () => {
+  const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, draftGateSpecStale: true, ciStatus: "pending" });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
 test("early surface: a stale draft_gate spec on a refused round reports blocked", () => {
   const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, draftGateSpecStale: true, draftRoundRefused: true });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);

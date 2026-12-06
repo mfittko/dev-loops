@@ -1723,7 +1723,7 @@ async function detectDraftGateSpecStale(context, adrTripwire, repoRoot, runtime)
     const { since } = await specDigestCurrency({
       recordedDigest,
       issueBody: context.linkedIssueBody,
-      triggerPaths: [...new Set(adrTripwire.triggers.filter((t) => t.type === "contract-doc").map((t) => t.path))],
+      triggerPaths: adrTripwire.triggers.filter((t) => t.type === "contract-doc").map((t) => t.path),
       fetchHistory: () => fetchHistory({ repo: context.repo, issue }, gh),
     });
     return since === "edit_goes_beyond" || since === "no_prior_revision";
