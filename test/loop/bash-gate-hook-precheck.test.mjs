@@ -182,6 +182,28 @@ for (const command of [
   });
 }
 
+// Issue 3786 B13: the token rules run once per segment, with the whole-command rule as the fallback.
+test("tokens in separate segments do not combine into a body write", async () => {
+  await withManagedRepo(async (root) => {
+    for (const command of [
+      "jq -f tmp/f.jq tmp/pr.json > tmp/out.json; echo gh pr create",
+      "jq -f tmp/f.jq tmp/pr.json | cat\necho gh pr create",
+    ]) assert.equal(bash(root, command).decision, "allow", command);
+  });
+});
+
+test("a body write stays denied per segment and under the whole-command fallback", async () => {
+  await withManagedRepo(async (root) => {
+    denyForEveryActor(root, "gh pr edit 5 --body x", /ADR-TRIPWIRE-STANDING-WAIVER/);
+    denyForEveryActor(root, "echo ok; gh pr edit 5 --body x", /ADR-TRIPWIRE-STANDING-WAIVER/);
+    denyForEveryActor(root, "xargs gh pr edit 5 < tmp/args", /ADR-TRIPWIRE-STANDING-WAIVER|xargs/);
+    denyForEveryActor(root, "F=--body; gh pr edit 5 $F x", /ADR-TRIPWIRE-STANDING-WAIVER/);
+    denyForEveryActor(root, "gh issue comment 5 --body x", /./);
+    // An unterminated quote is an incomplete parse, so the whole-command rule reads all four words.
+    denyForEveryActor(root, "jq -f tmp/f.jq tmp/pr.json; echo gh pr create \"unterminated", /./);
+  });
+});
+
 test("non-body writes and reads remain allowed", async () => {
   await withManagedRepo(async (root) => {
     // Naming the shapes must not turn the token rules into a blanket deny: a read that merely

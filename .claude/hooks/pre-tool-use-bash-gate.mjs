@@ -30,6 +30,10 @@
  *     field or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`, `updateIssue` or `body`
  *     (`segmentWriteKind`); fails closed. Accepted false positive: a command
  *     that holds those tokens as data (a title or note that says gh) is denied too.
+ *     The token rules run once per command segment (issue 3786), so tokens in separate segments (a `jq -f` transform,
+ *     then an `echo gh pr create`) do not combine; the command is denied when any one segment matches. The rules run on
+ *     the whole command instead (fallback) when the parse is incomplete, the raw command holds a `$` or a backtick,
+ *     a segment holds a heredoc, or a word is `xargs`, `parallel`, `eval`, `alias`, `source` or `.`.
  *   - raw `gh pr edit` body writes (`--body`/`--body-file`/`-b`/`-F`; `gh pr create` is covered by the token rule above only) and `gh api` body writes to
  *     `pulls/<n>` or `issues/<n>` (a `body` field via `-f`/`-F`/`--field`/`--raw-field`, an
  *     `--input` payload, or a `gh api graphql` `updatePullRequest`) — blocked actor-independently
@@ -141,7 +145,20 @@ function braceExpansions(value) {
   }
 }
 
+// A word that moves tokens between segments (a pipe feeds `xargs`; the others run or define text built elsewhere): the whole-command rule applies.
+const INDIRECTION_WORD_RE = /^(?:xargs|parallel|eval|alias|source|\.)$/;
+// Per-segment rule (issue 3786): run `commandWriteKind` on each segment's own text and deny when any one matches.
+// Whole-command fallback when a segment boundary cannot be trusted: incomplete parse, `$` or backtick (a variable can carry a token across segments),
+// a heredoc (its body is outside the segment text), or an indirection word. An over-cap brace word makes its segment return "body", so it denies too.
 function segmentWriteKind(command) {
+  const tok = tokenizeShellCommand(command);
+  const perSegment = !tok.incomplete && tok.segments.length > 1 && !/[$`]/.test(command)
+    && tok.segments.every((s) => s.heredocs.length === 0 && s.words.every((w) => !INDIRECTION_WORD_RE.test(w.value)));
+  if (!perSegment) return commandWriteKind(command);
+  return tok.segments.filter((s) => s.words.length).map((s) => commandWriteKind(command.slice(s.words[0].start, s.words.at(-1).end))).find(Boolean) ?? null;
+}
+
+function commandWriteKind(command) {
   let overCap = false;
   // Normalize the raw text once: delete quotes and backslash, turn substitution and shell punctuation into spaces
   // (braces and commas stay for the brace rules below), so `$(gh pr "edit" ...)` and `ed"it"` need no parser.
