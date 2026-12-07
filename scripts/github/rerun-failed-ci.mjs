@@ -58,11 +58,15 @@ export async function findHeadCiRun({ repo, headSha }, runtime = {}) {
   return (await ghJson(["run", "list", "--repo", repo, "--commit", headSha, "--workflow", "ci.yml", "--limit", "1", "--json", "databaseId,status,conclusion,attempt"], runtime, `CI runs for ${headSha}`) ?? [])[0];
 }
 
+/** The run's failed jobs, the verify aggregator excepted. */
+export async function failedCauseJobs({ repo, runId }, runtime = {}) {
+  const { jobs = [] } = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", "jobs"], runtime, `jobs of CI run ${runId}`) ?? {};
+  return jobs.filter((job) => (job?.conclusion === "failure" || job?.conclusion === "cancelled") && job.name !== AGGREGATOR_JOB_NAME);
+}
+
 /** True when the run has failed jobs and every one is a smoke job carrying a GitHub timeout annotation. */
 export async function isSmokeTimeoutOnlyRun({ repo, runId }, runtime = {}) {
-  const { jobs = [] } = await ghJson(["run", "view", String(runId), "--repo", repo, "--json", "jobs"], runtime, `jobs of CI run ${runId}`) ?? {};
-  const failed = jobs.filter((job) => job?.conclusion === "failure" || job?.conclusion === "cancelled");
-  const causes = failed.filter((job) => job.name !== AGGREGATOR_JOB_NAME);
+  const causes = await failedCauseJobs({ repo, runId }, runtime);
   if (causes.length === 0 || !causes.every((job) => SMOKE_JOB_NAMES.includes(job.name))) return false;
   for (const job of causes) {
     const annotations = await ghJson(["api", `repos/${repo}/check-runs/${job.databaseId}/annotations?per_page=100`], runtime, `annotations of job ${job.databaseId}`) ?? [];
@@ -76,15 +80,16 @@ const waitRecovery = ({ repo, pr }) => `dev-loops-run scripts/github/wait-pr-che
 const fixerRecovery = ({ repo, pr, headSha }) => `dev-loops-run scripts/loop/emit-fixer-work-order.mjs --harness <claude|pi|codex> --repo ${repo} --pr ${pr} --head-sha ${headSha} --phase full --ci-file <wait-pr-checks JSON path>`;
 const refuse = (message, recovery) => Object.assign(new Error(message), { recovery });
 
-const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha>
+const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --head-sha <sha> [--job <failed job name> ... --reason <text>]
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
 (gh run rerun --failed). Recovery for a timed-out smoke job (issue 3251).
 Waits up to ${WAIT_BUDGET_MS / 1000}s for an in-progress run to complete (a red head does not end that run).
 Refuses a run still in progress after the wait, a run whose failed jobs are not all
 smoke jobs with a GitHub timeout annotation, and a run that has reached
 attempt ${DEFAULT_MAX_ATTEMPTS}; the attempt count is the run's own attempt number.
+With --job (repeatable) and --reason, a fixer that found no defect re-runs a non-smoke failure: the named jobs must equal the run's failed jobs, verify excepted.
 Output (stdout, JSON): { "ok": true, "action": "rerun", "runId": N, "attempt": N }
-Refusals (stderr JSON, exit 1, each with a recovery command): no_run, run_in_progress, run_succeeded, attempt_cap, not_smoke_timeout.
+Refusals (stderr JSON, exit 1, each with a recovery command): no_run, run_in_progress, run_succeeded, attempt_cap, not_smoke_timeout, job_mismatch.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Re-run requested
@@ -95,12 +100,12 @@ const parseError = buildParseError(USAGE);
 export function parseRerunFailedCiCliArgs(argv) {
   const { tokens } = parseArgs({
     args: [...argv],
-    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" },...JQ_OUTPUT_PARSE_OPTIONS },
+    options: { help: { type: "boolean", short: "h" }, repo: { type: "string" }, pr: { type: "string" }, "head-sha": { type: "string" }, job: { type: "string", multiple: true }, reason: { type: "string" },...JQ_OUTPUT_PARSE_OPTIONS },
     allowPositionals: true,
     strict: false,
     tokens: true,
   });
-  const options = { help: false, repo: undefined, pr: undefined, headSha: undefined };
+  const options = { help: false, repo: undefined, pr: undefined, headSha: undefined, jobs: [], reason: undefined };
   for (const token of tokens) {
     if (token.kind === "positional") throw parseError(`Unknown argument: ${token.value}`);
     if (token.kind !== "option") continue;
@@ -108,10 +113,13 @@ export function parseRerunFailedCiCliArgs(argv) {
     if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "pr") { options.pr = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "head-sha") { options.headSha = requireTokenValue(token, parseError).trim(); continue; }
+    if (token.name === "job") { options.jobs.push(requireTokenValue(token, parseError).trim()); continue; }
+    if (token.name === "reason") { options.reason = requireTokenValue(token, parseError).trim(); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
   if (!options.repo || !options.pr || !options.headSha) throw parseError("rerun-failed-ci requires --repo, --pr and --head-sha");
+  if ((options.jobs.length > 0) !== Boolean(options.reason)) throw parseError("--job and --reason go together");
   if (!/^[1-9]\d*$/.test(options.pr)) throw parseError("--pr must be a positive integer");
   if (!HEAD_SHA.test(options.headSha)) throw parseError("--head-sha must be a full 40-character lowercase hex commit SHA");
   parseRepoSlug(options.repo);
@@ -125,10 +133,14 @@ export async function rerunFailedCi(options, runtime = {}) {
   if (run.status !== "completed") throw refuse(`run_in_progress: CI run ${run.databaseId} is still ${run.status} after waiting up to ${(runtime.waitBudgetMs ?? WAIT_BUDGET_MS) / 1000}s; run wait-pr-checks.mjs once, then emit again`, waitRecovery(options));
   if (run.conclusion === "success") throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));
-  if (!await isSmokeTimeoutOnlyRun({ repo: options.repo, runId: run.databaseId }, runtime)) throw refuse(`not_smoke_timeout: CI run ${run.databaseId} has a failed job that is not a timed-out smoke job; emit the ci-failure fixer order instead`, fixerRecovery(options));
+  if (options.jobs?.length) {
+    const failed = (await failedCauseJobs({ repo: options.repo, runId: run.databaseId }, runtime)).map((job) => job.name);
+    const named = new Set(options.jobs);
+    if (failed.length !== named.size || !failed.every((name) => named.has(name))) throw refuse(`job_mismatch: CI run ${run.databaseId} failed jobs ${JSON.stringify(failed)} differ from the named jobs ${JSON.stringify([...named])}; name every failed job once, or emit the ci-failure fixer order`, fixerRecovery(options));
+  } else if (!await isSmokeTimeoutOnlyRun({ repo: options.repo, runId: run.databaseId }, runtime)) throw refuse(`not_smoke_timeout: CI run ${run.databaseId} has a failed job that is not a timed-out smoke job; emit the ci-failure fixer order instead; a fixer that found no defect re-runs it with --job <name> --reason <text>`, fixerRecovery(options));
   const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo, "--failed"], env);
   if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);
-  return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1 };
+  return { ok: true, action: "rerun", runId: run.databaseId, attempt: run.attempt + 1, ...(options.jobs?.length ? { jobs: options.jobs, reason: options.reason } : {}) };
 }
 
 export async function main(argv = process.argv.slice(2), runtime = {}) {
