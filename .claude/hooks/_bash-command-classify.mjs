@@ -1015,7 +1015,7 @@ export const isPayloadWord = (words, k) => k >= payloadFrom(words) || (words[k -
 const rawHead = (seg) => seg.words.find((w) => !ENV_ASSIGNMENT_WORD_RE.test(w.raw) && !w.op)?.value ?? "";
 const segmentHead = (seg) => rawHead(seg).split("/").pop();
 /** The file a redirect operator word writes, or null: an input redirect, an fd or `-` target, or a process substitution names none. The `<>` operator counts as a write. */
-const redirectWriteTarget = (w) => (w.op && w.target && />/.test(w.op) && !/^\d+$|^-$/.test(w.target) && !/^[<>]?\(/.test(w.target) ? w.target : null);
+const redirectWriteTarget = (w) => (w.op && w.target && />/.test(w.op) && !/^\d+$|^-$/.test(w.target) ? w.target : null);
 /** Words a `cat`/`tee` segment writes to: the target of any `>`, `>>`, `>|`, `>&`, `&>`, `&>>` or `<>` operator word, and every `tee` operand. `>&2`/`>&-` duplicate a descriptor and write no file. */
 function writeTargets(seg) {
   const targets = seg.words.map((w, k) => redirectWriteTarget(w) ?? (segmentHead(seg) === "tee" && k > 0 && !w.op && !w.value.startsWith("-") && !/^[<>]\(/.test(w.value) ? w.value : null));
@@ -1045,8 +1045,8 @@ const PERL_IN_PLACE_RE = /^-[0-9pnalswWtTuUSc]*i/;
 const TMP_SCRIPT_RE = /(?:^|\/)tmp\//;
 
 /**
- * Write targets of one segment: redirect words (an operator is read from the raw word, so a quoted `">"` is data) and the program's own operands.
- * `place` joins a word to the last literal `cd` and flags it unresolvable. shortcut: `cp`/`mv -t DIR` and `dd of=`, `install`, `ln`, `touch` are not read; extend when a lane shows one.
+ * Write targets of one segment: the targets of the tokenizer's redirect operator words (a quoted `">"` is data, no operator word) and the program's own operands.
+ * `place` joins a word to the `cd` of the `&&` chain that reaches it and flags it unresolvable when the `cd` may not apply. shortcut: `cp`/`mv -t DIR` and `dd of=`, `install`, `ln`, `touch` are not read; extend when a lane shows one.
  */
 function segmentWriteTargets(seg, place) {
   const out = [];
@@ -1122,7 +1122,7 @@ function segmentWriteTargets(seg, place) {
   // A redirect operator word is its op text, optional blanks, then the raw target.
   const literal = new Map();
   for (const w of words) {
-    const [value, raw] = w.op ? [redirectWriteTarget(w) && unparen(redirectWriteTarget(w)), w.raw.slice(w.op.length).trimStart()] : [unparen(w.value), w.raw];
+    const [value, raw] = w.op ? [redirectWriteTarget(w)?.replace(/\)+$/, ""), w.raw.slice(w.op.length).trimStart()] : [unparen(w.value), w.raw];
     if (value) literal.set(value, (literal.get(value) ?? true) && /^'[^']*'$/.test(raw));
   }
   const at = (value) => place(value, literal.get(value) === true);
@@ -1131,9 +1131,10 @@ function segmentWriteTargets(seg, place) {
     // A heredoc or here-string operator is followed by its delimiter or text word, which is no operand.
     if (w.op === "<<" || w.op === "<<<") { k++; continue; }
     const named = redirectWriteTarget(w);
-    const target = named && unparen(named);
+    // A redirect target never starts with an unquoted `(`, so only trailing `)` of an enclosing subshell is stripped.
+    const target = named?.replace(/\)+$/, "");
     if (target) out.push({ ...at(target), op: "write" });
-    else if (!w.op && !/^\d*[<>]\(/.test(w.raw)) operands.push({ ...w, value: unparen(w.value) });
+    else if (!w.op && !/^\d*>\(/.test(w.raw)) operands.push({ ...w, value: unparen(w.value) });
   }
   let i = 0;
   let launched = false;
@@ -1199,7 +1200,8 @@ function segmentWriteTargets(seg, place) {
  * OPS-EDITOR-TOOL-WRITES: the files a shell command writes, as `{ path, op, unresolvable }` in command order.
  * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`).
  * Walks the tokenizer's segments, so heredoc bodies and quoted data yield no target, and recurses into payload words (`bash -c`, `eval`) and substitutions.
- * A relative path joins a literal `cd` only along an `&&` chain: a `cd` followed by any other separator (`;`, `||`, `|`, `&`, a newline) keeps the joined path but marks it `unresolvable`, because the `cd` may have failed or run in a subshell. A `pushd`, a `popd`, a `(cd` group and a `builtin cd` or `command cd` make every later relative path `unresolvable` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`).
+ * A relative path joins a literal `cd` only along an `&&` chain: a `cd` followed by any other separator (`;`, `||`, `|`, `|&`, `&`, a newline) keeps the joined path but marks it `unresolvable`, because the `cd` may have failed or run in a subshell. A `pushd`, a `popd`, a `(cd` group and a `builtin cd` or `command cd` make every later relative path `unresolvable` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`).
+ * A bare `cd` reached after `||`, `|` or `|&`, or one whose last word closes a subshell (`(true; cd tmp) && ...`), also makes later relative paths `unresolvable`.
  * A word holding `$`, a backtick, a glob character or a leading `~` (unless the word is fully single-quoted), or a relative path after a `cd` with a non-literal argument, is `unresolvable`.
  * A `copy` entry also carries `sources`, the `cp`/`mv` source words; the hook resolves a directory destination to `<dir>/<basename(source)>` with them.
  * The caller resolves the remaining relative paths against its cwd and judges them.
@@ -1208,6 +1210,7 @@ function segmentWriteTargets(seg, place) {
 export function shellWriteTargets(command) {
   const out = [];
   const walk = (segments, state) => {
+    let prevSep;
     for (const seg of segments) {
       const place = (value, literal = false) => {
         const unresolvable = !literal && UNRESOLVABLE_WORD_RE.test(value);
@@ -1217,10 +1220,15 @@ export function shellWriteTargets(command) {
       };
       const { ws, i: headAt } = resolveCommandHead(seg.words);
       if (rawHead(seg) === "cd") {
-        const arg = seg.words.slice(1).find((w) => !w.op && !w.value.startsWith("-"))?.value.replace(/\)+$/, "");
+        const cdAt = seg.words.findIndex((w) => !ENV_ASSIGNMENT_WORD_RE.test(w.raw) && !w.op);
+        const arg = seg.words.slice(cdAt + 1).find((w) => !w.op && !w.value.startsWith("-"))?.value.replace(/\)+$/, "");
+        const last = seg.words.filter((w) => !w.op).at(-1);
         if (!arg || arg === "-" || UNRESOLVABLE_WORD_RE.test(arg)) state.cdBad = true;
         else if (path.posix.isAbsolute(arg)) Object.assign(state, { cd: arg, cdBad: false, loose: false });
         else state.cd = state.cd ? path.posix.join(state.cd, arg) : arg;
+        // A `cd` reached after `||` or a pipe may not run in this shell; a `cd` whose last word closes a subshell does not last.
+        if (["||", "|", "|&"].includes(prevSep)) state.loose = true;
+        if (!last.single && !last.double && last.raw.endsWith(")")) state.cdBad = true;
       } else if (/^(?:pushd|popd|cd)$/.test(ws[headAt]?.value ?? "")) state.cdBad = true;
       out.push(...segmentWriteTargets(seg, place));
       seg.words.forEach((w, k) => {
@@ -1228,6 +1236,7 @@ export function shellWriteTargets(command) {
         for (const sub of w.subs) walk(sub.segments, { ...state });
       });
       if (seg.sep !== "&&" && state.cd) state.loose = true;
+      prevSep = seg.sep;
     }
   };
   walk(tokenizeShellCommand(command).segments, { cd: null, cdBad: false, loose: false });
@@ -1242,6 +1251,7 @@ const READ_ONLY_FLAGS = { grep: /^-n$/, rg: /^-n$/, "git grep": /^-n$/, wc: /^-l
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
  * Whether the command RUNS `merge-pr.mjs` (ADR 3727, amended by `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): a segment with a word, env value or redirect target that names the script runs it unless it is a bare read-only command: the command word is a listed tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep) with no path, the segment has no env-assignment word, and every flag is in `READ_ONLY_FLAGS`. A wrapper or launcher is never listed.
+ * A piped exempt segment stays exempt only when every later pipeline stage is itself a bare listed read-only command, and a function definition or an `alias`, `hash` or `enable` command anywhere in the command voids every exemption.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
  * `sed` is not on the allowlist, so every `sed` form that names the script stays denied and the Read tool is the read path (`docs/decisions/3812-merge-owner-deny-names-read-tool.md`).
  * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, or a `cat` heredoc inside the one text-flag substitution of one root `git commit` segment, `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
@@ -1251,9 +1261,14 @@ const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 export function commandRunsMergeScript(command) {
   const tok = tokenizeShellCommand(command);
   if (tok.incomplete) return /merge-pr/.test(command.replace(/[\\"']/g, ""));
+  // A function definition or an `alias`, `hash` or `enable` command can rebind a listed tool to an interpreter, so it voids every exemption.
+  const rebinds = (segs) => segs.some((seg) => { const { ws, i } = resolveCommandHead(seg.words); return /^(?:function|alias|hash|enable)$/.test(ws[i]?.value ?? "") || seg.words.some((w) => /\(\)$/.test(w.raw) || rebinds(w.subs.flatMap((sub) => sub.segments))); });
+  const rebound = rebinds(tok.segments);
   // One segment rule: the command word is the first word after env assignments and shell keywords.
-  const runs = (words) => {
+  // `later` holds the pipeline stages after the segment; `asStage` asks only whether the segment is a bare listed read-only command.
+  const runs = (words, later = [], asStage = false) => {
     const vals = [];
+    const lits = [];
     const opens = [];
     let open = false;
     const targets = []; // redirect operator targets: `node < merge-pr.mjs` names the script
@@ -1273,6 +1288,8 @@ export function commandRunsMergeScript(command) {
       open ||= paren;
       if (!v) continue;
       vals.push(v);
+      // Literal: no substitution, and no expansion character or unquoted `(` outside single quotes.
+      lits.push(!w.subs.length && !(UNRESOLVABLE_WORD_RE.test(w.raw.replace(/'[^']*'/g, "").replace(/^[<>]?\(+|\)+$/g, "")) || /\(/.test(w.raw.replace(/'[^']*'|"[^"]*"/g, "").replace(/^[<>]?\(+|\)+$/g, ""))));
       opens.push(open);
       open = false;
     }
@@ -1282,7 +1299,7 @@ export function commandRunsMergeScript(command) {
     // Literal allowlist: a segment that names the script runs it unless its command word is a bare read-only tool with no env-assignment word and only allowlisted flags.
     const exempt = (h) => {
       const tool = vals[h];
-      if (hasEnv || tool.includes("/")) return false;
+      if (rebound || hasEnv || tool.includes("/") || lits.slice(h).includes(false)) return false;
       let key = tool;
       let g = h + 1;
       if (tool === "git") {
@@ -1297,19 +1314,24 @@ export function commandRunsMergeScript(command) {
       }
       return true;
     };
+    if (asStage) return vals.length > 0 && exempt(0);
+    // An exempt segment piped onward stays exempt only when every later stage is a bare listed read-only command (`cat x | node` runs it).
+    const pipeSafe = later.every((s) => runs(s.words, [], true));
     return starts.some((s) => {
       let h = s;
       while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
-      return h < vals.length && (envNamed || vals.slice(h).some(named) || targets.some(named)) && !exempt(h);
+      return h < vals.length && (envNamed || vals.slice(h).some(named) || targets.some(named)) && !(exempt(h) && pipeSafe);
     });
   };
   const dataBodies = new Set(dataHeredocs(tok.segments, "cat|tee|jq"));
-  const walk = (segments) => segments.some((seg) => {
+  const walk = (segments) => segments.some((seg, k) => {
     // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727 unless it is data (ADR 3786), extend the tokenizer when a lane shows it.
     if (seg.heredocs.some((h) => !dataBodies.has(h) && /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
     // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
     const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
-    return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
+    const later = [];
+    for (let j = k; segments[j].pipedOut && segments[j + 1]; j++) later.push(segments[j + 1]);
+    return runs(seg.words, later) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
   });
   // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
   return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1))) || walk(tok.segments);
@@ -1626,13 +1648,14 @@ export function tokenizeShellCommand(command) {
     };
     // An unquoted redirect operator (`>`, `>>`, `>|`, `>&`, `<`, `<>`, `<&`, `&>`, `&>>`, with leading fd digits) is one operator word that absorbs its target: the rest of the word or the next word.
     const redirect = () => {
-      const fd = word && !word.single && !word.double && !word.ansi && /^\d+$/.test(word.value) && command.slice(word.start, i) === word.value ? word : null;
+      const bare = /^(?:&>>?|>[>|&]?|<[>&]?)/.exec(command.slice(i, i + 3))[0];
+      const fd = word && bare[0] !== "&" && !word.single && !word.double && !word.ansi && /^\d+$/.test(word.value) && command.slice(word.start, i) === word.value ? word : null;
       if (fd) word = null;
       else endWord();
       const start = fd ? fd.start : i;
-      const op = (fd?.value ?? "") + /^(?:&>>?|>[>|&]?|<[>&]?)/.exec(command.slice(i, i + 3))[0];
-      i += op.length - (fd?.value.length ?? 0);
-      while (command[i] === " " || command[i] === "\t") i++;
+      const op = (fd?.value ?? "") + bare;
+      i += bare.length;
+      while (command[i] === " " || command[i] === "\t" || (command[i] === "\\" && command[i + 1] === "\n")) i += command[i] === "\\" ? 2 : 1;
       if (/^[<>]\(/.test(command.slice(i, i + 2))) { word = null; } // a process substitution stays its own word
       else while (i < n && !/[ \t\n;&|()<>]/.test(command[i])) wordUnit();
       const target = word;
@@ -1693,7 +1716,6 @@ export function tokenizeShellCommand(command) {
     while (i < n) {
       const c = command[i];
       const next = command[i + 1];
-      const redirectChar = word && (command[i - 1] === ">" || command[i - 1] === "<");
       if (inSub && c === ")") { endSeg(); if (pending.length) fail(pending[0].start); i++; return { segments, closed: true }; }
       if (c === " " || c === "\t") { endWord(); i++; }
       else if (c === "\n") { endSeg("\n"); i++; readHeredocBodies(); }
@@ -1701,7 +1723,7 @@ export function tokenizeShellCommand(command) {
       else if (c === "&" && next === "&") { endSeg("&&"); i += 2; }
       else if (c === "|" && next === "|") { endSeg("||"); i += 2; }
       else if (c === "|" && next === "&") { seg.pipedOut = true; endSeg("|&"); i += 2; }
-      else if (c === ";" || (c === "|" && !(word && command[i - 1] === ">")) || (c === "&" && !redirectChar && next !== ">")) { if (c === "|") seg.pipedOut = true; endSeg(c); i++; }
+      else if (c === ";" || c === "|" || (c === "&" && next !== ">")) { if (c === "|") seg.pipedOut = true; endSeg(c); i++; }
       else if (c === "<" && command.startsWith("<<<", i)) operator("<<<", 3);
       else if (c === "<" && next === "<") {
         const start = i;

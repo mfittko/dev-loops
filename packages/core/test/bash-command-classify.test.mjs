@@ -2290,6 +2290,24 @@ test("the readers of redirect operator words keep their results (issue 3744)", (
   for (const command of ["gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge > tmp/out.json", "gh api repos/mfittko/dev-loops/pulls/5/merge -X PUT 2>&1"]) assert.equal(commandContainsGhApiMerge(command, MANAGED_SLUG), true, command);
 });
 
+test("shellWriteTargets reads the operands and redirect forms the review found (issue 3744)", () => {
+  assert.deepEqual(shellWriteTargets("echo x\\>|tee src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("echo x\\>&rm src/a.mjs"), [w("src/a.mjs", "remove")]);
+  assert.deepEqual(shellWriteTargets("cp <(printf x) src/a.mjs"), [w("src/a.mjs", "copy", false, ["<(printf"])]);
+  assert.deepEqual(shellWriteTargets("sed -i -f <(echo s/a/b/) src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("bun test 2>&1 | tee >(grep -c fail) tmp/log"), [w("tmp/log")]);
+  assert.deepEqual(shellWriteTargets("echo x > \\\n src/a.mjs"), [w("src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("echo x > '('/../src/a.mjs"), [w("(/../src/a.mjs")]);
+  for (const command of ["2>/dev/null cd packages/core && echo x > ../../README.md", "X=1 cd packages/core && echo x > ../../README.md"]) {
+    assert.deepEqual(shellWriteTargets(command).filter((t) => t.path.endsWith("README.md")), [w("README.md")], command);
+  }
+});
+
+test("tokenizeShellCommand keeps a digit before `&>` a plain word (issue 3744)", () => {
+  const words = tokenizeShellCommand("cmd 2&>f").segments[0].words;
+  assert.deepEqual(words.map((x) => [x.value, x.op]), [["cmd", undefined], ["2", undefined], ["&>f", "&>"]]);
+});
+
 test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
   for (const command of [
     "cd /nonexistent || true; echo x > a.mjs",
@@ -2301,6 +2319,11 @@ test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
     "builtin cd /tmp && echo x > ../a.mjs",
     "command cd /tmp && echo x > ../a.mjs",
   ]) {
+    const targets = shellWriteTargets(command);
+    assert.equal(targets.length, 1, command);
+    assert.equal(targets[0].unresolvable, true, command);
+  }
+  for (const command of ["true || cd tmp && echo x > src/a.mjs", "echo | cd tmp && echo x > src/a.mjs", "(true; cd tmp) && echo x > src/a.mjs"]) {
     const targets = shellWriteTargets(command);
     assert.equal(targets.length, 1, command);
     assert.equal(targets[0].unresolvable, true, command);

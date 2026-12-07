@@ -973,6 +973,23 @@ const MERGE_RUN_FORMS = [
   `PATH=./tmp cat ${MERGE_PATH}`,
   `RIPGREP_CONFIG_PATH=tmp/rc rg x ${MERGE_PATH}`,
   `cat -A ${MERGE_PATH}`,
+  // A word the shell expands can supply an exec flag or a command, so one non-literal word voids the exemption (issue 3744).
+  `rg {--pre,node} . ${MERGE_PATH}`,
+  `rg $(printf %s --pre) node . ${MERGE_PATH}`,
+  `cat x<(node ${MERGE_PATH})`,
+  `cat x\\>|node ${MERGE_PATH}`,
+  // A read-only segment piped into a stage outside the allowlist runs the script (issue 3744).
+  `cat ${MERGE_PATH} | node`,
+  `cat ${MERGE_PATH} | node --input-type=module`,
+  `cat ${MERGE_PATH} | bun -`,
+  `cat ${MERGE_PATH} | bash`,
+  `ls ${MERGE_PATH} | xargs node`,
+  `cd scripts/github && cat ${MERGE_SCRIPT} | node`,
+  // A function, alias, hash or enable can rebind a listed tool to an interpreter (issue 3744).
+  `cat() { node "$@"; }; cat ${MERGE_PATH}`,
+  `function cat { node "$@"; }; cat ${MERGE_PATH}`,
+  `hash -p /usr/bin/node cat; cat ${MERGE_PATH}`,
+  `alias cat=node; cat ${MERGE_PATH}`,
   // A heredoc body that can run stays denied.
   `eval "$(cat <<'EOF'\nnode ${MERGE_PATH}\nEOF\n)"`,
   `git commit -F - <<'EOF'\nfix ${MERGE_PATH}\nEOF`,
@@ -1022,6 +1039,9 @@ const MERGE_READ_ONLY_FORMS = [
   // Issue 3744: a heredoc that only mentions the script as data is not judged.
   `cat > tmp/notes.md <<'EOF'\nsee ${MERGE_PATH}\nEOF`,
   `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)"`,
+  // A pipeline whose every later stage is a bare listed read-only command stays allowed (issue 3744).
+  `rg -n x ${MERGE_PATH} | wc -l`,
+  `cat ${MERGE_PATH} | head -20`,
 ];
 
 test("every run form of the merge script is denied for a subagent (issue 3605)", () => {
