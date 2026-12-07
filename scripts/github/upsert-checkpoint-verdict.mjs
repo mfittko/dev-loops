@@ -537,6 +537,10 @@ Optional:
                                             HTML comment, declaration, processing
                                             instruction (<?) or block tag, or a
                                             gate, head SHA or verdict field line.
+  --require-pending                        SCOPED TO --gate review ONLY. Refuse before
+                                            any mutation unless an own same-head
+                                            pending review draft exists. The printed
+                                            submitCommand carries it.
   --new-round                              SCOPED TO --gate review ONLY. Bypass
                                             the same-head submitted-review dedup
                                             and force a FRESH review round even
@@ -908,6 +912,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
       "human-opener-file": { type: "string" },
+      "require-pending": { type: "boolean" },
       "spec-authority": { type: "string" },
       "judge-spec-source": { type: "string" },
       "judge-unavailable-reason": { type: "string" },
@@ -943,6 +948,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     auto: false,
     interactiveConfirm: false,
     humanOpenerFile: undefined,
+    requirePending: false,
     specAuthority: undefined,
     judgeSpecSource: undefined,
     judgeUnavailableReason: undefined,
@@ -1124,8 +1130,12 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.humanOpenerFile = requireTokenValue(token, parseError).trim();
       continue;
     }
+    if (token.name === "require-pending") {
+      options.requirePending = true;
+      continue;
+    }
     if (token.name === "spec-authority") {
-      options.specAuthority = requireTokenValue(token, parseError).trim();
+      options.specAuthority =requireTokenValue(token, parseError).trim();
       continue;
     }
     if (token.name === "judge-spec-source") {
@@ -4085,9 +4095,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
-    if (humanOpener !== undefined && !ownPending?.sameHead) {
+    if ((humanOpener !== undefined || options.requirePending) && !ownPending?.sameHead) {
       throw Object.assign(
-        new Error("--human-opener-file refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice."),
+        new Error(`${humanOpener !== undefined ? "--human-opener-file" : "--require-pending"} refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice.`),
         { recovery: "post --submit pending first, then run the interactive submit choice" },
       );
     }
@@ -4565,14 +4575,18 @@ const SUBMIT_COMMAND_DROPPED_FLAGS = new Set(["--auto", "--silent", "-s"]);
 const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields"]);
 const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--size-budget-json", "--spec-authority", "--context-tmp-root"]);
 
-// The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail.
-export function buildReviewSubmitCommand(argv, { cwd, mainRoot, openerPath }) {
+// The other string options. Their separate value token is kept verbatim, even when it looks like a flag.
+const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--human-opener-file", "--judge-spec-source", "--judge-unavailable-reason"]);
+
+// The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail. A relative --spec-authority resolves against specRoot, as the poster resolves it.
+export function buildReviewSubmitCommand(argv, { cwd, specRoot = cwd, mainRoot, openerPath }) {
   const kept = [];
   // What the next token is when the previous flag took a separate value.
   let pending = null;
   for (const token of argv) {
     if (pending === "drop") { pending = null; continue; }
-    if (pending === "path") { kept.push(path.resolve(cwd, token.trim())); pending = null; continue; }
+    if (pending === "keep") { kept.push(token); pending = null; continue; }
+    if (pending !== null) { kept.push(path.resolve(pending.root, token.trim())); pending = null; continue; }
     const eq = token.startsWith("--") ? token.indexOf("=") : -1;
     const flag = eq > 0 ? token.slice(0, eq) : token;
     const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
@@ -4581,14 +4595,16 @@ export function buildReviewSubmitCommand(argv, { cwd, mainRoot, openerPath }) {
       if (inlineValue === undefined) pending = "drop";
     } else if (SUBMIT_COMMAND_PATH_FLAGS.has(flag)) {
       kept.push(flag);
-      if (inlineValue === undefined) pending = "path";
-      else kept.push(path.resolve(cwd, inlineValue.trim()));
+      const root = flag === "--spec-authority" ? specRoot : cwd;
+      if (inlineValue === undefined) pending = { root };
+      else kept.push(path.resolve(root, inlineValue.trim()));
     } else {
       kept.push(token);
+      if (eq < 0 && SUBMIT_COMMAND_KEPT_VALUE_FLAGS.has(flag)) pending = "keep";
     }
   }
   const tail = openerPath === undefined ? ["--submit", "comment"] : ["--submit", "comment", "--human-opener-file", openerPath, "--interactive-confirm"];
-  return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, ...tail].map(shellQuote).join(" ");
+  return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, "--require-pending", ...tail].map(shellQuote).join(" ");
 }
 
 // Results that leave a pending draft in place. An already-submitted review has no draft for the submit command to act on.
@@ -4609,7 +4625,7 @@ async function withReviewSubmitCommand(result, argv, options, { env = process.en
   const openerPath = human
     ? buildLogPath({ repo: options.repo, pr: options.pr, gate: "review", headSha: result.headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }).replace(/\.json$/u, ".opener.md")
     : undefined;
-  const submitCommand = buildReviewSubmitCommand(argv, { cwd: process.cwd(), mainRoot: resolveMainWorktreeRoot(repoRoot), openerPath });
+  const submitCommand = buildReviewSubmitCommand(argv, { cwd: process.cwd(), specRoot: repoRoot, mainRoot: resolveMainWorktreeRoot(repoRoot), openerPath });
   return { ...result, submitCommand, ...(human ? { openerPath } : {}) };
 }
 export async function main(argv = process.argv.slice(2), runtime) {

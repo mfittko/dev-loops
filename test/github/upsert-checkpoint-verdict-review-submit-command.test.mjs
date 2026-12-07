@@ -177,14 +177,34 @@ test("the command keeps every flag but the dropped ones and makes the eight path
     "dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review",
     "--findings-file '/work/dir/rel dir/f.md' --findings-json /work/dir/fj.json --findings-ledger /work/dir/l.json",
     "--operator-focus-file /work/dir/of.json --converged-json /work/dir/c.json --size-budget-json /work/dir/s.json",
-    "--spec-authority /work/dir/sa.json --context-tmp-root /work/dir/tmpx --submit comment",
+    "--spec-authority /work/dir/sa.json --context-tmp-root /work/dir/tmpx --require-pending --submit comment",
   ].join(" "));
+});
+
+test("the command keeps a flag-shaped value of a string option and resolves --spec-authority against specRoot", () => {
+  const argv = ["--repo", "owner/repo", "--pr", "7", "--gate", "review", "--findings-summary", "--auto", "--inline-reason", "manual", "--spec-authority", "sa.json"];
+  const command = buildReviewSubmitCommand(argv, { cwd: "/work/dir", specRoot: "/spec/root", mainRoot: "/main", openerPath: undefined });
+  assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --findings-summary --auto --inline-reason manual --spec-authority /spec/root/sa.json --require-pending --submit comment"].join(" "));
+});
+
+test("--require-pending refuses before any mutation when no same-head pending draft exists, for a bot author too", async () => {
+  await withTempDir(async (dir) => {
+    const posted = [];
+    const calls = [];
+    const argv = [...reviewArgs(await writeLedger(dir), "comment"), "--require-pending"];
+    const out = await runMain(argv, makeRunChild({ posted, calls, author: { is_bot: true }, reviews: [{ id: 99, user: { login: "gate-bot" }, commit_id: "b".repeat(40), state: "PENDING", body: "x" }] }));
+    assert.equal(process.exitCode, 1);
+    process.exitCode = 0;
+    assert.equal(out, "");
+    assert.equal(posted.length, 0);
+    assert.equal(calls.some((c) => c.includes("-X DELETE")), false);
+  }, { prefix: "dev-loops-submit-cmd-require-pending-" });
 });
 
 test("the command drops the inline --flag=value form of the dropped value flags", () => {
   const argv = ["--repo", "owner/repo", "--pr", "7", "--gate", "review", "--submit=pending", "--jq=.", "--fields=ok"];
   const command = buildReviewSubmitCommand(argv, { cwd: "/work/dir", mainRoot: "/main", openerPath: undefined });
-  assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --submit comment"].join(" "));
+  assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --require-pending --submit comment"].join(" "));
 });
 
 test("--help names the spec-authority identity file and the submit result fields", async () => {
