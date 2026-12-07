@@ -2551,9 +2551,12 @@ test("--issue --claim under test mode without the stub attestation refuses befor
     const env = { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }), NODE_ENV: "test" };
     delete env.DEV_LOOPS_GH_STUB;
     const result = await runNodeHelper(scriptPath, ["--issue", "511", "--claim"], { cwd: tempDir, env });
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /startup claim/);
-    assert.match(result.stderr, /GH_WRITE_UNSTUBBED_IN_TEST|stub/i);
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
+    const payload = JSON.parse(result.stderr.trim());
+    assert.equal(payload.ok, false);
+    assert.match(payload.error, /^GitHub write helper "startup claim" was called in test mode without an injected stub/);
+    assert.match(payload.error, /refusing to reach a live GitHub write path/);
     assert.equal(await editCalls(ghStub), 0);
   }, { prefix: "resolve-dev-loop-claim-unstubbed-" });
 });
