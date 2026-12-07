@@ -2419,6 +2419,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /hand back `ci_failed` with the failing check names/);
     assert.match(text, /\{ "headSha": "<full pushed SHA>" \}/);
     assert.match(text, /Edit and Write tools/);
+    assert.match(text, /no defect[\s\S]*rerun-failed-ci\.mjs[^`]*`[\s\S]*--job <name>[\s\S]*--reason <text>/);
     assert.doesNotMatch(text, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
     assert.equal(pull(unit, fx.root).status, 0);
