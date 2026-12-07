@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
@@ -41,7 +42,14 @@ test("#3199: dev-loop judge dispatch resolving to a lifecycle gate stays denied 
   });
 });
 
-test("the main session may not dispatch a review short pointer through Agent or Task", async () => {
+test("the main session may not dispatch a review short pointer through the Agent|Task matcher", async () => {
+  // The hook never reads `tool_name`, so the Task path is real only through the matcher registration.
+  for (const file of [".claude/hooks/hooks.json", ".claude/settings.json"]) {
+    const { hooks } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../..", file), "utf8"));
+    const entry = hooks.PreToolUse.find((e) => e.matcher === "Agent|Task");
+    assert.ok(entry, file);
+    assert.match(entry.hooks[0].command, /pre-tool-use-agent-guard\.mjs/, file);
+  }
   const reviewPointer = "Run `dev-loops-run scripts/github/pull-work-order.mjs r1790000000000-abcdef12-u3`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.";
   await withTempDir(async (dir) => {
     for (const toolName of ["Agent", "Task"]) {

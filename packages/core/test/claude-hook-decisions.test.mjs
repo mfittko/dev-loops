@@ -1861,6 +1861,8 @@ test("decideAgentDispatch denies a main-session review or judge dispatch that ca
         assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/, label);
         assert.match(d.reason, /from the main session/, label);
         assert.ok(d.reason.includes("`loop startup --pr <n> --review`"), label);
+        // `loop startup` rejects `--auto`, so no code span may pair them.
+        assert.doesNotMatch(d.reason, /loop startup[^`.;]*--auto/, label);
         const lines = d.reason.split("\n");
         assert.equal(lines.at(-1), expectedLast, label);
         assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, label);

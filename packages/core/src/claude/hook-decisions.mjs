@@ -711,8 +711,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       reason: mainSession
         ? withHookMarker("GATE_COORDINATOR_REQUIRED",
           `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
-          "Dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review` (add `--auto` when the operator asked for it); " +
-          "it runs the review round and hands back the review URL, the opener path and the submit command.",
+          "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
+          "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command.",
           MAIN_SESSION_REVIEW_FORM)
         : withHookMarker("GATE_COORDINATOR_REQUIRED",
           `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
