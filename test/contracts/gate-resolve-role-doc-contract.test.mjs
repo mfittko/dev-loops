@@ -10,6 +10,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { collectGeneratedAssets } from "../../scripts/claude/generate-claude-assets.mjs";
+import { GATE_DOCS } from "../../scripts/loop/gate-runbook.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 
@@ -30,7 +31,7 @@ test("Codex ordinary and pre-push callers forward native overrides without fallb
 const REVIEWER_SURFACES = [
   "agents/review.agent.md",
   "skills/copilot-pr-followup/SKILL.md",
-  "skills/docs/gate-review-sub-loop-contract.md",
+  "skills/docs/gate-coordinator-fanout-contract.md",
   "skills/docs/gate-review-comment-contract.md",
   "scripts/github/emit-fanout-dispatch.mjs",
 ];
@@ -40,7 +41,7 @@ const REVIEWER_SURFACES = [
 const EDITED_SURFACE_MIRRORS = {
   "agents/review.agent.md": ".claude/agents/review.md",
   "skills/copilot-pr-followup/SKILL.md": ".claude/skills/copilot-pr-followup/SKILL.md",
-  "skills/docs/gate-review-sub-loop-contract.md": ".claude/skills/docs/gate-review-sub-loop-contract.md",
+  "skills/docs/gate-coordinator-fanout-contract.md": ".claude/skills/docs/gate-coordinator-fanout-contract.md",
   "skills/docs/gate-review-comment-contract.md": ".claude/skills/docs/gate-review-comment-contract.md",
 };
 
@@ -63,7 +64,8 @@ const INLINE_CALL_RE = /resolveReviewerRole\(\s*config\b/;
 test("no reviewer surface instructs an inline resolveReviewerRole(config, ...) call", () => {
   for (const rel of REVIEWER_SURFACES) {
     if (rel === "scripts/github/emit-fanout-dispatch.mjs") continue;
-    const content = read(rel);
+    // The fanout doc is one of five gate docs: an inline call in any of them is the defect.
+    const content = rel === "skills/docs/gate-coordinator-fanout-contract.md" ? GATE_DOCS.map((name) => read(`skills/docs/${name}`)).join("\n") : read(rel);
     assert.doesNotMatch(
       content,
       INLINE_CALL_RE,

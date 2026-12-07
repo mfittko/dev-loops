@@ -8,7 +8,8 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)));
 const readRepo = (rel) => fs.readFileSync(path.join(repoRoot, rel), "utf8");
-const GATE_CONTRACT = "skills/docs/gate-review-sub-loop-contract.md";
+const GATE_CONTRACT = "skills/docs/gate-judge-contract.md";
+const COORDINATOR_RULES = "skills/docs/gate-coordinator-contract.md";
 
 function ruleText(file, id) {
   const text = readRepo(file);
@@ -53,7 +54,7 @@ test("the recurrence escalation rule names the key, the threshold, the stop and 
 
 test("escalationsSkipped reaches the coordinators", () => {
   assert.ok(readRepo("agents/gate-coordinator.agent.md").includes("escalationsSkipped"));
-  const rule = ruleText(GATE_CONTRACT, "GATE-EXEC-GATE-COORDINATOR");
+  const rule = ruleText(COORDINATOR_RULES, "GATE-EXEC-GATE-COORDINATOR");
   assert.ok(rule.includes("escalationsSkipped"));
   assert.ok(ruleText(GATE_CONTRACT, "GATE-EXEC-RECURRENCE-ESCALATION").includes("--ledger-out"));
 });

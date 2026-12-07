@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { existsSync } from "node:fs";
-import { chmod, mkdir, mkdtemp, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readdir, readFile, rename, rm, utimes, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
@@ -101,6 +101,49 @@ test("a findings log at the head also marks a posted verdict and is refused", as
     assert.match(result.refusal.error, /a verdict is already recorded/);
     assert.equal(existsSync(path.join(tmpRoot, `checkpoint-context-sentinel-draft-gate-coverage-${HEAD}.json`)), true);
   });
+});
+
+const RECORDED_SPEC = `sha256:${"a".repeat(64)}`;
+const LOADED_SPEC = `sha256:${"b".repeat(64)}`;
+
+async function withSpecLedger(specAuthority, fn) {
+  await withRound(async (tmpRoot) => {
+    const log = buildLogPath({ ...KEY, tmpRoot });
+    await mkdir(path.dirname(log), { recursive: true });
+    await writeFile(log, JSON.stringify({ ...KEY, verdict: "clean", findings: [], ...(specAuthority ? { specAuthority } : {}) }));
+    await fn({ tmpRoot, log });
+  });
+}
+
+test("a whole-round rebuild retires a posted verdict whose recorded spec digest is stale and keeps the ledger as a retained round", async () => {
+  await withSpecLedger({ specDigest: RECORDED_SPEC }, async ({ tmpRoot, log }) => {
+    const result = await retireStaleRound({ ...KEY, tmpRoot, currentSpecDigest: LOADED_SPEC, wholeRound: true });
+    assert.equal(result.refusal, undefined);
+    assert.equal(result.retiredRound.findingsDirRetired, true);
+    assert.equal(existsSync(log), false);
+    assert.equal(existsSync(log.replace(/\.json$/, ".round-1.json")), true);
+    // The audit record in the retirement dir carries the reason, which names both short digests.
+    const recordFiles = (await readdir(result.retiredRound.retirementDir)).filter((name) => name.endsWith(".json"));
+    const records = await Promise.all(recordFiles.map((name) => readFile(path.join(result.retiredRound.retirementDir, name), "utf8")));
+    assert.ok(records.some((text) => text.includes(`specDigest ${"a".repeat(12)} to ${"b".repeat(12)}`)), records.join("\n"));
+  });
+});
+
+test("a posted verdict keeps the refusal for an equal, a missing recorded spec digest, or without wholeRound", async () => {
+  const cases = [
+    { specAuthority: { specDigest: LOADED_SPEC }, wholeRound: true },
+    { specAuthority: { specDigest: RECORDED_SPEC }, wholeRound: true, otherSpecDigests: [RECORDED_SPEC] },
+    { specAuthority: null, wholeRound: true },
+    { specAuthority: {}, wholeRound: true },
+    { specAuthority: { specDigest: RECORDED_SPEC }, wholeRound: false },
+  ];
+  for (const { specAuthority, wholeRound, otherSpecDigests = [] } of cases) {
+    await withSpecLedger(specAuthority, async ({ tmpRoot, log }) => {
+      const result = await retireStaleRound({ ...KEY, tmpRoot, currentSpecDigest: LOADED_SPEC, otherSpecDigests, wholeRound });
+      assert.match(result.refusal.error, /a verdict is already recorded/);
+      assert.equal(existsSync(log), true);
+    });
+  }
 });
 
 test("an abbreviated head is never retired automatically", async () => {

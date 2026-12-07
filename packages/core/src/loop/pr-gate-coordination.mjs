@@ -1152,8 +1152,9 @@ function evaluatePrGateCoordinationCore(input = {}) {
   // A base-merge carried verdict (ADR 0186) proves the review, not the new head's CI.
   const draftGateCarried = draftGate.currentHeadClean && trimmedOrNull(input.draftGateMarker?.carriedFrom) !== null;
   const draftGateAlreadySatisfied = !prDraft && (draftGate?.cleanEvidenceExists ?? false);
-  // A draft PR goes ready only on clean current-head draft_gate evidence.
-  const draftReady = draftGate.currentHeadClean;
+  // A draft PR goes ready only on clean current-head draft_gate evidence whose recorded spec is still current.
+  const draftGateSpecStale = draftGate.currentHeadClean && input.draftGateSpecStale === true;
+  const draftReady = draftGate.currentHeadClean && !draftGateSpecStale;
 
   const allowedNextActions = [];
   const forbiddenActions = [];
@@ -1449,7 +1450,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
       });
     }
 
-    if ((!draftGate.currentHeadClean || draftGateCarried) && draftGateRequireCi) {
+    if ((!draftReady || draftGateCarried) && draftGateRequireCi) {
       if (ciStatus === "failure") {
         pushUnique(allowedNextActions, [PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
         pushUnique(forbiddenActions, [
@@ -1495,7 +1496,7 @@ function evaluatePrGateCoordinationCore(input = {}) {
         nextAction: PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK,
         ...remedyOrOperator(input, (r, n) => ({
           command: `node <dev-loops-package-root>/scripts/loop/emit-fixer-work-order.mjs --repo ${r} --pr ${n} --head-sha ${currentHeadSha} --phase full --act-list-file <judge-pass --out> --gate draft_gate --harness <claude|pi|codex>${actList.operatorCleared === true ? " --operator-focus-file <operator focus file>" : ""}`,
-          summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it.",
+          summary: "Emit the fixer work order for the open act list (the judge-pass --out file of this head's round) and dispatch it. Then apply each `prBodyItems` entry the emitter prints with scripts/github/edit-pr.mjs (GATE-EXEC-THREAD-DISPOSITION).",
         })),
         reason: `The PR is still draft and the current head carries a posted \`draft_gate\` \`findings_present\` verdict with ${actList.openActCount} open act item(s) and no round-cap blocker, so the fixer runs before any further round or base integration.`,
       });
@@ -1552,9 +1553,11 @@ function evaluatePrGateCoordinationCore(input = {}) {
       loopDisposition: loopDisposition ?? DISPOSITION.ACTION_REQUIRED,
       gateBoundary: PR_CHECKPOINT.DRAFT_REVIEW,
       nextAction: draftReady ? PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW : PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE,
-      reason: draftGate.currentHeadClean
+      reason: draftReady
         ? "The PR is still draft, and current-head clean `draft_gate` evidence exists, so `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review` is now legal."
-        : (draftGateRequireCi
+        : (draftGateSpecStale
+          ? "The PR is still draft, and the clean `draft_gate` verdict records a spec digest that is stale beyond the ADR 0301 tolerance, so a fresh `draft_gate` round runs at this head."
+          : draftGateRequireCi
           ? "The PR is still draft, current-head CI is green, and `draft_gate` is now the legal gate boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."
           : "The PR is still draft, and this repo does not require CI before `draft_gate`, so the draft gate is the next legal boundary before `node <dev-loops-package-root>/cli/index.mjs pr ready-for-review`."),
     });

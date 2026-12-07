@@ -76,6 +76,8 @@ import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.m
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packedUnitName } from "../../scripts/github/_dispatch-units.mjs";
+import { specDigestFromBody } from "@dev-loops/core/loop/spec-authority";
+import { RECORDED_BODY, specBody } from "../fixtures/stale-spec-digest-bodies.mjs";
 
 // #1653: chmod-based refusal tests (scanError/readError) rely on filesystem
 // permissions that root bypasses — skip with a recorded reason under root so
@@ -3097,7 +3099,7 @@ test("renderBriefingPrefix and renderScopedBriefingVariant: the Reviewer token d
 const SIBLING_SWEEP_CLAUSE = "After a finding in a function, check the opposite direction, concurrent invocation and alternate input forms for that function, and check that a fix covers every call site.";
 
 test("sibling sweep: the clause and its rule ID exist once in the contract and the brief emits them byte-identically in the full prefix and every scoped variant", async () => {
-  const contract = await readFile(path.resolve(import.meta.dirname, "../../skills/docs/gate-review-sub-loop-contract.md"), "utf8");
+  const contract = await readFile(path.resolve(import.meta.dirname, "../../skills/docs/gate-coordinator-contract.md"), "utf8");
   assert.equal(contract.split("<!-- rule: GATE-REVIEW-SIBLING-SWEEP -->").length - 1, 1, "rule marker once");
   assert.equal(contract.split(SIBLING_SWEEP_CLAUSE).length - 1, 1, "clause text once");
   const extractSection = (text) => {
@@ -5130,6 +5132,40 @@ test("issue 3416: a rebuild at a full head retires the partial round and reports
       (err) => /a verdict is already recorded/.test(err.message) && /retire-gate-round\.mjs/.test(err.recovery),
     );
     assert.equal((await readFile(sentinel, "utf8")).trim(), "{}");
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+});
+
+// Second half of the stale-spec re-gate: the detector test routes run_draft_gate on these same bodies, and this rebuild then mints the fresh round.
+test("a same-head rebuild retires a completed clean draft_gate round whose posted verdict read a stale spec digest", async () => {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "gate-context-stale-spec-"));
+  const fullSha = "5e1ec7".padEnd(40, "0");
+  const key = { repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha, tmpRoot: "tmp" };
+  const BEYOND_BODY = specBody([["The rule is stated.", "A test passes."], ["A second rule is stated.", "A second test passes."]]);
+  try {
+    const baseArgs = ["--repo", "owner/repo", "--pr", "9", "--gate", "draft_gate", "--head-sha", fullSha, "--angles", '["scope"]', "--acceptance-criteria", "#9"];
+    await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", RECORDED_BODY]), { repoRoot });
+    // The completed round: a finished sentinel, a clean angle artifact newer than it, and a posted findings log that pins the recorded spec.
+    const sentinel = path.resolve(repoRoot, "tmp", `checkpoint-context-sentinel-draft-gate-scope-${fullSha}.json`);
+    await writeFile(sentinel, "{}\n", "utf8");
+    const past = new Date(Date.now() - 10_000);
+    await utimes(sentinel, past, past);
+    const reviewsDir = path.resolve(repoRoot, buildGateReviewsDir(key));
+    await mkdir(reviewsDir, { recursive: true });
+    await writeFile(path.join(reviewsDir, "scope.json"), JSON.stringify({ angle: "scope", verdict: "clean", headSha: fullSha, findings: [] }), "utf8");
+    const log = path.resolve(repoRoot, buildLogPath(key));
+    await mkdir(path.dirname(log), { recursive: true });
+    await writeFile(log, JSON.stringify({ repo: "owner/repo", pr: 9, gate: "draft_gate", headSha: fullSha, verdict: "clean", findings: [], specAuthority: { specDigest: specDigestFromBody(RECORDED_BODY) } }), "utf8");
+    assert.deepEqual(await readCompletedAnglesForHead(key, { repoRoot }), ["scope"]);
+
+    const rebuilt = await writeGateContext(parseWriteGateContextCliArgs([...baseArgs, "--issue-body", BEYOND_BODY]), { repoRoot });
+    assert.equal(rebuilt.retiredRound.retired, 1);
+    assert.ok(!existsSync(log), "the posted ledger moved away");
+    assert.ok(existsSync(log.replace(/\.json$/, ".round-1.json")), "the posted ledger is kept as a retained round");
+    assert.ok(!existsSync(sentinel));
+    assert.ok(!existsSync(path.join(reviewsDir, "scope.json")));
+    assert.deepEqual(await readCompletedAnglesForHead(key, { repoRoot }), []);
   } finally {
     await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
   }

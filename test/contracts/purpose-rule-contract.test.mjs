@@ -8,14 +8,14 @@ const ID = "PURPOSE-HIGHEST-SAFE-AUTONOMY";
 const STATEMENT =
   "dev-loops ships reviewed, tested PRs with the highest autonomy that is still safe. Deterministic gates and a judge decide; humans decide only what tooling cannot, or what the repo requires.";
 const CITING = {
-  "skills/docs/gate-review-sub-loop-contract.md": [
+  "skills/docs/gate-judge-contract.md": [
     "GATE-EXEC-JUDGE-PRIME-AUTHORITY",
     "GATE-EXEC-LOW-ROUND-FLOOR",
-    "GATE-EXEC-ROUND-CAP",
-    "GATE-EXEC-FIXER-CYCLE-BOUND",
     "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE",
     "GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH",
   ],
+  "skills/docs/gate-review-sub-loop-contract.md": ["GATE-EXEC-ROUND-CAP"],
+  "skills/docs/gate-coordinator-contract.md": ["GATE-EXEC-FIXER-CYCLE-BOUND"],
   "skills/docs/decision-record-contract.md": ["ADR-OVER-WAIVER"],
 };
 

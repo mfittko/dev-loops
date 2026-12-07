@@ -1856,7 +1856,7 @@ describe("applyJudgeDispositions (#1525)", () => {
   // Every doc surface that spells the scopeDrift.verdict vocabulary in a
   // schema line is bound to the validator's accepted set, so a producer-facing
   // description and the enforcer cannot silently diverge again (#2260).
-  for (const rel of ["../../../agents/judge.agent.md", "../../../skills/docs/gate-review-sub-loop-contract.md"]) {
+  for (const rel of ["../../../agents/judge.agent.md", "../../../skills/docs/gate-judge-contract.md"]) {
     test(`scopeDrift.verdict vocabulary in ${rel.replace("../../../", "")} equals the validator's accepted set (divergence guard, #2260)`, async () => {
       const { readFileSync } = await import("node:fs");
       const { fileURLToPath } = await import("node:url");

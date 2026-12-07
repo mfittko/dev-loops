@@ -4463,6 +4463,33 @@ test("early surface: tripwire block at the ready boundary resolves through the o
   assert.equal(satisfied.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
 });
 
+test("early surface: a stale draft_gate spec with a tripwire block routes a fresh draft_gate round, never the ready flip", () => {
+  const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, draftGateSpecStale: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+  assert.doesNotMatch(result.reason, /is now legal/u);
+  assert.match(result.reason, /stale beyond the ADR 0301 tolerance/u);
+});
+
+test("early surface: a stale spec flag without a clean current-head verdict keeps the non-stale reason", () => {
+  const result = draftAt({ clean: false, adrTripwire: ADR_BLOCK, draftGateSpecStale: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE);
+  assert.doesNotMatch(result.reason, /stale beyond the ADR 0301 tolerance/u);
+});
+
+test("early surface: a clean but spec-stale verdict with pending CI routes the CI wait", () => {
+  const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, draftGateSpecStale: true, ciStatus: "pending" });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
+test("early surface: a stale draft_gate spec on a refused round reports blocked", () => {
+  const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, draftGateSpecStale: true, draftRoundRefused: true });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+  assert(!result.allowedNextActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+});
+
 test("early surface: unknown tripwire at the ready boundary reports blocked and names git fetch origin", () => {
   const result = draftAt({ clean: true, adrTripwire: { outcome: "unknown", satisfiedBy: null, triggers: [], reasons: [], remedies: [] } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
@@ -4666,6 +4693,7 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
   assert.equal(result.agentRemedy.command, fixer);
+  assert.match(result.agentRemedy.summary, /apply each `prBodyItems` entry the emitter prints with scripts\/github\/edit-pr\.mjs \(GATE-EXEC-THREAD-DISPOSITION\)/);
   assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
   const open = { headSha: head, openActCount: 2, blockers: [] };
   const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });

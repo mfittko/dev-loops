@@ -8,7 +8,7 @@ const repoRoot = path.resolve(fileURLToPath(new URL("../../", import.meta.url)))
 const read = (rel) => readFileSync(path.join(repoRoot, rel), "utf8");
 
 test("the gate contract names the join without --tmp-root and states the classifier no-verdict retry", () => {
-  const contract = read("skills/docs/gate-review-sub-loop-contract.md");
+  const contract = read("skills/docs/gate-coordinator-fanout-contract.md");
   const join = contract.split("\n").find((line) => line.startsWith("- Claude Code: the gate coordinator dispatches the wave's"));
   assert.ok(join);
   assert.doesNotMatch(join, /wait-for-units[^`]*--tmp-root <worktree>/);

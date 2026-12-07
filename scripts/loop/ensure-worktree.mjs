@@ -22,6 +22,9 @@
  *   resolved base. See `branchOrigin` below. A --single-branch clone may
  *   still fall through to created-from-base for a never-fetched remote
  *   branch — a restricted refspec is not widened by fetch.
+ * - A reused local branch (re-attached or already checked out) that is behind
+ *   the resolved base is fast-forwarded when it has no commits of its own,
+ *   and reported as `baseSync`; a branch with own commits is never rewritten.
  * - Provisioning is invoked via the imported provisionWorktree core (shared
  *   with provision-worktree.mjs's CLI) — not shelled out. It fails soft: a
  *   provision warning never aborts the worktree.
@@ -33,7 +36,7 @@
  *   install never fails the worktree.
  *
  * Prints a JSON result to stdout:
- *   { ok, path, created|reused, base?, branchOrigin, diverged?,
+ *   { ok, path, created|reused, base?, branchOrigin, diverged?, baseSync?,
  *     fetchDegraded?, provision: { actions, summary }, deps?, warning?, guard }
  * See the full USAGE block below for the field-by-field contract.
  * A git create failure is a hard error (exit 1); provisioning is fail-soft.
@@ -43,7 +46,6 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
-import { parse as parseYaml } from "yaml";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
 import { provisionWorktree } from "./provision-worktree.mjs";
@@ -51,7 +53,6 @@ import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktre
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { DEVLOOPS_CONFIG_VARIANTS } from "@dev-loops/core/loop/bash-command-classify";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -96,6 +97,16 @@ Output (stdout, JSON):
                      // the other) — the caller decides what to do, this never
                      // silently picks local or remote. Never present for
                      // "reused-detached" (no local branch to compare).
+    "baseSync"?: { "base": <ref>, "behind": <n>, "ahead": <n>, "fastForwarded": bool },
+                     // present, on both create and reuse, only for a
+                     // "reused-local" branch that is behind the resolved base.
+                     // fastForwarded:true — it had no commits of its own and was
+                     // fast-forwarded (git merge --ff-only) before the dependency
+                     // install; false — left unchanged (it has own commits, its
+                     // remote branch has commits the base lacks, or git refused,
+                     // which also warns on stderr). Absent when the branch is at
+                     // or ahead of the base, or the base cannot be compared (warns). A
+                     // remote branch that cannot be compared also warns.
     "fetchDegraded"?: true, // present only when at least one candidate
                      // remote's best-effort fetch failed (offline, unknown
                      // remote, ...) — branch resolution above still ran,
@@ -117,12 +128,11 @@ Output (stdout, JSON):
                // always present, on both the create and reuse paths. Guards the
                // repo's own default AND, when it differs, an explicit --base.
     "commitMsgGuard": { "ok": bool, "installed": bool, "refreshed": bool,
-               "skipped": bool, "reason"?,
-               "requireClaudeSession": bool }            // commit-message
+               "skipped": bool, "reason"? }              // commit-message
                // contract guard's install result (best-effort; see
                // installCommitMsgGuard) — always present, on both the create
-               // and reuse paths. Enforces the opt-in Claude-Session trailer, the
-               // no-bare-#N rule, and the conventional-commit subject form.
+               // and reuse paths. Enforces the no-bare-#N rule and the
+               // conventional-commit subject form.
   }
 
 ${JQ_OUTPUT_USAGE}`.trim();
@@ -364,6 +374,52 @@ function detectDivergence(gitCommand, root, candidates, branch) {
 }
 
 /**
+ * Bring a reused local `branch` (checked out in `target`) up to date with
+ * `base` when it can be done without rewriting anything: fast-forward only a
+ * branch with no commits of its own whose same-named candidate remote branch
+ * (if any) is already contained in `base`. Returns the `baseSync` report, or
+ * `undefined` when the branch is not behind or the counts cannot be computed.
+ * Fail-soft: a git error warns and never throws.
+ */
+function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, base) {
+  const warn = (msg, err) =>
+    process.stderr.write(`[ensure-worktree] WARN baseSync ${msg}: ${(err.stderr ?? err.message ?? "").toString().trim().replace(/\s+/g, " ")}\n`);
+  let ahead;
+  let behind;
+  try {
+    [ahead, behind] = runGit(gitCommand, ["rev-list", "--left-right", "--count", `refs/heads/${branch}...${base}`], root)
+      .trim()
+      .split(/\s+/)
+      .map(Number);
+  } catch (err) {
+    warn(`skipped, cannot compare with ${base}`, err);
+    return undefined;
+  }
+  if (behind === 0) return undefined;
+  const report = (fastForwarded) => ({ base, behind, ahead, fastForwarded });
+  if (ahead > 0) return report(false);
+  for (const remote of candidates.filter((r) => remoteBranchExists(gitCommand, r, branch, root))) {
+    try {
+      runGit(gitCommand, ["merge-base", "--is-ancestor", `refs/remotes/${remote}/${branch}`, base], root);
+    } catch (err) {
+      // Status 1: the remote branch has commits the base lacks, so a fast-forward would fork from it.
+      if (err.status !== 1) warn("skipped, cannot compare remote branch", err);
+      return report(false);
+    }
+  }
+  try {
+    // Resolve in `root`: a bare `HEAD` would name the reused branch itself inside `target`.
+    const baseSha = revParseOrNull(gitCommand, base, root);
+    if (!baseSha) return report(false);
+    runGit(gitCommand, ["merge", "--ff-only", "--no-autostash", baseSha], target);
+    return report(true);
+  } catch (err) {
+    warn("fast-forward refused", err);
+    return report(false);
+  }
+}
+
+/**
  * Parse `git worktree list --porcelain` into [{ path, branch }]. Branch is the
  * short ref (refs/heads/foo → foo) or null for a detached/bare entry.
  */
@@ -553,40 +609,6 @@ function installGuard(gitCommand, root, explicitBase) {
   }
 }
 
-// worktree.commitMsgGuard.requireClaudeSession, read ONLY from
-// the .devloops family at refs/remotes/origin/<default>: never the working
-// tree, a PR head, env, git config or a flag, so one worktree cannot change
-// the policy of the shared hook. Absent policy -> false (built-in default);
-// an existing but unreadable/unparsable/non-boolean policy -> true + WARN, so
-// an unreadable policy never loosens the guard. Probe order and
-// existence-before-read mirror readHeadDevloopsSource.
-function readRequireClaudeSession(gitCommand, root) {
-  const repoDefault = guardedBranches(gitCommand, root, null).repoDefault;
-  if (!repoDefault) return false;
-  for (const name of DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`)) {
-    const ref = `refs/remotes/origin/${repoDefault}:${name}`;
-    try {
-      runGit(gitCommand, ["cat-file", "-e", ref], root);
-    } catch {
-      continue; // absent at this extension
-    }
-    const warn = (why) => {
-      process.stderr.write(`[ensure-worktree] WARN default-branch ${name} ${why}; requiring the Claude-Session trailer\n`);
-      return true;
-    };
-    let parsed;
-    try {
-      parsed = parseYaml(runGit(gitCommand, ["show", ref], root)) ?? {};
-    } catch {
-      return warn("is unreadable or does not parse");
-    }
-    const value = parsed?.worktree?.commitMsgGuard?.requireClaudeSession;
-    if (value === undefined) return false;
-    return typeof value === "boolean" ? value : warn("sets worktree.commitMsgGuard.requireClaudeSession to a non-boolean value");
-  }
-  return false;
-}
-
 // Installs the commit-msg contract guard alongside the default-branch guard
 // above — same resolveHooksInstallTarget, same common hooks directory, so it
 // rides into every worktree the same way. Best-effort, like installGuard: a
@@ -594,16 +616,15 @@ function readRequireClaudeSession(gitCommand, root) {
 function installCommitMsgGuardForRoot(gitCommand, root) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
-    const requireClaudeSession = readRequireClaudeSession(gitCommand, root);
-    const result = installCommitMsgGuard({ gitDir, hooksPathOverride, requireClaudeSession });
+    const result = installCommitMsgGuard({ gitDir, hooksPathOverride });
     if (!result.ok) {
       process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${result.reason}\n`);
     }
-    return { ...result, requireClaudeSession };
+    return result;
   } catch (err) {
     const detail = (err?.stderr ?? err?.message ?? "").toString().trim();
     process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${detail}\n`);
-    return { ok: false, installed: false, refreshed: false, skipped: true, reason: detail, requireClaudeSession: false };
+    return { ok: false, installed: false, refreshed: false, skipped: true, reason: detail };
   }
 }
 
@@ -683,10 +704,10 @@ export async function ensureWorktree(
     }
     // Reuse: still (re-)provision — provisioning is idempotent, on BOTH the
     // detached and local-branch reuse outcomes below.
-    const deps = refreshDepsIfChanged(target, installDeps);
-    const summary = await provision({ worktreePath: target, repoRoot: root });
-    const dirty = dirtyAfterProvision(gitCommand, target);
     if (!existing.branch) {
+      const deps = refreshDepsIfChanged(target, installDeps);
+      const summary = await provision({ worktreePath: target, repoRoot: root });
+      const dirty = dirtyAfterProvision(gitCommand, target);
       // DETACHED HEAD (e.g. ui-review's pinPrHead runs `git checkout --detach`
       // inside the worktree): there is no local branch here to associate a divergence
       // report with — report the honest origin instead of fabricating
@@ -710,7 +731,13 @@ export async function ensureWorktree(
     // whatever the operator last happened to fetch — the same repo state
     // must not answer differently purely based on fetch timing.
     const fetchDegraded = fetchCandidatesDegraded(gitCommand, root, remoteCandidates);
+    const baseSync = syncReusedBranchToBase(gitCommand, root, target, remoteCandidates, wantBranch, effectiveBase);
+    // After the fast-forward, so the report describes the branch the result returns.
     const diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
+    // After the fast-forward, so the refresh sees the lockfile the branch now carries.
+    const deps = refreshDepsIfChanged(target, installDeps);
+    const summary = await provision({ worktreePath: target, repoRoot: root });
+    const dirty = dirtyAfterProvision(gitCommand, target);
     return {
       ok: true,
       path: target,
@@ -718,6 +745,7 @@ export async function ensureWorktree(
       reused: true,
       branchOrigin: "reused-local",
       ...(diverged ? { diverged } : {}),
+      ...(baseSync ? { baseSync } : {}),
       ...dirty,
       ...(deps.ran ? { deps } : {}),
       ...(fetchDegraded ? { fetchDegraded: true } : {}),
@@ -750,6 +778,7 @@ export async function ensureWorktree(
   let createdBase;
   let branchOrigin;
   let diverged;
+  let baseSync;
   if (branchExists(gitCommand, wantBranch, root)) {
     createdBase = wantBranch;
     branchOrigin = "reused-local";
@@ -759,6 +788,8 @@ export async function ensureWorktree(
     // report it so the caller can decide, instead of masking a
     // rewrite-in-progress remote (or a stale local branch) as an ordinary
     // re-attach.
+    // Sync first, so the divergence check reads the post-fast-forward branch.
+    baseSync = syncReusedBranchToBase(gitCommand, root, target, remoteCandidates, wantBranch, effectiveBase);
     diverged = detectDivergence(gitCommand, root, remoteCandidates, wantBranch);
   } else {
     const foundRemote = findExistingRemoteBranch(gitCommand, root, remoteCandidates, wantBranch);
@@ -786,6 +817,7 @@ export async function ensureWorktree(
     base: createdBase,
     branchOrigin,
     ...(diverged ? { diverged } : {}),
+    ...(baseSync ? { baseSync } : {}),
     ...(fetchDegraded ? { fetchDegraded: true } : {}),
     deps,
     provision: summary,

@@ -1,7 +1,7 @@
 // Prose guards for GATE-EXEC-HARNESS-JOIN and the Claude Code gate-unit join command.
 import { assert, readRepo, test } from "../imported-assets-helpers.mjs";
 
-const GATE_DOC = "skills/docs/gate-review-sub-loop-contract.md";
+const GATE_DOC = "skills/docs/gate-coordinator-fanout-contract.md";
 const rule = async () => {
   const content = await readRepo(GATE_DOC);
   const start = content.indexOf("<!-- rule: GATE-EXEC-HARNESS-JOIN -->");
@@ -60,5 +60,5 @@ test("the join surfaces name the command and the notification join", async () =>
   assert.match(await readRepo("skills/docs/main-agent-contract.md"), /gate coordinator's completion notification is the join signal for its round and is never dismissed as a repeat/);
   assert.match(await readRepo("skills/docs/anti-patterns.md"), /on Claude Code, one foreground `[^`]*gate wait-for-units` call per wave/);
   assert.match(await readRepo(GATE_DOC), /completion is detected under Claude Code by `[^`]*gate wait-for-units`/);
-  assert.match(await readRepo(GATE_DOC), /`gate wait-for-units` runs from the lane's linked worktree like the other gate steps/);
+  assert.match(await readRepo("skills/docs/gate-review-sub-loop-contract.md"), /`gate wait-for-units` runs from the lane's linked worktree like the other gate steps/);
 });

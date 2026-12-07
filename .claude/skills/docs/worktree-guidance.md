@@ -70,11 +70,16 @@ local, remote }` report on both paths instead of picking a side. A
 `--single-branch` clone lacks remote-tracking refs for other branches, so an
 unfetched remote branch can still fall through to `created-from-base`.
 
-It prints `{ ok, path, created|reused, base?, branchOrigin, diverged?,
+It prints `{ ok, path, created|reused, base?, branchOrigin, diverged?, baseSync?,
 fetchDegraded?, provision: { actions, summary }, deps?, warning?, guard }`. `base` appears only on
 create; `provision` is the full `provisionWorktree()` result; `fetchDegraded: true`
 means at least one candidate remote's fetch failed, so branch resolution used the
-refs already present. Provisioning is fail-soft; a `git worktree add` failure is
+refs already present. On a local-branch reuse (both reuse sites), a branch that is
+behind the resolved base and has no commits of its own is fast-forwarded to the base,
+and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branch with
+commits of its own, a branch whose same-named remote branch has commits the base lacks,
+or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
+is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
 a hard error. A newly created worktree first runs `bun install --frozen-lockfile` inside it when a `bun.lock` exists and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; a failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
@@ -182,32 +187,6 @@ guard above (reported separately, as `commitMsgGuard` in the result, since it
 guards message CONTENT rather than a branch). It enforces the commit-message
 contract at commit time instead of leaving it to agent discipline:
 
-- The `Claude-Session:` trailer check applies only when the repository opts in
-  (the key bullet below), `CLAUDECODE=1` is set, `OMPCODE=1` is not set, and
-  `CODEX_THREAD_ID` is empty, whitespace-only or unset. omp sets `OMPCODE=1` alongside a
-  compatibility `CLAUDECODE=1`, and its own marker takes precedence. All
-  commits undergo the subject and issue-reference checks below.
-- The key `worktree.commitMsgGuard.requireClaudeSession` opts a repository in
-  to the `Claude-Session:` check. Its default is `false`. The value is read
-  only from the `.devloops` family (`.devloops`, `.devloops.yaml`,
-  `.devloops.yml`, `.devloops.json`) at `refs/remotes/origin/<default>`, where
-  `<default>` comes from `origin/HEAD`. It is never read from the working-tree
-  `.devloops`, a PR head, an environment variable, git config or a CLI flag.
-  The value is `true` only when that file parses and sets the literal `true`.
-  The value is `false` when `origin/HEAD` or the remote-tracking ref does not
-  resolve, when no `.devloops` family file exists there, or when the key is
-  absent or `false`. The value is `true` with one `[ensure-worktree] WARN`
-  line when the file exists but cannot be read, does not parse, or sets a
-  non-boolean value, so an unreadable policy never loosens the guard.
-  `ensure-worktree.mjs` bakes the value into the hook at install time and the
-  hook reads nothing at commit time, so a change takes effect on the next
-  `ensure-worktree.mjs` run. The bare issue reference and subject checks do not
-  depend on the key's value.
-  An agent may add the key as
-  `true`. An agent never sets the key to `false`, never removes it, never
-  changes `origin/HEAD` or a remote-tracking ref to change the read, and never
-  skips the session check with an environment variable, git config or the
-  waiver line.
 - A bare non-issue `#<digits>` enumeration is rejected — GitHub auto-links it
   to an unrelated issue/PR when rendered. A genuine `Closes #N` / `Fixes #N`
   / `Refs #N` reference is allowed, including its trailer colon form
@@ -405,7 +384,7 @@ binary, or leading git global options (`-C`, `-c`, `--git-dir=`, `--work-tree=`)
 `WORKTREE-STALE-BASE-REMEDY`: When `origin/<base>` has commits the PR branch lacks, the remedy is
 merge and re-check. Never rebase a pushed branch and never force-push it: merge `origin/<base>`,
 push the merge and re-check at the new head. The merge procedure is owned by `GATE-EXEC-BASE-REFRESH` in
-[Gate review sub-loop contract](gate-review-sub-loop-contract.md#base-refresh-before-a-gate-round).
+[Gate coordinator rules](gate-coordinator-contract.md#base-refresh-before-a-gate-round).
 Run `dev-loops-run --repo-root <worktree> scripts/loop/pre-write-remote-freshness-guard.mjs --base <base>`
 before a `pre_approval_gate` validation and before a `pre_approval_gate` dispatch. A `draft_gate` round needs no base merge. The guard script exits nonzero with
 `base_stale_integrate_first`, the newer commits and any `foreignFiles` (files that differ from
