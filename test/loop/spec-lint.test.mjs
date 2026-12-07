@@ -89,7 +89,7 @@ test("ADR existence and status findings carry their detail", async () => {
   assert.match(findings.find((f) => f.kind === "unknown_adr").detail.reason, /0009/);
 });
 
-test("a body citing a cited ADR and every in-force amender gets no adr_amended finding", async () => {
+test("a body citing an amended ADR and every in-force amender gets no adr_amended finding", async () => {
   const root = await fixtureRepo({
     decisions: {
       "0010-base.md": "Accepted — 2026-01-01",
