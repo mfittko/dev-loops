@@ -1223,7 +1223,8 @@ function segmentWriteTargets(seg, place) {
     const placed = script && at(script);
     // `dev-loops-run` resolves a relative script against a checkout root, never the shell cwd, so a `tmp/` script word needs no `cd` join or cwd check (`launcher`).
     if (head === "dev-loops-run" && script && /^(?:\.\/)?tmp\//.test(script)) out.push({ path: script.replace(/^\.\//, ""), unresolvable: false, op: "run", launcher: true });
-    else if (placed && TMP_SCRIPT_RE.test(placed.path)) out.push({ ...placed, op: "run" });
+    // A `dev-loops-run` script word is tested as written: the `cd` join would turn `cli/index.mjs` after `cd <worktree under tmp/>` into a `tmp/` script.
+    else if (placed && TMP_SCRIPT_RE.test(head === "dev-loops-run" ? script : placed.path)) out.push({ ...placed, op: "run" });
   }
   return out;
 }
@@ -1272,7 +1273,8 @@ const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
  * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
- * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true.
+ * `sed` is not on the allowlist, so every `sed` form that names the script stays denied and the Read tool is the read path (`docs/decisions/3812-merge-owner-deny-names-read-tool.md`).
+ * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, or a `cat` heredoc inside the one text-flag substitution of one root `git commit` segment, `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
  * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
  * @param {string} command @returns {boolean}
  */
@@ -1319,9 +1321,10 @@ export function commandRunsMergeScript(command) {
       return h < vals.length && (envNamed || vals.slice(h).some(named)) && !readOnly(h);
     });
   };
+  const dataBodies = new Set(dataHeredocs(tok.segments, "cat|tee|jq"));
   const walk = (segments) => segments.some((seg) => {
-    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727, extend the tokenizer when a lane shows it.
-    if (seg.heredocs.some((h) => /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
+    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727 unless it is data (ADR 3786), extend the tokenizer when a lane shows it.
+    if (seg.heredocs.some((h) => !dataBodies.has(h) && /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
     // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
     const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
     return runs(seg.words) || seg.words.some((w, k) => (isPayloadWord(pw, k) &&commandRunsMergeScript(w.value)) || walk(w.subs.flatMap((sub) => sub.segments)));
@@ -1469,14 +1472,15 @@ const overridesConfig = (seg) => seg.words.some((w) => /^(?:-c|--config)|alias\.
  * Structural rule, counted over the whole tree: the command is exactly one `cat`/`tee` heredoc segment, or one root `git commit` segment (bare head) holding exactly one substitution that holds exactly one `cat` segment that writes no file. A top-level `git commit -F -` is not a host. Anything else keeps every heredoc body visible, so a later segment or substitution that runs a written file never sees a blanked body.
  * The host must write no file, carry no env-assignment word and no `-c`/alias override (`substitutionIsInert`); `echo`/`printf` are not hosts. The `cat`/`tee` head is the bare name or a `/bin/` or `/usr/bin/` path, with no env-assignment word and no `<(`/`>(` anywhere in a word.
  * Every other body executes and stays visible.
+ * HEADS is the alternation of bare head names a host may have (default `cat|tee`; the merge owner deny adds `jq`, see `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
  * @returns {object[]}
  */
-function dataHeredocs(segments) {
+function dataHeredocs(segments, heads = "cat|tee") {
   if (segments.length !== 1) return []; // multi-segment: a later segment may run what the heredoc writes
   const seg = segments[0];
   const dataBody = (s) => { // closed, not piped onward, no process-substitution word (`>(sh)`, a `(`-target)
     if (s.pipedOut || s.words.some((w) => /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))) return [];
-    if (!/^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(s)) || s.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw))) return []; // not cat/tee, or a path-prefixed or PATH-overridden `cat`, is an unknown program
+    if (!new RegExp(`^(?:\\/bin\\/|\\/usr\\/bin\\/)?(?:${heads})$`).test(rawHead(s)) || s.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw))) return []; // not cat/tee, or a path-prefixed or PATH-overridden `cat`, is an unknown program
     return s.heredocs.filter((x) => x.closed && (x.quoted || !/\$\(|`|\$\{[\s|]/.test(x.body.replace(/\\\n/g, ""))));
   };
   const subs = seg.words.flatMap((w, k) => w.subs.map((sub) => ({ sub, k })));
@@ -2104,14 +2108,27 @@ export function inlineInterpreterDenyDetail(command) {
     : "";
 }
 
+/** Whether segment X is an `rg` command with an option that runs a program: `--pre[=]`, `--pre-glob[=]`, `--search-zip`, or `-z` (alone or in a short cluster of letters or digits such as `-nz` or `-0z`). */
+function rgRunsProgram(x) {
+  const words = x.words.filter((w) => !w.op).map((w) => w.value);
+  return words[0] === "rg" && words.some((w) => /^--pre(?:-glob)?(?:=|$)|^--search-zip$|^-[A-Za-z0-9]*z/.test(w));
+}
+
 /**
  * Whether the quoted words of segment S are inert text. A quoted word is inert only behind a text head or a repo script runner; any other head keeps its quoted words visible (origin/main's raw split), so `git bisect run 'x; node -e y'` is still seen.
  * The head must be the bare name (no path, no env prefix) and the command must define no function, since either can rebind the name to a program that runs its quoted words.
  * One structural rule: the command must be a single top-level segment (no `;`, `&&`, `||`, `|`, newline), so no earlier segment can rebind PATH, define a function, or source a file, and no later segment can run what this one writes. The first word is the head, so an assignment word (`PATH=x grep …`) is never a text head.
+ * One exception: a pure pipeline, where every separator is `|` and every stage is a `grep`, `rg`, `cat`, `head`, `tail` or `wc` that passes the same per-stage checks and is not an `rg` stage that runs a program (`rgRunsProgram`), so no stage runs its arguments.
  */
 function inertQuoteSegment(tok, s) {
-  const [h = "", arg = ""] = s.words.filter((w) => !w.op).map((w) => w.value);
-  return tok.segments.length === 1 && !s.pipedOut && writeTargets(s).length === 0 && !h.includes("/") && !s.words.some((w) => /\$\(|`|[<>]\(|\$\{[\s|]/.test(w.raw.replaceAll("\\\n", ""))) && (/^(?:echo|printf|cat|tee|grep|rg|head|tail|wc|sort|test|dev-loops-run)$/.test(h) || (/^(?:node|bun)$/.test(h) && arg.startsWith("scripts/")));
+  const stageOk = (x) => writeTargets(x).length === 0 && !x.words.some((w) => /\$\(|`|[<>]\(|\$\{[\s|]/.test(w.raw.replaceAll("\\\n", "")));
+  const headOf = (x) => x.words.filter((w) => !w.op).map((w) => w.value);
+  const [h = "", arg = ""] = headOf(s);
+  if (tok.segments.length > 1) {
+    const last = tok.segments.length - 1;
+    return tok.segments.every((x, j) => Boolean(x.pipedOut) === (j < last) && stageOk(x) && /^(?:grep|rg|cat|head|tail|wc)$/.test(headOf(x)[0] ?? "") && !rgRunsProgram(x));
+  }
+  return !s.pipedOut && stageOk(s) && !rgRunsProgram(s) && !h.includes("/") && (/^(?:echo|printf|cat|tee|grep|rg|head|tail|wc|sort|test|dev-loops-run)$/.test(h) || (/^(?:node|bun)$/.test(h) && arg.startsWith("scripts/")));
 }
 
 /**
@@ -2126,7 +2143,7 @@ function interpreterScanParts(command) {
   const nested = [];
   const bodies = (segs) => segs.forEach((seg) => { seg.heredocs.forEach((h) => nested.push(h.body)); seg.words.forEach((w) => w.subs.forEach((sub) => bodies(sub.segments))); }); // the substitution slices cut quoted-delimiter bodies out, so read every heredoc body from the token tree
   bodies(tok.segments);
-  for (const { words } of tok.segments) words.forEach((w, k) => { if (isPayloadWord(words, k)) nested.push(w.value); });
+  for (const seg of tok.segments) seg.words.forEach((w, k) => { if (isPayloadWord(seg.words, k) || (!w.op && k > 0 && !w.value.startsWith("-") && rgRunsProgram(seg))) nested.push(w.value); }); // an `rg` that runs a program may run its operand words: scan each as a command text
   return { segments, nested };
 }
 
