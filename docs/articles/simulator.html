@@ -247,7 +247,7 @@ body.board-full{overflow:hidden}
   <div class="sgroups" id="chips"></div>
   <div class="msg"><span class="who" id="msgwho">Scenario</span><span id="msgtxt"></span></div>
   <div class="about" id="about"><p><span class="tag">What this is</span><span id="abouttxt"></span></p><p><span class="tag">What to watch for</span><span id="showstxt"></span></p></div>
-  <p id="catchp" hidden><span class="tag">Caught at</span><span><span id="catchtxt"></span> <span class="plan" id="planb" hidden>planned</span> <a id="plana" hidden></a></span></p>
+  <p id="catchp" hidden><span class="tag">Caught at</span><span><span id="catchtxt"></span></span></p>
 </section>
 
 <div class="grid">
@@ -376,7 +376,7 @@ body.board-full{overflow:hidden}
 import { createModel } from "./assets/simulator-model.mjs";
 (function(){
   "use strict";
-  const { I, GR, ORDER, F, SC, PLANNED, plannedFor, H, GROUPS, ROLE, ROLE_INF, RK, RORDER, RDESC, JUMP, defaults, fresh, relevant } = createModel();
+  const { I, GR, ORDER, F, SC, H, GROUPS, ROLE, ROLE_INF, RK, RORDER, RDESC, JUMP, defaults, fresh, relevant } = createModel();
   const $ = id => document.getElementById(id);
   const clone = o => JSON.parse(JSON.stringify(o));
   const esc = v => String(v).replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
@@ -425,7 +425,7 @@ import { createModel } from "./assets/simulator-model.mjs";
 
 
   // ---------- engine ----------
-  let S, hist, viewPath = null, showCT = true, deep = true;
+  let S, hist, viewPath = null, showCT = true;
   function reset(){ S = fresh(); hist = []; viewPath = null; render(); }
   const gst = g => S.gs[g] || (S.gs[g] = {ran:[], out:{}, taken:[]});
   const edgeOf = (g, a, b) => GR[g].edges.find(e => e[0] === a && e[1] === b);
@@ -436,8 +436,7 @@ import { createModel } from "./assets/simulator-model.mjs";
   function step(){
     if (S.done) return;
     hist.push(clone(S)); viewPath = null;
-    // ponytail: top-level mode runs sub-loop steps silently until the next lifecycle step
-    let g = 0; do { micro(); } while (!deep && !S.done && S.act.g !== "life" && g++ < 400);
+    micro();
     render();
   }
   function micro(){
@@ -480,7 +479,7 @@ import { createModel } from "./assets/simulator-model.mjs";
     $("about").hidden = !sc; if (sc){ $("abouttxt").textContent = sc.about; $("showstxt").textContent = sc.shows; }
     const got = S.st.caught && S.st.caught !== "—" ? S.st.caught : "", shown = sc && sc.stage ? sc.stage : got;
     $("catchp").hidden = !shown;
-    if (shown){ const n = sc && sc.stage ? PLANNED[sc.planned] : plannedFor(got, world.defect); $("catchtxt").textContent = shown; $("planb").hidden = $("plana").hidden = !n; if (n){ $("plana").textContent = "#" + n; $("plana").href = "https://github.com/mfittko/dev-loops/issues/" + n; } }
+    if (shown) $("catchtxt").textContent = shown;
   }
 
   function renderBoard(){

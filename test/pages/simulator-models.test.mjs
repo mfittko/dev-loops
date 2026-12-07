@@ -134,7 +134,7 @@ test('Overview adds refine and self-check nodes and keeps the existing trace lin
   assert.deepEqual(fresh.trace.slice(0, 4), [
     'startup: no AC / DoD matrix → grill first',
     'grill: AC / DoD matrix and non-goals recorded',
-    'refine: code graph read; work-order context (planned: 2588) and size forecast (planned: 2756)',
+    'refine: code graph read; work-order context and size forecast',
     'implement: commit A in the worktree',
   ]);
 });
@@ -173,13 +173,13 @@ test('Overview keeps every pre-existing scenario trace unchanged apart from the 
   }
 });
 
-// Early-detection scenarios: [overview id, detailed id, catching stage, planned issue].
+// Early-detection scenarios: [overview id, detailed id, catching stage].
 const EARLY = [
-  ['specgap', 26, 'grill', undefined],
-  ['oversize', 27, 'refine', 2756],
-  ['early', 28, 'pre-PR review', 2807],
-  ['nongoal', 29, 'self-check', undefined],
-  ['context', 30, 'draft_gate · gap', 2588],
+  ['specgap', 26, 'grill'],
+  ['oversize', 27, 'refine'],
+  ['early', 28, 'pre-PR review'],
+  ['nongoal', 29, 'self-check'],
+  ['context', 30, 'draft_gate · gap'],
 ];
 const DEFECT = { specgap: 'spec gap', oversize: 'oversize', early: 'docs drift', nongoal: 'non-goal breach', context: 'missing context' };
 
@@ -204,40 +204,50 @@ function runDetailed(overrides) {
   return { model, S };
 }
 
-for (const [oid, did, stage, planned] of EARLY) {
+for (const [oid, did, stage] of EARLY) {
   test(`Overview scenario ${oid} is caught at ${stage}`, () => {
     const model = overviewModel();
     const sc = model.SCEN.find((x) => x.id === oid);
     assert.equal(sc.w.defect, DEFECT[oid]);
     assert.equal(run(sc.w).st.caught, stage);
-    assert.equal(model.PLANNED[sc.planned], planned);
+    assert.equal('planned' in sc, false);
     assert.ok(sc.stage);
   });
   test(`Detailed scenario ${did} is caught at ${stage}`, () => {
     const sc = detailedModel().SC.find((x) => x.id === did);
     assert.equal(sc.w.defect, DEFECT[oid]);
-    const { model, S } = runDetailed(sc.w);
+    const { S } = runDetailed(sc.w);
     assert.equal(S.done, true);
     assert.equal(S.st.caught, stage);
-    assert.equal(model.PLANNED[sc.planned], planned);
+    assert.equal('planned' in sc, false);
     assert.ok(sc.stage);
     assert.equal(S.trace.some((t) => t.includes('late catch')), stage.endsWith('gap'));
   });
 }
 
-test('Both models share the same PLANNED stage-to-issue map', () => {
-  assert.deepEqual(detailedModel().PLANNED, { refine: 2756, prepr: 2807, brief: 2588 });
-  assert.deepEqual(overviewModel().PLANNED, detailedModel().PLANNED);
+test('Neither model carries the planned-stage badge path', () => {
+  for (const model of [detailedModel(), overviewModel()]) {
+    assert.equal('PLANNED' in model, false);
+    assert.equal('plannedFor' in model, false);
+  }
+});
+
+test('Detailed size formula weights removed lines by deletionDiscount', () => {
+  const c7 = detailedModel().GR.ready.nodes.find((n) => n[0] === 'c7');
+  assert.ok(c7[5].L[1].includes('logicLoc = (added code - added comment) + deletionDiscount * (removed code - removed comment) + 0.25 * test'));
+  assert.ok(c7[5].L[1].includes('deletionDiscount defaults to 0.25'));
 });
 
 test('Detailed pins each scenario trace apart from the size forecast line', () => {
-  // Pins: sha256 prefix of the JSON trace; regenerated when the route rule numbers followed the contract (issue 3479).
-  const pins = { 1: '85aee0253410', 2: '93dbc2d53f13', 3: '1b95787d8cb5', 4: '3fcf01e419f2', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: '445a6a46e73c', 10: '9603dd74bd66', 11: '88940a0defd8', 12: '363807658eb2', 13: '326129892046', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '47be8ecb9b14', 17: '2b490c7f40f0', 18: '9b5a81e02520', 19: 'b84481a0dec1', 20: '3bee8997ca3f', 21: 'fc901dbe0847', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: 'c406640e0863', 25: '420e0b607acc' };
+  // Pins: sha256 prefix of the JSON trace; regenerated when the fixer trace dropped commit_only (issue 3666).
+  const pins = { 1: '85aee0253410', 2: '93dbc2d53f13', 3: '1b95787d8cb5', 4: '3fcf01e419f2', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: 'a3469a6d441d', 10: 'db6cf1dcac61', 11: '17c482271b23', 12: 'd145b3371f1d', 13: '326129892046', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '47be8ecb9b14', 17: '2b490c7f40f0', 18: '9b5a81e02520', 19: 'b84481a0dec1', 20: '3bee8997ca3f', 21: 'fc901dbe0847', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: 'c406640e0863', 25: '420e0b607acc' };
+  const actual = {};
   for (const sc of detailedModel().SC.filter((x) => x.id in pins)) {
     const { S } = runDetailed(sc.w);
     const trace = JSON.stringify(S.trace.filter((t) => !t.includes('size forecast')));
-    assert.equal(createHash('sha256').update(trace).digest('hex').slice(0, 12), pins[sc.id], String(sc.id));
+    actual[sc.id] = createHash('sha256').update(trace).digest('hex').slice(0, 12);
   }
+  assert.deepEqual(actual, pins);
   assert.equal(detailedModel().SC.filter((x) => !(x.id in pins)).length, 5);
 });
 
@@ -247,28 +257,24 @@ test('Detailed routes a spec gap on a refined body through refine and an early d
   assert.equal(S.trace.some((t) => t.includes('late catch')), false);
 });
 
-// Both views flag an uncaught defect at the draft gate on every path, and derive the planned badge from the recorded catch.
-test('Both views flag the same late defects and derive the planned badge from the catch', () => {
+// Both views flag an uncaught defect at the draft gate on every path.
+test('Both views flag the same late defects', () => {
   const cases = [
-    [{ defect: 'missing context', early: true }, 'refine', 2588],
-    [{ defect: 'missing context', early: false }, 'draft_gate · gap', 2588],
-    [{ defect: 'missing context', early: false, judge: 'spec_cannot_decide' }, 'draft_gate · gap', 2588],
-    [{ defect: 'docs drift', early: true }, 'pre-PR review', 2807],
-    [{ defect: 'oversize', early: true }, 'refine', 2756],
-    [{ defect: 'oversize', early: false }, 'draft_gate · gap', 2756],
-    [{ defect: 'spec gap', matrix: false, early: true }, 'grill', undefined],
-    [{ defect: 'spec gap', matrix: true, early: true }, 'refine', undefined],
-    [{ defect: 'correctness', early: true }, 'self-check', undefined],
+    [{ defect: 'missing context', early: true }, 'refine'],
+    [{ defect: 'missing context', early: false }, 'draft_gate · gap'],
+    [{ defect: 'missing context', early: false, judge: 'spec_cannot_decide' }, 'draft_gate · gap'],
+    [{ defect: 'docs drift', early: true }, 'pre-PR review'],
+    [{ defect: 'oversize', early: true }, 'refine'],
+    [{ defect: 'oversize', early: false }, 'draft_gate · gap'],
+    [{ defect: 'spec gap', matrix: false, early: true }, 'grill'],
+    [{ defect: 'spec gap', matrix: true, early: true }, 'refine'],
+    [{ defect: 'correctness', early: true }, 'self-check'],
   ];
-  for (const [w, caught, planned] of cases) {
-    const detailed = detailedModel();
+  for (const [w, caught] of cases) {
     const d = runDetailed(w.matrix === false ? { defect: w.defect, body: 'checklist only' } : w);
-    const overview = overviewModel();
     const o = run(w);
     assert.equal(d.S.st.caught, caught, JSON.stringify(w));
     assert.equal(o.st.caught, caught, JSON.stringify(w));
-    assert.equal(detailed.plannedFor(d.S.st.caught, w.defect), planned, JSON.stringify(w));
-    assert.equal(overview.plannedFor(o.st.caught, w.defect), planned, JSON.stringify(w));
   }
   // Early stages off: the detailed forecast reports no split.
   const off = runDetailed({ defect: 'oversize', early: false });
