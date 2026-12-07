@@ -83,6 +83,7 @@ const CASES = [
   ["rg -z \"node -e\" docs | wc -l", true],
   ["rg -nz \"node -e\" docs | wc -l", true],
   ["rg -zA3 \"node -e\" docs | wc -l", true],
+  ["rg -0z \"x|node -e y\" docs | wc -l", true],
   ["rg --search-zip \"node -e\" docs | head -5", true],
   ["grep \"x\" f | node -e y", true],
   ["grep \"node -e\" skills | head -5; node -e y", true],

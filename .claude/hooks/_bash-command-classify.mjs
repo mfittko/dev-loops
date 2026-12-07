@@ -2108,10 +2108,10 @@ export function inlineInterpreterDenyDetail(command) {
     : "";
 }
 
-/** Whether segment X is an `rg` command with an option that runs a program: `--pre[=]`, `--pre-glob[=]`, `--search-zip`, or `-z` (alone or in a short cluster such as `-nz`). */
+/** Whether segment X is an `rg` command with an option that runs a program: `--pre[=]`, `--pre-glob[=]`, `--search-zip`, or `-z` (alone or in a short cluster of letters or digits such as `-nz` or `-0z`). */
 function rgRunsProgram(x) {
   const words = x.words.filter((w) => !w.op).map((w) => w.value);
-  return words[0] === "rg" && words.some((w) => /^--pre(?:-glob)?(?:=|$)|^--search-zip$|^-[A-Za-z]*z/.test(w));
+  return words[0] === "rg" && words.some((w) => /^--pre(?:-glob)?(?:=|$)|^--search-zip$|^-[A-Za-z0-9]*z/.test(w));
 }
 
 /**
