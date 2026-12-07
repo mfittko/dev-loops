@@ -2,7 +2,7 @@
 
 ## Status
 
-Proposed ([issue 3850](https://github.com/mfittko/dev-loops/issues/3850), [PR 3859](https://github.com/mfittko/dev-loops/pull/3859)). It flips to Accepted before merge.
+Accepted, 2026-12-07 ([issue 3850](https://github.com/mfittko/dev-loops/issues/3850), [PR 3859](https://github.com/mfittko/dev-loops/pull/3859)).
 
 ## Context
 
