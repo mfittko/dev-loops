@@ -180,11 +180,12 @@ this skill dispatches the `review` agents directly.
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
      comments and the review id; never create a second review.
-     - **Human-style review (list first, recommended):** draft a short, human-readable
+     - **Human-style review (list first; the required default when the PR author's `author.is_bot` is false, the mechanical modes below stay explicit choices):** draft a short, human-readable
        opener from the round's `act` findings (on a judged round also the `defer`
-       findings, as one optional follow-up line), write it to a tmp file and show it
+       findings, as one optional follow-up line), write it to the `openerPath` of the `--submit pending` result and show it
        in the choice. The operator accepts it, edits it, or picks another mode. Then
-       run `--submit <comment|approve> --human-opener-file <path> --interactive-confirm`.
+       run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
+       swap `comment` for `approve` when the operator picks approve).
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
        kept). It refuses with a named recovery on `--auto`, a missing
@@ -211,6 +212,13 @@ this skill dispatches the `review` agents directly.
      approve/request-changes/discard fail closed without it and refuse headless
      execution, including `--auto` with the token. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
+   - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
+     On a post result with `submit: "pending"` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
+     `commentUrl`, `openerPath` and `submitCommand` word for word with the line
+     "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
+     The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,
+     and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
+     or drop `--human-opener-file` and `--interactive-confirm` for a mechanical mode.
    - **`--auto`/headless:** post `--submit comment` and skip the prompt.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate

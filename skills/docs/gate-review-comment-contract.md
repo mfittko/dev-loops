@@ -265,6 +265,9 @@ counts as `act`: the judge disposed it `act`, or it has no judge disposition (an
 counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
 `pre_approval_gate` keep their inline rules.
 
+A `--gate review --submit pending` result (action `created` or `noop`) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
+The poster reads the PR author once on that result. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
+
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,
 because `--findings-json` alone files ZERO inline comments. The warning never blocks the post.
