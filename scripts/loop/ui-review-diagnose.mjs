@@ -54,7 +54,7 @@ export function loadLoopInfo(pr, repo, cwd) {
 }
 
 const USAGE = `Usage:
-  ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>]
+  ui-review-diagnose.mjs --pr <number> --drive-result <path> [--repo <slug>] [--out <p>]
 Map each Stage-2 captured failure (exception + stack/server-log context) to a source
 line, then to a PR diff line, producing the {path,line,side:RIGHT} anchors the poster
 stage needs (Stage 3 of the ui_review route).

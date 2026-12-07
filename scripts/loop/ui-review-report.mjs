@@ -38,7 +38,7 @@ export const STAGE_REVIEWER_DRAFT_SCRIPT = path.join(HERE, "..", "github", "stag
 const MIME_BY_EXT = { ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".webp": "image/webp", ".gif": "image/gif" };
 
 const USAGE = `Usage:
-  ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [options]
+  ui-review-report.mjs --pr <n> --diagnose-result <p> --html-output <p> [--repo <slug>] [--out <p>] [options]
 Publish a self-contained screenshot/findings artifact and post a head-pinned PENDING
 PR review with inline comments on the exact Stage-3 diff anchors (Stage 4 of ui_review).
 Required:
