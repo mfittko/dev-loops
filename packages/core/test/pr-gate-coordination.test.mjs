@@ -4693,6 +4693,7 @@ test("3105 AC15: a posted findings_present draft_gate verdict with an open act l
   const result = evaluatePrGateCoordination({ ...base, draftOpenActList: { headSha: head, openActCount: 5, blockers: [] } });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK, result.reason);
   assert.equal(result.agentRemedy.command, fixer);
+  assert.match(result.agentRemedy.summary, /apply each `prBodyItems` entry the emitter prints with scripts\/github\/edit-pr\.mjs \(GATE-EXEC-THREAD-DISPOSITION\)/);
   assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_DRAFT_GATE));
   const open = { headSha: head, openActCount: 2, blockers: [] };
   const refused = evaluatePrGateCoordination({ ...base, draftRoundRefused: true, draftOpenActList: open });
