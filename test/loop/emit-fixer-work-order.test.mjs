@@ -2420,6 +2420,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.match(text, /\{ "headSha": "<full pushed SHA>" \}/);
     assert.match(text, /Edit and Write tools/);
     assert.match(text, /no defect[\s\S]*rerun-failed-ci\.mjs[^`]*`[\s\S]*--job <name>[\s\S]*--reason <text>/);
+    assert.doesNotMatch(text, /Also fix every act item/);
     assert.doesNotMatch(text, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
     assert.equal(pull(unit, fx.root).status, 0);
@@ -2516,6 +2517,10 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.equal(unit.workOrder.siteCoverage, undefined);
     const text = await readFile(unit.promptPath, "utf8");
     assert.match(text, /Also fix every act item in the `act-list` read/);
+    // The act items and the no-defect re-run never share an order: the push starts a new CI run.
+    assert.match(text, /Commit and push them even when you find no defect behind the failing checks, and run no `rerun-failed-ci\.mjs` call/);
+    assert.doesNotMatch(text, /rerun-failed-ci\.mjs --repo/);
+    assert.doesNotMatch(text, /make no commit and push nothing/);
     assert.equal(pull(unit, fx.root).status, 0);
     await writeFile(fx.files.actList, "[]");
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), /not a non-empty judge-pass --out array/);
