@@ -3028,8 +3028,8 @@ test("a pr_body act thread stays open with a body_read_unrecorded failure when t
       assert.equal(result.prBodyActClosed, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
       assert.match(result.dispositionFailures[0].error, /^body_read_unrecorded: the reviewed worktree holds no context/);
-      assert.match(result.dispositionFailures[0].error, /rerun the clean gate verdict post from the reviewed worktree or escalate$/);
-      assert.doesNotMatch(result.dispositionFailures[0].error, /rerun close-gate-findings/);
+      assert.match(result.dispositionFailures[0].error, /rerun the same-head clean gate verdict post from the reviewed worktree, or escalate$/);
+      assert.doesNotMatch(result.dispositionFailures[0].error, /(rerun|run) close-gate-findings/);
       assert.doesNotMatch(result.dispositionFailures[0].error, /[Rr]ebuild/);
     },
   )).finally(() => rm(worktreeRoot, { recursive: true, force: true }));

@@ -3331,6 +3331,13 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       );
     }
     if (gateActionForbidden) {
+      // Close-only repost (issue 3868): a clean pre_approval_gate repost over this head's clean marker, with that head's ledger, posts nothing and lets closeGateThreadsOfCleanPost close the open gate threads.
+      const closeOnlyLedger = options.gate === "pre_approval_gate" && options.verdict === "clean" && coordination.preApprovalGate?.currentHeadClean === true
+        ? await loadMatchingFindingsLedger(options, canonicalHeadSha).catch(() => null)
+        : null;
+      if (closeOnlyLedger) {
+        return { ok: true, action: "noop", reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
+      }
       throw buildGateEntryRefusalError({ options, coordination, env });
     }
     // Post-time fan-out evidence enforcement: refuse an under-qualified inline
