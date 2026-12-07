@@ -1232,6 +1232,11 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       `--new-round is scoped to --gate review only (it forces a fresh review round past the same-head submitted-review dedup). Pass --gate review explicitly, or omit --new-round.`,
     );
   }
+  if (options.requirePending && options.gate !== "review") {
+    throw parseError(
+      `--require-pending is scoped to --gate review only (it refuses a submit when no own same-head pending review draft exists). Pass --gate review explicitly, or omit --require-pending.`,
+    );
+  }
   // Headless/non-interactive safety: a review run under --auto may
   // only leave the review pending or submit it as a comment. approve/
   // request-changes carry GitHub-native branch-protection effects (satisfying

@@ -266,6 +266,7 @@ counts as `act`). A `defer` or `reject` finding is listed in the report body. `d
 `pre_approval_gate` keep their inline rules.
 
 A `--gate review --submit pending` result that leaves a pending draft (`created`, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
+`submitCommand` always carries `--require-pending` (`--gate review` only, refused at parse time on any other gate): with it the "no own same-head pending review draft" refusal fires without `--human-opener-file`, so a stale command never creates a second review.
 The poster reads the PR author once on that result. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a

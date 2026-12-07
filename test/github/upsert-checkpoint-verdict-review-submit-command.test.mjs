@@ -3,7 +3,7 @@ import { afterAll, beforeAll, test } from "bun:test";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
-import { buildReviewSubmitCommand, main } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { buildReviewSubmitCommand, main, parseUpsertCheckpointVerdictCliArgs } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { DEFAULT_TEST_PR_BODY, runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
 const HEAD = "a".repeat(40);
@@ -199,6 +199,14 @@ test("--require-pending refuses before any mutation when no same-head pending dr
     assert.equal(posted.length, 0);
     assert.equal(calls.some((c) => c.includes("-X DELETE")), false);
   }, { prefix: "dev-loops-submit-cmd-require-pending-" });
+});
+
+test("--require-pending is scoped to --gate review only", () => {
+  const base = ["--repo", "owner/repo", "--pr", "7", "--head-sha", HEAD, "--verdict", "clean", "--findings-summary", "x", "--next-action", "y", "--execution-mode", "fanout_fanin"];
+  assert.throws(
+    () => parseUpsertCheckpointVerdictCliArgs([...base, "--gate", "draft_gate", "--require-pending"]),
+    /--require-pending is scoped to --gate review only/i,
+  );
 });
 
 test("the command drops the inline --flag=value form of the dropped value flags", () => {
