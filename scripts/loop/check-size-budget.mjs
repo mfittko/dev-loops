@@ -368,8 +368,9 @@ export function computeSizeBudget({
   const wholeLoc = tierLogicLoc.default + tierLogicLoc.t1 + tierLogicLoc.t3;
   const t1SliceLoc = tierLogicLoc.t1;
   // The t3 thresholds replace the default ones only when every logic LOC sits in
-  // t3; one default or t1 LOC puts the whole diff back on the default tier.
-  const allT3 = wholeLoc > 0 && tierLogicLoc.t3 === wholeLoc;
+  // t3; one default or t1 LOC puts the whole diff back on the default tier. Decided
+  // on the unrounded subtotals so a sub-0.5 default contribution is not rounded away.
+  const allT3 = tierLoc.t3 > 0 && tierLoc.default === 0 && tierLoc.t1 === 0;
   const limitTier = (key) => (allT3 && t3Tier?.[key] !== undefined ? "t3" : "default");
   const limitOf = (key) => (limitTier(key) === "t3" ? t3Tier : defaultTier)[key];
   const unclassifiedRatio = sourceChangedLines > 0 ? unclassifiedChangedLines / sourceChangedLines : 0;

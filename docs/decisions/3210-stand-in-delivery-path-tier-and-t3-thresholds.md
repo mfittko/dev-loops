@@ -6,7 +6,7 @@ Accepted, 2026-12-07 ([issue 3210](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 0071](./0071-review-proportionality-non-overridable-floors.md) for the diff-class tier match set and the risk-path floor: a tier may match by path, and a path tier also misses on a risk path. The floors themselves stay unchanged.
 
-Amends [ADR 0338](./0338-size-budget-discounts-removed-lines.md) for the size budget thresholds: the `t3` tier thresholds are honored. The logic LOC formula stays unchanged.
+Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md) for the size budget thresholds: the `t3` tier thresholds are honored by the size budget. `pr create` keeps the default-tier `waiverLoc` for its refusal.
 
 Amends [ADR 0052](./0052-adr-tripwire-fail-closed.md) for the `devloops-proportionality` field list: three more fields join it. The fail-closed ADR-or-waiver rule stays in force unchanged.
 
@@ -29,9 +29,12 @@ dev-loops does no semantic detection of that class. The repository declares the 
 - A new gate class resolver with a plan-hash approval record. It duplicates `resolveGateTier`, `config_source_delta` and the tripwire, and adds persisted state.
 - A `delivery.standIns` opt-in key. Declaring the globs already opts in.
 - A new `spike` size tier. It duplicates `t3` and clashes with spike mode.
+- `gates.spike.tiers` on the tripwire list. It accepts `match.paths`, but a spike PR carries a no-merge marker ([ADR 0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md)), so its tiers never widen a merged light path.
 - An `externalChecks` key. The repository CI runs boundary commands and `requireCi` blocks on failure.
 - A waiver line instead of this record. `ADR-OVER-WAIVER` asks for the record when a change alters an accepted decision.
 
 ## Consequences
 
 A repository that sets neither `match.paths` nor `t3` thresholds sees no change. This repository's `.devloops` sets neither. A repository that opts in pays one ADR or waiver for each change to the disposable globs and keeps the full gate for every path outside them.
+
+`pr create` (`PRE-PR-SIZE-CHECK`), `LOCAL-DEV-SIZE-STOP` and `PLAN-SIZE-BAND` keep the default-tier thresholds. A disposable slice stays under `default.waiverLoc` at `pr create`, and its gate-plan class is its `PLAN-SIZE-BAND` split assessment. The `t3` thresholds apply to the size budget gate only.

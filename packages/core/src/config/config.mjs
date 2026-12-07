@@ -3145,12 +3145,22 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
     return { tier: null, angles: null, reason: "unclassifiable_file" };
   }
   // Read from the raw block so a disabled light mode still keeps its riskPaths.
-  const riskPaths = (config?.localImplementation?.lightMode?.riskPaths ?? []).filter((p) => typeof p === "string" && p.trim().length > 0);
+  const rawRiskPaths = config?.localImplementation?.lightMode?.riskPaths;
+  const riskPaths = Array.isArray(rawRiskPaths)
+    ? rawRiskPaths.filter((p) => typeof p === "string" && p.trim().length > 0)
+    : [];
+  // Fail closed like isScopeCountExcluded: git emits "/" separators, so a backslash,
+  // a leading "/" or a "."/".." segment is never inside a disposable glob.
+  const insidePathGlobs = (file, globs) => {
+    const p = String(file);
+    if (p.includes("\\") || p.startsWith("/") || p.split("/").some((s) => s === "." || s === "..")) return false;
+    return globs.some((g) => matchesGlob(p, g));
+  };
   const matched = tiers.find((t) => {
     const match = t.match ?? {};
     if (Array.isArray(match.kinds) && !kinds.every((k) => match.kinds.includes(k))) return false;
     if (Array.isArray(match.paths)) {
-      if (!changedFiles.every((f) => match.paths.some((p) => matchesGlob(String(f).replace(/\\/g, "/"), p)))) return false;
+      if (!changedFiles.every((f) => insidePathGlobs(f, match.paths))) return false;
       if (touchesRiskPath(changedFiles, riskPaths)) return false;
     }
     if (typeof match.maxFiles === "number" && filesChanged > match.maxFiles) return false;

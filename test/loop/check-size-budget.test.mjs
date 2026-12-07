@@ -531,6 +531,18 @@ test("t3 thresholds: a mixed diff uses the default thresholds on the whole diff"
   assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
 });
 
+test("t3 thresholds: a sub-0.5 default-tier contribution keeps the default thresholds", () => {
+  // One removed default-tier line weighs deletionDiscount (0.25) logic LOC, which rounds to 0.
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\nM\tsrc/other.mjs\n",
+    numstatOutput: numstatZ([[900, 0, "src/scaffold/widget.mjs"], [0, 1, "src/other.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 1000, waiverLoc: 1800 }),
+  });
+  assert.equal(result.tierLogicLoc.default, 0);
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
+});
+
 test("t3 thresholds: absoluteHardLoc still blocks an all-t3 diff with no waiver", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",

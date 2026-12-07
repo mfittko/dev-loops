@@ -7112,6 +7112,14 @@ describe("resolveGateTier (issue #1550 — diff-class angle tiers)", () => {
       assert.equal(resolve(config, ["src/standin/ui.mjs"]).reason, "tier_match");
     });
 
+    test("a backslash, a leading slash or a dot segment is never inside a path glob", () => {
+      const config = draftConfigWithTiers([{ name: "standin", match: { paths: ["**"] }, angles: ["docs"] }]);
+      for (const file of ["src\\standin\\a.mjs", "/src/standin/a.mjs", "src/./standin/a.mjs", "src/../standin/a.mjs"]) {
+        assert.equal(resolve(config, [file]).reason, "no_tier_match", file);
+      }
+      assert.equal(resolve(config, ["src/standin/a.mjs"]).reason, "tier_match");
+    });
+
     test("a .devloops edit misses every path tier", () => {
       const config = draftConfigWithTiers([{ name: "standin", match: { paths: ["**"] }, angles: ["docs"] }]);
       assert.equal(resolve(config, [".devloops"]).reason, "config_source_delta");
