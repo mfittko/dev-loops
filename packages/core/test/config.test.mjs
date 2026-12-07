@@ -855,14 +855,10 @@ describe("schema validation", () => {
     assert.deepEqual(result.data.gates.size.tiers.t3.patterns, ["app/frontends/*"]);
   });
 
-  test("S37b: gates.size rejects t1/t3 per-tier softLoc/waiverLoc, and t3 sliceHardLoc (not honored in Phase 1)", () => {
+  test("S37b: gates.size rejects t1 per-tier softLoc/waiverLoc and t3 sliceHardLoc (not honored)", () => {
     assert.ok(!DevLoopConfigSchema.safeParse({
       version: 1,
       gates: { size: { tiers: { t1: { patterns: ["app/models/*"], softLoc: 400 } } } },
-    }).success);
-    assert.ok(!DevLoopConfigSchema.safeParse({
-      version: 1,
-      gates: { size: { tiers: { t3: { patterns: ["app/frontends/*"], softLoc: null } } } },
     }).success);
     assert.ok(!DevLoopConfigSchema.safeParse({
       version: 1,
@@ -7089,6 +7085,58 @@ describe("resolveGateTier (issue #1550 — diff-class angle tiers)", () => {
       linesChanged: 5,
     });
     assert.equal(result.reason, "config_source_delta");
+  });
+
+  describe("match.paths (path tier)", () => {
+    const pathTier = [{ name: "standin", match: { paths: ["src/standin/**"] }, angles: ["docs"] }];
+    const resolve = (config, changedFiles) => resolveGateTier(config, "draft", { changedFiles, filesChanged: changedFiles.length, linesChanged: 5 });
+
+    test("matches only when every changed file is inside the globs", () => {
+      const config = draftConfigWithTiers(pathTier);
+      const inside = resolve(config, ["src/standin/a.mjs", "src/standin/ui/b.mjs"]);
+      assert.equal(inside.tier, "standin");
+      assert.equal(inside.reason, "tier_match");
+      assert.equal(resolve(config, ["src/standin/a.mjs", "src/core/b.mjs"]).reason, "no_tier_match");
+    });
+
+    test("misses when the diff touches a default risk path", () => {
+      assert.equal(resolve(draftConfigWithTiers(pathTier), ["src/standin/auth.mjs"]).reason, "no_tier_match");
+    });
+
+    test("misses when the diff touches a localImplementation.lightMode.riskPaths glob, even with light mode disabled", () => {
+      const config = {
+        ...draftConfigWithTiers([{ name: "standin", match: { paths: ["src/standin/**"] }, angles: ["docs"] }]),
+        localImplementation: { lightMode: { enabled: false, riskPaths: ["src/standin/db/**"] } },
+      };
+      assert.equal(resolve(config, ["src/standin/db/migrate.mjs"]).reason, "no_tier_match");
+      assert.equal(resolve(config, ["src/standin/ui.mjs"]).reason, "tier_match");
+    });
+
+    test("a backslash, a leading slash or a dot segment is never inside a path glob", () => {
+      const config = draftConfigWithTiers([{ name: "standin", match: { paths: ["**"] }, angles: ["docs"] }]);
+      for (const file of ["src\\standin\\a.mjs", "/src/standin/a.mjs", "src/./standin/a.mjs", "src/../standin/a.mjs"]) {
+        assert.equal(resolve(config, [file]).reason, "no_tier_match", file);
+      }
+      assert.equal(resolve(config, ["src/standin/a.mjs"]).reason, "tier_match");
+    });
+
+    test("a .devloops edit misses every path tier", () => {
+      const config = draftConfigWithTiers([{ name: "standin", match: { paths: ["**"] }, angles: ["docs"] }]);
+      assert.equal(resolve(config, [".devloops"]).reason, "config_source_delta");
+    });
+
+    test("schema: match.paths loads, an empty list is rejected, and a tier without it is unchanged", () => {
+      const parse = (match) => DevLoopConfigSchema.safeParse(draftConfigWithTiers([{ name: "t", match, angles: ["docs"] }])).success;
+      assert.equal(parse({ paths: ["src/**"] }), true);
+      assert.equal(parse({ paths: [] }), false);
+      assert.equal(parse({ kinds: ["docs"] }), true);
+    });
+
+    test("schema: gates.size.tiers.t3 accepts softLoc and waiverLoc", () => {
+      const parse = (t3) => DevLoopConfigSchema.safeParse({ version: 1, gates: { size: { tiers: { t3 } } } }).success;
+      assert.equal(parse({ patterns: ["src/**"], softLoc: 1000, waiverLoc: 1800 }), true);
+      assert.equal(parse({ softLoc: 0 }), false);
+    });
   });
 
   test("unclassifiable_file: an unknown-kind changed file fails closed", () => {

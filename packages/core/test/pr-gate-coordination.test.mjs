@@ -157,6 +157,76 @@ test("#2381: a clean draft_gate marker with a dangling unresolvedGateThreadCount
   assert.notEqual(result.nextAction, PR_CHECKPOINT_ACTION.WAIT_FOR_CI);
 });
 
+test("issue 3868: a clean draft_gate marker with open gate threads names the same-head clean repost as agentRemedy", () => {
+  const result = evaluatePrGateCoordination({
+    repo: "owner/repo",
+    pr: 10,
+    currentHeadSha: "abc123456789",
+    prDraft: true,
+    lifecycleState: STATE.PR_DRAFT,
+    loopDisposition: DISPOSITION.ACTION_REQUIRED,
+    ciStatus: "success",
+    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+    unresolvedGateThreadCount: 2,
+  });
+
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 10 --gate draft_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
+  assert.match(result.agentRemedy.summary, /judged findings log of this head for the draft_gate \(written by write-gate-findings-log with --judge-verdict\)/);
+  assert.match(result.reason, /same-head clean gate verdict repost/);
+  assert.match(result.reason, /report blocked for an operator decision/);
+  assert.doesNotMatch(result.reason, /close-gate-findings/);
+});
+
+function preApprovalCleanReady(overrides = {}) {
+  return evaluatePrGateCoordination({
+    repo: "owner/repo",
+    pr: 11,
+    currentHeadSha: "abc123456789",
+    prDraft: false,
+    lifecycleState: STATE.UNRESOLVED_FEEDBACK_PRESENT,
+    loopDisposition: DISPOSITION.UNRESOLVED_FEEDBACK,
+    ciStatus: "success",
+    draftGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+    draftGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+    preApprovalGate: gate({ visible: true, headSha: "abc1234", verdict: "clean" }),
+    preApprovalGateMarker: gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true }),
+    unresolvedThreadCount: 2,
+    unresolvedGateThreadCount: 2,
+    ...overrides,
+  });
+}
+
+test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate threads open names the same-head clean repost", () => {
+  const result = preApprovalCleanReady();
+
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+  assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
+  assert.match(result.reason, /same-head clean gate verdict repost/);
+  assert.doesNotMatch(result.reason, /close-gate-findings/);
+});
+
+test("issue 3868: at the Copilot round cap the same-head close route still takes precedence over address_review_feedback", () => {
+  const result = preApprovalCleanReady({ lifecycleState: STATE.ROUND_CAP_REACHED, copilotReviewRoundCount: 3, maxCopilotRounds: 2 });
+
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 /);
+});
+
+test("issue 3868: a ready PR with any non-gate thread open keeps address_review_feedback", () => {
+  for (const overrides of [{ unresolvedThreadCount: 3 }, { unresolvedGateThreadCount: 0 }, { unresolvedGateThreadCount: -1 }]) {
+    const result = preApprovalCleanReady(overrides);
+    assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+  }
+  const notClean = preApprovalCleanReady({ preApprovalGate: gate(), preApprovalGateMarker: gate() });
+  assert.equal(notClean.nextAction, PR_CHECKPOINT_ACTION.ADDRESS_REVIEW_FEEDBACK);
+});
+
 test("#2381: unresolvedGateThreadCount: 0 still allows mark_ready_for_review (positive counterpart)", () => {
   const result = evaluatePrGateCoordination({
     pr: 10,
@@ -4977,7 +5047,7 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
   }
 });
 
-test("#3373: the reply_resolve_review_threads reason names the close-gate-findings rerun for a judge-act pr_body thread, on the clean-marker branch", () => {
+test("#3373: the reply_resolve_review_threads reason names the routed clean-post close for a judge-act pr_body thread, on the clean-marker branch", () => {
   const base = {
     pr: 10,
     currentHeadSha: "abc123456789",
@@ -4994,8 +5064,11 @@ test("#3373: the reply_resolve_review_threads reason names the close-gate-findin
   });
   for (const result of [cleanMarker]) {
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
-    assert.match(result.reason, /judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit/);
-    assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun/);
+    assert.match(result.reason, /resolved by the close that the same-head clean gate verdict repost runs/);
+    assert.match(result.reason, /disposed it act with a pr_body remedy after the PR-body edit is applied/);
+    assert.match(result.reason, /closed by the close of the next clean gate verdict post at a newer head/);
+    assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close/);
+    assert.doesNotMatch(result.reason, /close-gate-findings/);
   }
 });
 

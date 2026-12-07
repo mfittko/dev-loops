@@ -24,7 +24,7 @@ const USAGE = `Usage: ready-for-review.mjs --repo <owner/name> --pr <number> [--
 Wrapper around gh pr ready that enforces gate-evidence validation and the
 fail-closed PR size budget (gates.size): a block outcome prevents the draft
 exit unless waived. Waiver-eligible block triggers — whole-PR logic LOC over
-default.waiverLoc, or a T1 slice over t1.sliceHardLoc — accept
+default.waiverLoc (or t3.waiverLoc when every logic LOC is in t3), or a T1 slice over t1.sliceHardLoc — accept
 --waive-size-budget; whole-PR logic LOC over absoluteHardLoc, non-empty config
 errors[], an ambiguous diff, or a substantially-unclassified diff are
 unwaivable block triggers, never bypassed by --waive-size-budget. An escalate
@@ -113,7 +113,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   const reasons = [];
   if (question > 0) {
     reasons.push(
-      `${question} question thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
+      `${question} question thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route reject-closes a question the judge rejected, answered or not (citing the judge's rejection rationale); a question the judge deferred (ADR 0345) is closed by that same close, as is a question the judge disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition; a question whose judge disposition is ambiguous or unrecorded needs an operator decision`,
     );
   }
   if (nit > 0) {
@@ -123,18 +123,18 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // the next clean gate verdict post does not raise again; gate-review-sub-loop-contract.md,
     // NON_DEFECT_SEVERITIES in gate-fanin.mjs). An unjudged nit needs a judge rerun.
     reasons.push(
-      `${nit} open nit thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs`,
+      `${nit} open nit thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it (or disposed it act with an evidence-only remedy); a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs`,
     );
   }
   if (other > 0) {
     // A judge-rejected or judge-deferred medium or low, and an evidence-only
-    // judge act, is closed by the close of the next clean gate verdict post (ADR 0144). An
-    // act thread closes through the fixed-act close at that post once
-    // its fix is pushed; an unjudged thread needs a judge rerun. Only a
+    // judge act, is closed by the close of the same-head clean gate verdict post (ADR 0144). An
+    // act thread closes through the fixed-act close at the next clean gate verdict post at a
+    // newer head once its fix is pushed; an unjudged thread needs a judge rerun. Only a
     // judge-rejected high is cleared by neither remedy and stays on the
     // operator path.
     reasons.push(
-      `${other} open defect thread(s) (high/medium/low): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or the fix is pushed (the fixed-act close resolves a fixed act thread; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs; a judge-rejected high is cleared by neither and needs an operator decision`,
+      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun; a judge-rejected high is cleared by neither and needs an operator decision`,
     );
   }
   if (reasons.length === 0) {
@@ -143,7 +143,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // own distinct message — this is a defensive fallback for a breakdown
     // that somehow undercounts the reported total, never expected in normal
     // operation.
-    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the next clean gate verdict post runs through the dev-loop gate route resolves every gate-authored thread through its defer, reject, fixed-act, evidence-only or PR-body act close`);
+    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes the defer, reject, evidence-only and pr_body threads; the fixed-act close runs at the next clean gate verdict post at a newer head`);
   }
   return reasons.join("; ");
 }

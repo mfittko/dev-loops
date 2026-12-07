@@ -151,6 +151,7 @@ export const BASH_GATE_RULES = Object.freeze([
 /**
  * The raw `gh <subcmd> <verb>` forms that have a sanctioned wrapper, one row each. `RAW-GH-WRAPPER-ONLY`
  * denies each row's form, and its optional gh `aliases` verbs, and names `wrapper` plus `flags` as the compliant form; a new wrapper is one row.
+ * A row with `subagentOnly: true` is denied only for a subagent (role non-null); the main agent keeps the raw form.
  * `scripts/loop/sanctioned-commands.mjs` exposes the same rows as `SANCTIONED_COMMANDS.rawGh`.
  */
 export const RAW_GH_WRAPPERS = Object.freeze([
@@ -162,6 +163,7 @@ export const RAW_GH_WRAPPERS = Object.freeze([
   { subcmd: "issue", verb: "list", aliases: ["ls"], wrapper: "scripts/github/list-issues.mjs", flags: "" },
   { subcmd: "pr", verb: "view", wrapper: "scripts/github/view-pr.mjs", flags: "" },
   { subcmd: "label", verb: "create", wrapper: "scripts/github/create-label.mjs", flags: "--name" },
+  { subcmd: "run", verb: "rerun", subagentOnly: true, wrapper: "scripts/github/rerun-failed-ci.mjs", flags: "--pr <n> --head-sha <sha> --job <failed job> --reason <text>" },
 ].map((row) => Object.freeze(row)));
 
 /**
@@ -327,6 +329,7 @@ export function decideMergePrOwnerDeny({ command, role }) {
  *   - RAW-GH-WRAPPER-ONLY — the raw `gh` forms of the RAW_GH_WRAPPERS rows (including
  *     `gh issue edit`) are blocked for EVERY actor in a managed context. A subagent's raw `gh issue create`
  *     is checked first by the subagent external-write deny and keeps its terminal stop for every `--repo`; role null gets the marker.
+ *     A `subagentOnly` row (`gh run rerun`) is denied only for a subagent.
  *   - the actor-independent guard rules (inline interpreters, detached wait tools, `timeout`-wrapped
  *     sanctioned tools, ad-hoc sub-issue / thread-reply / Copilot-request writes, raw PR/issue body
  *     writes, `git stash`), the coordinator verify boundary, and the unresolve owner allowlist.
@@ -647,10 +650,11 @@ function decideBashGateDenyUnmarked(facts) {
     const denied = subagentExternalWriteDeny(true);
     if (denied) return denied;
   }
-  // RAW-GH-WRAPPER-ONLY: every actor, any `--repo`, because each wrapper takes `--repo`. It reads no role.
+  // RAW-GH-WRAPPER-ONLY: every actor (a `subagentOnly` row: subagents only), any `--repo`, because each wrapper takes `--repo`.
   const rawGh = inManagedContext
-    ? RAW_GH_WRAPPERS.find(({ subcmd, verb, aliases = [] }) =>
-      [verb, ...aliases].some((name) => commandContainsGhSubcmdVerb(command, subcmd, name)))
+    ? RAW_GH_WRAPPERS.find(({ subcmd, verb, aliases = [], subagentOnly = false }) =>
+      (!subagentOnly || typeof role === "string")
+      && [verb, ...aliases].some((name) => commandContainsGhSubcmdVerb(command, subcmd, name)))
     : undefined;
   if (rawGh) {
     return {
