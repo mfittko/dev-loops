@@ -46,6 +46,7 @@ import {
   commandIsFileMarkerPollLoop,
   commandContainsInlineInterpreter,
   commandContainsCodeVerificationEntrypoint,
+  commandRunsMergeScript,
   shellWriteTargets,
   tokenizeShellCommand,
 } from "../src/loop/bash-command-classify.mjs";
@@ -2230,6 +2231,32 @@ test("commandContainsCodeVerificationEntrypoint matches the run-bun-test wrapper
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run scripts/run-bun-test.mjs packages/core/test/a.test.mjs"), true);
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run --repo-root /x/wt scripts/run-bun-test.mjs a.test.mjs"), true);
   assert.equal(commandContainsCodeVerificationEntrypoint("dev-loops-run scripts/loop/other.mjs"), false);
+});
+
+test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue 3786 B10)", () => {
+  assert.deepEqual(shellWriteTargets("cd /r/tmp/worktrees/x && dev-loops-run --repo-root /r/tmp/worktrees/x cli/index.mjs loop startup").filter((t) => t.op === "run"), []);
+  assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["tmp/x.mjs"]);
+  assert.deepEqual(shellWriteTargets("dev-loops-run tmp/x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.launcher]), [["tmp/x.mjs", true]]);
+  assert.deepEqual(shellWriteTargets("dev-loops-run /r/tmp/x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["/r/tmp/x.mjs"]);
+});
+
+test("commandRunsMergeScript reads data heredocs as reads and keeps every sed form denied (issue 3786 B12)", () => {
+  const body = "see scripts/github/merge-pr.mjs\nfor details";
+  for (const c of [
+    `cat <<'EOF'\n${body}\nEOF`,
+    `tee tmp/x.md <<'EOF'\n${body}\nEOF`,
+    `jq . <<'EOF'\n${body}\nEOF`,
+    `git commit -m "$(cat <<'EOF'\nfix: mention scripts/github/merge-pr.mjs\nEOF\n)"`,
+  ]) assert.equal(commandRunsMergeScript(c), false, c);
+  for (const c of [
+    "sed -n 1,20p scripts/github/merge-pr.mjs",
+    "sed -i s/a/b/ scripts/github/merge-pr.mjs",
+    "sed -n -i.bak p scripts/github/merge-pr.mjs",
+    `cat <<'EOF' | bash\n${body}\nEOF`,
+    `bash <<'EOF'\n${body}\nEOF`,
+    `cat <<EOF\n$(node scripts/github/merge-pr.mjs)\nEOF`,
+    `cat <<'EOF'\n${body}\nEOF\nbash tmp/x.md`,
+  ]) assert.equal(commandRunsMergeScript(c), true, c);
 });
 
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
