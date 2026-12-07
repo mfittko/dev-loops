@@ -15,7 +15,7 @@ A fixer that found a flaky non-smoke CI failure ran raw `gh run rerun`, because 
 
 `RAW_GH_WRAPPERS` gets a `gh run rerun` row with `subagentOnly: true`. The Bash gate denies the raw form for a subagent and names `scripts/github/rerun-failed-ci.mjs --pr <n> --head-sha <sha> --job <failed job> --reason <text>`. The main agent keeps the raw form: the Gate evidence recovery of `merge-pr` and a release-run flake have no wrapper.
 
-`rerun-failed-ci.mjs` takes `--job` (repeatable) and `--reason`, and the two go together. The named jobs must equal the run's failed jobs, with the `verify` aggregator excepted. A different set refuses `job_mismatch`. The attempt cap applies as before. The success result carries `jobs` and `reason`. `job_mismatch` and `not_smoke_timeout` keep the ci-failure fixer order as their recovery, and the `not_smoke_timeout` message names `--job` and `--reason`.
+`rerun-failed-ci.mjs` takes `--job` (repeatable) and `--reason`, and the two go together. The named jobs must equal the run's failed jobs, with the `verify` aggregator excepted. A different set refuses `job_mismatch`. The attempt cap applies as before. The success result carries `jobs` and `reason`. `job_mismatch` names, and `not_smoke_timeout` keeps, the ci-failure fixer order as its recovery, and the `not_smoke_timeout` message names `--job` and `--reason`.
 
 ## Consequences
 

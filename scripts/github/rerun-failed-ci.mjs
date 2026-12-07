@@ -84,11 +84,11 @@ const USAGE = `Usage: rerun-failed-ci.mjs --repo <owner/name> --pr <number> --he
 Sanctioned re-run of the failed jobs of a PR head's completed CI run
 (gh run rerun --failed). Recovery for a timed-out smoke job (issue 3251).
 Waits up to ${WAIT_BUDGET_MS / 1000}s for an in-progress run to complete (a red head does not end that run).
-Refuses a run still in progress after the wait, a run whose failed jobs are not all
+Refuses a run still in progress after the wait, without --job a run whose failed jobs are not all
 smoke jobs with a GitHub timeout annotation, and a run that has reached
 attempt ${DEFAULT_MAX_ATTEMPTS}; the attempt count is the run's own attempt number.
 With --job (repeatable) and --reason, a fixer that found no defect re-runs a non-smoke failure: the named jobs must equal the run's failed jobs, verify excepted.
-Output (stdout, JSON): { "ok": true, "action": "rerun", "runId": N, "attempt": N }
+Output (stdout, JSON): { "ok": true, "action": "rerun", "runId": N, "attempt": N, "jobs": [...], "reason": "..." } (jobs and reason only with --job)
 Refusals (stderr JSON, exit 1, each with a recovery command): no_run, run_in_progress, run_succeeded, attempt_cap, not_smoke_timeout, job_mismatch.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
@@ -113,8 +113,19 @@ export function parseRerunFailedCiCliArgs(argv) {
     if (token.name === "repo") { options.repo = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "pr") { options.pr = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "head-sha") { options.headSha = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "job") { options.jobs.push(requireTokenValue(token, parseError).trim()); continue; }
-    if (token.name === "reason") { options.reason = requireTokenValue(token, parseError).trim(); continue; }
+    if (token.name === "job") {
+      const job = requireTokenValue(token, parseError).trim();
+      if (!job) throw parseError("--job and --reason need non-empty values");
+      if (options.jobs.includes(job)) throw parseError(`--job ${job} given twice: ${job}`);
+      options.jobs.push(job);
+      continue;
+    }
+    if (token.name === "reason") {
+      if (options.reason !== undefined) throw parseError("--reason given twice");
+      options.reason = requireTokenValue(token, parseError).trim();
+      if (!options.reason) throw parseError("--job and --reason need non-empty values");
+      continue;
+    }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
@@ -134,9 +145,9 @@ export async function rerunFailedCi(options, runtime = {}) {
   if (run.conclusion === "success") throw refuse(`run_succeeded: CI run ${run.databaseId} completed green with no failed job; run wait-pr-checks.mjs for a fresh read and do not emit a ci-failure fixer order`, waitRecovery(options));
   if (!isRerunnableAttempt(run.attempt)) throw refuse(`attempt_cap: CI run ${run.databaseId} is at attempt ${run.attempt} of ${DEFAULT_MAX_ATTEMPTS}; emit the ci-failure fixer order instead`, fixerRecovery(options));
   if (options.jobs?.length) {
-    const failed = (await failedCauseJobs({ repo: options.repo, runId: run.databaseId }, runtime)).map((job) => job.name);
+    const failed = new Set((await failedCauseJobs({ repo: options.repo, runId: run.databaseId }, runtime)).map((job) => job.name));
     const named = new Set(options.jobs);
-    if (failed.length !== named.size || !failed.every((name) => named.has(name))) throw refuse(`job_mismatch: CI run ${run.databaseId} failed jobs ${JSON.stringify(failed)} differ from the named jobs ${JSON.stringify([...named])}; name every failed job once, or emit the ci-failure fixer order`, fixerRecovery(options));
+    if (failed.size !== named.size || ![...failed].every((name) => named.has(name))) throw refuse(`job_mismatch: CI run ${run.databaseId} failed jobs ${JSON.stringify([...failed])} differ from the named jobs ${JSON.stringify([...named])}; name every failed job once, or emit the ci-failure fixer order`, fixerRecovery(options));
   } else if (!await isSmokeTimeoutOnlyRun({ repo: options.repo, runId: run.databaseId }, runtime)) throw refuse(`not_smoke_timeout: CI run ${run.databaseId} has a failed job that is not a timed-out smoke job; emit the ci-failure fixer order instead; a fixer that found no defect re-runs it with --job <name> --reason <text>`, fixerRecovery(options));
   const rerun = await runChild(ghCommand, ["run", "rerun", String(run.databaseId), "--repo", options.repo, "--failed"], env);
   if (rerun.code !== 0) throw new Error(`Failed to re-run CI run ${run.databaseId}: ${rerun.stderr.trim() || `exit code ${rerun.code}`}`);

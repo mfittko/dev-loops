@@ -89,9 +89,17 @@ test("refuses a smoke failure without a timeout annotation, without a re-run cal
   assert.equal(calls.length, 3);
 });
 
-test("re-runs a named non-smoke failed job beside a failed verify", async () => {
-  const { call, calls } = await run([list(), jobs(shard, verifyFailed), { assertArgs: ["rerun", "99", "--failed"], stdout: "" }], NAMED);
-  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2, jobs: ["test (shard 2)"], reason: "flake: no defect" });
+test("re-runs a named failed build (24) job beside a failed verify, without reading annotations", async () => {
+  const buildJobs = { assertArgs: ["view", "99"], stdout: JSON.stringify({ jobs: [{ databaseId: 5, name: "build (24)", conclusion: "failure" }, verifyFailed] }) };
+  const { call, calls } = await run([list(), buildJobs, { assertArgs: ["rerun", "99", "--failed"], stdout: "" }], { jobs: ["build (24)"], reason: "flake: no defect" });
+  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2, jobs: ["build (24)"], reason: "flake: no defect" });
+  assert.equal(calls.length, 3);
+});
+
+test("two failed jobs with the same name are covered by naming it once", async () => {
+  const twin = { databaseId: 14, name: "test (shard 2)", conclusion: "failure" };
+  const { call, calls } = await run([list(), jobs(shard, twin), { assertArgs: ["rerun", "99", "--failed"], stdout: "" }], NAMED);
+  assert.equal((await call()).action, "rerun");
   assert.equal(calls.length, 3);
 });
 
@@ -126,6 +134,10 @@ test("parses args, requires --repo, --pr and --head-sha, and rejects a head that
   const base = ["--repo", "o/r", "--pr", "7", "--head-sha", sha];
   assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "x"]), /--job and --reason go together/);
   assert.throws(() => parseRerunFailedCiCliArgs([...base, "--reason", "y"]), /--job and --reason go together/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "  ", "--reason", "y"]), /need non-empty values/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "  "]), /need non-empty values/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "x", "--reason", "y"]), /--reason given twice/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--job", "a", "--reason", "y"]), /given twice: a/);
   const named = parseRerunFailedCiCliArgs([...base, "--job", "a", "--job", "b", "--reason", "y"]);
   assert.deepEqual([named.jobs, named.reason], [["a", "b"], "y"]);
   for (const bad of ["abc123",`${sha}XX`]) assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", bad]), /full 40-character/, bad);
