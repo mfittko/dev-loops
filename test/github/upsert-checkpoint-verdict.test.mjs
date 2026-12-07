@@ -10382,7 +10382,7 @@ test("normalizeStructuredFindings aliases the legacy severity so no posted body 
 
 const VERDICT_LEDGER_HEAD = "abc1234000000000000000000000000000000000";
 
-async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance }) {
+async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings = [], gate = "draft_gate", verifiedItems, provenance, specAuthority }) {
   const ledgerPath = path.join(tempDir, "verdict-ledger.json");
   const log = {
     repo: "owner/repo",
@@ -10401,6 +10401,9 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   }
   if (provenance) {
     log.provenance = provenance;
+  }
+  if (specAuthority !== undefined) {
+    log.specAuthority = specAuthority;
   }
   await writeFile(ledgerPath, JSON.stringify(log), "utf8");
   return ledgerPath;
@@ -11583,10 +11586,10 @@ function makeCompositionRunChild(prBody, extraComments = [], { prFiles, issueBod
 // fresh acceptance-criteria (or pr-checklist) review.
 const TICK_PROVENANCE = { distinctReviewers: 1, perAngle: [{ angle: "acceptance-criteria", reviewer: "reviewer-ac" }] };
 
-async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles }, fn) {
+async function withCompositionRound({ overallVerdict, prBody, gate = "pre_approval_gate", requireFanoutEvidence = false, extraComments = [], verifiedItems, provenance = verifiedItems === undefined ? undefined : TICK_PROVENANCE, issueBody, failBodyEdit, failIssueViewAfter, failIssueViewCount, closingIssues, extraIssueBodies, findings, prFiles, specAuthority }, fn) {
   const repoRoot = await stageConfigRepoRoot(requireFanoutEvidence);
   try {
-    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings });
+    const ledgerPath = await writeVerdictLedger(repoRoot, { overallVerdict, gate, verifiedItems, provenance, findings, specAuthority });
     const ledgerBefore = await readFile(ledgerPath, "utf8");
     const { runChild, calls, editedBodies, control } = gate === "draft_gate"
       ? makeAcRunChild({ isDraft: true, prBody })
@@ -13345,6 +13348,50 @@ test("tick (#2898): a spec id (dod:<n> / ac:<n>) resolves against the pinned spe
     assert.equal(editedBodies.length, 0);
     assert.equal(bodyEdits(calls).length, 0);
   });
+});
+
+test("tick (#3861): a ledger specAuthority stamp pins the spec when --spec-authority is absent", async () => {
+  const acItems = TICK_ITEMS.slice(0, 8);
+  const dodItems = TICK_ITEMS.slice(8, 16);
+  const body = ["## Acceptance criteria", "", ...acItems.map((t) => `- [ ] ${t}`), "", "## Definition of done", "", ...dodItems.map((t) => `- [ ] ${t}`), "", "## Non-goals", "", "- none", ""].join("\n");
+  const stamp = { specDigest: computeSpecDigest(extractSpecFromBody(body)), headSha: "b".repeat(40), contentDigest: `sha256:${"c".repeat(64)}`, checkedCriteria: [] };
+  const base = { overallVerdict: "clean", prBody: body, verifiedItems: [...acItems, ...dodItems], specAuthority: stamp };
+  const rowState = (text, item) => new RegExp(`^- \\[x\\] ${item}$`, "m").test(text);
+  // The PR 3854 shape: an evidence_only act item holds DoD rows 3, 5 and 6; the other 13 rows tick and the verdict is blocked.
+  const act = openAct({ judgeCriterion: "dod:3, dod:5, dod:6 (pass claims need evidence at the reviewed head)", remedyKind: "evidence_only" });
+  await withCompositionRound({ ...base, findings: [act] }, async ({ post, postedBody, editedBodies }) => {
+    const result = await post({ findingsSeverityCounts: CLEAN_COUNTS });
+    for (const item of acItems) assert.ok(rowState(editedBodies[0].body, item), item);
+    dodItems.forEach((item, i) => assert.equal(rowState(editedBodies[0].body, item), ![3, 5, 6].includes(i), item));
+    assert.match(postedBody(), /\*\*Verdict:\*\* blocked/);
+    assert.deepEqual(result.gateBlockers.map((b) => b.item), [dodItems[3], dodItems[5], dodItems[6]]);
+  });
+  // No act item: all 16 rows tick and the verdict posts clean.
+  await withCompositionRound(base, async ({ post, editedBodies, postedBody }) => {
+    const result = await post({ findingsSeverityCounts: CLEAN_COUNTS });
+    for (const item of [...acItems, ...dodItems]) assert.ok(rowState(editedBodies[0].body, item), item);
+    assert.ok(!result.gateBlockers?.length);
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
+  });
+  // An explicit --spec-authority of another digest wins over the stamp: the whole DoD category is skipped.
+  const other = await writeTickPin("other.json", `sha256:${"d".repeat(64)}`);
+  await withCompositionRound({ ...base, findings: [act] }, async ({ post, editedBodies }) => {
+    await post({ specAuthority: other, findingsSeverityCounts: CLEAN_COUNTS });
+    for (const item of acItems) assert.ok(rowState(editedBodies[0].body, item), item);
+    for (const item of dodItems) assert.ok(!rowState(editedBodies[0].body, item), item);
+  });
+  // A ledger without a stamp keeps the whole-category skip.
+  await withCompositionRound({ ...base, specAuthority: undefined, findings: [act] }, async ({ post, editedBodies }) => {
+    await post({ findingsSeverityCounts: CLEAN_COUNTS });
+    for (const item of dodItems) assert.ok(!rowState(editedBodies[0].body, item), item);
+  });
+  // A stale stamp (another spec's digest) or a malformed stamp must not throw and must leave every DoD row unticked.
+  for (const badStamp of [{ ...stamp, specDigest: `sha256:${"e".repeat(64)}` }, "x", [], { specDigest: 7 }, { specDigest: {} }, { specDigest: null }]) {
+    await withCompositionRound({ ...base, specAuthority: badStamp, findings: [act] }, async ({ post, editedBodies }) => {
+      await post({ findingsSeverityCounts: CLEAN_COUNTS });
+      for (const item of dodItems) assert.ok(!rowState(editedBodies[0].body, item), item);
+    });
+  }
 });
 
 test("tick (#2898): a pinned spec and a PR body without an AC checklist still tick the verified issue rows", async () => {

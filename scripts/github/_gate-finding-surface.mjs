@@ -870,6 +870,8 @@ export async function readGateFindingsLedger(ledgerPath, { errorFactory = (messa
     executionMode: parsed.executionMode,
     verifiedItems: verifiedItems === undefined ? [] : verifiedItems.map((item) => item.trim()),
     prBodySha256: BODY_DIGEST_RE.test(parsed.prBodySha256) ? parsed.prBodySha256 : null,
+    // Unvalidated: the tick poster compares its digest to the PR body's, so a malformed stamp never matches.
+    specAuthority: parsed.specAuthority,
   };
 }
 
