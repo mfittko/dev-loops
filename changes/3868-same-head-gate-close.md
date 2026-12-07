@@ -1,3 +1,3 @@
 ### Fixed
 
-- A PR with a clean gate verdict at its head and only open defer, reject, evidence-only or pr_body gate threads now has an exit: gate coordination names the same-head clean `gate upsert-verdict` repost, and the poster accepts the `pre_approval_gate` repost as a close-only step (#3868)
+- A same-head clean gate verdict repost now closes open defer, reject, evidence-only and pr_body gate threads at both gates, so a PR with only those threads open has an exit
