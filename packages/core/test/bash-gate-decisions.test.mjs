@@ -636,6 +636,8 @@ test("RAW-GH-WRAPPER-ONLY lets the wrappers, wrapperless forms, help, data menti
   }
   for (const [command] of RAW_GH_CASES) {
     assert.equal(decideBashGateDeny({ ...BASE, inManagedContext: false, managedRepoSlug: null, command }), null, command);
+    if (command.startsWith("gh issue create")) continue;
+    assert.equal(decideBashGateDeny({ ...BASE, role: "fixer", inManagedContext: false, managedRepoSlug: null, command }), null, `fixer ${command}`);
   }
 });
 
