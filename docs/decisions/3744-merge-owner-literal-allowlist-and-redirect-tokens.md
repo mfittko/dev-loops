@@ -28,6 +28,9 @@ A denylist of exec flags and env names failed review three rounds in a row on PR
 3. The tokenizer reads each unquoted, unescaped redirect operator as one operator word: `<`, `>`, `>>`, `>|`, `<>`, `<&`, `>&`, `&>` and `&>>`, and the zsh clobber forms `>!`, `>>!`, `&>!` and `&>>!`. Fd digits that start the shell word stay in the `op` text (`2>`, `1<>`). The operator word absorbs its target, which is the attached rest of the word (`>f`) or the next shell word (`> f`). Its `value` is the `op` text followed by the target. A `<(` or `>(` word stays a process-substitution word. `<<` and `<<<` are unchanged. A target of only digits or `-` (`>&2`, `2>&1`, `>&-`) names no file. A `<>` operator counts as a write. An escaped `\>` or `\<` is data, not an operator, so a following `|` or `&` is a separator. A backslash-newline between the operator and its target is skipped. Only a `>(` process-substitution word leaves the operand list of a segment. A redirect target and a program operand keep a quoted leading `(`. Only an unquoted leading `(` is stripped, and only a trailing `)` of an enclosing group is stripped from the end. `splitAtRedirects` and `REDIRECT_RE` are deleted, and `writeTargets` and `segmentWriteTargets` read the target through one helper (`redirectWriteTarget`).
 4. The tokenizer records on each segment the separator that ends it (`sep`). `shellWriteTargets` joins a relative target to a bare `cd` as before, and marks the joined path `unresolvable` unless every separator from the `cd` segment to the target segment is `&&`. A non-`&&` join keeps its path. A `pushd`, a `popd`, a `(cd` group, `builtin cd` and `command cd` make every later relative target unresolvable. The run-target line still sees the joined path, so `cd tmp; node x.mjs` yields the `tmp/x.mjs` run target and a coordinator stays denied. A bare `cd` reached after `||`, `|` or `|&` marks every later relative target unresolvable ("loose"). While a `cd` is active, any segment with a net negative unquoted paren count (it closes a group, as in `(true; cd tmp) && ...`) makes every later relative target unresolvable. A `)` that closes a `$(...)` inside a word does not count. An `eval`, `source` or `.` head makes every later relative target unresolvable. A `CDPATH` or `cdpath` word anywhere in the command makes a relative `cd` argument that does not start with `./` or `../` unresolvable. A zsh `cd` with two operands (`cd OLD NEW`) or a `+N` or `-N` argument makes every later relative target unresolvable. The `cd` argument is the first non-flag word after the command word, read after any env-assignment or redirect prefix.
 5. `(cd a && echo x > c)` now yields an unresolvable `c`. It no longer yields the joined `a/c`. This fails closed, because the tokenizer models no subshell group and the segment that closes the group has a net negative paren count. It replaces the earlier join and the shortcut note that named the leak.
+6. A merge-owner segment loses the exemption when any later word opens a `(` head, or when a redirect target starts with `(`, `<(` or `>(`. This covers `cat <script> > >(node)` and `cat <script> >(node)`.
+7. A function definition (`f() {...}`, `function f {...}`) or a `trap` head makes every later relative write target unresolvable, because a `cd` inside them is not modelled. This over-denies: after a function definition, every later relative write is unresolvable, even when no `cd` appears.
+8. The deny for an unresolvable write target names its remedy: rerun with a literal path, meaning an absolute path, or a relative path after a `cd` joined to the write with `&&`.
 
 ## Consequences
 
@@ -63,6 +66,14 @@ The `&&`-chain rule closes these classes:
 - `eval cd ...`, `source` and `.` can change the directory outside the walk, so later relative targets are unresolvable.
 - A `CDPATH` setting anywhere in the command (`CDPATH=packages cd core && echo x > ../../README.md`) can send a relative `cd` elsewhere, so a relative argument without a `./` or `../` prefix is unresolvable.
 - A zsh `cd OLD NEW` or `cd +1` no longer fixes the directory of a later target.
+
+The process-substitution redirect rule closes these classes:
+
+- `cat <script> > >(node)` and `cat <script> >(node)`: a redirect target that starts with `(`, `<(` or `>(`, or a later word that opens a `(` head, voids the exemption.
+
+The function and trap rule closes this class:
+
+- A `cd` inside a function body or a `trap` handler cannot fix the directory of a later relative write. The record accepts one over-deny: after any function definition, every later relative write target is unresolvable, even without a `cd`. The unresolvable-write deny now names its remedy (a literal path: absolute, or relative after a `cd` joined with `&&`).
 
 Every existing deny form stays denied, and the main agent keeps every run form.
 
