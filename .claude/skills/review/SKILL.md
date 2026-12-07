@@ -213,7 +213,7 @@ this skill dispatches the `review` agents directly.
      execution, including `--auto` with the token. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
    - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
-     On a post result with `submit: "pending"` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
+     On a post result that carries `submitCommand` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
      `commentUrl`, `openerPath` and `submitCommand` word for word with the line
      "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
      The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,

@@ -675,7 +675,8 @@ Output (stdout, JSON):
   event's mode) — \`pending\` means \`commentUrl\` is invisible to other
   reviewers until a human submits it.
   \`submitCommand\` and \`openerPath\` (present only for \`gate: "review"\` with
-  \`submit: "pending"\`, action \`created\` or \`noop\`): \`submitCommand\` is the
+  \`submit: "pending"\` when the result leaves a pending draft: action \`created\`, or
+  \`noop\` over an own same-head pending draft): \`submitCommand\` is the
   ready-to-run Phase 4 re-run (--submit comment; swap \`comment\` for \`approve\`
   to approve). For a human PR author it ends with --human-opener-file
   <openerPath> --interactive-confirm. For a mechanical mode, drop
