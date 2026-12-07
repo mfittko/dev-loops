@@ -17,6 +17,7 @@ import { requireTokenValue, parsePositiveInteger } from "../_cli-primitives.mjs"
 import { execFileSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { ghCommandFailed } from "@dev-loops/core/github/gh";
+import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import {
   parseMainWorktreePath,
   parseAllWorktreePaths,
@@ -798,6 +799,8 @@ function enforceOwnershipGate(ownership, { describeArtifact, claimCommand, claim
   if (ownership.state === OWNERSHIP_STATE.UNASSIGNED) {
     if (claim) {
       // The only write: add the viewer as assignee, then continue as owner.
+      // Outside the try so the guard's error is not rewrapped as "could not be claimed".
+      assertGithubWriteStubbedInTestMode(null, "startup claim", { env });
       try {
         ghSync(claimArgs, { cwd, env, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], timeout: GH_CALL_TIMEOUT_MS });
       } catch (err) {
