@@ -210,6 +210,14 @@ test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });
 
+test("issue 3868: at the Copilot round cap the same-head close route still takes precedence over address_review_feedback", () => {
+  const result = preApprovalCleanReady({ copilotReviewRoundCount: 3, maxCopilotRounds: 2 });
+
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
+  assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 /);
+});
+
 test("issue 3868: a ready PR with any non-gate thread open keeps address_review_feedback", () => {
   for (const overrides of [{ unresolvedThreadCount: 3 }, { unresolvedGateThreadCount: 0 }, { unresolvedGateThreadCount: -1 }]) {
     const result = preApprovalCleanReady(overrides);
