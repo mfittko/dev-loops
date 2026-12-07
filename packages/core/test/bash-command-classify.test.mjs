@@ -2246,6 +2246,7 @@ test("commandRunsMergeScript reads data heredocs as reads and keeps every sed fo
     `cat <<'EOF'\n${body}\nEOF`,
     `tee tmp/x.md <<'EOF'\n${body}\nEOF`,
     `jq . <<'EOF'\n${body}\nEOF`,
+    `git commit -m "$(cat <<'EOF'\nfix: mention scripts/github/merge-pr.mjs\nEOF\n)"`,
   ]) assert.equal(commandRunsMergeScript(c), false, c);
   for (const c of [
     "sed -n 1,20p scripts/github/merge-pr.mjs",

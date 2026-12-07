@@ -6,7 +6,7 @@ Accepted — 2026-11-30 ([issue 3727](https://github.com/mfittko/dev-loops/issue
 
 Amended by [3812](3812-merge-owner-deny-names-read-tool.md): the denial names the Read tool as its compliant form.
 
-Amended by [3786](3786-merge-owner-deny-reads-sed-and-data-heredocs.md): a data heredoc into `cat`, `tee` or `jq` is not denied for naming the script.
+Amended by [3786](3786-merge-owner-deny-reads-sed-and-data-heredocs.md): a data heredoc into `cat`, `tee` or `jq`, or a `cat` heredoc inside a `git commit` text-flag substitution, is not denied for naming the script.
 
 ## Context
 
