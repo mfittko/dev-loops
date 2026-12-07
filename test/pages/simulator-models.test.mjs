@@ -201,7 +201,7 @@ function runDetailed(overrides) {
     else { S.ret = nx.up; S.pos = S.stack.pop(); }
   }
   assert.equal(S.done, true);
-  return { model, S };
+  return { S };
 }
 
 for (const [oid, did, stage] of EARLY) {
