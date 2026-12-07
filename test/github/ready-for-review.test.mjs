@@ -724,7 +724,7 @@ test("describeUnresolvedGateThreadReasons: names all three remedies when all buc
   assert.match(all, /a question the judge deferred \(ADR 0345\) is closed by that same close/);
   assert.match(all, /disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied; a question act thread that the next clean gate verdict post does not raise again is closed by the fixed-act close, and any other judge-disposed act question stays open until a judge rerun at the current head changes its disposition/);
   assert.match(all, /a fixed act nit closes through the fixed-act close at the next clean gate verdict post; an unjudged nit needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs/);
-  assert.match(all, /an unjudged thread needs a judge rerun, except a pr_body act thread/);
+  assert.match(all, /an unjudged thread needs a judge rerun; a judge-rejected high/);
   assert.doesNotMatch(all, /left undisposed/);
   const fallback = describeUnresolvedGateThreadReasons({ question: 0, nit: 0, other: 0 }, 5);
   assert.match(fallback, /5 unresolved gate-authored review thread\(s\)/);

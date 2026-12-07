@@ -120,7 +120,7 @@ const isPlainRepoSlug = (repo) => typeof repo === "string"
 // The close-only step for open defer, reject, evidence-only and pr_body gate threads: the same-head clean repost runs `closeGateThreadsOfCleanPost`.
 function sameHeadCloseRemedy(repo, pr, gate, headSha) {
   return {
-    command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${repo} --pr ${pr} --gate ${gate} --verdict clean --head-sha ${headSha} --findings-ledger '<${gate} ledger of this head>' --findings-summary '<text>' --execution-mode fanout_fanin`,
+    command: `node <dev-loops-package-root>/cli/index.mjs gate upsert-verdict --repo ${repo} --pr ${pr} --gate ${gate} --verdict clean --head-sha ${headSha} --findings-ledger '<${gate} ledger of this head>' --findings-summary '<text>'`,
     summary: `Repost the clean ${gate} verdict at the current head, with the judged findings log of this head for the ${gate} (written by write-gate-findings-log with --judge-verdict) as the ledger: the post closes the defer, reject, evidence-only and pr_body gate threads and opens no new round.`,
   };
 }

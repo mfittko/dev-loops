@@ -173,7 +173,7 @@ test("issue 3868: a clean draft_gate marker with open gate threads names the sam
 
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
   assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
-  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 10 --gate draft_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --execution-mode fanout_fanin$/);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 10 --gate draft_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
   assert.match(result.agentRemedy.summary, /judged findings log of this head for the draft_gate \(written by write-gate-findings-log with --judge-verdict\)/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
   assert.match(result.reason, /report blocked for an operator decision/);
@@ -205,7 +205,7 @@ test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
   assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
   assert.ok(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --execution-mode fanout_fanin$/);
+  assert.match(result.agentRemedy.command, /gate upsert-verdict --repo owner\/repo --pr 11 --gate pre_approval_gate --verdict clean --head-sha abc123456789 --findings-ledger .* --findings-summary '<text>'$/);
   assert.match(result.reason, /same-head clean gate verdict repost/);
   assert.doesNotMatch(result.reason, /close-gate-findings/);
 });

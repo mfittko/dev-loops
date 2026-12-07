@@ -29,7 +29,7 @@ const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judg
 const open = { severity: "medium", angle: "correctness", summary: "unchecked input", judgeDisposition: "act", judgeRationale: "fix it", remedyKind: "code" };
 
 // Runs the real entry point against a stubbed gh. `markers` lists the gates whose clean verdict comment sits at HEAD.
-async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = "clean", ledgerBody } ) {
+async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = "clean", ledgerBody, omitLedger = false } ) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-repo-"));
   const originalPath = process.env.PATH;
@@ -76,7 +76,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
     };
     const args = [
       "--repo", REPO, "--pr", String(PR), "--gate", gate, "--head-sha", HEAD,
-      "--findings-summary", "same-head repost", "--findings-ledger", ledger,
+      "--findings-summary", "same-head repost", ...(omitLedger ? [] : ["--findings-ledger", ledger]),
       "--next-action", "proceed", "--inline-reason", "same-head repost", "--verdict", verdict,
       "--findings-severity-counts", JSON.stringify({ high: 0, medium: 1, low: 0, question: 0, nit: 0 }),
     ];
@@ -129,14 +129,17 @@ test("3868: the close-only refusal carries the ledger reason for a malformed led
   assert.equal(failing.out, undefined);
   assert.match(failing.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the ledger verdict is findings_present/);
   assert.equal(reviewWrites(failing.calls).length, 0);
+  const noLedger = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], omitLedger: true });
+  assert.equal(noLedger.out, undefined);
+  assert.match(noLedger.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: no --findings-ledger was given/);
 });
 
-// The fixture disables fan-out enforcement and the round cap: a same-head repost posts no review round, so neither the cap nor fan-out evidence can apply to it.
+// The fixture switches off the round cap and post-time fan-out enforcement to isolate the close; under the default config both still run on a same-head draft_gate repost.
 test("3868: the same-head clean draft_gate repost on a draft PR is not refused and closes the deferred thread at the same head", async () => {
   const { out, error, nodes } = await repost({ gate: "draft_gate", draft: true, markers: ["draft_gate"], findings: [deferred] });
   assert.equal(error, undefined, error?.message);
   assert.equal(out.ok, true);
-  assert.ok(out.action);
+  assert.equal(out.action, "updated");
   assert.equal(out.headSha, HEAD);
   assert.equal(out.closeError, undefined);
   assert.equal(out.gateClose.deferredResolved, 1);

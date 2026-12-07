@@ -129,12 +129,12 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   if (other > 0) {
     // A judge-rejected or judge-deferred medium or low, and an evidence-only
     // judge act, is closed by the close of the same-head clean gate verdict post (ADR 0144). An
-    // act thread closes through the fixed-act close at that post once
-    // its fix is pushed; an unjudged thread needs a judge rerun. Only a
+    // act thread closes through the fixed-act close at the next clean gate verdict post at a
+    // newer head once its fix is pushed; an unjudged thread needs a judge rerun. Only a
     // judge-rejected high is cleared by neither remedy and stays on the
     // operator path.
     reasons.push(
-      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs; a judge-rejected high is cleared by neither and needs an operator decision`,
+      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun; a judge-rejected high is cleared by neither and needs an operator decision`,
     );
   }
   if (reasons.length === 0) {
