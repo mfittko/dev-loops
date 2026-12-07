@@ -186,7 +186,7 @@ this skill dispatches the `review` agents directly.
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
      comments and the review id; never create a second review.
-     - **Human-style review (list first; the required default when the PR author's `author.is_bot` is false, the mechanical modes below stay explicit choices):** draft a short, human-readable
+     - **Human-style review (list first; the required default when the PR author's `author.is_bot` is false, the mechanical modes below stay explicit choices). On a bot-authored PR the result has no `openerPath`, so this choice is not offered and the default is Submit as Comment through the printed `submitCommand`:** draft a short, human-readable
        opener from the round's `act` findings (on a judged round also the `defer`
        findings, as one optional follow-up line), write it to the `openerPath` of the `--submit pending` result and show it
        in the choice. The operator accepts it, edits it, or picks another mode. Then
