@@ -697,7 +697,7 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
     return digest;
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err);
-    throw new Error(`${message.replace(/,? or fix the items with a commit/, "")}; rerun the clean gate verdict post from the reviewed worktree or escalate`);
+    throw new Error(`${message.replace(/,? or fix the items with a commit/, "")}; rerun the same-head clean gate verdict post from the reviewed worktree, or escalate`);
   }
 }
 

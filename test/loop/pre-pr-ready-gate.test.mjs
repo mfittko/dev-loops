@@ -364,14 +364,14 @@ test("#1584 reproduction: a draft_gate with a clean verdict + an unresolved nice
   assert.equal(stderrParsed.draftGateSatisfied, false);
   assert.equal(stderrParsed.unresolvedGateThreadCount, 1);
   assert.match(stderrParsed.error, /unresolved gate-authored review thread/i);
-  assert.match(stderrParsed.error, /next clean gate verdict post/);
+  assert.match(stderrParsed.error, /same-head clean gate verdict post/);
   assert.doesNotMatch(stderrParsed.error, /rerun close-gate-findings/);
   // dod:5 (raw `gh pr ready` path): a DEFECT (non-question) thread must be
   // named by the next-round fixed-act close remedy, never the question
   // remedy text — the old assertion above (matching only /close-gate-findings/)
   // could not tell the two apart, since the question remedy text also
   // contains that substring.
-  assert.match(stderrParsed.error, /1 open defect thread\(s\).*next clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close/i);
+  assert.match(stderrParsed.error, /1 open defect thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head/i);
   assert.doesNotMatch(stderrParsed.error, /question thread\(s\)/i);
 });
 
@@ -413,7 +413,7 @@ test("#2381: the raw `gh pr ready` path names the question-specific remedy for a
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
   assert.equal(stderrParsed.unresolvedGateThreadCount, 1);
-  assert.match(stderrParsed.error, /1 question thread\(s\).*next clean gate verdict post runs through the dev-loop gate route reject-closes/i);
+  assert.match(stderrParsed.error, /1 question thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route reject-closes/i);
   assert.doesNotMatch(stderrParsed.error, /open defect thread\(s\)/i);
 });
 
@@ -455,7 +455,7 @@ test("#2381: the raw `gh pr ready` path names the nit-specific close-gate-findin
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
   assert.equal(stderrParsed.unresolvedGateThreadCount, 1);
-  assert.match(stderrParsed.error, /1 open nit thread\(s\): the close that the next clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/i);
+  assert.match(stderrParsed.error, /1 open nit thread\(s\): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has rejected or deferred it/i);
   assert.doesNotMatch(stderrParsed.error, /open defect thread\(s\)/i);
   assert.doesNotMatch(stderrParsed.error, /question thread\(s\)/i);
 });
