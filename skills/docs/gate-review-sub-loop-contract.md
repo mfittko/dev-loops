@@ -196,6 +196,35 @@ Only the review angles and blocking severity policy differ per gate:
 | `draft_gate` | Resolved from config (`resolveGateAngles(config, "draft")`) | Resolved from config (`resolveGateConfig(config, "draft").blockCleanOnFindingSeverities`) | [Copilot PR Follow-up Skill](../copilot-pr-followup/SKILL.md) |
 | `pre_approval_gate` | Resolved from config (`resolveGateAngles(config, "preApproval")`) | Resolved from config (`resolveGateConfig(config, "preApproval").blockCleanOnFindingSeverities`) | [Copilot PR Follow-up Skill](../copilot-pr-followup/SKILL.md) |
 
+## Stand-in delivery on disposable paths
+
+A refined issue whose dependencies are not built yet can ship as a stand-in. The mode applies Branch by Abstraction (Paul Hammant, Martin Fowler) to issue delivery on trunk, with ports and adapters: the full issue's contract is the port, and the stand-in and the full component are two adapters. The mode is opt-in. A repository that declares no globs keeps the default delivery mode.
+
+Every slice of a stand-in issue has one class, set at slicing time:
+
+| Class | Examples | Gate | Size |
+|---|---|---|---|
+| Durable | Data models, persistence and migrations, backend logic, framework and infra work | Full gate | Inside the planning band |
+| Seam | Contracts, APIs, schemas, the contract test, the swap test, the switch or mount point | Full gate | Inside the planning band |
+| Disposable | UI, leaf screens, glue around the seam | Light gate: CI, the disposable tier's reduced angle set and a `--ui-review` run for the globs the gate plan marks user-facing | Up to the repository's `t3` thresholds at the size budget gate; under `default.waiverLoc` at `pr create` |
+
+A disposable slice never owns persistent data or a migration. The light gate reuses three existing mechanisms:
+
+- Path tier: a diff-class tier (`gates.<gate>.tiers`) accepts an optional `match.paths` glob list under `GATE-EXEC-DIFF-CLASS-TIER`, which owns the match and miss conditions. A diff that edits a dev-loop config source (`config_source_delta`) also misses. A miss selects the normal angle set. The risk-path miss reads `RISK_PATH_DENYLIST_DEFAULT` plus `localImplementation.lightMode.riskPaths`: list the persistence and migration globs there. `match.paths` and `riskPaths` use the `matchesGlob` subset (`**/`, a lone `**`, `*`; no braces, `?`, `[...]` or `!`). Every changed file, including changeset fragments and generated mirrors, must sit inside `match.paths`.
+- Size: `gates.size.tiers.t3` accepts `softLoc` and `waiverLoc`. When every logic LOC of the diff falls in `t3`, they replace the default thresholds. A diff with any logic LOC outside `t3` uses the default thresholds on the whole diff. `absoluteHardLoc` stays unwaivable. `pr create`, `PRE-PR-SIZE-CHECK`, `LOCAL-DEV-SIZE-STOP` and `PLAN-SIZE-BAND` keep the default-tier thresholds: a disposable slice stays under `default.waiverLoc` at `pr create`, and its gate-plan class is its `PLAN-SIZE-BAND` split assessment.
+- Decision record: a change to `gates.size.tiers.t3`, `gates.draft.tiers` or `gates.preApproval.tiers` trips the ADR tripwire as `devloops-proportionality`, so widening the light path through `.devloops` needs an ADR or a waiver. The tripwire scans the `.devloops` family only: a change in `.pi/dev-loop/defaults.*` is outside it.
+
+The `gate:full` label and the existing floors stay in force: nothing lowers the gate, and a non-pass size outcome still forces full fan-out.
+
+Spike profile, an example angle for the disposable tier. The angle checks that:
+
+- Business core logic stays outside the stand-in, behind the gated API.
+- All reads and writes go through the core API, with no direct data store access.
+- Calls are authenticated, client code holds no secrets and output is escaped.
+- A user-facing stand-in passes the accessibility basics: the `loop startup --pr <n> --ui-review` run against the running app records the axe artifact.
+
+The grill refuses `grill-clean` on a stand-in issue without a complete `## Gate plan` section ([Loop grill](../loop-grill/SKILL.md)).
+
 ## Non-substitution rule
 
 <!-- rule: GATE-EXEC-NON-SUBSTITUTION -->
