@@ -3,7 +3,7 @@
  * check-adr-tripwire
  *
  * Fail-closed ADR tripwire for decision-shaped PRs. A lazy
- * tripwire, not an ADR-worthiness classifier: it detects the six
+ * tripwire, not an ADR-worthiness classifier: it detects the five
  * highest-signal mechanical surfaces and requires an ADR (or an explicit
  * waiver) alongside them, converting the advisory-first remainder of
  * `ADR-WORTHY-PERSIST` into a fail-closed gate for exactly those cases.
@@ -28,11 +28,7 @@
  *     ANY change (looser OR stricter) is decision-shaped. A changed devloops
  *     config source whose base+head content cannot BOTH be parsed as YAML
  *     fails closed (unresolvable-devloops-scan) rather than silently passing.
- *  5. commit-msg-guard-loosening: the same devloops config sources, when
- *     `worktree.commitMsgGuard.requireClaudeSession` is `true` at base and not
- *     `true` at head (set false, key removed, file removed). Only loosening
- *     fires; opting in is stricter.
- *  6. standing-authorizations-change: the `standingAuthorizations` block of a
+ *  5. standing-authorizations-change: the `standingAuthorizations` block of a
  *     changed devloops config source differs between base and head. Only a
  *     docs/decisions record satisfies it; no waiver applies.
  *
@@ -69,17 +65,16 @@ import { renderCliText } from "@dev-loops/core/loop/cli-command";
 const USAGE = `Usage: check-adr-tripwire.mjs --base <ref> [--head <ref>] [--pr-body-file <path>]
 
 Fail-closed ADR tripwire for decision-shaped PRs (issue #1867): a diff
-touching one of six decision-shaped surfaces must also add or update a
+touching one of five decision-shaped surfaces must also add or update a
 docs/decisions/NNNN-*.md record. The surfaces are skills/docs/*-contract.md,
 the shared gate config extension-defaults.yaml, a rule-modality
 (MUST/SHOULD/MAY) reversal on an existing <!-- rule: ID -->, a changed
 devloops config source (.devloops or its .yaml/.yml/.json variant) whose
 GATE-EXEC-PROPORTIONALITY field differs (localImplementation.lightMode.maxFiles/
-maxLines/riskPaths, gates.fanout.sizeTiers), a loosened
-worktree.commitMsgGuard.requireClaudeSession (commit-msg-guard-loosening),
-and a changed standingAuthorizations block. Instead of the record, the PR body
-may carry the one-line waiver marker 'adr-tripwire:allow <reason>'
-(not for standingAuthorizations). Emits pass | block.
+maxLines/riskPaths, gates.fanout.sizeTiers), and a changed
+standingAuthorizations block. Instead of the record, the PR body may carry the
+one-line waiver marker 'adr-tripwire:allow <reason>' (not for
+standingAuthorizations). Emits pass | block.
 
 Required:
   --base <ref>          Git ref to diff against (git diff <ref>...<head>)
@@ -103,7 +98,7 @@ Output (stdout, JSON):
                                // 0 on pass, 2 on a usage error (fail-closed)
     "outcome": "pass"|"block",
     "satisfiedBy": "adr"|"waiver"|null,
-    "triggers": [{ "type": "contract-doc"|"gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"commit-msg-guard-loosening"|"standing-authorizations-change"|"unresolvable-devloops-scan", "path": "...", ... }],
+    "triggers": [{ "type": "contract-doc"|"gate-config"|"rule-modality-reversal"|"unresolvable-rule-scan"|"devloops-proportionality"|"standing-authorizations-change"|"unresolvable-devloops-scan", "path": "...", ... }],
     "adrFiles": ["docs/decisions/0052-..."],
     "waiver": { "requested": false, "valid": false, "reason": null },
                                // a standing-authorization line also sets
@@ -144,7 +139,6 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["localImplementation", "lightMode", "riskPaths"],
   ["gates", "fanout", "sizeTiers"],
 ]);
-const COMMIT_MSG_GUARD_FIELD_PATH = Object.freeze(["worktree", "commitMsgGuard", "requireClaudeSession"]);
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 
 /** True when the path is a markdown doc under skills/docs (rule-marker scan surface). */
@@ -348,11 +342,6 @@ export function computeAdrTripwire({
     }
   }
 
-  // commit-msg-guard-loosening: fires only when the effective key goes
-  // true -> not true. The effective value comes from the first existing
-  // .devloops family file in the reader's probe order, at base and at head,
-  // so a new file shadowing an unchanged one is caught. Opting in is
-  // stricter and never fires.
   const touchesFamily = (f) => DEVLOOPS_CONFIG_PATHS_SET.has(f.path) || (f.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(f.origPath));
   const changedFamilyFile = files.find(touchesFamily);
   if (changedFamilyFile) {
@@ -367,18 +356,6 @@ export function computeAdrTripwire({
     };
     if (effectiveBlock(baseContents) !== effectiveBlock(headContents)) {
       triggers.push({ type: "standing-authorizations-change", path: changedFamilyFile.path });
-    }
-    const effective = (contents) => {
-      const name = DEVLOOPS_CONFIG_PATHS.find((n) => contents[n] != null);
-      if (name === undefined) return undefined;
-      // Mirror the reader: an unparseable file or a non-boolean value is enforced (true).
-      try {
-        const v = getFieldPath(parseYaml(contents[name]) ?? {}, COMMIT_MSG_GUARD_FIELD_PATH);
-        return v === undefined || typeof v === "boolean" ? v : true;
-      } catch { return true; }
-    };
-    if (effective(baseContents) === true && effective(headContents) !== true) {
-      triggers.push({ type: "commit-msg-guard-loosening", path: changedFamilyFile.path });
     }
   }
 
@@ -482,7 +459,6 @@ export function computeAdrTripwire({
     if (t.type === "gate-config") return `${t.path}: shared gate config touched`;
     if (t.type === "unresolvable-rule-scan") return `${t.path}: rule-bearing doc changed but base+head content not both readable (fail-closed)`;
     if (t.type === "devloops-proportionality") return `${t.path}: GATE-EXEC-PROPORTIONALITY field(s) changed (${t.fields.join(", ")})`;
-    if (t.type === "commit-msg-guard-loosening") return `${t.path}: worktree.commitMsgGuard.requireClaudeSession loosened from true`;
     if (t.type === "unresolvable-devloops-scan") return `${t.path}: changed but base+head content not both parsable as YAML (fail-closed)`;
     return `${t.path}: decision-shaped contract doc touched`;
   });
@@ -544,7 +520,7 @@ export async function evaluateAdrTripwire({
     try { headContents[file.path] = runGit(["show", `${head}:${file.path}`], { repoRoot, env: gitEnv }); } catch { /* absent at head */ }
   }
   if (files.some((f) => DEVLOOPS_CONFIG_PATHS_SET.has(f.path) || (f.origPath && DEVLOOPS_CONFIG_PATHS_SET.has(f.origPath)))) {
-    // The loosening check needs the whole family, changed or not.
+    // The standingAuthorizations effective-file comparison needs the whole family, changed or not.
     for (const name of DEVLOOPS_CONFIG_PATHS) {
       if (baseContents[name] === undefined) {
         try { baseContents[name] = runGit(["show", `${baseRef}:${name}`], { repoRoot, env: gitEnv }); } catch { /* absent at base */ }

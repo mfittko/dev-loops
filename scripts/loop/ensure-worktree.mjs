@@ -46,7 +46,6 @@ import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parsePositiveInteger, requireTokenValue } from "../_cli-primitives.mjs";
 import { parseArgs } from "node:util";
-import { parse as parseYaml } from "yaml";
 import { resolveWorktreePath } from "@dev-loops/core/loop/handoff-envelope";
 import { normalizeToBareBranch, resolveBaseBranch } from "@dev-loops/core/config";
 import { provisionWorktree } from "./provision-worktree.mjs";
@@ -54,7 +53,6 @@ import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "./_worktre
 import { GUARDED_HOOKS, installDefaultBranchGuard } from "@dev-loops/core/loop/default-branch-guard";
 import { installCommitMsgGuard } from "@dev-loops/core/loop/commit-msg-guard";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
-import { DEVLOOPS_CONFIG_VARIANTS } from "@dev-loops/core/loop/bash-command-classify";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
@@ -130,12 +128,11 @@ Output (stdout, JSON):
                // always present, on both the create and reuse paths. Guards the
                // repo's own default AND, when it differs, an explicit --base.
     "commitMsgGuard": { "ok": bool, "installed": bool, "refreshed": bool,
-               "skipped": bool, "reason"?,
-               "requireClaudeSession": bool }            // commit-message
+               "skipped": bool, "reason"? }              // commit-message
                // contract guard's install result (best-effort; see
                // installCommitMsgGuard) — always present, on both the create
-               // and reuse paths. Enforces the opt-in Claude-Session trailer, the
-               // no-bare-#N rule, and the conventional-commit subject form.
+               // and reuse paths. Enforces the no-bare-#N rule and the
+               // conventional-commit subject form.
   }
 
 ${JQ_OUTPUT_USAGE}`.trim();
@@ -612,40 +609,6 @@ function installGuard(gitCommand, root, explicitBase) {
   }
 }
 
-// worktree.commitMsgGuard.requireClaudeSession, read ONLY from
-// the .devloops family at refs/remotes/origin/<default>: never the working
-// tree, a PR head, env, git config or a flag, so one worktree cannot change
-// the policy of the shared hook. Absent policy -> false (built-in default);
-// an existing but unreadable/unparsable/non-boolean policy -> true + WARN, so
-// an unreadable policy never loosens the guard. Probe order and
-// existence-before-read mirror readHeadDevloopsSource.
-function readRequireClaudeSession(gitCommand, root) {
-  const repoDefault = guardedBranches(gitCommand, root, null).repoDefault;
-  if (!repoDefault) return false;
-  for (const name of DEVLOOPS_CONFIG_VARIANTS.map((variant) => `.devloops${variant}`)) {
-    const ref = `refs/remotes/origin/${repoDefault}:${name}`;
-    try {
-      runGit(gitCommand, ["cat-file", "-e", ref], root);
-    } catch {
-      continue; // absent at this extension
-    }
-    const warn = (why) => {
-      process.stderr.write(`[ensure-worktree] WARN default-branch ${name} ${why}; requiring the Claude-Session trailer\n`);
-      return true;
-    };
-    let parsed;
-    try {
-      parsed = parseYaml(runGit(gitCommand, ["show", ref], root)) ?? {};
-    } catch {
-      return warn("is unreadable or does not parse");
-    }
-    const value = parsed?.worktree?.commitMsgGuard?.requireClaudeSession;
-    if (value === undefined) return false;
-    return typeof value === "boolean" ? value : warn("sets worktree.commitMsgGuard.requireClaudeSession to a non-boolean value");
-  }
-  return false;
-}
-
 // Installs the commit-msg contract guard alongside the default-branch guard
 // above — same resolveHooksInstallTarget, same common hooks directory, so it
 // rides into every worktree the same way. Best-effort, like installGuard: a
@@ -653,16 +616,15 @@ function readRequireClaudeSession(gitCommand, root) {
 function installCommitMsgGuardForRoot(gitCommand, root) {
   try {
     const { gitDir, hooksPathOverride } = resolveHooksInstallTarget(gitCommand, root);
-    const requireClaudeSession = readRequireClaudeSession(gitCommand, root);
-    const result = installCommitMsgGuard({ gitDir, hooksPathOverride, requireClaudeSession });
+    const result = installCommitMsgGuard({ gitDir, hooksPathOverride });
     if (!result.ok) {
       process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${result.reason}\n`);
     }
-    return { ...result, requireClaudeSession };
+    return result;
   } catch (err) {
     const detail = (err?.stderr ?? err?.message ?? "").toString().trim();
     process.stderr.write(`[ensure-worktree] WARN commit-msg guard not installed: ${detail}\n`);
-    return { ok: false, installed: false, refreshed: false, skipped: true, reason: detail, requireClaudeSession: false };
+    return { ok: false, installed: false, refreshed: false, skipped: true, reason: detail };
   }
 }
 

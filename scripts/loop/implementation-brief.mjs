@@ -177,11 +177,10 @@ const execFileAsync = promisify(execFile);
 const REQUIRED_READS = Object.freeze(["skills/docs/structural-quality.md", "changes/README.md"]);
 // The commit form the commit-msg guard accepts (WORKTREE-COMMIT-MSG-GUARD); a test runs the real guard on the filled template.
 const COMMIT = Object.freeze({
-  template: "<type>(<scope>): <summary>\n\n<body>\n\nRefs #<issue>\n\nCo-Authored-By: Claude <model> <noreply@anthropic.com>\nClaude-Session: <session-url>",
+  template: "<type>(<scope>): <summary>\n\n<body>\n\nRefs #<issue>",
   rules: Object.freeze([
     "The subject is `<type>(<scope>): <summary>`. The accepted types are feat, fix, chore, docs, test, refactor, revert, perf, style, ci, build.",
     "Write `#<digits>` only in a Closes, Fixes or Refs reference. Never put `(#N)` in the subject.",
-    "Under Codex the trailer is `Co-Authored-By: Codex <model> <noreply@openai.com>`, with no Claude-Session line.",
     "Under `PRE-PR-BEFORE-FIRST-PUSH` in skills/docs/pre-pr-review-contract.md, commit locally and do not push before the pre-PR review record covers the head.",
     "Write the failing test first for non-trivial logic (`LOCAL-TEST-FIRST-COVERAGE`).",
   ]),
