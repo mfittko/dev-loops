@@ -543,7 +543,17 @@ test("t3 thresholds: a sub-0.5 default-tier contribution keeps the default thres
   assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
 });
 
-test("t3 thresholds: absoluteHardLoc still blocks an all-t3 diff with no waiver", () => {
+test("t3 thresholds: a t3 tier that sets only softLoc keeps default.waiverLoc", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
+    numstatOutput: numstatZ([[1600, 0, "src/scaffold/widget.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 1000 }),
+  });
+  assert.equal(result.outcome, "block");
+  assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc")));
+});
+
+test("t3 thresholds: absoluteHardLoc blocks an all-t3 diff even with a waiver", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
     numstatOutput: numstatZ([[2100, 0, "src/scaffold/widget.mjs"]]),

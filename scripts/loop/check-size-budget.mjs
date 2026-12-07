@@ -70,7 +70,7 @@ Optional:
                          this computation (this flag only feeds the outcome
                          computation)
   --approved-by <name>  Named human approver; REQUIRED for a valid T1-slice
-                         waiver (a default-tier waiver needs only --waived)
+                         waiver (a default or t3 whole-PR waiver needs only --waived)
   --help, -h             Show this help
 
 Output (stdout, JSON):
@@ -83,7 +83,7 @@ Output (stdout, JSON):
     "tierLogicLoc": { "default": 120, "t1": 0, "t3": 0 },
     "thresholds": { "testDiscount": 0.25, "deletionDiscount": 0.25, "absoluteHardLoc": 2000,
                      "default": { "softLoc": 400, "waiverLoc": 1500 },
-                     "t1": null },
+                     "t1": null, "t3": null },
     "ambiguous": false,
     "fullDiffMissing": false,
     "configErrorCount": 0,
