@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-14 ([issue 1984](https://github.com/mfittko/dev-loops/issues/1984))
 
+Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): a diff-class tier may match by path, and a path tier also misses on a risk path.
+
 ## Context
 
 Gate fan-out did not scale to change size/risk: every PR paid the full multi-angle

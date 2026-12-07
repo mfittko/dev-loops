@@ -342,6 +342,8 @@ node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escap
 resolves elsewhere, typically the main checkout's copy. Fix with
 `bun install --frozen-lockfile` in the worktree.
 
+Consumer note: in a consumer repository, run package-manager commands from the worktree root with the worktree's own binary, for example `./bin/yarn` or `corepack yarn`. Check that PATH does not put the main checkout's `bin/`, or another checkout's binaries, ahead of the worktree's. A command found there writes to that checkout instead of the worktree. Pin the package-manager version, for example with the `packageManager` field in `package.json` and corepack enabled. Without a pin, a system binary of another version can rewrite the lockfile.
+
 ## Coordination and collision checks
 
 <!-- rule: WORKTREE-DEDUPE -->

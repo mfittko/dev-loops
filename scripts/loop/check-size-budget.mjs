@@ -70,7 +70,7 @@ Optional:
                          this computation (this flag only feeds the outcome
                          computation)
   --approved-by <name>  Named human approver; REQUIRED for a valid T1-slice
-                         waiver (a default-tier waiver needs only --waived)
+                         waiver (a default or t3 whole-PR waiver needs only --waived)
   --help, -h             Show this help
 
 Output (stdout, JSON):
@@ -83,7 +83,7 @@ Output (stdout, JSON):
     "tierLogicLoc": { "default": 120, "t1": 0, "t3": 0 },
     "thresholds": { "testDiscount": 0.25, "deletionDiscount": 0.25, "absoluteHardLoc": 2000,
                      "default": { "softLoc": 400, "waiverLoc": 1500 },
-                     "t1": null },
+                     "t1": null, "t3": null },
     "ambiguous": false,
     "fullDiffMissing": false,
     "configErrorCount": 0,
@@ -295,6 +295,7 @@ export function computeSizeBudget({
   const tiers = sizeConfig?.tiers ?? {};
   const defaultTier = { ...DEFAULT_TIER_DEFAULTS, ...(tiers.default ?? {}) };
   const t1Tier = tiers.t1 ?? null;
+  const t3Tier = tiers.t3 ?? null;
 
   const diffAnalysis = analyzeDiff({ nameStatusOutput, diffOutput, rules });
   const files = parseNumstatZ(numstatOutput);
@@ -366,6 +367,12 @@ export function computeSizeBudget({
   };
   const wholeLoc = tierLogicLoc.default + tierLogicLoc.t1 + tierLogicLoc.t3;
   const t1SliceLoc = tierLogicLoc.t1;
+  // The t3 thresholds replace the default ones only when every logic LOC sits in
+  // t3; one default or t1 LOC puts the whole diff back on the default tier. Decided
+  // on the unrounded subtotals so a sub-0.5 default contribution is not rounded away.
+  const allT3 = tierLoc.t3 > 0 && tierLoc.default === 0 && tierLoc.t1 === 0;
+  const limitTier = (key) => (allT3 && t3Tier?.[key] !== undefined ? "t3" : "default");
+  const limitOf = (key) => (limitTier(key) === "t3" ? t3Tier : defaultTier)[key];
   const unclassifiedRatio = sourceChangedLines > 0 ? unclassifiedChangedLines / sourceChangedLines : 0;
   const substantiallyUnclassified = unclassifiedRatio > UNCLASSIFIED_BLOCK_RATIO || tierPatternDroppedToZero;
 
@@ -433,23 +440,26 @@ export function computeSizeBudget({
   }
 
   let defaultWaiverValid = false;
-  if (typeof defaultTier.waiverLoc === "number" && wholeLoc > defaultTier.waiverLoc) {
+  const waiverLoc = limitOf("waiverLoc");
+  const waiverName = `${limitTier("waiverLoc")}.waiverLoc`;
+  if (typeof waiverLoc === "number" && wholeLoc > waiverLoc) {
     defaultWaiverValid = waived === true && !unwaivableBlock;
     if (defaultWaiverValid) {
-      reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds default.waiverLoc (${defaultTier.waiverLoc}); waived`);
+      reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); waived`);
     } else {
       outcome = "block";
       reasons.push(
         waived === true && unwaivableBlock
-          ? `whole-PR logic LOC (${wholeLoc}) exceeds default.waiverLoc (${defaultTier.waiverLoc}); no waiver possible alongside an unwaivable block`
-          : `whole-PR logic LOC (${wholeLoc}) exceeds default.waiverLoc (${defaultTier.waiverLoc}); not waived`,
+          ? `whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); no waiver possible alongside an unwaivable block`
+          : `whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); not waived`,
       );
     }
   }
 
-  if (outcome !== "block" && typeof defaultTier.softLoc === "number" && wholeLoc > defaultTier.softLoc) {
+  const softLoc = limitOf("softLoc");
+  if (outcome !== "block" && typeof softLoc === "number" && wholeLoc > softLoc) {
     outcome = "escalate";
-    reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds default.softLoc (${defaultTier.softLoc}); escalating review requirements`);
+    reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds ${limitTier("softLoc")}.softLoc (${softLoc}); escalating review requirements`);
   }
 
   return {
@@ -465,6 +475,7 @@ export function computeSizeBudget({
       absoluteHardLoc,
       default: { softLoc: defaultTier.softLoc ?? null, waiverLoc: defaultTier.waiverLoc ?? null },
       t1: t1Tier ? { sliceHardLoc: t1Tier.sliceHardLoc ?? null } : null,
+      t3: t3Tier ? { softLoc: t3Tier.softLoc ?? null, waiverLoc: t3Tier.waiverLoc ?? null } : null,
     },
     ambiguous: diffAnalysis.ambiguous,
     fullDiffMissing: diffAnalysis.fullDiffMissing,

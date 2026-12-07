@@ -6,6 +6,8 @@ Accepted — 2026-10-18 ([PR 2813](https://github.com/mfittko/dev-loops/pull/281
 
 Extended by [0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md) (spike PRs skip the refusal).
 
+Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): the size budget honors the `t3` thresholds, and `pr create` keeps the default-tier `waiverLoc`.
+
 Amends [0123](./0123-adr-tripwire-early-surface.md) and [0084](./0084-grill-clean-requires-recorded-provenance.md).
 
 ## Context

@@ -223,6 +223,24 @@ test("a .devloops gates.fanout.sizeTiers add, change and removal each trip the p
   }
 });
 
+test("a .devloops change to gates.size.tiers.t3, gates.draft.tiers or gates.preApproval.tiers trips the proportionality tripwire", () => {
+  const cases = [
+    ["gates.size.tiers.t3", "gates:\n  size:\n    tiers:\n      t3:\n        softLoc: 1000\n"],
+    ["gates.draft.tiers", "gates:\n  draft:\n    tiers:\n      - name: a\n        match: { paths: [\"x/**\"] }\n        angles: [docs]\n"],
+    ["gates.preApproval.tiers", "gates:\n  preApproval:\n    tiers:\n      - name: a\n        match: { paths: [\"x/**\"] }\n        angles: [docs]\n"],
+  ];
+  for (const [field, body] of cases) {
+    const r = computeAdrTripwire({
+      nameStatusOutput: ns(["M\t" + DEVLOOPS_CONFIG_PATH]),
+      baseContents: { [DEVLOOPS_CONFIG_PATH]: "version: 1\n" },
+      headContents: { [DEVLOOPS_CONFIG_PATH]: "version: 1\n" + body },
+      prBody: "",
+    });
+    assert.equal(r.outcome, "block", field);
+    assert.deepEqual(r.triggers.find((t) => t.type === "devloops-proportionality").fields, [field], field);
+  }
+});
+
 test("an ADR record satisfies a .devloops proportionality-field change", () => {
   const r = computeAdrTripwire({
     nameStatusOutput: ns(["M\t" + DEVLOOPS_CONFIG_PATH, "A\t" + ADR_FILE]),

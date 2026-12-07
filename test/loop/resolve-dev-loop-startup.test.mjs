@@ -2536,6 +2536,31 @@ test("--issue --claim on an unassigned issue claims once and proceeds", async ()
   }, { prefix: "resolve-dev-loop-claim-issue-" });
 });
 
+test("--issue --claim under test mode without the stub attestation refuses before any gh edit (issue 3104)", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const ghStub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["issue", "view", "511", "state"], stdout: JSON.stringify({ state: "OPEN" }) },
+      noLinkedPrGraphqlEntry(),
+      { assertArgs: ["api", "graphql", "number=511", ".data.repository.issueOrPullRequest"], stdout: JSON.stringify(grilledFacts()) },
+      { assertArgs: ["issue", "view", "511", "assignees"], stdout: JSON.stringify({ assignees: [] }) },
+      { assertArgs: ["issue", "edit", "511", "--repo", "mfittko/dev-loops", "--add-assignee", "@me"], stdout: "" },
+      parentEntry(511),
+    ], { matchMode: "claims", logCalls: true });
+    // Subprocess: the guard reads test mode from the executing process only.
+    const env = { ...ghStub.env, ...resolverTestEnv({ DEVLOOPS_OWNERSHIP_BYPASS: undefined }), NODE_ENV: "test" };
+    delete env.DEV_LOOPS_GH_STUB;
+    const result = await runNodeHelper(scriptPath, ["--issue", "511", "--claim"], { cwd: tempDir, env });
+    assert.equal(result.code, 1);
+    assert.equal(result.stdout, "");
+    const payload = JSON.parse(result.stderr.trim());
+    assert.equal(payload.ok, false);
+    assert.match(payload.error, /^GitHub write helper "startup claim" was called in test mode without an injected stub/);
+    assert.match(payload.error, /refusing to reach a live GitHub write path/);
+    assert.equal(await editCalls(ghStub), 0);
+  }, { prefix: "resolve-dev-loop-claim-unstubbed-" });
+});
+
 test("--pr --claim on an unassigned PR claims once and proceeds", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
