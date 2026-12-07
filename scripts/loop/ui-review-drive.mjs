@@ -34,7 +34,7 @@ import { captureNamedUiState, launchWebkit, toStopReason } from "./ui-review-cap
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
-  ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...]
+  ui-review-drive.mjs --repo-root <p> --app-url <url> --output-dir <p> [--changed-path <p> ...] [--out <p>]
 Authenticate as the target role and drive the changed UI flows headless (WebKit),
 capturing step screenshots + error-response/pageerror/server-log failures (Stage 2 of the ui_review route).
 Required:

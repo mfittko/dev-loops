@@ -25,7 +25,7 @@ import { readResultJson } from "./ui-review-diagnose.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
-  ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app]
+  ui-review-teardown.mjs --repo-root <p> --provision-result <p> [--drive-result <p>] [--report-result <p>] [--row-manifest <p>] [--confirm] [--no-stop-app] [--out <p>]
 Tear down the ui_review route's transient state and emit a side-effect ledger
 (Stage 5 of the ui_review route). Destructive steps (row drops, worktree
 removal, hosting-gist deletion) run ONLY with --confirm; the ledger is emitted
