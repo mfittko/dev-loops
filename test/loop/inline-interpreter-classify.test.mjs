@@ -71,6 +71,25 @@ const CASES = [
   ["gh pr comment 1 --body-file - <<'EOF'\nthe hook refuses cat <<EOF then `node -e 1`\nEOF", true],
   ["gh issue comment 1 --body-file - <<'EOF'\nsee `python3 -c x`\n```\ncat <<X\nhi\nX\n```\nEOF", true],
   ["git commit -F - <<'EOF'\nfix: refuse `node -e`\n\nmention: python3 - <<EOF\nEOF", true],
+  // issue 3786 B11: quoted text is inert in a pure pipeline of text readers; a quote that holds a separator is the case the raw split used to deny.
+  ["grep -rn \"node -e\" skills | head -5", false],
+  ["rg \"python3 -c\" docs | wc -l", false],
+  ["grep -nE \"x|node -e y\" skills | head -5", false],
+  ["rg \"a; python3 -c b\" docs | wc -l", false],
+  ["rg --pre x \"python3 -c\" docs | wc -l", true],
+  ["rg --pre=x \"python3 -c\" docs | wc -l", true],
+  ["rg --pre x \"python3 -c\" docs", true],
+  ["rg --pre-glob '*.gz' --pre x \"python3 -c\" docs | wc -l", true],
+  ["rg -z \"node -e\" docs | wc -l", true],
+  ["rg -nz \"node -e\" docs | wc -l", true],
+  ["rg -zA3 \"node -e\" docs | wc -l", true],
+  ["rg -0z \"x|node -e y\" docs | wc -l", true],
+  ["rg --search-zip \"node -e\" docs | head -5", true],
+  ["grep \"x\" f | node -e y", true],
+  ["grep \"node -e\" skills | head -5; node -e y", true],
+  ["grep -E \"x|node -e y\" skills && head -5 f", true],
+  ["grep -E \"x|node -e y\" skills; head -5 f", true],
+  ["grep -E \"x|node -e y\" skills || head -5 f", true],
 ];
 
 test("inline interpreter verdict table", () => {
