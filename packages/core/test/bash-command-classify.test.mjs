@@ -2360,3 +2360,11 @@ test("shellWriteTargets keeps a quoted leading `(` in an operand and reads the z
     assert.deepEqual(shellWriteTargets(`cd tmp && echo x ${op} ../src/a.mjs`), [w("src/a.mjs")], op);
   }
 });
+
+test("shellWriteTargets reads every output redirect base with a trailing `|` or `!` clobber mark", () => {
+  for (const op of [">>|", ">>&", ">&|", "&>|", "&>>|", ">>&|", ">!", "&>>!"]) {
+    assert.deepEqual(shellWriteTargets(`echo x ${op} src/a.mjs`), [w("src/a.mjs")], op);
+  }
+  assert.deepEqual(shellWriteTargets("echo x >| f; rm src/a.mjs"), [w("f"), w("src/a.mjs", "remove")]);
+  for (const command of ["echo x >&2", "echo x 2>&1", "echo x >&-"]) assert.deepEqual(shellWriteTargets(command), [], command);
+});

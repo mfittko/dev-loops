@@ -1260,95 +1260,89 @@ const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
 /** Flags a read-only command may carry and still be exempt; any other value that starts with `-` denies (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`). */
 const READ_ONLY_FLAGS = { grep: /^-n$/, rg: /^-n$/, "git grep": /^-n$/, wc: /^-l$/, head: /^-\d+$/, tail: /^-\d+$/, "git log": /^--author(?:=.*)?$/ };
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
+/** A raw first word that makes a segment a compound command, a pipeline modifier or a conditional instead of a simple command. */
+const COMPOUND_HEAD_RE = /^(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|coproc|time|repeat|foreach|!|\[\[)$/;
+
+/** `isPayloadWord` with `git -C dir` masked: `-C` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively. */
+const mergePayloadWord = (words, k) => isPayloadWord(receiverOf(words) === "git" ? words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : words, k);
+
 /**
- * Whether the command RUNS `merge-pr.mjs` (ADR 3727, amended by `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): a segment with a word, env value or redirect target that names the script runs it unless it is a bare read-only command: the command word is a listed tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep) with no path, the segment has no env-assignment word, and every flag is in `READ_ONLY_FLAGS`. A wrapper or launcher is never listed.
- * A segment with a `(` word after its command word or a redirect target that opens `(` is never exempt (`cat <script> > >(node)`).
- * A piped exempt segment stays exempt only when every later pipeline stage is itself a bare listed read-only command that opens no `(` command. A segment inside a `$(...)`, backtick or payload word is never exempt (`nested`), because its output can feed any command.
- * A command that can rebind a listed tool fails closed like an incomplete one: an unquoted `(` followed only by blanks and `)` (a function definition), a `function`, `alias`, `hash`, `enable`, `eval`, `source` or `.` head, or a zsh `functions[...]` or `aliases[...]` word, anywhere in the command.
+ * Whether a segment's words form a bare listed read-only command: the command word is a listed tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep) with no path,
+ * no word is an env assignment, every word is literal (no expansion character outside single quotes) and every flag is in `READ_ONLY_FLAGS`.
+ */
+function readOnlyCommand(words) {
+  const ws = words.filter((w) => !w.op && w.value);
+  if (!ws.length || ws.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || UNRESOLVABLE_WORD_RE.test(w.raw.replace(/'[^']*'/g, "")))) return false;
+  const vals = ws.map((w) => w.value);
+  let key = vals[0];
+  let g = 1;
+  if (key === "git") {
+    // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
+    while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
+    if (!READ_ONLY_GIT_SUBCOMMANDS.has(vals[g])) return false;
+    key = `git ${vals[g++]}`;
+  } else if (!READ_ONLY_TOOLS.has(key)) return false;
+  for (; g < vals.length && vals[g] !== "--"; g++) {
+    if (key === "git log" && vals[g] === "--author") g++; // a bare `--author` takes the next word as its value
+    else if (vals[g].startsWith("-") && !READ_ONLY_FLAGS[key]?.test(vals[g])) return false;
+  }
+  return true;
+}
+
+/**
+ * Whether a tokenized command is literal grammar: a list of simple commands joined by `;`, `&&`, `||` or a newline.
+ * A backtick, a `$(...)`, an unquoted paren or brace (group, subshell, function definition, process substitution, arithmetic, brace expansion),
+ * a `COMPOUND_HEAD_RE` first word, a `&`, a payload word, or a pipe into a stage that is not a `readOnlyCommand` voids it.
+ * `unquoted` is the command with its data quote spans blanked; a backslash escape outside them is removed before the paren and brace test.
+ */
+function literalGrammar(tok, unquoted) {
+  if (tok.ticks.length) return false;
+  return tok.segments.every((seg, k) => {
+    if (seg.sep === "&" || COMPOUND_HEAD_RE.test(seg.words[0]?.raw ?? "")) return false;
+    if (seg.pipedOut && !(tok.segments[k + 1] && readOnlyCommand(tok.segments[k + 1].words))) return false;
+    return seg.words.every((w, j) => !w.subs.length && !/[(){}]/.test(unquoted.slice(w.start, w.end).replace(/\\[\s\S]/g, "")) && !mergePayloadWord(seg.words, j));
+  });
+}
+
+/**
+ * Whether the command RUNS `merge-pr.mjs` (ADR 3727, amended by `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): a segment with a word, env value or redirect target that names the script runs it,
+ * unless the whole command is `literalGrammar` and the segment is a `readOnlyCommand`. A wrapper or launcher is never listed.
+ * Literal grammar allows only a list of simple commands joined by `;`, `&&`, `||` or a newline, and a pipe only into a `readOnlyCommand` stage (`rg -n x <script> | wc -l`).
+ * Any group, subshell, compound command, function definition, process or command substitution, backtick, `&` or payload word anywhere voids every exemption (fail closed).
+ * A segment inside a `$(...)`, backtick or payload word is never exempt (`nested`), because its output can feed any command.
+ * A command that can rebind a listed tool fails closed like an incomplete one: an unquoted `(` followed only by blanks and `)` (a function definition), a `function`, `alias`, `unalias`, `unfunction`, `hash`, `enable`, `eval`, `source` or `.` head, or any subscripted assignment word (`BASH_CMDS[cat]=`, zsh `commands[...]=`, `functions[...]=`, `galiases[...]=`), anywhere in the command.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
  * `sed` is not on the allowlist, so every `sed` form that names the script stays denied and the Read tool is the read path (`docs/decisions/3812-merge-owner-deny-names-read-tool.md`).
  * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, or a `cat` heredoc inside the one text-flag substitution of one root `git commit` segment, `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
- * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
  * @param {string} command @param {boolean} [nested] true for the text of a substitution or payload word @returns {boolean}
  */
 export function commandRunsMergeScript(command, nested = false) {
   const tok = tokenizeShellCommand(command);
   const failClosed = () => /merge-pr/.test(command.replace(/[\\"']/g, ""));
   if (tok.incomplete) return failClosed();
-  // Single-quoted text and double-quoted text with no substitution are data, so they are blanked before the `( )` test.
+  // Single-quoted text and double-quoted text with no substitution are data, so they are blanked before the paren tests.
   const unquoted = tok.spans.filter((s) => s.kind !== "double" || !/\$\(|`/.test(command.slice(s.start, s.end))).reduce((t, s) => t.slice(0, s.start) + " ".repeat(s.end - s.start) + t.slice(s.end), command);
-  const rebinds = (segs) => segs.some((seg) => { const { ws, i } = resolveCommandHead(seg.words); return /^(?:function|alias|hash|enable|eval|source|\.)$/.test(ws[i]?.value ?? "") || seg.words.some((w) => /^(?:functions|aliases)\[/.test(w.raw) || rebinds(w.subs.flatMap((sub) => sub.segments))); });
+  // Any subscripted assignment word (`BASH_CMDS[cat]=`, zsh `commands[`, `functions[`, `aliases[`, `galiases[`) can rebind a command, so every one fails closed.
+  const rebinds = (segs) => segs.some((seg) => { const { ws, i } = resolveCommandHead(seg.words); return /^(?:function|alias|unalias|unfunction|hash|enable|eval|source|\.)$/.test(ws[i]?.value ?? "") || seg.words.some((w) => /^[A-Za-z_]\w*\[[^\]]*\]\+?=/.test(w.raw) || rebinds(w.subs.flatMap((sub) => sub.segments))); });
   if (/\(\s*\)/.test(unquoted) || rebinds(tok.segments)) return failClosed();
-  // One segment rule: the command word is the first word after env assignments and shell keywords.
-  // `later` holds the pipeline stages after the segment; `asStage` asks only whether the segment is a bare listed read-only command.
-  const runs = (words, later = [], asStage = false, sub = nested) => {
-    const vals = [];
-    const lits = [];
-    const opens = [];
-    let open = false;
-    const targets = []; // redirect operator targets: `node < merge-pr.mjs` names the script
-    let envNamed = false;
-    let hasEnv = false;
+  const literal = !nested && literalGrammar(tok, unquoted);
+  const runs = (words) => {
+    let named = false;
     for (const w of words) {
-      if (w.op) { if (w.target) targets.push(w.target); continue; }
-      // An env-assignment word is never the command word, but it can still name the script (NODE_OPTIONS=--import=merge-pr.mjs).
-      if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) {
-        hasEnv = true;
-        // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
-        envNamed ||= w.value.includes("merge-pr");
-        continue;
-      }
-      const paren = !w.single && !w.double && !w.ansi && /^[<>]?\(/.test(w.value); // a quoted `(` is text
-      const v = (paren ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, "");
-      open ||= paren;
-      if (!v) continue;
-      vals.push(v);
-      // Literal: no substitution, and no expansion character or unquoted `(` outside single quotes. Only a raw word that itself starts with `(`, `<(` or `>(` loses its opener, so `''<(x` keeps it.
-      const bare = w.raw.replace(/^[<>]?\(+|\)+$/g, "");
-      lits.push(!w.subs.length && !UNRESOLVABLE_WORD_RE.test(bare.replace(/'[^']*'/g, "")) && !/\(/.test(bare.replace(/'[^']*'|"[^"]*"/g, "")));
-      opens.push(open);
-      open = false;
+      // A redirect target names the script too (`node < merge-pr.mjs`).
+      if (w.op) named ||= MERGE_SCRIPT_WORD_RE.test(w.target ?? "");
+      // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
+      else if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) named ||= w.value.includes("merge-pr");
+      // An unquoted leading `(`, `<(` or `>(` and a trailing `)` are stripped, so `(cat <script>)` names it; a quoted `(` is text.
+      else named ||= MERGE_SCRIPT_WORD_RE.test((!w.single && !w.double && !w.ansi ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, ""));
     }
-    const named = (v) => MERGE_SCRIPT_WORD_RE.test(v);
-    // A `(` word opens a new command inside the segment (the tokenizer does not split there): test the words after it as a head too.
-    const starts = [0, ...vals.flatMap((_, i) => (i > 0 && opens[i] ? [i] : []))];
-    // Literal allowlist: a segment that names the script runs it unless its command word is a bare read-only tool with no env-assignment word and only allowlisted flags.
-    const exempt = (h) => {
-      const tool = vals[h];
-      // A later `>(cmd)` or `<(cmd)` word or redirect target opens a command that can read the script (`cat x > >(node)`).
-      if (sub || hasEnv || tool.includes("/") || lits.slice(h).includes(false) || opens.slice(h + 1).includes(true) || targets.some((t) => /^[<>]?\(/.test(t))) return false;
-      let key = tool;
-      let g = h + 1;
-      if (tool === "git") {
-        // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
-        while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
-        if (!READ_ONLY_GIT_SUBCOMMANDS.has(vals[g])) return false;
-        key = `git ${vals[g++]}`;
-      } else if (!READ_ONLY_TOOLS.has(tool)) return false;
-      for (; g < vals.length && vals[g] !== "--"; g++) {
-        if (key === "git log" && vals[g] === "--author") g++; // a bare `--author` takes the next word as its value
-        else if (vals[g].startsWith("-") && !READ_ONLY_FLAGS[key]?.test(vals[g])) return false;
-      }
-      return true;
-    };
-    if (asStage) return vals.length > 0 && !opens.includes(true) && exempt(0);
-    // An exempt segment piped onward stays exempt only when every later stage is a bare listed read-only command (`cat x | node` runs it).
-    const pipeSafe = later.every((s) => runs(s.words, [], true));
-    return starts.some((s) => {
-      let h = s;
-      while (h < vals.length && SHELL_KEYWORD_RE.test(vals[h])) h++;
-      return h < vals.length && (envNamed || vals.slice(h).some(named) || targets.some(named)) && !(exempt(h) && pipeSafe);
-    });
+    return named && !(literal && readOnlyCommand(words));
   };
   const dataBodies = new Set(dataHeredocs(tok.segments, "cat|tee|jq"));
-  const walk = (segments, sub = nested) => segments.some((seg, k) => {
+  const walk = (segments) => segments.some((seg) => {
     // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727 unless it is data (ADR 3786), extend the tokenizer when a lane shows it.
     if (seg.heredocs.some((h) => !dataBodies.has(h) && /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
-    // `git -C dir` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively: mask it so the words after it are not payload.
-    const pw = receiverOf(seg.words) === "git" ? seg.words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : seg.words;
-    const later = [];
-    for (let j = k; segments[j].pipedOut && segments[j + 1]; j++) later.push(segments[j + 1]);
-    return runs(seg.words, later, false, sub) || seg.words.some((w, k) => (isPayloadWord(pw, k) && commandRunsMergeScript(w.value, true)) || walk(w.subs.flatMap((x) => x.segments), true));
+    return runs(seg.words) || seg.words.some((w, k) => (mergePayloadWord(seg.words, k) && commandRunsMergeScript(w.value, true)) || walk(w.subs.flatMap((x) => x.segments)));
   });
   // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
   return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1), true)) || walk(tok.segments);
@@ -1663,9 +1657,9 @@ export function tokenizeShellCommand(command) {
       i += len;
       endWord();
     };
-    // An unquoted redirect operator (`>`, `>>`, `>|`, `>&`, `<`, `<>`, `<&`, `&>`, `&>>`, the zsh clobber forms `>!`, `>>!`, `&>!`, `&>>!`, with leading fd digits) is one operator word that absorbs its target: the rest of the word or the next word.
+    // An unquoted redirect operator (an output base `>`, `>>`, `&>`, `&>>`, `>&` or `>>&` with an optional `|` or zsh `!` clobber mark, or an input `<`, `<>`, `<&`, with leading fd digits) is one operator word that absorbs its target: the rest of the word or the next word.
     const redirect = () => {
-      const bare = /^(?:&>>?!?|>[|&]|>>?!?|<[>&]?)/.exec(command.slice(i, i + 4))[0];
+      const bare = /^(?:(?:&>>?|>>?&?)[|!]?|<[>&]?)/.exec(command.slice(i, i + 4))[0];
       const fd = word && bare[0] !== "&" && !word.single && !word.double && !word.ansi && /^\d+$/.test(word.value) && command.slice(word.start, i) === word.value ? word : null;
       if (fd) word = null;
       else endWord();

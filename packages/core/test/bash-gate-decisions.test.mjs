@@ -1045,6 +1045,30 @@ const MERGE_RUN_FORMS = [
   `cat ${MERGE_PATH} >(node)`,
   `rg -n x ${MERGE_PATH} > >(bash)`,
   `head -20 ${MERGE_PATH} 1> >(node)`,
+  // A group or compound command piped as a whole into a stage outside the allowlist pipes every segment inside it.
+  `{ cat ${MERGE_PATH}; } | node`,
+  `{ cat ${MERGE_PATH}; } |& node`,
+  `(cat ${MERGE_PATH}; true) | node`,
+  `if true; then cat ${MERGE_PATH}; fi | node`,
+  `for f in x; do cat ${MERGE_PATH}; done | node`,
+  `while read; do cat ${MERGE_PATH}; done < x | node`,
+  // Any subscripted assignment can rebind a listed tool; `x[1]=y` is an accepted over-deny.
+  `BASH_CMDS[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
+  `commands[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
+  `galiases[cat]=node; cat ${MERGE_PATH}`,
+  `x[1]=y; cat ${MERGE_PATH}`,
+  // The exemption needs literal grammar: each construct below voids it, also with no pipe into a non-read-only stage.
+  `{ cat ${MERGE_PATH}; }`,
+  `(cat ${MERGE_PATH})`,
+  `f() { :; }; cat ${MERGE_PATH}`,
+  `cat $(echo ${MERGE_PATH})`,
+  `cat <(cat ${MERGE_PATH})`,
+  `if true; then cat ${MERGE_PATH}; fi`,
+  `cat ${MERGE_PATH} | tee /dev/null`,
+  `bash -c 'cat ${MERGE_PATH}'`,
+  // An accepted over-deny: a segment that names the script only in an env word or a redirect target.
+  `X=${MERGE_PATH}`,
+  `<${MERGE_PATH}`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
