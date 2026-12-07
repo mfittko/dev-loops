@@ -633,7 +633,7 @@ test("#2381: the refusal text for an open defect (non-question) thread names the
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, /1 open defect thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close/i);
+    assert.match(result.stderr, /1 open defect thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head/i);
     assert.doesNotMatch(result.stderr, /rerun close-gate-findings/i);
     assert.doesNotMatch(result.stderr, /question thread\(s\)/i);
   } finally {

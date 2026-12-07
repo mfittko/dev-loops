@@ -29,7 +29,7 @@ const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judg
 const open = { severity: "medium", angle: "correctness", summary: "unchecked input", judgeDisposition: "act", judgeRationale: "fix it", remedyKind: "code" };
 
 // Runs the real entry point against a stubbed gh. `markers` lists the gates whose clean verdict comment sits at HEAD.
-async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open] }) {
+async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = "clean", ledgerBody } ) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-repo-"));
   const originalPath = process.env.PATH;
@@ -41,7 +41,7 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
     const noFanout = real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false");
     await writeFile(path.join(root, ".devloops"), noFanout.replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n"), "utf8");
     const ledger = path.join(root, "ledger.json");
-    await writeFile(ledger, JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: "clean", overallVerdict: "clean", loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
+    await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, ...(gate === "pre_approval_gate" ? { executionMode: "fanout_fanin" } : {}), loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
     const nodes = [threadNode("T-def", 801, deferred, "defer"), threadNode("T-open", 802, open, "act")];
     const comments = markers.map((g) => ({ id: g === "draft_gate" ? 1 : 2, body: renderGateReviewCommentBody({ gate: g, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }));
     const calls = [];
@@ -97,6 +97,7 @@ test("3868: the same-head clean pre_approval_gate repost where gate entry is for
   assert.equal(error, undefined, error?.message);
   assert.equal(out.ok, true);
   assert.equal(out.action, "noop");
+  assert.equal(out.executionMode, "fanout_fanin");
   assert.equal(out.headSha, HEAD);
   assert.equal(reviewWrites(calls).length, 0);
   assert.equal(out.closeError, undefined);
@@ -120,10 +121,22 @@ test("3868: the pre_approval_gate repost keeps the gate-entry refusal for anothe
   }
 });
 
+test("3868: the close-only refusal carries the ledger reason for a malformed ledger and a findings_present ledger of this head", async () => {
+  const malformed = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], ledgerBody: "{not json" });
+  assert.equal(malformed.out, undefined);
+  assert.match(malformed.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: .+/);
+  const failing = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], ledgerVerdict: "findings_present" });
+  assert.equal(failing.out, undefined);
+  assert.match(failing.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the ledger verdict is findings_present/);
+  assert.equal(reviewWrites(failing.calls).length, 0);
+});
+
+// The fixture disables fan-out enforcement and the round cap: a same-head repost posts no review round, so neither the cap nor fan-out evidence can apply to it.
 test("3868: the same-head clean draft_gate repost on a draft PR is not refused and closes the deferred thread at the same head", async () => {
   const { out, error, nodes } = await repost({ gate: "draft_gate", draft: true, markers: ["draft_gate"], findings: [deferred] });
   assert.equal(error, undefined, error?.message);
   assert.equal(out.ok, true);
+  assert.ok(out.action);
   assert.equal(out.headSha, HEAD);
   assert.equal(out.closeError, undefined);
   assert.equal(out.gateClose.deferredResolved, 1);

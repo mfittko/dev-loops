@@ -128,13 +128,13 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
   }
   if (other > 0) {
     // A judge-rejected or judge-deferred medium or low, and an evidence-only
-    // judge act, is closed by the close of the next clean gate verdict post (ADR 0144). An
+    // judge act, is closed by the close of the same-head clean gate verdict post (ADR 0144). An
     // act thread closes through the fixed-act close at that post once
     // its fix is pushed; an unjudged thread needs a judge rerun. Only a
     // judge-rejected high is cleared by neither remedy and stays on the
     // operator path.
     reasons.push(
-      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or the fix is pushed (the fixed-act close resolves a fixed act thread; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs; a judge-rejected high is cleared by neither and needs an operator decision`,
+      `${other} open defect thread(s) (high/medium/low): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred or rejected a medium or low (ADR 0144), disposed it act with an evidence-only remedy, or disposed it act with a pr_body remedy once the PR-body edit is applied (the fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head; a gate fix pass resolves no thread); an unjudged thread needs a judge rerun, except a pr_body act thread, which that close closes after the PR-body edit once the live body digest differs; a judge-rejected high is cleared by neither and needs an operator decision`,
     );
   }
   if (reasons.length === 0) {
@@ -143,7 +143,7 @@ export function describeUnresolvedGateThreadReasons(breakdown, fallbackCount) {
     // own distinct message — this is a defensive fallback for a breakdown
     // that somehow undercounts the reported total, never expected in normal
     // operation.
-    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route resolves every gate-authored thread through its defer, reject, fixed-act, evidence-only or PR-body act close`);
+    reasons.push(`${fallbackCount} unresolved gate-authored review thread(s): the close that the same-head clean gate verdict post runs through the dev-loop gate route closes the defer, reject, evidence-only and pr_body threads; the fixed-act close runs at the next clean gate verdict post at a newer head`);
   }
   return reasons.join("; ");
 }

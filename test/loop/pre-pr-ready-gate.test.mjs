@@ -371,7 +371,7 @@ test("#1584 reproduction: a draft_gate with a clean verdict + an unresolved nice
   // remedy text — the old assertion above (matching only /close-gate-findings/)
   // could not tell the two apart, since the question remedy text also
   // contains that substring.
-  assert.match(stderrParsed.error, /1 open defect thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close/i);
+  assert.match(stderrParsed.error, /1 open defect thread\(s\).*same-head clean gate verdict post runs through the dev-loop gate route closes it once the judge has deferred.*fixed-act close of a fixed act thread runs at the next clean gate verdict post at a newer head/i);
   assert.doesNotMatch(stderrParsed.error, /question thread\(s\)/i);
 });
 

@@ -3332,13 +3332,22 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     if (gateActionForbidden) {
       // Close-only repost (issue 3868): a clean pre_approval_gate repost over this head's clean marker, with that head's ledger, posts nothing and lets closeGateThreadsOfCleanPost close the open gate threads.
-      const closeOnlyLedger = options.gate === "pre_approval_gate" && options.verdict === "clean" && coordination.preApprovalGate?.currentHeadClean === true
-        ? await loadMatchingFindingsLedger(options, canonicalHeadSha).catch(() => null)
-        : null;
-      if (closeOnlyLedger) {
-        return { ok: true, action: "noop", reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
+      const closeOnlyCandidate = options.gate === "pre_approval_gate" && options.verdict === "clean" && coordination.preApprovalGate?.currentHeadClean === true;
+      let closeOnlyRefusal = "";
+      if (closeOnlyCandidate) {
+        try {
+          const closeOnlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
+          if (closeOnlyLedger && closeOnlyLedger.verdict === "clean" && (closeOnlyLedger.overallVerdict ?? "clean") === "clean") {
+            return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
+          }
+          closeOnlyRefusal = closeOnlyLedger ? `the ledger verdict is ${closeOnlyLedger.verdict}/${closeOnlyLedger.overallVerdict ?? "unset"}, not clean` : "no --findings-ledger was given";
+        } catch (ledgerError) {
+          closeOnlyRefusal = ledgerError.message;
+        }
       }
-      throw buildGateEntryRefusalError({ options, coordination, env });
+      const refusal = buildGateEntryRefusalError({ options, coordination, env });
+      if (closeOnlyRefusal) refusal.message += ` (close-only repost refused: ${closeOnlyRefusal})`;
+      throw refusal;
     }
     // Post-time fan-out evidence enforcement: refuse an under-qualified inline
     // verdict here, before it is posted, for every verdict value. No override
