@@ -550,16 +550,17 @@ function decideBashGateDenyUnmarked(facts) {
     };
   }
 
-  // COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc Copilot review requests — raw `gh api` writes
-  // to pulls/<n>/requested_reviewers, or a bare `/copilot` / `/copilot re-review` comment summon on the
-  // target repo. Actor-independent: request Copilot via scripts/github/request-copilot-review.mjs.
+  // COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests (raw `gh api` writes to
+  // pulls/<n>/requested_reviewers for any login, or a bare `/copilot` comment summon) are denied for every actor.
+  // Copilot: request-copilot-review.mjs. Human reviewer: `gate offer-human-handoff --request-review` (orchestrator-owned).
   if (inManagedRepo && (commandContainsCopilotRequestBypass(command, managedSlug) || commandContainsCopilotSummonComment(command))) {
     return {
       ruleId: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
       reason:
         "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot " +
-        "via scripts/github/request-copilot-review.mjs. Request a human reviewer via " +
-        "`gate offer-human-handoff --request-review <login>`. Do not write requested_reviewers or post a literal " +
+        "via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via " +
+        "`dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` " +
+        "after operator confirmation. Do not write requested_reviewers or post a literal " +
         "/copilot comment.",
     };
   }
