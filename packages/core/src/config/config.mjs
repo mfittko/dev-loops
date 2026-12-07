@@ -302,20 +302,22 @@ export const ValidationConfig = z
   .describe("Validation resolution: gate mode, optional full command, and a path-to-command map. Only the `.devloops` family file is read; the key has no effect in `.pi/dev-loop/defaults.*`. Requires a dev-loops CLI that knows the `validation` key.");
 
 // A tier's match conditions: EVERY changed file's kind must be in `kinds`
-// (when set) AND the change must stay within `maxFiles`/`maxLines` (when
-// set). At least one condition is required — a bare `{}` would match every
-// diff unconditionally, which is never the intent of an explicit tier entry.
+// (when set), EVERY changed file must sit inside `paths` (when set) AND the
+// change must stay within `maxFiles`/`maxLines` (when set). At least one
+// condition is required — a bare `{}` would match every diff unconditionally,
+// which is never the intent of an explicit tier entry.
 const GateTierMatch = z
   .strictObject({
     kinds: z.array(GateTierMatchKind).min(1).describe("Changed-file kinds this tier matches; every changed file's classifyFile() kind must be in this set.").optional(),
+    paths: z.array(z.string().trim().min(1)).min(1).describe("Glob patterns; the tier matches only when every changed file sits inside one of them and no changed file touches a risk path (the shipped denylist plus localImplementation.lightMode.riskPaths).").optional(),
     maxFiles: z.number().int().min(1).describe("Match only when the change touches at most this many files.").optional(),
     maxLines: z.number().int().min(1).describe("Match only when the change stays within this many changed lines.").optional(),
   })
   .superRefine((match, ctx) => {
-    if (match.kinds === undefined && match.maxFiles === undefined && match.maxLines === undefined) {
+    if (match.kinds === undefined && match.paths === undefined && match.maxFiles === undefined && match.maxLines === undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
-        message: "match must set at least one of kinds, maxFiles, maxLines",
+        message: "match must set at least one of kinds, paths, maxFiles, maxLines",
       });
     }
   });
@@ -536,11 +538,11 @@ function rejectInvalidFanoutSizeTiers(val, ctx) {
 // Fail-closed PR size budget (see check-size-budget.mjs's pure computation).
 // `patterns` classifies a changed file into t1/t3 by path glob; the default
 // tier is implicit (no `patterns`). `sliceHardLoc` (t1 only) caps the T1-slice
-// LOC, not the whole-PR LOC. Per-tier softLoc/waiverLoc on t1/t3 and
-// sliceHardLoc on t3 are not honored by computeSizeBudget yet, so they are
-// parked OUT of the schema rather than shipped as inert accepted-but-ignored
-// knobs; only the default tier's softLoc/waiverLoc and t1's sliceHardLoc drive
-// the outcome.
+// LOC, not the whole-PR LOC. t3's softLoc/waiverLoc replace the default
+// thresholds only when every logic LOC of the diff sits in t3. Per-tier
+// softLoc/waiverLoc on t1 and sliceHardLoc on t3 are not honored by
+// computeSizeBudget, so they stay OUT of the schema rather than shipping as
+// inert accepted-but-ignored knobs.
 const SizeTierConfig = z.strictObject({
   patterns: z.array(z.string().trim().min(1)).optional().describe("Glob-style path patterns; a changed file matching one resolves to this tier."),
   softLoc: z.number().int().positive().nullable().optional().describe("Escalate above this many logic LOC; null disables the soft threshold for this tier."),
@@ -551,7 +553,7 @@ const SizeTierConfig = z.strictObject({
 const SizeTiersConfig = z.strictObject({
   default: SizeTierConfig.omit({ patterns: true, sliceHardLoc: true }).default({ softLoc: 400, waiverLoc: 1500 }).describe("Fallback tier applied to every changed file that matches no t1/t3 pattern."),
   t1: SizeTierConfig.omit({ softLoc: true, waiverLoc: true }).optional().describe("Risk-slice tier (money/auth/shared/ungated paths). Empty by default — a repo defines its own patterns; the T1 slice is computed separately from whole-PR LOC."),
-  t3: SizeTierConfig.pick({ patterns: true }).optional().describe("Relaxed tier (e.g. scaffold/template clones). Empty by default — a repo defines its own patterns; the absolute ceiling still applies. Per-tier soft/waiver thresholds are not yet honored (Phase 1)."),
+  t3: SizeTierConfig.pick({ patterns: true, softLoc: true, waiverLoc: true }).optional().describe("Relaxed tier (e.g. scaffold/template clones). Empty by default — a repo defines its own patterns; the absolute ceiling still applies. softLoc/waiverLoc replace the default thresholds only when every logic LOC of the diff falls in t3."),
 });
 
 const SizePlanningBandConfig = z.strictObject({
@@ -3142,9 +3144,15 @@ export function resolveGateTier(config, gate, { changedFiles, filesChanged, line
   if (kinds.some((k) => k === "unknown")) {
     return { tier: null, angles: null, reason: "unclassifiable_file" };
   }
+  // Read from the raw block so a disabled light mode still keeps its riskPaths.
+  const riskPaths = (config?.localImplementation?.lightMode?.riskPaths ?? []).filter((p) => typeof p === "string" && p.trim().length > 0);
   const matched = tiers.find((t) => {
     const match = t.match ?? {};
     if (Array.isArray(match.kinds) && !kinds.every((k) => match.kinds.includes(k))) return false;
+    if (Array.isArray(match.paths)) {
+      if (!changedFiles.every((f) => match.paths.some((p) => matchesGlob(String(f).replace(/\\/g, "/"), p)))) return false;
+      if (touchesRiskPath(changedFiles, riskPaths)) return false;
+    }
     if (typeof match.maxFiles === "number" && filesChanged > match.maxFiles) return false;
     if (typeof match.maxLines === "number" && linesChanged > match.maxLines) return false;
     return true;

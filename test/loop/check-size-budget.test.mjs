@@ -497,6 +497,51 @@ test("t3 tier: a file matching a configured t3 pattern resolves its LOC under ti
   assert.equal(result.tierLogicLoc.default, 0);
 });
 
+const t3Config = (t3) => ({ ...SIZE_CONFIG, tiers: { ...SIZE_CONFIG.tiers, t3: { patterns: ["src/scaffold/*"], ...t3 } } });
+
+test("t3 thresholds: 900 logic LOC all in t3 with t3.softLoc 1000 passes", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
+    numstatOutput: numstatZ([[900, 0, "src/scaffold/widget.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 1000, waiverLoc: 1800 }),
+  });
+  assert.equal(result.outcome, "pass");
+  assert.equal(result.thresholds.t3.softLoc, 1000);
+});
+
+test("t3 thresholds: all-t3 above t3.waiverLoc blocks as waivable; a waiver lifts it", () => {
+  const input = {
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
+    numstatOutput: numstatZ([[1200, 0, "src/scaffold/widget.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 1000, waiverLoc: 1100 }),
+  };
+  const blocked = computeSizeBudget(input);
+  assert.equal(blocked.outcome, "block");
+  assert.ok(blocked.reasons.some((r) => r.includes("t3.waiverLoc")));
+  assert.equal(computeSizeBudget({ ...input, waived: true }).waiver.defaultValid, true);
+});
+
+test("t3 thresholds: a mixed diff uses the default thresholds on the whole diff", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\nM\tsrc/other.mjs\n",
+    numstatOutput: numstatZ([[900, 0, "src/scaffold/widget.mjs"], [10, 0, "src/other.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 1000, waiverLoc: 1800 }),
+  });
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
+});
+
+test("t3 thresholds: absoluteHardLoc still blocks an all-t3 diff with no waiver", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
+    numstatOutput: numstatZ([[2100, 0, "src/scaffold/widget.mjs"]]),
+    sizeConfig: t3Config({ softLoc: 3000, waiverLoc: 4000 }),
+    waived: true,
+  });
+  assert.equal(result.outcome, "block");
+  assert.equal(result.waivable, false);
+});
+
 test("tierLogicLoc reconciles with wholeLogicLoc across tiers under a fractional testDiscount", () => {
   // Two test-only files, each contributing testDiscount(0.25) * 2 lines = 0.5
   // logic LOC — one in the default tier, one in t1 (src/billing/*). Rounding

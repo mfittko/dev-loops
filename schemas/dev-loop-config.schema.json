@@ -520,6 +520,15 @@
                         },
                         "description": "Changed-file kinds this tier matches; every changed file's classifyFile() kind must be in this set."
                       },
+                      "paths": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": "Glob patterns; the tier matches only when every changed file sits inside one of them and no changed file touches a risk path (the shipped denylist plus localImplementation.lightMode.riskPaths)."
+                      },
                       "maxFiles": {
                         "type": "integer",
                         "minimum": 1,
@@ -772,6 +781,15 @@
                           ]
                         },
                         "description": "Changed-file kinds this tier matches; every changed file's classifyFile() kind must be in this set."
+                      },
+                      "paths": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": "Glob patterns; the tier matches only when every changed file sits inside one of them and no changed file touches a risk path (the shipped denylist plus localImplementation.lightMode.riskPaths)."
                       },
                       "maxFiles": {
                         "type": "integer",
@@ -1026,6 +1044,15 @@
                         },
                         "description": "Changed-file kinds this tier matches; every changed file's classifyFile() kind must be in this set."
                       },
+                      "paths": {
+                        "minItems": 1,
+                        "type": "array",
+                        "items": {
+                          "type": "string",
+                          "minLength": 1
+                        },
+                        "description": "Glob patterns; the tier matches only when every changed file sits inside one of them and no changed file touches a risk path (the shipped denylist plus localImplementation.lightMode.riskPaths)."
+                      },
                       "maxFiles": {
                         "type": "integer",
                         "minimum": 1,
@@ -1147,7 +1174,7 @@
                   "additionalProperties": false
                 },
                 "t3": {
-                  "description": "Relaxed tier (e.g. scaffold/template clones). Empty by default — a repo defines its own patterns; the absolute ceiling still applies. Per-tier soft/waiver thresholds are not yet honored (Phase 1).",
+                  "description": "Relaxed tier (e.g. scaffold/template clones). Empty by default — a repo defines its own patterns; the absolute ceiling still applies. softLoc/waiverLoc replace the default thresholds only when every logic LOC of the diff falls in t3.",
                   "type": "object",
                   "properties": {
                     "patterns": {
@@ -1157,6 +1184,30 @@
                         "type": "string",
                         "minLength": 1
                       }
+                    },
+                    "softLoc": {
+                      "description": "Escalate above this many logic LOC; null disables the soft threshold for this tier.",
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
+                    },
+                    "waiverLoc": {
+                      "description": "Block (waiver required) above this many logic LOC, up to absoluteHardLoc; null disables the waiver threshold for this tier.",
+                      "anyOf": [
+                        {
+                          "type": "integer",
+                          "exclusiveMinimum": 0
+                        },
+                        {
+                          "type": "null"
+                        }
+                      ]
                     }
                   },
                   "additionalProperties": false

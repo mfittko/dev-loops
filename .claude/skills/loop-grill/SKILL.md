@@ -227,7 +227,7 @@ Replace `grill-clean` with `N unresolved items` when unresolved gaps remain.
 
 ## Step 5 — Emit verdict
 
-Before emitting the verdict for a tracker-first or PR-body grill whose semantic pass ran (Steps 2–4), verify the write-back contract and fail closed if any check fails — stop and report the specific violation instead of emitting a verdict. Check 6 is the one exception: when it fails, emit `N unresolved items` instead of stopping:
+Before emitting the verdict for a tracker-first or PR-body grill whose semantic pass ran (Steps 2–4), verify the write-back contract and fail closed if any check fails — stop and report the specific violation instead of emitting a verdict. Checks 6 and 7 are the exceptions: when one fails, emit `N unresolved items` instead of stopping:
 
 1. The rewritten description has no `Refinement notes` / `Grill findings` / rationale narrative section. (Applies only when the body was rewritten — i.e. at least one gap was filled.)
 2. The rewritten description has no unresolved "suggested … or …" / "option A or B" marker for a gap this run decided. (Applies only when the body was rewritten.)
@@ -235,6 +235,7 @@ Before emitting the verdict for a tracker-first or PR-body grill whose semantic 
 4. A `🔬 Grill / refinement results` comment was actually posted. (Applies to every semantic pass, skip this check only for the provenance-recorded zero-iteration `grill_clean` path from Step 1, which has no rationale to post; a zero-gap semantic pass still MUST post one.)
 5. On an issue, a `grill-clean` results comment has the `simplicity-review: <n> findings, <n> corrected, <n> rejected` line with findings equal to corrected plus rejected. Never emit `grill-clean` without it.
 6. The results comment names no open watchpoint, unconfirmed claim or open question (`GRILL-SUBLOOP-HONEST-HANDOFF`). Never emit `grill-clean` while it does. Emit `N unresolved items` instead.
+7. A stand-in issue (a body that delivers a stand-in for deferred work, per the stand-in delivery mode in [Gate review sub-loop](../docs/gate-review-sub-loop-contract.md)) carries a `## Gate plan` section with every field: `Class per slice` (durable, seam or disposable), `Disposable globs` (the exact `match.paths` and `t3` entries the first PR adds to `.devloops`), `Seam paths`, `Persistence paths` (the `localImplementation.lightMode.riskPaths` globs), `Light review`, `Replacement`, `Decision` and `Size per class`. Never emit `grill-clean` while one is missing. Recovery: add the missing fields to the body and re-run the grill.
 
 After write-back (and, for tracker-first or PR-body, after the above verification passes), emit the verdict line to stdout:
 
