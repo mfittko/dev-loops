@@ -670,8 +670,9 @@ test("a checkout with scripts/run-bun-test.mjs gets one test-runner sentence in 
     const pi = await emit({ harness: "pi" });
     assert.match(claude.workOrder.executionRules.validation, /dev-loops-run --repo-root <checkout> scripts\/run-bun-test\.mjs <files>/);
     assert.match(claude.workOrder.executionRules.validation, /never `bun test` or `node --test`/);
-    assert.match(pi.workOrder.executionRules.validation, /scripts\/run-bun-test\.mjs <files>/);
+    assert.ok(pi.workOrder.executionRules.validation.includes("test files run only through `node scripts/run-bun-test.mjs <files>`, never `bun test` or `node --test`"));
     assert.doesNotMatch(pi.workOrder.executionRules.validation, /dev-loops-run/);
+    assert.ok(!pi.workOrder.executionRules.validation.includes("<dev-loops-package-root>"));
     for (const unit of [claude, pi]) {
       const text = await readFile(unit.promptPath, "utf8");
       assert.ok(text.includes(unit.workOrder.executionRules.validation), "the rendered Validation line carries the sentence");
