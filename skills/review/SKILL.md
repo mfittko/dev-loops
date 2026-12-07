@@ -48,8 +48,9 @@ steps 1 to 3 and step 4 up to the ledger write, dispatches the `review` agents, 
 typed round result without the act-list path, the spec-authority identity path and the judge
 summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`). The `dev-loop` agent
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
-`upsert-checkpoint-verdict.mjs` post and the submit choice. In the main session
-this skill dispatches the `review` agents directly.
+`upsert-checkpoint-verdict.mjs` post, then hands back. The main session makes the interactive submit choice.
+
+In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator with `loop startup --pr <n> --review` (add `--auto` when given) and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, drafts the human-style opener file under `tmp/` and hands back the review URL, the opener path and the exact submit command. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
 
 1. **Phase 1 — context-builder.** `node scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
@@ -181,7 +182,7 @@ this skill dispatches the `review` agents directly.
    never blocks and never becomes gate evidence — running it is optional, not
    part of this skill's own procedure.
 5. **Phase 4 — submit choice.**
-   - **Interactive:** post `--submit pending` first, then present `AskUserQuestion`.
+   - **Interactive:** the coordinator posts `--submit pending` first, then the main session presents `AskUserQuestion`.
      Every submit choice re-runs `upsert-checkpoint-verdict.mjs --gate review` (repeating the Phase 3.5 judge flags of the first post)
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
