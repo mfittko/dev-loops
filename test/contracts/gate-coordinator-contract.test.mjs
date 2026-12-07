@@ -248,6 +248,7 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post."));
   assert.ok(content.includes("It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt"));
   assert.ok(!content.includes("In the main session this skill dispatches the `review` agents directly."));
+  assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
 });
 
 test("the dev-loop agent reads only the gate coordinator's typed round result", async () => {
