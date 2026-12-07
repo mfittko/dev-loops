@@ -704,20 +704,25 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
   const pullsGateUnit = typeof prompt === "string" && /pull-work-order/.test(prompt) && GATE_UNIT_TOKEN_RE.test(prompt);
   // The main session reads no execution index and has no standalone-judge exemption (ADR 3876).
   const mainSession = !callerAgentType && gateChild && pullsGateUnit;
-  if (mainSession || (caller === DEV_LOOP_AGENT_TYPE && gateChild &&
-    ((target === "judge" && !isStandaloneReviewJudgePointer(prompt, judgeWorkOrderRef)) || (pullsGateUnit && target !== "judge")))) {
+  if (mainSession) {
     return {
       decision: "deny",
-      reason: mainSession
-        ? withHookMarker("GATE_COORDINATOR_REQUIRED",
-          `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
-          "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
-          "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command.",
-          MAIN_SESSION_REVIEW_FORM)
-        : withHookMarker("GATE_COORDINATOR_REQUIRED",
-          `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
-          "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
-          dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
+      reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
+        `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
+        "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
+        "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
+        "A prose brief that only quotes a work-order ref or execution identity is denied too: pass the text by file path or remove the token.",
+        MAIN_SESSION_REVIEW_FORM),
+    };
+  }
+  if (caller === DEV_LOOP_AGENT_TYPE && gateChild &&
+    ((target === "judge" && !isStandaloneReviewJudgePointer(prompt, judgeWorkOrderRef)) || (pullsGateUnit && target !== "judge"))) {
+    return {
+      decision: "deny",
+      reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
+        `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the dev-loop coordinator. ` +
+        "Dispatch one `gate-coordinator` agent for the gate round; it dispatches the round's review and judge agents and returns the typed round result." +
+        dispatchDiagnostic(prompt, target, judgeWorkOrderRef)),
     };
   }
   if (caller !== GATE_COORDINATOR_AGENT_TYPE) return ALLOW;

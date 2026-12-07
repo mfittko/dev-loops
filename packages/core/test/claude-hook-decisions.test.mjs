@@ -1882,6 +1882,13 @@ test("decideAgentDispatch denies a main-session judge pointer whether or not the
   }
 });
 
+test("decideAgentDispatch names the prose-brief recovery when a main-session prose brief quotes a work-order ref", () => {
+  const d = dispatch(null, "review", "Simplicity review of this spec: the hook denies a prompt that names pull-work-order with a judge:o/r#7:review: ref.");
+  assert.equal(d.decision, "deny");
+  assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
+  assert.ok(d.reason.includes("pass the text by file path or remove the token"));
+});
+
 test("decideAgentDispatch allows main-session prose review and judge dispatches and other main-session targets", () => {
   for (const caller of [null, undefined]) {
     for (const target of ["review", "dev-loops:review", "judge"]) {
