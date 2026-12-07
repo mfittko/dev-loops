@@ -75,7 +75,7 @@ The standalone `review` gate is outside this rule's scope, with one exception. O
 and the ledger write. The gate-coordinator runs no judge phase, so the typed result omits the act-list path,
 the spec-authority identity path and the judge summary. The dev-loop
 coordinator then runs Phase 3.5 (`REVIEW-GATE-JUDGE-PHASE`) before it posts the verdict (`--submit pending`, or
-`--submit comment --auto` on an `--auto` run) and hands back the review URL, the opener path and the submit command.
+`--submit comment --auto` on an `--auto` run) and, on an interactive run, hands back the review URL, the opener path and the submit command.
 The interactive submit choice stays with the main session, which dispatched the coordinator, as `skills/review/SKILL.md` states.
 
 ### Base refresh before a gate round

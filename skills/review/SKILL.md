@@ -50,7 +50,7 @@ summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
 `upsert-checkpoint-verdict.mjs` post, then hands back. The main session makes the interactive submit choice.
 
-In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator with `loop startup --pr <n> --review` (add `--auto` when given) and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, drafts the human-style opener file under `tmp/` and hands back the review URL, the opener path and the exact submit command. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
+In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, drafts the human-style opener file under `tmp/` and, on an interactive run, hands back the review URL, the opener path and the exact submit command. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
 
 1. **Phase 1 — context-builder.** `node scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
@@ -187,10 +187,10 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
      comments and the review id; never create a second review.
-     - **Human-style review (list first, recommended):** draft a short, human-readable
+     - **Human-style review (list first, recommended):** the coordinator drafted a short, human-readable
        opener from the round's `act` findings (on a judged round also the `defer`
-       findings, as one optional follow-up line), write it to a tmp file and show it
-       in the choice. The operator accepts it, edits it, or picks another mode. Then
+       findings, as one optional follow-up line) and wrote it to the tmp file its hand-back names.
+       The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
        run `--submit <comment|approve> --human-opener-file <path> --interactive-confirm`.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
