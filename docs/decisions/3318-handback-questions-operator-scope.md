@@ -18,8 +18,10 @@ The free-text open question of the compact relay packet becomes an optional type
 
 `validateCoordinatorHandback` refuses a packet whose `openQuestions` is not an array, or holds an entry with an empty `question` or a `scope` outside the list (`question_not_operator_scope`). Its `recovery` tells the coordinator to answer the question from the contracts, name the source in the evidence links and continue. The coordinator applies `MAIN-AGENT-OPERATOR-QUESTION-SCOPE` before a question leaves its lane.
 
+The gate round `questions[]` report of [ADR 0345](0345-a-question-never-blocks.md) stays a separate hand-back item and is not an `openQuestions` entry.
+
 Rejected: a `selfAnswered` entry type (the orchestrator would read it and act on nothing; the answer belongs in the coordinator's action and evidence), a free-text rule-ID field (every question would cite the rule and pass), a hook that scans the hand-back text for question marks (heuristic, and it touches the vendored hook bundle), and a rule that lets a coordinator continue past a question only a PR mutation could answer (`COORDINATOR-HANDBACK-ONE-REPORT` and the run-ending cases already cover it).
 
 ## Consequences
 
-A question that the contracts answer stops reaching the orchestrator. The validator reads the packet file only; the free text of the `SubagentHandback` message stays unchecked. When must-ask categories change, `OPERATOR_QUESTION_SCOPES` changes with them. No hook, new script or rule ID is added.
+A question that the contracts answer stops reaching the orchestrator. The validator reads the packet file only, and checks the `openQuestions` key only. A free-text question under another packet key, like the free text of the `SubagentHandback` message, stays unchecked and rests on the contract text. When must-ask categories change, `OPERATOR_QUESTION_SCOPES` changes with them. No hook, new script or rule ID is added.
