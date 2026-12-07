@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-03 ([issue 3761](https://github.com/mfittko/dev-loops/issues/3761)).
 
+Amended by [3826](3826-gh-run-rerun-wrapper-and-named-job-rerun.md): `gh run rerun` is a subagent-only row.
+
 ## Context
 
 `skills/docs/main-agent-contract.md` allows issue reads, edits, creation and closes only through the wrappers in the Sanctioned tooling index. On 2026-12-02 and 2026-12-03 the orchestrator broke that rule with raw `gh issue edit`, `gh issue close`, `gh issue create`, `gh issue view` and `gh pr view`. The policy hooks denied raw comment writes (`OPERATOR-OWNED-LINE`) but no other raw `gh issue` call, so only a retro caught the breach.
