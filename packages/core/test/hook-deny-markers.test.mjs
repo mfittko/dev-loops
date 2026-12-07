@@ -116,6 +116,12 @@ test("one fixture per key of both maps ends its deny with exactly the exact mark
   }
 });
 
+test("the request-helper deny marker names the Copilot helper and the human handoff form", () => {
+  const last = FIXTURES["COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY"]().split("\n").at(-1);
+  assert.ok(last.includes("request-copilot-review.mjs"));
+  assert.ok(last.includes("gate offer-human-handoff --request-review"));
+});
+
 test("the merge owner deny ends with a policy-hook line that names the Read tool (issue 3812)", () => {
   const last = FIXTURES.MERGE_PR_OWNER().split("\n").at(-1);
   assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator");
