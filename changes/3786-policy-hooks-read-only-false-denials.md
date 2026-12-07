@@ -1,3 +1,3 @@
 ### Fixed
 
-- Bash policy hooks no longer deny read-only grep/rg pipelines, data heredocs, launcher commands after cd, or tokens split across segments (#3786)
+- Bash policy hooks no longer deny read-only grep/rg pipelines, data heredocs, or launcher commands after cd (#3786)

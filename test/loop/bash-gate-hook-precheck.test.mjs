@@ -182,41 +182,6 @@ for (const command of [
   });
 }
 
-// The token rules run once per segment, with the whole-command rule as the fallback.
-test("tokens in separate segments do not combine into a body write", async () => {
-  await withManagedRepo(async (root) => {
-    for (const command of [
-      "jq -f tmp/f.jq tmp/pr.json > tmp/out.json; echo gh pr create",
-      "jq -f tmp/f.jq tmp/pr.json | cat\necho gh pr create",
-    ]) assert.equal(bash(root, command).decision, "allow", command);
-  });
-});
-
-test("a body write stays denied per segment and under the whole-command fallback", async () => {
-  await withManagedRepo(async (root) => {
-    denyForEveryActor(root, "gh pr edit 5 --body x", /ADR-TRIPWIRE-STANDING-WAIVER/);
-    denyForEveryActor(root, "echo ok; gh pr edit 5 --body x", /ADR-TRIPWIRE-STANDING-WAIVER/);
-    denyForEveryActor(root, "xargs gh pr edit 5 < tmp/args", /ADR-TRIPWIRE-STANDING-WAIVER|xargs/);
-    denyForEveryActor(root, "F=--body; gh pr edit 5 $F x", /ADR-TRIPWIRE-STANDING-WAIVER/);
-    denyForEveryActor(root, "gh issue comment 5 --body x", /OPERATOR-OWNED-LINE/);
-    // An unterminated quote is an incomplete parse, so the whole-command rule reads all four words.
-    denyForEveryActor(root, "jq -f tmp/f.jq tmp/pr.json; echo gh pr create \"unterminated", /./);
-    // Each of these falls back to the whole-command rule: a runner, a path-run, a glob, an indirection word, a substitution or a heredoc.
-    // The first two also write tmp/s from the shell, so the shell-write rule may deny a writing role first.
-    for (const command of [
-      "printf 'gh pr edit 5 ' > tmp/s; printf -- '--body x' >> tmp/s; sh tmp/s",
-      "printf x > tmp/s; ./tmp/s gh pr edit 5; echo --body",
-    ]) denyForEveryActor(root, command, /ADR-TRIPWIRE-STANDING-WAIVER|OPS-EDITOR-TOOL-WRITES|COORDINATOR_DELEGATION_BOUNDARY/);
-    for (const command of [
-      "touch -- --body=x; gh pr edit 5 *",
-      "echo --body; eval gh pr edit 5",
-      "echo --body; gh pr edit 5 `echo x`",
-      "cat <<'EOF'\n--body\nEOF\ngh pr edit 5 x",
-    ]) denyForEveryActor(root, command, /ADR-TRIPWIRE-STANDING-WAIVER/);
-    denyForEveryActor(root, "( printf 'gh pr comment 5 '; printf -- '--body x' ) | sh", /OPERATOR-OWNED-LINE/);
-  });
-});
-
 test("non-body writes and reads remain allowed", async () => {
   await withManagedRepo(async (root) => {
     // Naming the shapes must not turn the token rules into a blanket deny: a read that merely

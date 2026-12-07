@@ -183,18 +183,14 @@ sequenceDiagram
 
 Type: `flowchart`
 
-Shows the decision inside `segmentWriteKind`, the whole-command rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). A comment clause wins over a body clause. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The token rules run once per shell segment on a complete parse (issue 3786), so tokens in separate segments do not combine, and the command is denied when any one segment matches. The command falls back to the whole-command token set when any of these triggers holds: the parse is incomplete, the command has only one segment, the raw command holds `$`, a backtick, `*`, `?` or `[`, a segment holds a heredoc, a segment command word holds `/`, or any word is `xargs`, `parallel`, `eval`, `alias`, `source`, `.`, a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`, `fish`) or an interpreter (`node`, `bun`, `deno`, `python`, `python3`, `perl`, `ruby`), compared by basename. A wrapper such as `timeout` or `sudo` in the same segment still cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A brace expansion over the cap, or nested shell strings past depth 3, fail closed. Derived from `segmentWriteKind` (the per-segment choice) and `commandWriteKind` (the token rules) in `.claude/hooks/pre-tool-use-bash-gate.mjs`.
+Shows the decision inside `segmentWriteKind`, the whole-command rule behind the raw comment write guard (`OPERATOR-OWNED-LINE`) and the raw PR and issue body write guard (`ADR-TRIPWIRE-STANDING-WAIVER`). A comment clause wins over a body clause. An ANSI-C `$'...'` word in a comment-shaped command fails closed, because the decoded flag is not judged. It runs only in a managed checkout and denies for every actor, the operator and the main agent included. The command is normalized into one token set: quotes and backslashes are removed, substitutions and backticks are decoded, comma brace groups are expanded (at most 64 words), and `${VAR:-x}` defaults count as tokens. Tokens are lower-cased. The insight: the rule reads tokens in any segment and any order, so a wrapper such as `timeout` or `sudo` cannot hide the write. The accepted false positive is a command that holds these tokens as data, such as a title that says gh. A brace expansion over the cap, or nested shell strings past depth 3, fail closed. Derived from `segmentWriteKind` in `.claude/hooks/pre-tool-use-bash-gate.mjs`.
 
 ```mermaid
 flowchart TD
   C["command in managed checkout"] --> N["normalize, decode, expand braces"]
   N --> CAP{"brace expansion over 64 words or nesting past depth 3?"}
   CAP -- yes --> D(["deny: ADR-TRIPWIRE-STANDING-WAIVER"])
-  CAP -- no --> SEG{"complete parse and no fallback trigger?"}
-  SEG -- yes --> PS["token checks below run per segment; deny when any segment matches"]
-  SEG -- no --> WC["token checks below run on the whole command"]
-  PS --> GH{"token gh, by basename?"}
-  WC --> GH
+  CAP -- no --> GH{"token gh, by basename?"}
   GH -- no --> A(["not a comment or body write"])
   GH -- yes --> CM{"comment, review or close/reopen write, or graphql comment mutation?"}
   CM -- yes --> DC(["deny: OPERATOR-OWNED-LINE"])
