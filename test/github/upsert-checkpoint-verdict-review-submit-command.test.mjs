@@ -181,6 +181,12 @@ test("the command keeps every flag but the dropped ones and makes the eight path
   ].join(" "));
 });
 
+test("the command drops the inline --flag=value form of the dropped value flags", () => {
+  const argv = ["--repo", "owner/repo", "--pr", "7", "--gate", "review", "--submit=pending", "--jq=.", "--fields=ok"];
+  const command = buildReviewSubmitCommand(argv, { cwd: "/work/dir", mainRoot: "/main", openerPath: undefined });
+  assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --submit comment"].join(" "));
+});
+
 test("--help names the spec-authority identity file and the submit result fields", async () => {
   const help = await runMain(["--help"], makeRunChild({}));
   assert.match(help, /--identity-out/);
