@@ -211,7 +211,7 @@ test("issue 3868: a ready PR with a clean pre_approval_gate marker and only gate
 });
 
 test("issue 3868: at the Copilot round cap the same-head close route still takes precedence over address_review_feedback", () => {
-  const result = preApprovalCleanReady({ copilotReviewRoundCount: 3, maxCopilotRounds: 2 });
+  const result = preApprovalCleanReady({ lifecycleState: STATE.ROUND_CAP_REACHED, copilotReviewRoundCount: 3, maxCopilotRounds: 2 });
 
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
   assert.deepEqual(result.allowedNextActions, [PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS, PR_CHECKPOINT_ACTION.REPORT_BLOCKED]);
