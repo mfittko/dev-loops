@@ -17,10 +17,12 @@ const list = (over = {}) => ({ assertArgs: ["list"], stdout: JSON.stringify([{ d
 const jobs = (...entries) => ({ assertArgs: ["view", "99"], stdout: JSON.stringify({ jobs: [{ databaseId: 5, name: "build (24)", conclusion: "success" }, ...entries] }) });
 const annotations = (id, message) => ({ assertArgs: ["api", `repos/owner/repo/check-runs/${id}/annotations?per_page=100`], stdout: JSON.stringify([{ annotation_level: "failure", message }, { annotation_level: "failure", message: "The operation was canceled." }]) });
 const verifyFailed = { databaseId: 20, name: "verify", conclusion: "failure" };
-const run = async (entries) => {
+const shard = { databaseId: 13, name: "test (shard 2)", conclusion: "failure" };
+const NAMED = { jobs: ["test (shard 2)"], reason: "flake: no defect" };
+const run = async (entries, extra = {}) => {
   const { runChild, calls } = makeGhMock(entries);
   let clock = 0; // fake wall clock: only sleeping advances it
-  return { calls, call: () => rerunFailedCi(opts, { env: {}, runChild, now: () => clock, sleep: async (ms) => { clock += ms; }, waitBudgetMs: 10_000, waitIntervalMs: 10_000 }) };
+  return { calls, call: () => rerunFailedCi({ ...opts, ...extra }, { env: {}, runChild, now: () => clock, sleep: async (ms) => { clock += ms; }, waitBudgetMs: 10_000, waitIntervalMs: 10_000 }) };
 };
 
 test("re-runs the failed jobs of a completed run whose only failure is a timed-out smoke job", async () => {
@@ -83,8 +85,40 @@ test("the wait budget is wall time: gh call time counts, so fewer intervals are 
 
 test("refuses a smoke failure without a timeout annotation, without a re-run call", async () => {
   const { call, calls } = await run([list(), jobs({ databaseId: 11, name: "deck-smoke", conclusion: "failure" }), annotations(11, "Process completed with exit code 1.")]);
-  await assert.rejects(call(), (error) => /not_smoke_timeout/.test(error.message) && error.recovery === fixerRecovery);
+  await assert.rejects(call(), (error) => /not_smoke_timeout/.test(error.message) && /--job <name> --reason <text>/.test(error.message) && error.recovery === fixerRecovery);
   assert.equal(calls.length, 3);
+});
+
+test("re-runs a named failed build (24) job beside a failed verify, without reading annotations", async () => {
+  const buildJobs = { assertArgs: ["view", "99"], stdout: JSON.stringify({ jobs: [{ databaseId: 5, name: "build (24)", conclusion: "failure" }, verifyFailed] }) };
+  const { call, calls } = await run([list(), buildJobs, { assertArgs: ["rerun", "99", "--failed"], stdout: "" }], { jobs: ["build (24)"], reason: "flake: no defect" });
+  assert.deepEqual(await call(), { ok: true, action: "rerun", runId: 99, attempt: 2, jobs: ["build (24)"], reason: "flake: no defect" });
+  assert.equal(calls.length, 3);
+});
+
+test("two failed jobs with the same name are covered by naming it once", async () => {
+  const twin = { databaseId: 14, name: "test (shard 2)", conclusion: "failure" };
+  const { call, calls } = await run([list(), jobs(shard, twin), { assertArgs: ["rerun", "99", "--failed"], stdout: "" }], NAMED);
+  assert.equal((await call()).action, "rerun");
+  assert.equal(calls.length, 3);
+});
+
+test("a named job at the attempt cap refuses attempt_cap, without a re-run call", async () => {
+  const { call, calls } = await run([list({ attempt: 3 })], NAMED);
+  await assert.rejects(call(), (error) => /attempt_cap/.test(error.message) && error.recovery === fixerRecovery);
+  assert.equal(calls.length, 1);
+});
+
+test("a named set that misses a failed job refuses job_mismatch, without a re-run call", async () => {
+  const { call, calls } = await run([list(), jobs(shard, { databaseId: 14, name: "lint", conclusion: "failure" })], NAMED);
+  await assert.rejects(call(), (error) => /^job_mismatch: .*\["test \(shard 2\)","lint"\]/.test(error.message) && error.recovery === fixerRecovery);
+  assert.equal(calls.length, 2);
+});
+
+test("a named job that did not fail refuses job_mismatch", async () => {
+  const { call, calls } = await run([list(), jobs(verifyFailed)], NAMED);
+  await assert.rejects(call(), (error) => /^job_mismatch/.test(error.message) && error.recovery === fixerRecovery);
+  assert.equal(calls.length, 2);
 });
 
 test("refuses when the head has no run, with the stable no_run token", async () => {
@@ -97,7 +131,15 @@ test("parses args, requires --repo, --pr and --head-sha, and rejects a head that
   assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r"]), /requires --repo, --pr and --head-sha/);
   assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", sha, "--max-attempts", "2"]), /Unknown argument: --max-attempts/);
   assert.equal(parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", sha]).headSha, sha);
-  for (const bad of ["abc123", `${sha}XX`]) assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", bad]), /full 40-character/, bad);
+  const base = ["--repo", "o/r", "--pr", "7", "--head-sha", sha];
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "x"]), /--job and --reason go together/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--reason", "y"]), /--job and --reason go together/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "  ", "--reason", "y"]), /need non-empty values/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "  "]), /need non-empty values/);
+  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "x", "--reason", "y"]), /--reason given twice/);
+  const named = parseRerunFailedCiCliArgs([...base, "--job", "a", "--job", "b", "--reason", "y"]);
+  assert.deepEqual([named.jobs, named.reason], [["a", "b"], "y"]);
+  for (const bad of ["abc123",`${sha}XX`]) assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", bad]), /full 40-character/, bad);
 });
 
 test("isSmokeOnly pre-filters on smoke job names and ignores a failed verify aggregator beside a smoke failure", () => {
