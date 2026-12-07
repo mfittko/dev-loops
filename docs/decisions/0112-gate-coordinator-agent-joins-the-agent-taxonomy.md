@@ -6,6 +6,8 @@ Accepted — 2026-09-28 ([issue 2531](https://github.com/mfittko/dev-loops/issue
 
 Amends [0013](0013-remove-coordinator-middleware.md): it admits one bounded `gate-coordinator` agent between the dev-loop coordinator and the round's `review` and `judge` agents. The rest of ADR 0013 stands.
 
+Amended by [3876](3876-main-session-review-dispatch-via-coordinator.md): the line "Every other caller, including the main session, is allowed." The main session may not dispatch a `review` or `judge` whose prompt pulls a gate work order.
+
 ## Context
 
 ADR 0013 removed the coordinator agent and made the agent hierarchy flat. ADR 0081 later introduced the gate-round capsule, and `GATE-EXEC-GATE-COORDINATOR` requires one fresh gate coordinator per round. The contract named no agent type for that capsule, and its enforcement was documentation only.

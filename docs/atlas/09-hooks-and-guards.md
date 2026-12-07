@@ -278,13 +278,15 @@ flowchart TD
 
 Type: `flowchart`
 
-Shows how `decideAgentDispatch` checks an Agent or Task call by caller role, target role and prompt. The insight: the dev-loop coordinator cannot dispatch a gate `review` or `judge` unit directly. It must dispatch one `gate-coordinator`. The gate coordinator may dispatch only `review` and `judge`, and only with the emitted pointer prompt relayed byte for byte. The one exemption is a standalone `review` gate judge, whose ref resolves through the execution index. Derived from `.claude/hooks/pre-tool-use-agent-guard.mjs` and `decideAgentDispatch` in `.claude/hooks/_hook-decisions.mjs`.
+Shows how `decideAgentDispatch` checks an Agent or Task call by caller role, target role and prompt. The insight: the dev-loop coordinator cannot dispatch a gate `review` or `judge` unit directly. It must dispatch one `gate-coordinator`. The gate coordinator may dispatch only `review` and `judge`, and only with the emitted pointer prompt relayed byte for byte. The one exemption is a standalone `review` gate judge, whose ref resolves through the execution index. The main session (a caller with no `agent_type`) is denied a `review` or `judge` dispatch whose prompt pulls a gate work order, with no exemption, and must dispatch the dev-loop coordinator review route instead. Derived from `.claude/hooks/pre-tool-use-agent-guard.mjs` and `decideAgentDispatch` in `.claude/hooks/_hook-decisions.mjs`.
 
 ```mermaid
 flowchart TD
   IN["caller, target, prompt"] --> NS{"namespaced target that the launcher overrode?"}
   NS -- yes --> X1(["deny: AGENT_OVERRIDE_NAMESPACED_DISPATCH"])
-  NS -- no --> DL{"caller dev-loop and target review or judge?"}
+  NS -- no --> MS{"caller has no agent_type, target review or judge, prompt pulls a gate work order?"}
+  MS -- yes --> X2
+  MS -- no --> DL{"caller dev-loop and target review or judge?"}
   DL -- "judge, not standalone review pointer" --> X2(["deny: GATE_COORDINATOR_REQUIRED"])
   DL -- "review with gate work-order token" --> X2
   DL -- otherwise --> GC{"caller is gate-coordinator?"}

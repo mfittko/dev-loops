@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
+import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
@@ -9,12 +10,13 @@ const GUARD = path.resolve(import.meta.dirname, "../../.claude/hooks/pre-tool-us
 const ID = "j1790000000000-abcdef12";
 const POINTER = `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${ID}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
 
-const runGuard = (cwd, agentType, prompt) => {
-  const r = spawnSync("node", [GUARD], { cwd, encoding: "utf8", env: { ...process.env, DEVLOOPS_AGENT_OVERRIDES: undefined }, input: JSON.stringify({ agent_type: agentType, cwd, tool_input: { subagent_type: "dev-loops:judge", prompt } }) });
+const spawnGuard = (cwd, payload) => {
+  const r = spawnSync("node", [GUARD], { cwd, encoding: "utf8", env: { ...process.env, DEVLOOPS_AGENT_OVERRIDES: undefined }, input: JSON.stringify(payload) });
   assert.equal(r.error, undefined);
   assert.equal(r.status, 0);
   return r.stdout.trim() ? JSON.parse(r.stdout).hookSpecificOutput : { permissionDecision: "allow" };
 };
+const runGuard = (cwd, agentType, prompt) => spawnGuard(cwd, { agent_type: agentType, cwd, tool_input: { subagent_type: "dev-loops:judge", prompt } });
 
 async function checkout(dir, gate) {
   assert.equal(spawnSync("git", ["init", "-q", dir]).status, 0);
@@ -37,5 +39,24 @@ test("#3199: dev-loop judge dispatch resolving to a lifecycle gate stays denied 
     const d = runGuard(dir, "dev-loops:dev-loop", POINTER);
     assert.equal(d.permissionDecision, "deny");
     assert.match(d.permissionDecisionReason, /^GATE_COORDINATOR_REQUIRED.*resolved to gate draft_gate/);
+  });
+});
+
+test("the main session may not dispatch a review short pointer through the Agent|Task matcher", async () => {
+  // The hook never reads `tool_name`, so the Task path is real only through the matcher registration.
+  for (const file of [".claude/hooks/hooks.json", ".claude/settings.json"]) {
+    const { hooks } = JSON.parse(readFileSync(path.resolve(import.meta.dirname, "../..", file), "utf8"));
+    const entry = hooks.PreToolUse.find((e) => e.matcher === "Agent|Task");
+    assert.ok(entry, file);
+    assert.match(entry.hooks[0].command, /pre-tool-use-agent-guard\.mjs/, file);
+  }
+  const reviewPointer = "Run `dev-loops-run scripts/github/pull-work-order.mjs r1790000000000-abcdef12-u3`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.";
+  await withTempDir(async (dir) => {
+    for (const toolName of ["Agent", "Task"]) {
+      const d = spawnGuard(dir, { tool_name: toolName, cwd: dir, tool_input: { subagent_type: "dev-loops:review", prompt: reviewPointer } });
+      assert.equal(d.permissionDecision, "deny", toolName);
+      assert.match(d.permissionDecisionReason, /^GATE_COORDINATOR_REQUIRED/, toolName);
+      assert.ok(d.permissionDecisionReason.includes("`loop startup --pr <n> --review`"), toolName);
+    }
   });
 });

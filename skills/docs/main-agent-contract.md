@@ -4,7 +4,7 @@ How dev-loop work is structured depends on the harness.
 
 **Under the Claude Code harness, the main session dispatches the `dev-loops:dev-loop` coordinator
 (`dev-loop` inside the dev-loops repo itself), and the coordinator is one agent that acts as a delegating
-COORDINATOR.** The main session runs no gate, fixer or reviewer step. The coordinator runs git and PR lifecycle operations, runs the
+COORDINATOR.** The main session runs no gate, fixer or reviewer step. Under Claude Code the `Agent|Task` PreToolUse hook denies a main-session `review` or `judge` dispatch whose prompt pulls a gate work order (`GATE_COORDINATOR_REQUIRED`, ADR 3876). A standalone review goes through the `dev-loop` coordinator with `loop startup --pr <n> --review`, and its interactive submit choice stays with the main session. The coordinator runs git and PR lifecycle operations, runs the
 `dev-loops` CLI (including state-changing `gate` / `pr` / `loop` subcommands), and posts gate
 verdicts under the operating session's identity. The main session is the main agent. It dispatches the coordinator. The opt-in `DEVLOOPS_MAIN_AGENT_READONLY` hook covers it (`agent_type: null`). As COORDINATOR, the dev-loop agent is read-only for
 TRACKED repo files (source, tests, docs) and MUST delegate every tracked-file implementation edit
