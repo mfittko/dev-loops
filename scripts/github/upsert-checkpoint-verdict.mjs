@@ -3337,10 +3337,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       if (closeOnlyCandidate) {
         try {
           const closeOnlyLedger = await loadMatchingFindingsLedger(options, canonicalHeadSha);
-          if (closeOnlyLedger && closeOnlyLedger.verdict === "clean" && (closeOnlyLedger.overallVerdict ?? "clean") === "clean") {
+          if (closeOnlyLedger) {
             return { ok: true, action: "noop", executionMode: closeOnlyLedger.executionMode, reason: "same-head clean pre_approval_gate repost: no review posted, the gate-thread close runs", repo: options.repo, pr: options.pr, gate: options.gate, headSha: canonicalHeadSha, currentHeadSha: evidence.currentHeadSha };
           }
-          closeOnlyRefusal = closeOnlyLedger ? `the ledger verdict is ${closeOnlyLedger.verdict}/${closeOnlyLedger.overallVerdict ?? "unset"}, not clean` : "no --findings-ledger was given";
+          closeOnlyRefusal = "no --findings-ledger was given";
         } catch (ledgerError) {
           closeOnlyRefusal = ledgerError.message;
         }

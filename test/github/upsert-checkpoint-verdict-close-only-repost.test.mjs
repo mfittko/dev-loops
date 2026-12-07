@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { chmod, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -29,7 +29,7 @@ const deferred = { severity: "medium", angle: "perf", summary: "n+1 query", judg
 const open = { severity: "medium", angle: "correctness", summary: "unchecked input", judgeDisposition: "act", judgeRationale: "fix it", remedyKind: "code" };
 
 // Runs the real entry point against a stubbed gh. `markers` lists the gates whose clean verdict comment sits at HEAD.
-async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = "clean", ledgerBody, omitLedger = false } ) {
+async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HEAD, verdict = "clean", findings = [deferred, open], ledgerVerdict = findings.some((f) => f.judgeDisposition === "act") ? "findings_present" : "clean", ledgerBody, omitLedger = false, shippedConfig = false } ) {
   const gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-gitstub-"));
   const root = await mkdtemp(path.join(os.tmpdir(), "dev-loops-repost-repo-"));
   const originalPath = process.env.PATH;
@@ -39,9 +39,16 @@ async function repost({ gate, draft, markers, ledgerGate = gate, ledgerHead = HE
     process.env.PATH = [gitStubDir, originalPath ?? ""].filter(Boolean).join(path.delimiter);
     const real = await readFile(path.resolve(".devloops"), "utf8");
     const noFanout = real.replace("requireFanoutEvidence: true", "requireFanoutEvidence: false");
-    await writeFile(path.join(root, ".devloops"), noFanout.replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n"), "utf8");
-    const ledger = path.join(root, "ledger.json");
-    await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, ...(gate === "pre_approval_gate" ? { executionMode: "fanout_fanin" } : {}), loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
+    await writeFile(path.join(root, ".devloops"), shippedConfig ? real : noFanout.replace("\n  draft:\n", "\n  draft:\n    maxReviewRounds: 0\n"), "utf8");
+    // The shipped config requires the durable ledger at its canonical path.
+    const ledger = shippedConfig ? path.join(root, "tmp", "gate-findings", "owner-repo", `pr-${PR}`, `${gate}-${HEAD}.json`) : path.join(root, "ledger.json");
+    if (shippedConfig) {
+      await mkdir(path.dirname(ledger), { recursive: true });
+      const validation = path.join(root, "tmp", "gate-context", "owner-repo", `pr-${PR}`, `${gate}-${HEAD}.validation.json`);
+      await mkdir(path.dirname(validation), { recursive: true });
+      await writeFile(validation, JSON.stringify({ headSha: HEAD, status: "passed", allPassed: true }), "utf8");
+    }
+    await writeFile(ledger, ledgerBody ?? JSON.stringify({ repo: REPO, pr: PR, gate: ledgerGate, headSha: ledgerHead, verdict: ledgerVerdict, overallVerdict: ledgerVerdict, executionMode: "fanout_fanin", provenance: { distinctReviewers: 4, perAngle: ["pr-description", "holistic", "kiss", "yagni"].map((angle) => ({ angle, reviewer: `r-${angle}` })) }, loggedAt: "2026-12-07T00:00:00.000Z", findings }), "utf8");
     const nodes = [threadNode("T-def", 801, deferred, "defer"), threadNode("T-open", 802, open, "act")];
     const comments = markers.map((g) => ({ id: g === "draft_gate" ? 1 : 2, body: renderGateReviewCommentBody({ gate: g, headSha: HEAD, verdict: "clean", findingsSummary: "no issues found", nextAction: "proceed" }), author_association: "MEMBER", user: { login: "maintainer", type: "User" } }));
     const calls = [];
@@ -121,22 +128,29 @@ test("3868: the pre_approval_gate repost keeps the gate-entry refusal for anothe
   }
 });
 
-test("3868: the close-only refusal carries the ledger reason for a malformed ledger and a findings_present ledger of this head", async () => {
+test("3868: the close-only refusal carries the ledger reason for a malformed ledger and a missing ledger", async () => {
   const malformed = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], ledgerBody: "{not json" });
   assert.equal(malformed.out, undefined);
   assert.match(malformed.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: .+/);
-  const failing = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], ledgerVerdict: "findings_present" });
-  assert.equal(failing.out, undefined);
-  assert.match(failing.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: the ledger verdict is findings_present/);
-  assert.equal(reviewWrites(failing.calls).length, 0);
   const noLedger = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], omitLedger: true });
   assert.equal(noLedger.out, undefined);
   assert.match(noLedger.error?.message ?? "", /Cannot enter pre_approval_gate.*close-only repost refused: no --findings-ledger was given/);
 });
 
-// The fixture switches off the round cap and post-time fan-out enforcement to isolate the close; under the default config both still run on a same-head draft_gate repost.
-test("3868: the same-head clean draft_gate repost on a draft PR is not refused and closes the deferred thread at the same head", async () => {
-  const { out, error, nodes } = await repost({ gate: "draft_gate", draft: true, markers: ["draft_gate"], findings: [deferred] });
+// A judged round whose fan-in severity verdict is findings_present (a judge-rejected high) still has a clean marker at this head, so the repost closes.
+test("3868: the same-head clean pre_approval_gate repost closes a judged round whose ledger verdict is findings_present", async () => {
+  const rejectedHigh = { severity: "high", angle: "security", summary: "not reproducible", judgeDisposition: "reject", judgeRationale: "does not reproduce" };
+  const { out, error, calls, nodes } = await repost({ gate: "pre_approval_gate", draft: false, markers: ["draft_gate", "pre_approval_gate"], findings: [rejectedHigh, deferred], ledgerVerdict: "findings_present" });
+  assert.equal(error, undefined, error?.message);
+  assert.equal(out.action, "noop");
+  assert.equal(reviewWrites(calls).length, 0);
+  assert.equal(out.gateClose.deferredResolved, 1, JSON.stringify(out.gateClose));
+  assert.equal(nodes.find((n) => n.id === "T-def").isResolved, true);
+});
+
+// The shipped config keeps the round cap and fan-out enforcement on.
+test("3868: the same-head clean draft_gate repost on a draft PR is not refused under the shipped config and closes the deferred thread at the same head", async () => {
+  const { out, error, nodes } = await repost({ gate: "draft_gate", draft: true, markers: ["draft_gate"], findings: [deferred], shippedConfig: true });
   assert.equal(error, undefined, error?.message);
   assert.equal(out.ok, true);
   assert.equal(out.action, "updated");
