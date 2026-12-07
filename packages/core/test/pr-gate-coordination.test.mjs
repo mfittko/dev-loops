@@ -4977,7 +4977,7 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
   }
 });
 
-test("#3373: the reply_resolve_review_threads reason names the close-gate-findings rerun for a judge-act pr_body thread, on the clean-marker branch", () => {
+test("#3373: the reply_resolve_review_threads reason names the routed clean-post close for a judge-act pr_body thread, on the clean-marker branch", () => {
   const base = {
     pr: 10,
     currentHeadSha: "abc123456789",
