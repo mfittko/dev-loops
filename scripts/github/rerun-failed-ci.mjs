@@ -116,7 +116,6 @@ export function parseRerunFailedCiCliArgs(argv) {
     if (token.name === "job") {
       const job = requireTokenValue(token, parseError).trim();
       if (!job) throw parseError("--job and --reason need non-empty values");
-      if (options.jobs.includes(job)) throw parseError(`--job ${job} given twice: ${job}`);
       options.jobs.push(job);
       continue;
     }

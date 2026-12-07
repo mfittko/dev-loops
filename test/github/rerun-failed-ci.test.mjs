@@ -137,7 +137,6 @@ test("parses args, requires --repo, --pr and --head-sha, and rejects a head that
   assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "  ", "--reason", "y"]), /need non-empty values/);
   assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "  "]), /need non-empty values/);
   assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--reason", "x", "--reason", "y"]), /--reason given twice/);
-  assert.throws(() => parseRerunFailedCiCliArgs([...base, "--job", "a", "--job", "a", "--reason", "y"]), /given twice: a/);
   const named = parseRerunFailedCiCliArgs([...base, "--job", "a", "--job", "b", "--reason", "y"]);
   assert.deepEqual([named.jobs, named.reason], [["a", "b"], "y"]);
   for (const bad of ["abc123",`${sha}XX`]) assert.throws(() => parseRerunFailedCiCliArgs(["--repo", "o/r", "--pr", "7", "--head-sha", bad]), /full 40-character/, bad);
