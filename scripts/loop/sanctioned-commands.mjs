@@ -101,6 +101,7 @@ export const SANCTIONED_COMMANDS = Object.freeze({
     "board-item removal via scripts/projects/remove-queue-item.mjs (undo of a wrong queue add only; raw deleteProjectV2Item forbidden)",
     "ADR tripwire waiver via scripts/github/waive-adr-tripwire.mjs (the only writer of an adr-tripwire:allow line; edit-pr.mjs and create-pr.mjs refuse a hand-written one)",
     "issue creation via scripts/github/create-issue.mjs (the dev-loop child emits prio-routed findings; the orchestrator files/routes them; #2173 tracks the deterministic child-origin enforcement check)",
+    "human reviewer request via gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n> (run by the orchestrator after operator confirmation; a subagent hands back the login; a raw requested_reviewers write is denied for every login)",
   ]),
 });
 

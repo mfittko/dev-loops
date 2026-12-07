@@ -178,7 +178,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "OPERATOR-DECISION-RECORDER": "the main agent runs `dev-loops-run cli/index.mjs decision record ...`; a subagent returns the decision in its hand-back",
   "SUBISSUE-NO-ADHOC-BYPASS": "use the sanctioned manage-sub-issues wrapper",
   "COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER": "use scripts/github/reply-resolve-review-thread.mjs or reply-resolve-review-threads.mjs",
-  "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY": "use scripts/github/request-copilot-review.mjs",
+  "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY": "use scripts/github/request-copilot-review.mjs for Copilot; for a human reviewer the orchestrator runs `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation, and a subagent hands back the login",
   "ADR-TRIPWIRE-STANDING-WAIVER": "write the body through `dev-loops-run cli/index.mjs pr edit` or `issue edit`, and run any read as a separate call",
   "WORKTREE-NO-STASH": "use `git diff`, a patch file or a scratch worktree",
   "RAW-GH-WRAPPER-ONLY": "run the matching wrapper through `dev-loops-run`, as the denial names it",
@@ -553,15 +553,17 @@ function decideBashGateDenyUnmarked(facts) {
     };
   }
 
-  // COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc Copilot review requests — raw `gh api` writes
-  // to pulls/<n>/requested_reviewers, or a bare `/copilot` / `/copilot re-review` comment summon on the
-  // target repo. Actor-independent: request Copilot via scripts/github/request-copilot-review.mjs.
+  // COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests (raw `gh api` writes to
+  // pulls/<n>/requested_reviewers for any login, or a bare `/copilot` comment summon) are denied for every actor.
+  // Copilot: request-copilot-review.mjs. Human reviewer: `gate offer-human-handoff --request-review` (orchestrator-owned).
   if (inManagedRepo && (commandContainsCopilotRequestBypass(command, managedSlug) || commandContainsCopilotSummonComment(command))) {
     return {
       ruleId: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
       reason:
-        "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc Copilot review requests are blocked. Request Copilot " +
-        "via scripts/github/request-copilot-review.mjs — do not write requested_reviewers or post a literal " +
+        "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot " +
+        "via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via " +
+        "`dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` " +
+        "after operator confirmation. Do not write requested_reviewers or post a literal " +
         "/copilot comment.",
     };
   }

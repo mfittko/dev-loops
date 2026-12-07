@@ -44,6 +44,7 @@ const BASE = Object.freeze({
 
 const PUSH_REASON = "git push blocked: a subagent does not run a force push, a delete, `--no-verify`, a `core.hooksPath` override, a `+` or `:` refspec, or a `DEVLOOPS_ALLOW_MAIN=` override. The orchestrator runs only the forms that MAIN-AGENT-ORCHESTRATOR-PUSH names, so hand back to it.";
 const MAIN_PUSH_REASON = "git push blocked (MAIN-AGENT-ORCHESTRATOR-PUSH): a main agent push never bypasses the default-branch guard, so drop `DEVLOOPS_ALLOW_MAIN=`, `--no-verify` and any `core.hooksPath` override. Run `git -C <worktree> push --force-with-lease origin <lane-branch>` or `git push origin v<version>`.";
+const REQUEST_HELPER_REASON = "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs. The orchestrator requests a human reviewer via `dev-loops-run cli/index.mjs gate offer-human-handoff --request-review <login> --repo <owner/name> --pr <n>` after operator confirmation. Do not write requested_reviewers or post a literal /copilot comment.";
 const API_MERGE_REASON = "gh api merge blocked: a merge runs only through `scripts/github/merge-pr.mjs`, which the orchestrator runs. The `pulls/<n>/merge` and `merges` endpoints and the `mergePullRequest`, `enablePullRequestAutoMerge` and `enqueuePullRequest` mutations bypass its preconditions (RAW-GH-PR-MERGE-BYPASS).";
 
 /**
@@ -96,7 +97,7 @@ const RULE_FIXTURES = [
   {
     id: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY",
     facts: { ...BASE, command: "gh api -X POST repos/mfittko/dev-loops/pulls/5/requested_reviewers -f reviewers[]=copilot-swe-agent" },
-    reason: "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY: ad-hoc Copilot review requests are blocked. Request Copilot via scripts/github/request-copilot-review.mjs — do not write requested_reviewers or post a literal /copilot comment.",
+    reason: REQUEST_HELPER_REASON,
   },
   {
     id: "ADR-TRIPWIRE-STANDING-WAIVER",
@@ -278,6 +279,16 @@ test("every registered rule fires with its own id and its exact reason text", ()
     assert.ok(decision, `${id} did not deny its own fixture — the rule moved, lost, or was reordered`);
     assert.equal(decision.ruleId, id, `${id} returned another rule's id`);
     assert.equal(decision.reason, withHookMarker(id, reason, form), `${id} reason text changed`);
+  }
+});
+
+test("a raw requested_reviewers write is denied for a Copilot login and for a human login", () => {
+  for (const login of ["copilot-pull-request-reviewer[bot]", "octocat"]) {
+    const command = `gh api -X POST repos/mfittko/dev-loops/pulls/5/requested_reviewers -f reviewers[]=${login}`;
+    const decision = decideBashGateDeny({ ...BASE, command });
+    assert.ok(decision, `${login} was not denied`);
+    assert.equal(decision.ruleId, "COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY", `${login} rule id`);
+    assert.equal(decision.reason, withHookMarker("COPILOT-FOLLOWUP-REQUEST-HELPER-ONLY", REQUEST_HELPER_REASON), `${login} reason`);
   }
 });
 
