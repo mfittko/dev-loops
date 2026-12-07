@@ -124,7 +124,7 @@ PR-first path) to that replacement's own route input.
 
 Never write or summarize the next coordinator's brief. Your hand-back to the orchestrator is a
 compact packet with exactly: unit identity, status, `nextAction`, evidence links (including the
-startup-output path your unit ran), and an open question if one is needed. No transcript, no tool
+startup-output path your unit ran), and `openQuestions` only for a question with a listed operator scope. Answer every other question yourself from the contracts, apply the answer and name the source in the evidence links. No transcript, no tool
 output, no review text.
 
 Under `COORDINATOR-CONTINUITY-SOFT-CAP` in the main-agent contract, 150K peak input is an advisory

@@ -11,7 +11,8 @@ Reads the hand-back packet JSON ({pr, head, nextAction, workerRunning[, verdictR
 A verdictRefusal needs nextAction "fix_ci_failure".
 A pre-PR decision stop omits both pr and head and sets a non-empty status other than gate_round_end, fix_pass_end and gate_verdict_posted.
 Optional: status, and routineBoundaries (the gate-round and fix-pass ends this run already crossed; missing counts as 0). A round-boundary packet (status gate_round_end, fix_pass_end, gate_verdict_posted or none) with a routine nextAction refuses as routine_boundary below 3 routine boundaries.
-Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route and routine_boundary]}, or {ok:false, error} for a usage error or unreadable packet.
+Optional: openQuestions, an array of {question, scope} where scope is one of operator_owned_line, adr_acceptance, scope_departure, mechanism_choice, destructive_action, denial, spec_cannot_decide, conflicting_state. Any other question is answered by the coordinator and refuses as question_not_operator_scope.
+Stdout: {ok:true}, {ok:false, refusal, message[, missing][, recovery on missing_fields, verdict_refusal_route, question_not_operator_scope and routine_boundary]}, or {ok:false, error} for a usage error or unreadable packet.
 Exit codes: 0 valid, 1 refused, unreadable packet or usage error, 2 invalid --jq/--fields filter.
 
 ${JQ_OUTPUT_USAGE}`;

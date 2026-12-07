@@ -92,8 +92,8 @@ const RULE_PROSE = {
     "The replacement re-resolves `unitBoundaries.resume`",
     // The packet's closed field list has a slot for the successor dispatch's required input.
     "including the startup-output path your unit ran",
-    // The packet's closed field list also carries the optional open question (dod:8).
-    "and an open question if one is needed",
+    // The packet's closed field list also carries the typed open questions (issue 3318).
+    "and `openQuestions` only for a question with a listed operator scope",
     // Only final_approval is a recorded naming approximation; issue_intake reaches both points.
     "recorded naming approximation",
     // A pull-dispatched coordinator keeps its pulled order and adopts the new PR identity.
@@ -105,8 +105,8 @@ const RULE_PROSE = {
     "unit identity, status, `nextAction`, evidence",
     // The same dispatch input the agent-side packet pins, on the contract surface this time.
     "including the startup-output path that unit ran",
-    // The packet's closed field list also carries the optional open question (dod:8).
-    "and an open question if one is needed",
+    // The packet's closed field list also carries the typed open questions (issue 3318).
+    "and `openQuestions` only for a question with a listed operator scope",
     "at most 10% empty wakeups, measured against root turns rather than wait duration",
     "adopts the new PR identity for state reads and gate calls under the same assigned task",
   ],
