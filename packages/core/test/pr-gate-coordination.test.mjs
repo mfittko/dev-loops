@@ -4977,7 +4977,7 @@ test("the raw copilotRequestNotObservable flag never bypasses an observable Copi
   }
 });
 
-test("#3373: the reply_resolve_review_threads reason names the close-gate-findings rerun for a judge-act pr_body thread, on the clean-marker branch", () => {
+test("#3373: the reply_resolve_review_threads reason names the routed clean-post close for a judge-act pr_body thread, on the clean-marker branch", () => {
   const base = {
     pr: 10,
     currentHeadSha: "abc123456789",
@@ -4994,8 +4994,10 @@ test("#3373: the reply_resolve_review_threads reason names the close-gate-findin
   });
   for (const result of [cleanMarker]) {
     assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS);
-    assert.match(result.reason, /judge-act thread with remedyKind pr_body is closed by a close-gate-findings rerun after the PR-body edit/);
-    assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by a close-gate-findings rerun/);
+    assert.match(result.reason, /resolved by the close that the next clean gate verdict post runs through the dev-loop gate route/);
+    assert.match(result.reason, /judge-act thread with remedyKind pr_body is closed by that same close after the PR-body edit/);
+    assert.match(result.reason, /judge-disposed act with an evidence-only remedy, or with a pr_body remedy once the PR-body edit is applied — closed by that same close/);
+    assert.doesNotMatch(result.reason, /close-gate-findings/);
   }
 });
 
