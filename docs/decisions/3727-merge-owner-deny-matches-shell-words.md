@@ -8,6 +8,8 @@ Amended by [3812](3812-merge-owner-deny-names-read-tool.md): the denial names th
 
 Amended by [3786](3786-merge-owner-deny-reads-sed-and-data-heredocs.md): a data heredoc into `cat`, `tee` or `jq`, or a `cat` heredoc inside a `git commit` text-flag substitution, is not denied for naming the script.
 
+Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): the read-only exemption is a literal allowlist of command word, flags and no env word.
+
 ## Context
 
 ADR 0331 matches the run position of the merge script in the raw command text. Raw text treats a separator inside a quoted pattern, and a newline before the script name, as a command head. It also misses a name that quoting splits, such as `merge-""pr.mjs`.
