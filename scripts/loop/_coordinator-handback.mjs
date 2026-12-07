@@ -24,6 +24,9 @@ export function preFanoutCiObservation(ci, headSha) {
   const red = ci?.ciStatus === "failure" && ci.headSha === headSha;
   return { observation: CI_NOT_GREEN_OBSERVATION, nextAction: red ? CI_ROUTE_NEXT_ACTION : "wait_for_ci", ciStatus: ci?.ciStatus ?? "unknown" };
 }
+// The closed scope tokens of MAIN-AGENT-OPERATOR-QUESTION-SCOPE; a hand-back question carries one.
+export const OPERATOR_QUESTION_SCOPES = ["operator_owned_line", "adr_acceptance", "scope_departure", "mechanism_choice", "destructive_action", "denial", "spec_cannot_decide", "conflicting_state"];
+const OPEN_QUESTIONS_RECOVERY = `Answer the question from the contracts, apply the answer, name the source in the hand-back evidence and continue. Keep in openQuestions only a question with a listed scope (${OPERATOR_QUESTION_SCOPES.join(", ")}), as { question, scope }.`;
 const VERDICT_REFUSAL_RECOVERY = `Hand back verdictRefusal { reason: "ci_red", actListPath: <the round's judge-pass act list> } with nextAction "${CI_ROUTE_NEXT_ACTION}"; the fixer order then takes the act list and the CI failure together: dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json> --gate <gate>.`;
 
 /** Returns {ok:true}, or {ok:false, refusal, message[, missing, recovery]} for a malformed or premature hand-back. */
@@ -48,6 +51,13 @@ export function validateCoordinatorHandback(handback) {
     const valid = refusal?.reason === "ci_red" && typeof refusal.actListPath === "string" && refusal.actListPath.trim() !== "";
     if (!valid || handback.nextAction !== CI_ROUTE_NEXT_ACTION) {
       return { ok: false, refusal: "verdict_refusal_route", message: `Hand-back refused: a verdict post refused for red CI needs verdictRefusal { reason: "ci_red", actListPath } and nextAction "${CI_ROUTE_NEXT_ACTION}" (required by COORDINATOR-ROUND-BOUNDARY-HANDBACK).`, recovery: VERDICT_REFUSAL_RECOVERY };
+    }
+  }
+  const questions = handback.openQuestions;
+  if (questions !== undefined) {
+    const valid = Array.isArray(questions) && questions.every((q) => typeof q?.question === "string" && q.question.trim() !== "" && OPERATOR_QUESTION_SCOPES.includes(q.scope));
+    if (!valid) {
+      return { ok: false, refusal: "question_not_operator_scope", message: "Hand-back refused: openQuestions must be an array of { question, scope } with a non-empty question and a scope from OPERATOR_QUESTION_SCOPES (required by MAIN-AGENT-OPERATOR-QUESTION-SCOPE).", recovery: OPEN_QUESTIONS_RECOVERY };
     }
   }
   // A null, empty or non-string status counts as missing, so as a round-boundary packet; any other status is another run-ending case.
