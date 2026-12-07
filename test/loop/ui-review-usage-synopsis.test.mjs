@@ -15,7 +15,8 @@ const SCRIPTS = [
 
 for (const script of SCRIPTS) {
   test(`${script} synopsis line lists [--out <p>]`, () => {
-    const result = spawnSync("node", [path.join(SCRIPTS_DIR, script), "--help"], { encoding: "utf8" });
+    const result = spawnSync("node", [path.join(SCRIPTS_DIR, script), "--help"], { encoding: "utf8", timeout: 60000 });
+    assert.equal(result.status, 0, result.stderr);
     const synopsis = result.stdout.split("\n").map((line) => line.trimStart()).find((line) => line.startsWith(script));
     assert.ok(synopsis, `${script} --help prints a synopsis line`);
     assert.ok(synopsis.includes("[--out <p>]"), `synopsis of ${script} lists [--out <p>]: ${synopsis}`);
