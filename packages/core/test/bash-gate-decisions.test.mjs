@@ -556,6 +556,7 @@ const RAW_GH_CASES = [
   ["gh issue list --state open", "scripts/github/list-issues.mjs"],
   ["gh pr view 5 --json state", "scripts/github/view-pr.mjs"],
   ["gh label create rogue --color ff0000", "scripts/github/create-label.mjs --name"],
+  ["gh run rerun 123 --failed", "scripts/github/rerun-failed-ci.mjs --pr <n> --head-sha <sha> --job <failed job> --reason <text>"],
 ];
 
 test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wrapper as the compliant form", () => {
@@ -565,6 +566,7 @@ test("RAW-GH-WRAPPER-ONLY denies each raw form for every actor and names the wra
       for (const variant of variants) {
         // A subagent's raw `gh issue create` keeps the terminal stop for every repo (see the test below).
         if (role && command.startsWith("gh issue create")) continue;
+        if (!role && command.startsWith("gh run rerun")) continue; // subagentOnly row: the main agent keeps the raw form
         const decision = decideBashGateDeny({ ...BASE, role, command: variant });
         assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", `${role} ${variant}`);
         assert.equal(decision.reason.split("\n").at(-1), `policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run ${form}`);
@@ -593,6 +595,16 @@ test("a subagent's raw `gh issue create` keeps the terminal SUBAGENT_EXTERNAL_WR
   assert.equal(decideBashGateDeny({ ...BASE, role: "developer", command: "gh issue edit 5 --body-file b.md" })?.ruleId, "RAW-GH-WRAPPER-ONLY");
 });
 
+test("RAW-GH-WRAPPER-ONLY denies every gh run rerun form for a subagent and lets the main agent through", () => {
+  for (const command of ["gh run rerun 123", "gh run rerun 123 --failed", "gh run rerun --job 456"]) {
+    const decision = decideBashGateDeny({ ...BASE, role: "fixer", command });
+    assert.equal(decision?.ruleId, "RAW-GH-WRAPPER-ONLY", command);
+    assert.equal(decision.reason.split("\n").at(-1), "policy-hook: RAW-GH-WRAPPER-ONLY; compliant form: dev-loops-run scripts/github/rerun-failed-ci.mjs --pr <n> --head-sha <sha> --job <failed job> --reason <text>", command);
+    assert.match(decision.reason, /raw `gh run rerun` is blocked/, command);
+    assert.equal(decideBashGateDeny({ ...BASE, role: null, command }), null, command);
+  }
+});
+
 test("RAW-GH-WRAPPER-ONLY denies gh's built-in alias verbs and names the row's wrapper", () => {
   for (const [command, form] of [
     ["gh issue new --title x", "scripts/github/create-issue.mjs"],
@@ -608,6 +620,8 @@ test("RAW-GH-WRAPPER-ONLY lets the wrappers, wrapperless forms, help, data menti
   const allowed = [
     ...RAW_GH_WRAPPERS.flatMap(({ wrapper }) => [`dev-loops-run ${wrapper} --repo o/r`, `node ${wrapper} --repo o/r`]),
     "gh pr list --state open",
+    "gh run watch 1",
+    "gh run view 1",
     "gh search issues dedup",
     "grep 'gh issue view' file.md",
     ...RAW_GH_CASES.flatMap(([command]) => {
