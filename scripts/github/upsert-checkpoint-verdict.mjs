@@ -3610,7 +3610,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       coordinationContext,
       pendingWrites: pendingTickWrites,
       namedCriteria,
-      pinnedSpecDigest: specAuthorityIdentity?.specDigest,
+      pinnedSpecDigest: specAuthorityIdentity?.specDigest ?? preloadedFindingsLedger.specAuthority?.specDigest,
     }, gh);
   }
   // Set only when the posted checkpoint verdict differs from the ledger's review
