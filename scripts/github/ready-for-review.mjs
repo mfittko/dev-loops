@@ -24,7 +24,7 @@ const USAGE = `Usage: ready-for-review.mjs --repo <owner/name> --pr <number> [--
 Wrapper around gh pr ready that enforces gate-evidence validation and the
 fail-closed PR size budget (gates.size): a block outcome prevents the draft
 exit unless waived. Waiver-eligible block triggers — whole-PR logic LOC over
-default.waiverLoc, or a T1 slice over t1.sliceHardLoc — accept
+default.waiverLoc (or t3.waiverLoc when every logic LOC is in t3), or a T1 slice over t1.sliceHardLoc — accept
 --waive-size-budget; whole-PR logic LOC over absoluteHardLoc, non-empty config
 errors[], an ambiguous diff, or a substantially-unclassified diff are
 unwaivable block triggers, never bypassed by --waive-size-budget. An escalate

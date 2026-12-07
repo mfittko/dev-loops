@@ -28,7 +28,7 @@ import { ensureWorktree } from "./ensure-worktree.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
-  ui-review-provision.mjs --repo-root <p> --pr <n> [--branch <name>] [--ack-destructive-migration]
+  ui-review-provision.mjs --repo-root <p> --pr <n> [--branch <name>] [--ack-destructive-migration] [--out <p>]
 Provision an isolated worktree for a PR head and boot the branch's app to a
 ready state (Stage 1 of the ui_review route).
 Required:

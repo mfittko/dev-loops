@@ -23,7 +23,9 @@
  *     (`.devloops` or its `.yaml`/`.yml`/`.json` variant — the same family
  *     loadDevLoopConfig itself probes, see DEVLOOPS_CONFIG_PATHS) whose
  *     GATE-EXEC-PROPORTIONALITY fields (`localImplementation.lightMode.`
- *     `maxFiles`/`maxLines`/`riskPaths`) differ between base and head — added,
+ *     `maxFiles`/`maxLines`/`riskPaths`, `gates.fanout.sizeTiers`,
+ *     `gates.size.tiers.t3`, `gates.draft.tiers`, `gates.preApproval.tiers`)
+ *     differ between base and head — added,
  *     modified, or removed. These fields set review rigor for this repo, so
  *     ANY change (looser OR stricter) is decision-shaped. A changed devloops
  *     config source whose base+head content cannot BOTH be parsed as YAML
@@ -138,6 +140,9 @@ export const DEVLOOPS_PROPORTIONALITY_FIELD_PATHS = Object.freeze([
   ["localImplementation", "lightMode", "maxLines"],
   ["localImplementation", "lightMode", "riskPaths"],
   ["gates", "fanout", "sizeTiers"],
+  ["gates", "size", "tiers", "t3"],
+  ["gates", "draft", "tiers"],
+  ["gates", "preApproval", "tiers"],
 ]);
 const WAIVER_RE = /^\s*adr-tripwire:allow[ \t]+(\S.*?)\s*$/u;
 

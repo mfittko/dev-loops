@@ -6,6 +6,8 @@ Accepted — 2026-08-30 ([issue 1867](https://github.com/mfittko/dev-loops/issue
 
 Amended by [ADR 3853](./3853-drop-claude-session-opt-in-and-loosening-trigger.md): the `commit-msg-guard-loosening` trigger type is removed.
 
+Amended by [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md): three more fields join the `devloops-proportionality` field list.
+
 Enforces the presence half of [ADR-WORTHY-PERSIST](../../skills/docs/decision-record-contract.md) for a bounded set of mechanically detectable surfaces. The ADR-shape contract (numbering, sections, status, supersede-not-rewrite) and its validator are unchanged.
 
 ## Context
