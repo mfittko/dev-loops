@@ -958,6 +958,29 @@ const MERGE_RUN_FORMS = [
   `FOO=${MERGE_SCRIPT} node x.mjs`,
   `NODE_OPTIONS="--import=${MERGE_PATH} --no-warnings" node x.mjs`,
   `NODE_OPTIONS="--require ${MERGE_PATH} --enable-source-maps" node x.mjs`,
+  // Issue 3744: the exemption is a literal allowlist. An exec flag, a path-qualified tool, an env-assignment word or a flag outside the tool's set voids it.
+  `rg --pre node . ${MERGE_PATH}`,
+  `rg --pre=node . ${MERGE_PATH}`,
+  `git grep -Onode x -- ${MERGE_PATH}`,
+  `git grep --open-files-in-pager=node x -- ${MERGE_PATH}`,
+  `git diff --ext-diff -- ${MERGE_PATH}`,
+  `git show --textconv HEAD:${MERGE_PATH}`,
+  `./cat ${MERGE_PATH}`,
+  `tmp/x/rg ${MERGE_PATH}`,
+  `GIT_PAGER="node ${MERGE_PATH}" git log`,
+  `GIT_EXTERNAL_DIFF=node git diff --no-index ${MERGE_PATH} /dev/null`,
+  `PAGER=node git log -- ${MERGE_PATH}`,
+  `PATH=./tmp cat ${MERGE_PATH}`,
+  `RIPGREP_CONFIG_PATH=tmp/rc rg x ${MERGE_PATH}`,
+  `cat -A ${MERGE_PATH}`,
+  // A heredoc body that can run stays denied.
+  `eval "$(cat <<'EOF'\nnode ${MERGE_PATH}\nEOF\n)"`,
+  `git commit -F - <<'EOF'\nfix ${MERGE_PATH}\nEOF`,
+  // A script named only as an input redirect target stays denied.
+  `node <${MERGE_PATH}`,
+  `node < ${MERGE_PATH}`,
+  // A trailing redirect on a data heredoc host keeps the deny.
+  `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)" > tmp/x`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
@@ -996,6 +1019,9 @@ const MERGE_READ_ONLY_FORMS = [
   `head -20 ${MERGE_PATH}`,
   `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
   `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
+  // Issue 3744: a heredoc that only mentions the script as data is not judged.
+  `cat > tmp/notes.md <<'EOF'\nsee ${MERGE_PATH}\nEOF`,
+  `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)"`,
 ];
 
 test("every run form of the merge script is denied for a subagent (issue 3605)", () => {

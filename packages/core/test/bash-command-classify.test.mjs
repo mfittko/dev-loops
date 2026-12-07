@@ -2217,8 +2217,8 @@ const SHELL_WRITE_CASES = [
   ["bun test 2> >(grep -v warn >&2)", []],
   // an input redirect and a subshell group
   ["tee out < in", [w("out")]],
-  ["(cd a && echo x>c)", [w("a/c")]],
-  ["(cd a && echo x > c)", [w("a/c")]],
+  ["(cd a && echo x>c)", [w("c", "write", true)]],
+  ["(cd a && echo x > c)", [w("c", "write", true)]],
 ];
 
 test("shellWriteTargets returns each write target with its operation (issue 2683 rows 1 to 18)", () => {
@@ -2262,4 +2262,50 @@ test("commandRunsMergeScript reads data heredocs as reads and keeps every sed fo
 test("a hyphenated word such as git for-each-ref is not a loop keyword; a real for loop still is (issue 3471)", () => {
   assert.equal(commandIsSleepPollLoop("git for-each-ref refs/heads; sleep 1; gh pr view 5"), false);
   assert.equal(commandIsSleepPollLoop("for i in 1 2; do gh pr view 5; sleep 1; done"), true);
+});
+
+test("shellWriteTargets reads every `<>` redirect form (issue 3744)", () => {
+  for (const command of ["echo x <> scripts/a.mjs", "echo x 1<>scripts/a.mjs", "cat x <>scripts/a.mjs"]) {
+    assert.deepEqual(shellWriteTargets(command), [{ path: "scripts/a.mjs", op: "write", unresolvable: false }], command);
+  }
+});
+
+test("tokenizeShellCommand reads redirect operators as operator words (issue 3744)", () => {
+  const words = (command) => tokenizeShellCommand(command).segments[0].words;
+  const pick = (command) => words(command).map((w) => [w.op, w.target]);
+  assert.deepEqual(pick("cmd 2>/dev/null"), [[undefined, undefined], ["2>", "/dev/null"]]);
+  const lead = words("> f cmd");
+  assert.deepEqual([lead.length, lead[0].op, lead[0].target, lead[1].value], [2, ">", "f", "cmd"]);
+  assert.deepEqual(pick("cmd >|f"), [[undefined, undefined], [">|", "f"]]);
+  assert.deepEqual(pick("cmd <>f"), [[undefined, undefined], ["<>", "f"]]);
+  assert.deepEqual(pick("cmd &>>f"), [[undefined, undefined], ["&>>", "f"]]);
+  assert.deepEqual(pick("cmd >&2"), [[undefined, undefined], [">&", "2"]]);
+  for (const command of ["cmd '>'f", "cmd <(x)"]) assert.equal(words(command)[1].op, undefined, command);
+  assert.equal(words("cmd '>'f")[1].value, ">f");
+});
+
+test("the readers of redirect operator words keep their results (issue 3744)", () => {
+  for (const command of ["[[ a > b ]]", "[[ a>b ]]", "((x>y))"]) assert.deepEqual(shellWriteTargets(command), [], command);
+  for (const command of ["while true; do 2>/dev/null sleep 1; done", "while true; do > tmp/x sleep 1; done"]) assert.equal(commandContainsDetachedWaitTool(command), true, command);
+  for (const command of ["gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge > tmp/out.json", "gh api repos/mfittko/dev-loops/pulls/5/merge -X PUT 2>&1"]) assert.equal(commandContainsGhApiMerge(command, MANAGED_SLUG), true, command);
+});
+
+test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
+  for (const command of [
+    "cd /nonexistent || true; echo x > a.mjs",
+    "(cd /tmp) ; echo x > scripts/a.mjs",
+    "cd /tmp | true; echo x > scripts/a.mjs",
+    "cd /tmp\necho x > a.mjs",
+    "pushd /tmp && echo x > ../a.mjs",
+    "popd; echo x > a.mjs",
+    "builtin cd /tmp && echo x > ../a.mjs",
+    "command cd /tmp && echo x > ../a.mjs",
+  ]) {
+    const targets = shellWriteTargets(command);
+    assert.equal(targets.length, 1, command);
+    assert.equal(targets[0].unresolvable, true, command);
+  }
+  assert.deepEqual(shellWriteTargets("cd /tmp && echo x > a.mjs"), [{ path: "/tmp/a.mjs", op: "write", unresolvable: false }]);
+  assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", false]]);
+  assert.deepEqual(shellWriteTargets("cd tmp; node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", true]]);
 });
