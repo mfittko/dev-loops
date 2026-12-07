@@ -212,7 +212,7 @@ const RULE_FIXTURES = [
   {
     id: "OPS-EDITOR-TOOL-WRITES",
     facts: { ...BASE, role: "fixer", command: "echo x > $out", shellWrites: [{ path: "$out", op: "write", unresolvable: true }] },
-    reason: "OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command writes \"$out\" from the shell. The target is not a literal path, so rerun with a literal path. Write the file with the Edit or Write tool.",
+    reason: "OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command writes \"$out\" from the shell. The target cannot be resolved to a literal path, so rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`. Write the file with the Edit or Write tool.",
   },
 ];
 
@@ -1029,6 +1029,11 @@ const MERGE_RUN_FORMS = [
   `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node --input-type=module)`,
   `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node)`,
   `cd scripts/github && echo "$(cat ${MERGE_SCRIPT})" | node --input-type=module`,
+  // An exempt read whose output feeds a `>(cmd)` process substitution in the same segment.
+  `cat ${MERGE_PATH} > >(node)`,
+  `cat ${MERGE_PATH} >(node)`,
+  `rg -n x ${MERGE_PATH} > >(bash)`,
+  `head -20 ${MERGE_PATH} 1> >(node)`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).

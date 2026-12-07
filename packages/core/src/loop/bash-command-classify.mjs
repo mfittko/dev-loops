@@ -1201,7 +1201,7 @@ function segmentWriteTargets(seg, place) {
  * `op` is `write` (redirect, `tee`, `sed -i`, `perl -i`), `copy` (a `cp`/`mv` destination), `remove` (an `rm`/`mv` source) or `run` (a `dev-loops-run`/`node`/`bun` script under `tmp/`).
  * Walks the tokenizer's segments, so heredoc bodies and quoted data yield no target, and recurses into payload words (`bash -c`, `eval`) and substitutions.
  * A relative path joins a literal `cd` only along an `&&` chain: a `cd` followed by any other separator (`;`, `||`, `|`, `|&`, `&`, a newline) keeps the joined path but marks it `unresolvable`, because the `cd` may have failed or run in a subshell. A `pushd`, a `popd`, a `(cd` group and a `builtin cd` or `command cd` make every later relative path `unresolvable` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`).
- * A bare `cd` reached after `||`, `|` or `|&`, a segment after a `cd` that closes a group (`(true; cd tmp) && ...`), an `eval`, `source` or `.` segment, a zsh `cd` with two operands or a `+N`/`-N` argument, and a relative `cd` (other than `./` or `../`) in a command that names `CDPATH` also make later relative paths `unresolvable`.
+ * A bare `cd` reached after `||`, `|` or `|&`, a segment after a `cd` that closes a group (`(true; cd tmp) && ...`), an `eval`, `source`, `.`, `function` or `trap` segment, a segment with an unquoted `(` followed only by blanks and `)` (a function definition), a zsh `cd` with two operands or a `+N`/`-N` argument, and a relative `cd` (other than `./` or `../`) in a command that names `CDPATH` also make later relative paths `unresolvable`.
  * A word holding `$`, a backtick, a glob character or a leading `~` (unless the word is fully single-quoted), or a relative path after a `cd` with a non-literal argument, is `unresolvable`.
  * A `copy` entry also carries `sources`, the `cp`/`mv` source words; the hook resolves a directory destination to `<dir>/<basename(source)>` with them.
  * The caller resolves the remaining relative paths against its cwd and judges them.
@@ -1242,8 +1242,9 @@ export function shellWriteTargets(command) {
         if (!w.op && isPayloadWord(seg.words, k)) walk(tokenizeShellCommand(w.value).segments, { ...state });
         for (const sub of w.subs) walk(sub.segments, { ...state });
       });
-      // `eval`, `source` and `.` can change the directory outside the walk.
-      if (/^(?:eval|source|\.)$/.test(head)) state.cdBad = true;
+      // `eval`, `source`, `.`, a function definition and a `trap` can change the directory outside the walk.
+      const unquoted = seg.words.filter((w) => !w.op && !w.single && !w.double && !w.ansi).map((w) => w.raw).join(" ");
+      if (/^(?:eval|source|\.|function|trap)$/.test(head) || /\(\s*\)/.test(unquoted)) state.cdBad = true;
       if (seg.sep !== "&&" && state.cd) state.loose = true;
       prevSep = seg.sep;
     }
@@ -1260,6 +1261,7 @@ const READ_ONLY_FLAGS = { grep: /^-n$/, rg: /^-n$/, "git grep": /^-n$/, wc: /^-l
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
  * Whether the command RUNS `merge-pr.mjs` (ADR 3727, amended by `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): a segment with a word, env value or redirect target that names the script runs it unless it is a bare read-only command: the command word is a listed tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep) with no path, the segment has no env-assignment word, and every flag is in `READ_ONLY_FLAGS`. A wrapper or launcher is never listed.
+ * A segment with a `(` word after its command word or a redirect target that opens `(` is never exempt (`cat <script> > >(node)`).
  * A piped exempt segment stays exempt only when every later pipeline stage is itself a bare listed read-only command that opens no `(` command. A segment inside a `$(...)`, backtick or payload word is never exempt (`nested`), because its output can feed any command.
  * A command that can rebind a listed tool fails closed like an incomplete one: an unquoted `(` followed only by blanks and `)` (a function definition), a `function`, `alias`, `hash`, `enable`, `eval`, `source` or `.` head, or a zsh `functions[...]` or `aliases[...]` word, anywhere in the command.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
@@ -1312,7 +1314,8 @@ export function commandRunsMergeScript(command, nested = false) {
     // Literal allowlist: a segment that names the script runs it unless its command word is a bare read-only tool with no env-assignment word and only allowlisted flags.
     const exempt = (h) => {
       const tool = vals[h];
-      if (sub || hasEnv || tool.includes("/") || lits.slice(h).includes(false)) return false;
+      // A later `>(cmd)` or `<(cmd)` word or redirect target opens a command that can read the script (`cat x > >(node)`).
+      if (sub || hasEnv || tool.includes("/") || lits.slice(h).includes(false) || opens.slice(h + 1).includes(true) || targets.some((t) => /^[<>]?\(/.test(t))) return false;
       let key = tool;
       let g = h + 1;
       if (tool === "git") {

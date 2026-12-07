@@ -384,7 +384,7 @@ function decideShellWriteDeny({ role = null, enforceCoordinator = false, shellWr
   const target = Array.isArray(shellWrites) ? shellWrites.find(denies) : null;
   if (!target) return null;
   const what = `${SHELL_WRITE_VERB[target.op]} ${JSON.stringify(target.path)} from the shell`;
-  const literal = target.unresolvable ? " The target is not a literal path, so rerun with a literal path." : "";
+  const literal = target.unresolvable ? " The target cannot be resolved to a literal path, so rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`." : "";
   return coordinator
     ? { ruleId: null, reason: withHookMarker("COORDINATOR_DELEGATION_BOUNDARY", `Coordinator write boundary: this command ${what}.${literal} Delegate this edit to a fresh developer worker instead of writing it directly. See skills/docs/main-agent-contract.md.`) }
     : { ruleId: "OPS-EDITOR-TOOL-WRITES", reason: `OPS-EDITOR-TOOL-WRITES denied: a developer or fixer writes repository files only with the Edit and Write tools, and this command ${what}.${literal} Write the file with the Edit or Write tool.` };

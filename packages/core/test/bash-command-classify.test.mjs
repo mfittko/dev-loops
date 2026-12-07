@@ -2290,7 +2290,7 @@ test("the readers of redirect operator words keep their results (issue 3744)", (
   for (const command of ["gh api -X PUT repos/mfittko/dev-loops/pulls/5/merge > tmp/out.json", "gh api repos/mfittko/dev-loops/pulls/5/merge -X PUT 2>&1"]) assert.equal(commandContainsGhApiMerge(command, MANAGED_SLUG), true, command);
 });
 
-test("shellWriteTargets reads the operands and redirect forms the review found (issue 3744)", () => {
+test("shellWriteTargets reads escaped operators, process-substitution operands, continuations and quoted parens (issue 3744)", () => {
   assert.deepEqual(shellWriteTargets("echo x\\>|tee src/a.mjs"), [w("src/a.mjs")]);
   assert.deepEqual(shellWriteTargets("echo x\\>&rm src/a.mjs"), [w("src/a.mjs", "remove")]);
   assert.deepEqual(shellWriteTargets("cp <(printf x) src/a.mjs"), [w("src/a.mjs", "copy", false, ["<(printf"])]);
@@ -2333,7 +2333,7 @@ test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
   assert.deepEqual(shellWriteTargets("cd tmp; node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", true]]);
 });
 
-test("shellWriteTargets fails closed on a group close, eval, CDPATH and zsh cd forms after a cd", () => {
+test("shellWriteTargets fails closed on a group close, eval, function, trap, CDPATH and zsh cd forms after a cd", () => {
   for (const command of [
     "(true && cd /tmp && true) && echo x > src/a.mjs",
     "(true; cd \"/tmp\") && echo x > src/a.mjs",
@@ -2342,6 +2342,9 @@ test("shellWriteTargets fails closed on a group close, eval, CDPATH and zsh cd f
     "export CDPATH=packages; cd core && echo x > ../../README.md",
     "cd dev-loops dev-loops/packages/core && echo x > ../../README.md",
     "cd +1 && echo x > ../../README.md",
+    "f() { cd tmp; }; f; echo x > ../src/a.mjs",
+    "function f { cd tmp; }; f; echo x > ../src/a.mjs",
+    "trap 'cd tmp' EXIT; echo x > ../src/a.mjs",
   ]) {
     const targets = shellWriteTargets(command).filter((t) => t.path.endsWith("a.mjs") || t.path.endsWith("README.md"));
     assert.deepEqual(targets.map((t) => t.unresolvable), [true], command);
