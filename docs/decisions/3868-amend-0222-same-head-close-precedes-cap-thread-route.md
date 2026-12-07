@@ -19,7 +19,7 @@ Source: [issue 3868](https://github.com/mfittko/dev-loops/issues/3868).
 1. A ready PR with a clean current-head `pre_approval_gate` marker and only gate-authored open threads takes the same-head close route first. The route returns `reply_resolve_review_threads` with `report_blocked` also allowed, forbids `run_pre_approval_gate` and names the same-head clean verdict repost as `agentRemedy`.
 2. This route precedes the cap thread route of ADR 0222 point 2. It applies at the Copilot round cap too. A PR with any other open thread keeps the ADR 0222 route.
 3. The verdict poster treats the clean `pre_approval_gate` repost as a `noop` where gate entry is forbidden. It requires `--verdict clean`, a current-head clean marker and a findings ledger that matches the gate and head. Any other request keeps the gate-entry refusal.
-4. The close keeps one owner, `closeGateThreadsOfCleanPost`. The lane never runs `close-gate-findings.mjs` by hand.
+4. The close keeps one owner, `closeGateThreadsOfCleanPost`. For the defer, reject, evidence-only and pr_body remedies at a clean current-head marker, the lane reposts the clean verdict instead of running `close-gate-findings.mjs` by hand. The `closeError` and Phase 5 recovery of `GATE-EXEC-THREAD-DISPOSITION` stays unchanged.
 
 Rule `GATE-EXEC-ROUND-CAP-THREAD-ROUTE` in [`skills/docs/gate-review-sub-loop-contract.md`](../../skills/docs/gate-review-sub-loop-contract.md) states the precedence.
 
