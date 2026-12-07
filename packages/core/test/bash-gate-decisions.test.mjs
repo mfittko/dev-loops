@@ -998,6 +998,21 @@ const MERGE_RUN_FORMS = [
   `node < ${MERGE_PATH}`,
   // A trailing redirect on a data heredoc host keeps the deny.
   `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)" > tmp/x`,
+  // A quoted prefix before `<(` does not hide the process substitution.
+  `cat ''<(node ${MERGE_PATH})`,
+  `cat "x"<(node ${MERGE_PATH})`,
+  // Every rebinding form fails closed, also one inside a recursion.
+  `cat(){ node "$@";}; cat ${MERGE_PATH}`,
+  `cat ( ) { node "$@"; }; cat ${MERGE_PATH}`,
+  `eval 'cat() { node "$@"; }'; cat ${MERGE_PATH}`,
+  `. <(echo 'cat(){ node "$@";}'); cat ${MERGE_PATH}`,
+  `cat() { node "$@"; }; echo \`cat ${MERGE_PATH}\``,
+  `cat() { node "$@"; }; eval 'cat ${MERGE_PATH}; true'`,
+  `functions[cat]='node "$@"'\ncat ${MERGE_PATH}`,
+  // A later pipe stage that opens a `(` command, and a script named inside a substitution that feeds a pipe.
+  `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node --input-type=module)`,
+  `cd scripts/github && cat ${MERGE_SCRIPT} | head <(node)`,
+  `cd scripts/github && echo "$(cat ${MERGE_SCRIPT})" | node --input-type=module`,
 ];
 const MERGE_READ_ONLY_FORMS = [
   // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).

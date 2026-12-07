@@ -2332,3 +2332,28 @@ test("shellWriteTargets joins a cd only along an && chain (issue 3744)", () => {
   assert.deepEqual(shellWriteTargets("cd tmp && node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", false]]);
   assert.deepEqual(shellWriteTargets("cd tmp; node x.mjs").filter((t) => t.op === "run").map((t) => [t.path, t.unresolvable]), [["tmp/x.mjs", true]]);
 });
+
+test("shellWriteTargets fails closed on a group close, eval, CDPATH and zsh cd forms after a cd", () => {
+  for (const command of [
+    "(true && cd /tmp && true) && echo x > src/a.mjs",
+    "(true; cd \"/tmp\") && echo x > src/a.mjs",
+    "eval cd packages/core && echo x > ../../README.md",
+    "CDPATH=packages cd core && echo x > ../../README.md",
+    "export CDPATH=packages; cd core && echo x > ../../README.md",
+    "cd dev-loops dev-loops/packages/core && echo x > ../../README.md",
+    "cd +1 && echo x > ../../README.md",
+  ]) {
+    const targets = shellWriteTargets(command).filter((t) => t.path.endsWith("a.mjs") || t.path.endsWith("README.md"));
+    assert.deepEqual(targets.map((t) => t.unresolvable), [true], command);
+  }
+  // A `$(...)` closed inside a word closes no group.
+  assert.deepEqual(shellWriteTargets("cd /tmp && x=$(pwd) && echo x > a.mjs"), [w("/tmp/a.mjs")]);
+});
+
+test("shellWriteTargets keeps a quoted leading `(` in an operand and reads the zsh clobber redirects", () => {
+  assert.deepEqual(shellWriteTargets("echo x | tee '('/../src/a.mjs"), [w("(/../src/a.mjs")]);
+  assert.deepEqual(shellWriteTargets("cp tmp/x '('/../src/a.mjs"), [w("(/../src/a.mjs", "copy", false, ["tmp/x"])]);
+  for (const op of [">!", ">>!", "&>!"]) {
+    assert.deepEqual(shellWriteTargets(`cd tmp && echo x ${op} ../src/a.mjs`), [w("src/a.mjs")], op);
+  }
+});
