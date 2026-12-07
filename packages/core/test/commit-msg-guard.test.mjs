@@ -17,11 +17,6 @@ import {
 // The hook is a real Node script that runs inside real git — asserting on
 // rendered text would pass while the guard silently never ran, the same
 // reasoning default-branch-guard.test.mjs documents for its own shell hooks.
-//
-// CLAUDECODE is scrubbed from the base env (this suite runs under Claude
-// Code itself) and set explicitly per test, since the opt-in Claude-Session:
-// check is gated on it (a plain human commit is never "Claude", so it must
-// not be forced to carry a Claude-Session trailer).
 const BASE_GIT_ENV = { ...gitEnvNoDirOverrides(), GIT_INDEX_FILE: undefined, GIT_CONFIG_GLOBAL: "/dev/null", GIT_CONFIG_SYSTEM: "/dev/null", GIT_CONFIG_COUNT: "2", GIT_CONFIG_KEY_0: "gc.auto", GIT_CONFIG_VALUE_0: "0", GIT_CONFIG_KEY_1: "maintenance.auto", GIT_CONFIG_VALUE_1: "false" };
 for (const name of ["OMPCODE", "CLAUDECODE", "CODEX_THREAD_ID", "PI_SESSION_ID", "CLAUDE_CODE_SESSION_ID", "AI_AGENT"]) delete BASE_GIT_ENV[name];
 
@@ -83,82 +78,20 @@ test("installs the commit-msg hook into an empty hooks dir, executable and marke
   }
 });
 
-test("rejects a Claude Code commit missing the opt-in Claude-Session trailer", async () => {
-  const { dir, gitDir } = await repoFixture();
-  try {
-    installCommitMsgGuard({ gitDir, requireClaudeSession: true });
-    const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
-    assert.equal(result.blocked, true);
-    assert.doesNotMatch(result.stderr, /Co-Authored-By/);
-    assert.match(result.stderr, /missing required trailer: Claude-Session/);
-    // The rejection must echo a CONCRETE expected-format example so the author
-    // never has to grep the docs to learn the trailer's shape (issue #1959).
-    assert.match(result.stderr, /Claude-Session: https:\/\/claude\.ai\/code\/session_/);
-    assert.equal(git(dir, ["rev-list", "--count", "HEAD"]).trim(), "1", "the refusal must be the only effect");
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a non-agent commit (CLAUDECODE unset) is not forced to carry a Claude trailer", async () => {
+test("the rendered hook carries no session-trailer check and a trailer-less commit passes", async () => {
   const { dir, gitDir } = await repoFixture();
   try {
     installCommitMsgGuard({ gitDir });
-    const result = commitAttempt(dir, "fix(gate): do the thing", {});
-    assert.equal(result.blocked, false, `expected a human commit to pass without trailers: ${result.stderr}`);
+    const hook = fs.readFileSync(path.join(gitDir, "hooks", "commit-msg"), "utf8");
+    for (const removed of ["REQUIRE_CLAUDE_SESSION", "Claude-Session", "CLAUDECODE", "OMPCODE", "CODEX_THREAD_ID"]) {
+      assert.equal(hook.includes(removed), false, `hook must not mention ${removed}`);
+    }
+    for (const env of [{}, { CLAUDECODE: "1" }]) {
+      const result = commitAttempt(dir, "fix(gate): do the thing", env);
+      assert.equal(result.blocked, false, result.stderr);
+    }
   } finally {
     await rm(dir, { recursive: true, force: true });
-  }
-});
-
-test("a Codex marker outranks inherited CLAUDECODE: no co-author or session trailer is required", async () => {
-  const env = { CLAUDECODE: "1", CODEX_THREAD_ID: "thread-1" };
-  await withHook({ requireClaudeSession: true }, (dir) => {
-    const bare = commitAttempt(dir, "fix(gate): more codex work", env);
-    assert.equal(bare.blocked, false, bare.stderr);
-  });
-  await withHook({}, (dir) => {
-    const bare = commitAttempt(dir, "fix(gate): more codex work", env);
-    assert.equal(bare.blocked, false, bare.stderr);
-  });
-});
-
-test("a standalone Codex commit (no CLAUDECODE) passes without a trailer; only a non-blank marker outranks CLAUDECODE", async () => {
-  await withHook({}, (dir) => {
-    assert.equal(commitAttempt(dir, "fix(gate): xx", { CODEX_THREAD_ID: "t" }).blocked, false);
-  });
-  await withHook({ requireClaudeSession: true }, (dir) => {
-    const blank = commitAttempt(dir, "fix(gate): xx", { CLAUDECODE: "1", CODEX_THREAD_ID: " " });
-    assert.equal(blank.blocked, true);
-    assert.match(blank.stderr, /missing required trailer: Claude-Session/);
-    assert.equal(commitAttempt(dir, "fix(gate): xx", { CLAUDECODE: "1", CODEX_THREAD_ID: " t " }).blocked, false);
-  });
-});
-
-test("CLAUDECODE alone passes without a co-author trailer", async () => {
-  await withHook({}, (dir) => {
-    const result = commitAttempt(dir, "fix(gate): do the thing", { CLAUDECODE: "1" });
-    assert.equal(result.blocked, false, result.stderr);
-  });
-});
-
-test("omp compatibility markers do not require Claude attribution or skip other commit checks", async () => {
-  const env = { OMPCODE: "1", CLAUDECODE: "1" };
-  for (const requireClaudeSession of [false, true]) {
-    await withHook({ requireClaudeSession }, (dir) => {
-      const valid = commitAttempt(dir, "fix(gate): recognize omp authorship", env);
-      assert.equal(valid.blocked, false, valid.stderr);
-      assert.equal(git(dir, ["log", "-1", "--format=%s"]).trim(), "fix(gate): recognize omp authorship");
-
-      const bareReference = commitAttempt(dir, "fix(gate): renumber item #42", env);
-      assert.equal(bareReference.blocked, true);
-      assert.match(bareReference.stderr, /bare #<digits> reference/);
-
-      const invalidSubject = commitAttempt(dir, "recognize omp authorship", env);
-      assert.equal(invalidSubject.blocked, true);
-      assert.match(invalidSubject.stderr, /conventional-commit form/);
-      assert.equal(git(dir, ["rev-list", "--count", "HEAD"]).trim(), "2");
-    });
   }
 });
 
@@ -447,75 +380,5 @@ test("refuses to install into a linked worktree's own gitdir, not the common one
     await rm(dir, { recursive: true, force: true });
     await rm(linked, { recursive: true, force: true });
   }
-});
-
-// ---------------------------------------------------------------------------
-// Issue #2605: the Claude-Session trailer is an opt-in baked at install time.
-// ---------------------------------------------------------------------------
-
-const UUID = "0b9c1f0e-0000-4000-8000-000000000001";
-const SESSION_LINE = `Claude-Session: https://claude.ai/code/session_${UUID}\n`;
-const SUBJECT = "fix(gate): do the thing";
-
-const ENVS = {
-  agent: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: UUID, AI_AGENT: "claude-code" },
-  operator: { CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: UUID },
-  plain: {},
-  pi: { PI_SESSION_ID: "pi-1" },
-  piInherited: { PI_SESSION_ID: "pi-1", CLAUDECODE: "1", CLAUDE_CODE_SESSION_ID: UUID },
-};
-
-async function withHook(options, run) {
-  const { dir, gitDir } = await repoFixture();
-  try {
-    installCommitMsgGuard({ gitDir, ...options });
-    return await run(dir, gitDir);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
-}
-
-for (const [envName, env] of Object.entries(ENVS)) {
-  const claude = env.CLAUDECODE === "1";
-  for (const [label, options] of [["default", {}], ["false", { requireClaudeSession: false }], ["true", { requireClaudeSession: true }]]) {
-    const required = options.requireClaudeSession === true;
-    test(`${envName} env, hook rendered ${label}: attribution matrix`, async () => {
-      await withHook(options, (dir) => {
-        if (!claude) {
-          assert.equal(commitAttempt(dir, SUBJECT, env).blocked, false);
-          return;
-        }
-        const bare = commitAttempt(dir, SUBJECT, env);
-        assert.equal(bare.blocked, required, bare.stderr);
-        assert.equal(bare.stderr.includes("Co-Authored-By"), false);
-        assert.equal(bare.stderr.includes("Claude-Session") || bare.stderr.includes("claude.ai"), required);
-        assert.equal(bare.stderr.includes("requireClaudeSession"), false);
-        assert.equal(commitAttempt(dir, `${SUBJECT}\n\n${SESSION_LINE}`, env).blocked, false);
-      });
-    });
-  }
-}
-
-test("environment variables and git config cannot change the baked value", async () => {
-  const message = SUBJECT;
-  await withHook({ requireClaudeSession: true }, (dir) => {
-    assert.equal(commitAttempt(dir, message, { ...ENVS.agent, DEVLOOPS_REQUIRE_CLAUDE_SESSION: "0" }).blocked, true);
-    const file = `change-${fileCounter++}.txt`;
-    fs.writeFileSync(path.join(dir, file), "x\n");
-    git(dir, ["add", file]);
-    assert.throws(
-      () => git(dir, ["-c", "devloops.requireClaudeSession=false", "commit", "--quiet", "-m", message], ENVS.agent),
-      { stderr: /missing required trailer: Claude-Session/ },
-    );
-  });
-  await withHook({ requireClaudeSession: false }, (dir) => {
-    for (const value of ["1", "true"]) {
-      assert.equal(commitAttempt(dir, message, { ...ENVS.agent, DEVLOOPS_REQUIRE_CLAUDE_SESSION: value }).blocked, false);
-    }
-    const file = `change-${fileCounter++}.txt`;
-    fs.writeFileSync(path.join(dir, file), "x\n");
-    git(dir, ["add", file]);
-    git(dir, ["-c", "devloops.requireClaudeSession=true", "commit", "--quiet", "-m", message], ENVS.agent);
-  });
 });
 
