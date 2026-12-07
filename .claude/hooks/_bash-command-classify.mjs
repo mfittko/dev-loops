@@ -1273,8 +1273,8 @@ const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 /**
  * Whether the command RUNS `merge-pr.mjs` (issue 3727, ADR 3727): a segment with a word that names the script runs it unless its command word is a read-only tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep). Wrappers, launchers and flags never matter.
  * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
- * `sed` is read-only unless a flag is in-place (`SED_IN_PLACE_RE`, ADR 3786). Ceiling: GNU sed `e` and `w` commands (`sed -n 'w out' merge-pr.mjs`) can still run or write, like `rg --pre`.
- * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, ADR 3786).
+ * `sed` is not on the allowlist, so every `sed` form that names the script stays denied and the Read tool is the read path (`docs/decisions/3812-merge-owner-deny-names-read-tool.md`).
+ * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
  * shortcut: a mid-segment `(` word is the only head the tokenizer leaves inside a segment; extend when a lane shows another.
  * @param {string} command @returns {boolean}
  */
@@ -1309,7 +1309,6 @@ export function commandRunsMergeScript(command) {
     // Read-only allowlist: a segment that names the script runs it unless its command word is a plain read-only tool.
     const readOnly = (h) => {
       const tool = vals[h].split("/").pop();
-      if (tool === "sed") return !vals.slice(h + 1).some((a) => SED_IN_PLACE_RE.test(a));
       if (tool !== "git") return READ_ONLY_TOOLS.has(tool);
       // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
       let g = h + 1;

@@ -25,15 +25,17 @@
  *     or `gh pr view` is denied (a `--help` form passes); the deny names the sanctioned wrapper (`RAW_GH_WRAPPERS` in the shared module).
  *     A subagent's raw `gh issue create` is checked first by the subagent external-write deny and keeps its terminal
  *     `SUBAGENT_EXTERNAL_WRITE` stop; role null gets the `create-issue.mjs` marker.
- *   - in a managed repo the whole command is denied when its tokens (any segment, any order; comma brace groups and
+ *   - in a managed repo the whole command is denied when its tokens (per segment or across the whole command, see below; any order; comma brace groups and
  *     `${VAR:-x}` forms split; a sequence group `{x..y}` stays outside the token model) hold `gh`, `pr`, `edit|create` and a body flag, or `gh`, `api` and a body
  *     field or `--input`, or `gh`, `api`, `graphql` and `updatePullRequest`, `updateIssue` or `body`
  *     (`segmentWriteKind`); fails closed. Accepted false positive: a command
  *     that holds those tokens as data (a title or note that says gh) is denied too.
- *     The token rules run once per command segment (issue 3786), so tokens in separate segments (a `jq -f` transform,
- *     then an `echo gh pr create`) do not combine; the command is denied when any one segment matches. The rules run on
- *     the whole command instead (fallback) when the parse is incomplete, the raw command holds a `$` or a backtick,
- *     a segment holds a heredoc, or a word is `xargs`, `parallel`, `eval`, `alias`, `source` or `.`.
+ *     The token rules run once per command segment, so tokens in separate segments (a `jq -f` transform, then an
+ *     `echo gh pr create`) do not combine; the command is denied when any one segment matches. The rules run on the
+ *     whole command instead (fallback) when the parse is incomplete, the command has one segment, the raw command holds
+ *     `$`, a backtick, `*`, `?` or `[`, a segment holds a heredoc, a segment command word holds `/`, or a word (by
+ *     basename) is `xargs`, `parallel`, `eval`, `alias`, `source`, `.`, a shell (`sh`, `bash`, `zsh`, `dash`, `ksh`,
+ *     `fish`) or an interpreter (`node`, `bun`, `deno`, `python`, `python3`, `perl`, `ruby`).
  *   - raw `gh pr edit` body writes (`--body`/`--body-file`/`-b`/`-F`; `gh pr create` is covered by the token rule above only) and `gh api` body writes to
  *     `pulls/<n>` or `issues/<n>` (a `body` field via `-f`/`-F`/`--field`/`--raw-field`, an
  *     `--input` payload, or a `gh api graphql` `updatePullRequest`) — blocked actor-independently

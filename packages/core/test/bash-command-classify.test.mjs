@@ -2240,15 +2240,15 @@ test("a dev-loops-run script word is not joined to a cd target under tmp/ (issue
   assert.deepEqual(shellWriteTargets("dev-loops-run /r/tmp/x.mjs").filter((t) => t.op === "run").map((t) => t.path), ["/r/tmp/x.mjs"]);
 });
 
-test("commandRunsMergeScript reads sed without an in-place flag and data heredocs as reads (issue 3786 B12)", () => {
+test("commandRunsMergeScript reads data heredocs as reads and keeps every sed form denied (issue 3786 B12)", () => {
   const body = "see scripts/github/merge-pr.mjs\nfor details";
   for (const c of [
-    "sed -n 1,20p scripts/github/merge-pr.mjs",
     `cat <<'EOF'\n${body}\nEOF`,
     `tee tmp/x.md <<'EOF'\n${body}\nEOF`,
     `jq . <<'EOF'\n${body}\nEOF`,
   ]) assert.equal(commandRunsMergeScript(c), false, c);
   for (const c of [
+    "sed -n 1,20p scripts/github/merge-pr.mjs",
     "sed -i s/a/b/ scripts/github/merge-pr.mjs",
     "sed -n -i.bak p scripts/github/merge-pr.mjs",
     `cat <<'EOF' | bash\n${body}\nEOF`,
