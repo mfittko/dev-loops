@@ -628,8 +628,11 @@ Optional:
                                             this script posts no file) with the pinned
                                             revision identity via the ONE shared stamp
                                             helper. Never changes the rendered comment
-                                            body. Pure no-op (result carries no
-                                            specAuthority field) when absent.
+                                            body. The flag also pins the spec for the
+                                            ac:<n>/dod:<n> tick skips. When absent,
+                                            the poster uses the findings ledger's
+                                            specAuthority.specDigest for that pin, and
+                                            the result carries no specAuthority field.
   --context-tmp-root <path>                 Root tmp directory holding this round's
                                             gate-context bundle, including the
                                             <gate>-<head>.validation.json artifact a

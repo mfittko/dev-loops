@@ -10402,7 +10402,7 @@ async function writeVerdictLedger(tempDir, { overallVerdict, verdict, findings =
   if (provenance) {
     log.provenance = provenance;
   }
-  if (specAuthority) {
+  if (specAuthority !== undefined) {
     log.specAuthority = specAuthority;
   }
   await writeFile(ledgerPath, JSON.stringify(log), "utf8");
@@ -13359,18 +13359,19 @@ test("tick (#3861): a ledger specAuthority stamp pins the spec when --spec-autho
   const rowState = (text, item) => new RegExp(`^- \\[x\\] ${item}$`, "m").test(text);
   // The PR 3854 shape: an evidence_only act item holds DoD rows 3, 5 and 6; the other 13 rows tick and the verdict is blocked.
   const act = openAct({ judgeCriterion: "dod:3, dod:5, dod:6 (pass claims need evidence at the reviewed head)", remedyKind: "evidence_only" });
-  await withCompositionRound({ ...base, findings: [act] }, async ({ post, editedBodies }) => {
+  await withCompositionRound({ ...base, findings: [act] }, async ({ post, postedBody, editedBodies }) => {
     const result = await post({ findingsSeverityCounts: CLEAN_COUNTS });
     for (const item of acItems) assert.ok(rowState(editedBodies[0].body, item), item);
     dodItems.forEach((item, i) => assert.equal(rowState(editedBodies[0].body, item), ![3, 5, 6].includes(i), item));
-    assert.equal(result.gateBlockers.length, 3);
+    assert.match(postedBody(), /\*\*Verdict:\*\* blocked/);
+    assert.deepEqual(result.gateBlockers.map((b) => b.item), [dodItems[3], dodItems[5], dodItems[6]]);
   });
   // No act item: all 16 rows tick and the verdict posts clean.
   await withCompositionRound(base, async ({ post, editedBodies, postedBody }) => {
     const result = await post({ findingsSeverityCounts: CLEAN_COUNTS });
     for (const item of [...acItems, ...dodItems]) assert.ok(rowState(editedBodies[0].body, item), item);
     assert.ok(!result.gateBlockers?.length);
-    assert.match(postedBody(), /clean/);
+    assert.match(postedBody(), /\*\*Verdict:\*\* clean/);
   });
   // An explicit --spec-authority of another digest wins over the stamp: the whole DoD category is skipped.
   const other = await writeTickPin("other.json", `sha256:${"d".repeat(64)}`);
@@ -13384,6 +13385,13 @@ test("tick (#3861): a ledger specAuthority stamp pins the spec when --spec-autho
     await post({ findingsSeverityCounts: CLEAN_COUNTS });
     for (const item of dodItems) assert.ok(!rowState(editedBodies[0].body, item), item);
   });
+  // A stale stamp (another spec's digest) or a malformed stamp must not throw and must leave every DoD row unticked.
+  for (const badStamp of [{ ...stamp, specDigest: `sha256:${"e".repeat(64)}` }, "x", [], { specDigest: 7 }, { specDigest: {} }, { specDigest: null }]) {
+    await withCompositionRound({ ...base, specAuthority: badStamp, findings: [act] }, async ({ post, editedBodies }) => {
+      await post({ findingsSeverityCounts: CLEAN_COUNTS });
+      for (const item of dodItems) assert.ok(!rowState(editedBodies[0].body, item), item);
+    });
+  }
 });
 
 test("tick (#2898): a pinned spec and a PR body without an AC checklist still tick the verified issue rows", async () => {
