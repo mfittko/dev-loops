@@ -197,7 +197,7 @@ this skill dispatches the `review` agents directly.
        only `act` or unjudged findings are inline; `defer` and `reject` findings sit
        in the report body.
      - **Leave pending:** print the review URL and how to finish it
-       (open the URL or re-run the helper with the submit flags below). Warn
+       (open the URL or run the result's `submitCommand`). Warn
        that the draft remains invisible to other reviewers.
      - **Submit as Comment:** `--submit comment`, event `COMMENT`.
      - **Submit as Request-changes:** `--submit request-changes --interactive-confirm`,
@@ -218,7 +218,8 @@ this skill dispatches the `review` agents directly.
      "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
      The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,
      and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
-     or drop `--human-opener-file` and `--interactive-confirm` for a mechanical mode.
+     or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
+     (add it to the bot command); only a mechanical comment drops it.
    - **`--auto`/headless:** post `--submit comment` and skip the prompt.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate

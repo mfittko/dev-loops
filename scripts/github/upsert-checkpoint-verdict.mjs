@@ -677,10 +677,12 @@ Output (stdout, JSON):
   \`submitCommand\` and \`openerPath\` (present only for \`gate: "review"\` with
   \`submit: "pending"\`, action \`created\` or \`noop\`): \`submitCommand\` is the
   ready-to-run Phase 4 re-run (--submit comment; swap \`comment\` for \`approve\`
-  to approve, or drop the opener flags for a mechanical mode). For a human PR
-  author it ends with --human-opener-file <openerPath> --interactive-confirm;
-  \`openerPath\` is where the coordinator writes the opener, and it is absent for
-  a bot author.
+  to approve). For a human PR author it ends with --human-opener-file
+  <openerPath> --interactive-confirm. For a mechanical mode, drop
+  --human-opener-file <openerPath>; approve, request-changes and discard also
+  need --interactive-confirm (add it to the bot command), and only comment
+  drops it. \`openerPath\` is where the coordinator writes the opener, and it is
+  absent for a bot author. \`commentUrl\` is the pending draft's URL.
 A \`warning\` field is included when a gate comment for the same gate already
 exists on a different head SHA (the old comment is stale for the current head).
 Error output (stderr, JSON):
@@ -4100,7 +4102,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (ownPending && ownPending.sameHead) {
       // Leave pending: keep the author-only same-head draft in place (noop).
       if (reviewSubmitMode === "pending") {
-        return { ...baseResult, action: "noop", commentId: ownPending.id };
+        return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) });
       }
       // comment | request-changes | approve: submit the existing same-head
       // pending review via /events with the mapped event, preserving its inline
@@ -4520,7 +4522,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { ...parseRepoSlug(options.repo), pr: options.pr, gate: options.gate, currentHeadSha: canonicalHeadSha },
         { env, runChild, ghGraphqlImpl: runGhGraphql },
       )).warning ?? null;
-  return {
+  const createdResult = {
     ok: true,
     action: "created",
     repo: options.repo,
@@ -4544,6 +4546,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(specAuthority ? { specAuthority } : {}),
     ...compositionResultFields,
   };
+  return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult) : createdResult;
 }
 // The post result carries the mode the posted review records (a ledger can promote it to
 // fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
@@ -4562,14 +4565,13 @@ const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--field
 const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--size-budget-json", "--spec-authority", "--context-tmp-root"]);
 
 // The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail.
-// shortcut: flags are matched by their full spelling only, so an abbreviation parseArgs would accept is kept as typed; upgrade if a caller abbreviates.
 export function buildReviewSubmitCommand(argv, { cwd, mainRoot, openerPath }) {
   const kept = [];
   // What the next token is when the previous flag took a separate value.
   let pending = null;
   for (const token of argv) {
     if (pending === "drop") { pending = null; continue; }
-    if (pending === "path") { kept.push(path.resolve(cwd, token)); pending = null; continue; }
+    if (pending === "path") { kept.push(path.resolve(cwd, token.trim())); pending = null; continue; }
     const eq = token.startsWith("--") ? token.indexOf("=") : -1;
     const flag = eq > 0 ? token.slice(0, eq) : token;
     const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
@@ -4579,7 +4581,7 @@ export function buildReviewSubmitCommand(argv, { cwd, mainRoot, openerPath }) {
     } else if (SUBMIT_COMMAND_PATH_FLAGS.has(flag)) {
       kept.push(flag);
       if (inlineValue === undefined) pending = "path";
-      else kept.push(path.resolve(cwd, inlineValue));
+      else kept.push(path.resolve(cwd, inlineValue.trim()));
     } else {
       kept.push(token);
     }
@@ -4588,9 +4590,16 @@ export function buildReviewSubmitCommand(argv, { cwd, mainRoot, openerPath }) {
   return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, ...tail].map(shellQuote).join(" ");
 }
 
-// A pending review result owes Phase 4: add the ready-to-run submit command, and for a human author the path of the opener the coordinator drafts.
+// Results that leave a pending draft in place. An already-submitted review has no draft for the submit command to act on.
+const PENDING_DRAFT_RESULTS = new WeakSet();
+function markPendingDraftResult(result) {
+  PENDING_DRAFT_RESULTS.add(result);
+  return result;
+}
+
+// A pending draft result owes Phase 4: add the ready-to-run submit command, and for a human author the path of the opener the coordinator drafts.
 async function withReviewSubmitCommand(result, argv, options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
-  if (result?.gate !== "review" || result.submit !== "pending") return result;
+  if (!PENDING_DRAFT_RESULTS.has(result)) return result;
   let human = true;
   try {
     const { author } = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild });

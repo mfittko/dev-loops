@@ -97,8 +97,10 @@ test("a pending post for a human author prints submitCommand and openerPath, and
     assert.ok(created.submitCommand.startsWith(`dev-loops-run --repo-root ${repoRoot} ${SCRIPT} --repo owner/repo --pr 7 --gate review`));
     assert.ok(created.submitCommand.endsWith(humanTail(created.openerPath)));
     assert.equal(calls.filter((c) => c.includes("--json author")).length, 1);
-    const noop = JSON.parse(await runMain(args, makeRunChild({ author: { login: "alice", is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body: JSON.parse(posted[0]).body }] })));
+    const draftUrl = "https://github.com/owner/repo/pull/7#pullrequestreview-101";
+    const noop = JSON.parse(await runMain(args, makeRunChild({ author: { login: "alice", is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", html_url: draftUrl, body: JSON.parse(posted[0]).body }] })));
     assert.equal(noop.action, "noop");
+    assert.equal(noop.commentUrl, draftUrl);
     assert.equal(noop.submitCommand, created.submitCommand);
     assert.equal(noop.openerPath, created.openerPath);
   }, { prefix: "dev-loops-submit-cmd-human-" });
@@ -135,6 +137,20 @@ test("other review modes add no submit fields and read no author", async () => {
   }, { prefix: "dev-loops-submit-cmd-other-" });
 });
 
+test("a pending re-run over an already-submitted same-head review adds no submit fields", async () => {
+  await withTempDir(async (dir) => {
+    const ledgerPath = await writeLedger(dir);
+    const posted = [];
+    await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author: { login: "alice", is_bot: false } }));
+    const calls = [];
+    const result = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ calls, author: { is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "COMMENTED", body: JSON.parse(posted[0]).body }] })));
+    assert.equal(result.submit, "pending");
+    assert.equal("submitCommand" in result, false);
+    assert.equal("openerPath" in result, false);
+    assert.equal(calls.some((c) => c.includes("--json author")), false);
+  }, { prefix: "dev-loops-submit-cmd-submitted-" });
+});
+
 test("the printed human-style command submits the pending draft in place with the opener", async () => {
   await withTempDir(async (dir) => {
     const ledgerPath = await writeLedger(dir);
@@ -142,6 +158,7 @@ test("the printed human-style command submits the pending draft in place with th
     const created = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author: { login: "alice", is_bot: false } })));
     await mkdir(path.dirname(created.openerPath), { recursive: true });
     await writeFile(created.openerPath, "Thanks for the change. Two small points below.\n", "utf8");
+    assert.equal(created.submitCommand.includes("'"), false);
     const argv = created.submitCommand.split(" ").slice(4);
     const submitted = JSON.parse(await runMain(argv, makeRunChild({ author: { is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body: JSON.parse(posted[0]).body }] })));
     assert.equal(submitted.action, "submitted");
