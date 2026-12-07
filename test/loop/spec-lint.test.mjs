@@ -89,7 +89,18 @@ test("ADR existence and status findings carry their detail", async () => {
   assert.match(findings.find((f) => f.kind === "unknown_adr").detail.reason, /0009/);
 });
 
-test("adr_amended names each amender and whether the body cites it", async () => {
+test("a body citing a cited ADR and every in-force amender gets no adr_amended finding", async () => {
+  const root = await fixtureRepo({
+    decisions: {
+      "0010-base.md": "Accepted — 2026-01-01",
+      "0011-first.md": "Accepted — 2026-01-02\n\nAmends [0010](./0010-base.md): narrows it.",
+    },
+  });
+  const { findings } = await lint({ body: "Follows ADR 0010 and ADR 0011.", repoRoot: root });
+  assert.deepEqual(findings, []);
+});
+
+test("adr_amended lists only the uncited amenders", async () => {
   const root = await fixtureRepo({
     decisions: {
       "0010-base.md": "Accepted — 2026-01-01",
@@ -103,7 +114,6 @@ test("adr_amended names each amender and whether the body cites it", async () =>
     kind: "adr_amended",
     id: "0010",
     detail: { amenders: [
-      { id: "0011", file: "0011-first.md", amenderCited: true },
       { id: "0012", file: "0012-second.md", amenderCited: false },
     ] },
   }]);
@@ -133,7 +143,6 @@ test("records numbered 1000 or higher create amendment edges", async () => {
   assert.deepEqual([...records.get("1000").amendedBy], ["1001"]);
   const { findings } = await lint({ body: "Follows ADR 0999 and docs/decisions/1000-mid.md.", repoRoot: root });
   assert.deepEqual(findings.map(({ kind, id, detail }) => `${kind}:${id}:${detail.amenders.map((a) => a.id).join(",")}`), [
-    "adr_amended:0999:1000",
     "adr_amended:1000:1001",
   ]);
 });

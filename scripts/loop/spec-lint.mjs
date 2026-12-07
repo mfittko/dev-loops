@@ -223,7 +223,8 @@ export function lintAdrCitations(body, records) {
     }
     const amenders = inForceAmenders(id, record, records)
       .sort((a, b) => Number(a) - Number(b))
-      .map((amender) => ({ id: amender, file: records.get(amender).file, amenderCited: cited.has(amender) }));
+      .map((amender) => ({ id: amender, file: records.get(amender).file, amenderCited: cited.has(amender) }))
+      .filter((amender) => !amender.amenderCited);
     if (amenders.length > 0) findings.push({ kind: "adr_amended", id, detail: { amenders } });
   }
   return findings;
