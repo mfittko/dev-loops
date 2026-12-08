@@ -28,7 +28,7 @@ import {
   OPERATOR_BRIEFING,
 } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 import { buildDevLoopHandoffEnvelope, validateHandoffEnvelope } from "@dev-loops/core/loop/handoff-envelope";
-import { ISSUE_PARENT_QUERY } from "@dev-loops/core/github/issue-ops";
+import { ISSUE_PARENT_QUERY, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, handoffRunnerOwnership } from "../../scripts/loop/_pr-runner-coordination.mjs";
 
 // Every ok:true startup result carries the static operatorBriefing pointer.
@@ -2148,18 +2148,44 @@ for (const [label, parent, expected] of [
   }
 });
 
-test("a Refs slice-line PR binds no target issue from the body line and reads no parent", async () => {
+test("a Refs slice-line PR binds the slice issue as the target issue and reads its parent once", async () => {
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
       { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ body: "Refs #735 [slice: s1]" })) },
       { assertArgs: ["issue", "view", "735"], stdout: OWN_ASSIGNEES },
       VIEWER,
+      parentEntry(735, null),
     ], { matchMode: "claims", logCalls: true });
     const input = buildAutoResolvedInput({ pr: 740, cwd: tempDir, env: gatedEnv(stub) });
-    assert.equal(input.currentState.target.issue, null);
-    assert.equal(Object.hasOwn(input.currentState.target, "parentIssue"), false);
-    assert.equal((await loggedCalls(stub)).some((args) => args.includes(PARENT_QUERY_ARG)), false);
+    assert.equal(input.currentState.target.issue, 735);
+    assert.equal((await loggedCalls(stub)).filter((args) => args.includes(PARENT_QUERY_ARG)).length, 1);
+  });
+});
+
+for (const [label, pr, expected] of [
+  ["one slice line binds its issue", { body: "Refs #735 [slice: s1]" }, 735],
+  ["a bare Refs line binds nothing", { body: "Refs #735" }, null],
+  ["two slice lines bind nothing", { body: "Refs #735 [slice: s1]\nRefs #736 [slice: s2]" }, null],
+  ["a slice line plus a closing keyword binds nothing", { body: "Refs #735 [slice: s1]\nCloses #736" }, null],
+  ["no body binds nothing", {}, null],
+  ["a non-empty closing list wins over the slice line", { body: "Refs #735 [slice: s1]", closingIssuesReferences: [{ number: 900 }] }, 900],
+]) test(`selectPrClosingIssue: ${label}`, () => {
+  assert.equal(selectPrClosingIssue({ closingIssuesReferences: [], ...pr }), expected);
+});
+
+test("a Refs slice-line PR whose slice issue is assigned to another user refuses before any claim", async () => {
+  await withTempDir(async (tempDir) => {
+    await initRepoWithOrigin(tempDir);
+    const stub = await writeGhStubHelper(tempDir, [
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ body: "Refs #735 [slice: s1]", assignees: [] })) },
+      VIEWER,
+      { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
+      parentEntry(735, null),
+    ], { matchMode: "claims", logCalls: true });
+    assert.throws(() => buildAutoResolvedInput({ pr: 740, cwd: tempDir, claim: true, env: gatedEnv(stub) }),
+      /linked issue #735 is assigned to foreign-dev/);
+    assert.deepEqual((await loggedCalls(stub)).filter((args) => args[0] === "pr" && args[1] === "edit"), []);
   });
 });
 
