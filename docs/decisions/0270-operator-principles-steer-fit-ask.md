@@ -4,6 +4,8 @@
 
 Accepted — 2026-11-12 ([PR 3196](https://github.com/mfittko/dev-loops/pull/3196))
 
+Amended by [3318](3318-handback-questions-operator-scope.md): the coordinator, not only the orchestrator, applies `MAIN-AGENT-OPERATOR-QUESTION-SCOPE` before a question leaves the lane.
+
 ## Context
 
 Sources: [issue 3105](https://github.com/mfittko/dev-loops/issues/3105) and tracker [issue 3154](https://github.com/mfittko/dev-loops/issues/3154).

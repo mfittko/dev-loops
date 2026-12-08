@@ -3,6 +3,7 @@ import { test } from "bun:test";
 
 import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
+import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
@@ -1747,6 +1748,27 @@ const IDENTITIES = { review: "r1790000000000-abcdef12-u3", judge: "j179000000000
 const pointer = (role) => buildDispatchPointer({ workOrderRef: `${role}:o/r#7:draft_gate:abc123:u1`, executionIdentity: IDENTITIES[role] });
 const shortPointer = (role) => `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${IDENTITIES[role]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
 const dispatch = (callerAgentType, targetAgentType, prompt = "anything") => decideAgentDispatch({ callerAgentType, targetAgentType, prompt });
+const REVIEW_POINTER = pointer("review");
+const WRAPPED_PULL_PROMPTS = [`${REVIEW_POINTER}\n`, ` ${REVIEW_POINTER}`, `cd /w && ${REVIEW_POINTER}`, `${REVIEW_POINTER} Also check the docs.`, pointer("judge"), "Run `dev-loops-run scripts/github/pull-work-order.mjs r1790650082544-67ff78cc-u0`; follow it.",
+  "dev-loops-run scripts/github/pull-work-order.mjs --digest ab12cd --ref review:o/r#7:draft_gate:abc123:u1 --execution x1-aa",
+  "dev-loops-run scripts/github/pull-work-order.mjs --ref=review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
+  "dev-loops-run 'scripts/github/pull-work-order.mjs' --ref review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
+  "dev-loops-run scripts/github/pull-work-order.mjs \\\n  --ref review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
+  "Pull your unit: $W/pull-work-order.mjs --ref \"judge:o/r#7:draft_gate:abc123:j1\"",
+];
+const SHORT_POINTER_PROMPTS = [shortPointer("review"), `cd /w && ${shortPointer("judge")}`, "Run `dev-loops-run scripts/github/pull-work-order.mjs r1-abcdef12-u0` now.", "pull-work-order.mjs f2-abcdef12"];
+const PRE_PR_PROSE_PROMPTS = [
+  "Pre-PR full review of branch issue-7 against origin/main.",
+  "Pre-PR review of the fix: git diff abc123..def456.",
+  "Pre-PR review: the fix edits scripts/github/pull-work-order.mjs; check its --ref parsing.",
+  "Pre-PR review of changes to pull-work-order.mjs and its tests.",
+  "Pre-PR review of act item 3 (fingerprint 4caee3321a4f9d3a) at head e20270eebd9144c0c2a793ab1766011cc436adc6.",
+  "Check that the review agent definition names the judge: role and the fixer: boundary.",
+  "Pre-PR review of act item 1: judgeRationale cites review:o/r#7:draft_gate:abc123:u1 and execution r1790650082544-67ff78cc.",
+  "",
+  null,
+];
+const MAIN_SESSION_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
 
 test("decideAgentDispatch denies gate-pointer review and judge dispatches from the dev-loop coordinator", () => {
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
@@ -1799,16 +1821,9 @@ test("decideAgentDispatch denies the former 3-flag standalone-review judge point
 });
 
 test("decideAgentDispatch denies a dev-loop review dispatch that carries a wrapped work-order pull", () => {
-  const p = pointer("review");
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
     for (const target of ["review", "dev-loops:review"]) {
-      for (const prompt of [`${p}\n`, ` ${p}`, `cd /w && ${p}`, `${p} Also check the docs.`, pointer("judge"), "Run `dev-loops-run scripts/github/pull-work-order.mjs r1790650082544-67ff78cc-u0`; follow it.",
-        "dev-loops-run scripts/github/pull-work-order.mjs --digest ab12cd --ref review:o/r#7:draft_gate:abc123:u1 --execution x1-aa",
-        "dev-loops-run scripts/github/pull-work-order.mjs --ref=review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
-        "dev-loops-run 'scripts/github/pull-work-order.mjs' --ref review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
-        "dev-loops-run scripts/github/pull-work-order.mjs \\\n  --ref review:o/r#7:draft_gate:abc123:u1 --digest ab12cd --execution x1-aa",
-        "Pull your unit: $W/pull-work-order.mjs --ref \"judge:o/r#7:draft_gate:abc123:j1\"",
-      ]) {
+      for (const prompt of WRAPPED_PULL_PROMPTS) {
         const d = dispatch(caller, target, prompt);
         assert.equal(d.decision, "deny", `${caller} -> ${target} ${JSON.stringify(prompt)}`);
         assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
@@ -1818,7 +1833,7 @@ test("decideAgentDispatch denies a dev-loop review dispatch that carries a wrapp
 });
 
 test("decideAgentDispatch denies a dev-loop review dispatch that carries a short pointer of any EXECUTION_IDENTITY_RE shape", () => {
-  for (const prompt of [shortPointer("review"), `cd /w && ${shortPointer("judge")}`, "Run `dev-loops-run scripts/github/pull-work-order.mjs r1-abcdef12-u0` now.", "pull-work-order.mjs f2-abcdef12"]) {
+  for (const prompt of SHORT_POINTER_PROMPTS) {
     const d = dispatch("dev-loop", "review", prompt);
     assert.equal(d.decision, "deny", JSON.stringify(prompt));
     assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
@@ -1828,21 +1843,69 @@ test("decideAgentDispatch denies a dev-loop review dispatch that carries a short
 test("decideAgentDispatch allows the dev-loop coordinator's prose-briefed pre-PR review dispatches", () => {
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
     for (const target of ["review", "dev-loops:review"]) {
-      for (const prompt of [
-        "Pre-PR full review of branch issue-7 against origin/main.",
-        "Pre-PR review of the fix: git diff abc123..def456.",
-        "Pre-PR review: the fix edits scripts/github/pull-work-order.mjs; check its --ref parsing.",
-        "Pre-PR review of changes to pull-work-order.mjs and its tests.",
-        "Pre-PR review of act item 3 (fingerprint 4caee3321a4f9d3a) at head e20270eebd9144c0c2a793ab1766011cc436adc6.",
-        "Check that the review agent definition names the judge: role and the fixer: boundary.",
-        "Pre-PR review of act item 1: judgeRationale cites review:o/r#7:draft_gate:abc123:u1 and execution r1790650082544-67ff78cc.",
-        "",
-        null,
-      ]) {
+      for (const prompt of PRE_PR_PROSE_PROMPTS) {
         assert.equal(dispatch(caller, target, prompt).decision, "allow", `${caller} -> ${target} ${JSON.stringify(prompt)}`);
       }
     }
   }
+});
+
+test("decideAgentDispatch denies a main-session review or judge dispatch that carries a work-order pull", () => {
+  const expectedLast = withHookMarker("GATE_COORDINATOR_REQUIRED", "", MAIN_SESSION_FORM).slice(1);
+  for (const caller of [null, undefined, ""]) {
+    for (const target of ["review", "dev-loops:review", "otherplugin:review", "judge", "dev-loops:judge"]) {
+      for (const prompt of [...WRAPPED_PULL_PROMPTS, ...SHORT_POINTER_PROMPTS]) {
+        const label = `${JSON.stringify(caller)} -> ${target} ${JSON.stringify(prompt)}`;
+        const d = dispatch(caller, target, prompt);
+        assert.equal(d.decision, "deny", label);
+        assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/, label);
+        assert.match(d.reason, /from the main session/, label);
+        assert.ok(d.reason.includes("`loop startup --pr <n> --review`"), label);
+        // `loop startup` rejects `--auto`; the reason routes it through the dispatch prompt.
+        assert.ok(d.reason.includes("state `--auto` in the dispatch prompt"), label);
+        assert.ok(!d.reason.includes("(add `--auto`"), label);
+        const lines = d.reason.split("\n");
+        assert.equal(lines.at(-1), expectedLast, label);
+        assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, label);
+      }
+    }
+  }
+});
+
+test("decideAgentDispatch denies a main-session judge pointer whether or not the execution index resolves it", () => {
+  for (const target of ["judge", "dev-loops:judge"]) {
+    for (const judgeWorkOrderRef of [null, "judge:o/r#7:review:abc123:j1790000000000-abcdef12"]) {
+      const d = decideAgentDispatch({ callerAgentType: null, targetAgentType: target, prompt: shortPointer("judge"), judgeWorkOrderRef });
+      assert.equal(d.decision, "deny", `${target} ${judgeWorkOrderRef}`);
+      assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
+    }
+  }
+});
+
+test("decideAgentDispatch names the prose-brief recovery when a main-session prose brief quotes a work-order ref", () => {
+  const d = dispatch(null, "review", "Simplicity review of this spec: the hook denies a prompt that names pull-work-order with a judge:o/r#7:review: ref.");
+  assert.equal(d.decision, "deny");
+  assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/);
+  assert.ok(d.reason.includes("pass the text by file path or remove the token"));
+});
+
+test("decideAgentDispatch allows main-session prose review and judge dispatches and other main-session targets", () => {
+  for (const caller of [null, undefined]) {
+    for (const target of ["review", "dev-loops:review", "judge"]) {
+      for (const prompt of PRE_PR_PROSE_PROMPTS) {
+        assert.equal(dispatch(caller, target, prompt).decision, "allow", `${JSON.stringify(caller)} -> ${target} ${JSON.stringify(prompt)}`);
+      }
+    }
+  }
+  for (const target of ["dev-loop", "gate-coordinator", "developer", "Explore"]) {
+    assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
+  }
+});
+
+test("decideAgentDispatch keeps the dev-loop coordinator deny reason and marker", () => {
+  const d = dispatch("dev-loop", "review", REVIEW_POINTER);
+  assert.ok(!d.reason.includes("main session"));
+  assert.equal(d.reason.split("\n").at(-1), withHookMarker("GATE_COORDINATOR_REQUIRED", "").slice(1));
 });
 
 test("decideAgentDispatch allows the gate coordinator to relay an emitted pointer of the same role", () => {

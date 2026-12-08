@@ -72,7 +72,8 @@ import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSp
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveMainWorktreeRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
+import { buildLogPath } from "./_gate-artifact-paths.mjs";
 import { cliError, renderCliText } from "@dev-loops/core/loop/cli-command";
 import { buildValidationResultsPath, capStopFacts, countCapRounds, ledgerTmpRoot, prBodySha256, readClosedPriorRoundLogs, readGateContext, readReviewedBodySha256, refusesPastScopedRound } from "./write-gate-context.mjs";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
@@ -407,7 +408,15 @@ Optional:
                                             write-gate-findings-log.mjs ledger
                                             ({ repo, pr, gate, headSha, verdict,
                                             findings[], executionMode?,
-                                            verifiedItems? }). A clean
+                                            verifiedItems? }): the durable
+                                            findings log under the main checkout's
+                                            tmp/gate-findings/<owner-name>/pr-<N>/
+                                            <gate>-<headSha>.json. The consolidate-
+                                            fanin or judge-pass --ledger-out file
+                                            is NOT accepted (it has no repo, pr,
+                                            gate or headSha). The judge verdict
+                                            reaches this poster only through that
+                                            log. A clean
                                             draft_gate or pre_approval_gate post
                                             that stands then runs the
                                             close-gate-findings.mjs passes with
@@ -528,6 +537,10 @@ Optional:
                                             HTML comment, declaration, processing
                                             instruction (<?) or block tag, or a
                                             gate, head SHA or verdict field line.
+  --require-pending                        SCOPED TO --gate review ONLY. Refuse before
+                                            any mutation unless an own same-head
+                                            pending review draft exists. The printed
+                                            submitCommand carries it.
   --new-round                              SCOPED TO --gate review ONLY. Bypass
                                             the same-head submitted-review dedup
                                             and force a FRESH review round even
@@ -621,8 +634,10 @@ Optional:
   --judge-unavailable-reason <spec_cannot_decide|judge_failed>
                                             Required with --judge-spec-source unavailable and
                                             refused with every other source.
-  --spec-authority <path>                   JSON { specDigest, headSha, contentDigest,
-                                            checkedCriteria } (issue 2008 / ADR 0061 AC1).
+  --spec-authority <path>                   The spec-context.mjs --identity-out file:
+                                            JSON { specDigest, headSha, contentDigest,
+                                            checkedCriteria } (ADR 0061). The judge's
+                                            spec-authority-verdict.json is NOT accepted.
                                             When supplied, stamps the RETURNED result
                                             (the durable verdict record this call reports;
                                             this script posts no file) with the pinned
@@ -663,6 +678,16 @@ Output (stdout, JSON):
   mode (\`pending\` when left as an author-only draft, otherwise the submitted
   event's mode) — \`pending\` means \`commentUrl\` is invisible to other
   reviewers until a human submits it.
+  \`submitCommand\` and \`openerPath\` (present only for \`gate: "review"\` with
+  \`submit: "pending"\` when the result leaves a pending draft: action \`created\`, or
+  \`noop\` over an own same-head pending draft): \`submitCommand\` is the
+  ready-to-run Phase 4 re-run (--submit comment; swap \`comment\` for \`approve\`
+  to approve). For a human PR author it ends with --human-opener-file
+  <openerPath> --interactive-confirm. For a mechanical mode, drop
+  --human-opener-file <openerPath>; approve, request-changes and discard also
+  need --interactive-confirm (add it to the bot command), and only comment
+  drops it. \`openerPath\` is where the coordinator writes the opener, and it is
+  absent for a bot author. \`commentUrl\` is the pending draft's URL.
 A \`warning\` field is included when a gate comment for the same gate already
 exists on a different head SHA (the old comment is stale for the current head).
 Error output (stderr, JSON):
@@ -887,6 +912,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
       "human-opener-file": { type: "string" },
+      "require-pending": { type: "boolean" },
       "spec-authority": { type: "string" },
       "judge-spec-source": { type: "string" },
       "judge-unavailable-reason": { type: "string" },
@@ -922,6 +948,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
     auto: false,
     interactiveConfirm: false,
     humanOpenerFile: undefined,
+    requirePending: false,
     specAuthority: undefined,
     judgeSpecSource: undefined,
     judgeUnavailableReason: undefined,
@@ -1103,8 +1130,12 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.humanOpenerFile = requireTokenValue(token, parseError).trim();
       continue;
     }
+    if (token.name === "require-pending") {
+      options.requirePending = true;
+      continue;
+    }
     if (token.name === "spec-authority") {
-      options.specAuthority = requireTokenValue(token, parseError).trim();
+      options.specAuthority =requireTokenValue(token, parseError).trim();
       continue;
     }
     if (token.name === "judge-spec-source") {
@@ -1199,6 +1230,11 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   if (options.newRound && options.gate !== "review") {
     throw parseError(
       `--new-round is scoped to --gate review only (it forces a fresh review round past the same-head submitted-review dedup). Pass --gate review explicitly, or omit --new-round.`,
+    );
+  }
+  if (options.requirePending && options.gate !== "review") {
+    throw parseError(
+      `--require-pending is scoped to --gate review only (it refuses a submit when no own same-head pending review draft exists). Pass --gate review explicitly, or omit --require-pending.`,
     );
   }
   // Headless/non-interactive safety: a review run under --auto may
@@ -4064,9 +4100,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
-    if (humanOpener !== undefined && !ownPending?.sameHead) {
+    if ((humanOpener !== undefined || options.requirePending) && !ownPending?.sameHead) {
       throw Object.assign(
-        new Error("--human-opener-file refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice."),
+        new Error(`${humanOpener !== undefined ? "--human-opener-file" : "--require-pending"} refused: no own same-head pending review draft exists. Recovery: post --submit pending first, then run the interactive submit choice.`),
         { recovery: "post --submit pending first, then run the interactive submit choice" },
       );
     }
@@ -4082,7 +4118,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (ownPending && ownPending.sameHead) {
       // Leave pending: keep the author-only same-head draft in place (noop).
       if (reviewSubmitMode === "pending") {
-        return { ...baseResult, action: "noop", commentId: ownPending.id };
+        return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) });
       }
       // comment | request-changes | approve: submit the existing same-head
       // pending review via /events with the mapped event, preserving its inline
@@ -4502,7 +4538,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { ...parseRepoSlug(options.repo), pr: options.pr, gate: options.gate, currentHeadSha: canonicalHeadSha },
         { env, runChild, ghGraphqlImpl: runGhGraphql },
       )).warning ?? null;
-  return {
+  const createdResult = {
     ok: true,
     action: "created",
     repo: options.repo,
@@ -4526,6 +4562,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(specAuthority ? { specAuthority } : {}),
     ...compositionResultFields,
   };
+  return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult) : createdResult;
 }
 // The post result carries the mode the posted review records (a ledger can promote it to
 // fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
@@ -4538,6 +4575,63 @@ export function buildInlineExecutionWarning(result, options) {
   const reason = typeof options.inlineReason === "string" ? options.inlineReason.trim() : "";
   const base = "WARNING: gate ran inline_single_agent (not via the fan-out/fan-in review sub-loop).";
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
+}
+const SUBMIT_COMMAND_DROPPED_FLAGS = new Set(["--auto", "--silent", "-s"]);
+const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields"]);
+const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--size-budget-json", "--spec-authority", "--context-tmp-root"]);
+
+// The other string options. Their separate value token is kept verbatim, even when it looks like a flag.
+const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--human-opener-file", "--judge-spec-source", "--judge-unavailable-reason"]);
+
+// The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail. A relative --spec-authority resolves against specRoot, as the poster resolves it.
+export function buildReviewSubmitCommand(argv, { cwd, specRoot = cwd, mainRoot, openerPath }) {
+  const kept = [];
+  // What the next token is when the previous flag took a separate value.
+  let pending = null;
+  for (const token of argv) {
+    if (pending === "drop") { pending = null; continue; }
+    if (pending === "keep") { kept.push(token); pending = null; continue; }
+    if (pending !== null) { kept.push(path.resolve(pending.root, token.trim())); pending = null; continue; }
+    const eq = token.startsWith("--") ? token.indexOf("=") : -1;
+    const flag = eq > 0 ? token.slice(0, eq) : token;
+    const inlineValue = eq > 0 ? token.slice(eq + 1) : undefined;
+    if (SUBMIT_COMMAND_DROPPED_FLAGS.has(flag)) continue;
+    if (SUBMIT_COMMAND_DROPPED_VALUE_FLAGS.has(flag)) {
+      if (inlineValue === undefined) pending = "drop";
+    } else if (SUBMIT_COMMAND_PATH_FLAGS.has(flag)) {
+      kept.push(flag);
+      const root = flag === "--spec-authority" ? specRoot : cwd;
+      if (inlineValue === undefined) pending = { root };
+      else kept.push(path.resolve(root, inlineValue.trim()));
+    } else {
+      kept.push(token);
+      if (eq < 0 && SUBMIT_COMMAND_KEPT_VALUE_FLAGS.has(flag)) pending = "keep";
+    }
+  }
+  const tail = openerPath === undefined ? ["--submit", "comment"] : ["--submit", "comment", "--human-opener-file", openerPath, "--interactive-confirm"];
+  return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, "--require-pending", ...tail].map(shellQuote).join(" ");
+}
+
+// Results that leave a pending draft in place. An already-submitted review has no draft for the submit command to act on.
+const PENDING_DRAFT_RESULTS = new WeakSet();
+function markPendingDraftResult(result) {
+  PENDING_DRAFT_RESULTS.add(result);
+  return result;
+}
+
+// A pending draft result owes Phase 4: add the ready-to-run submit command, and for a human author the path of the opener the coordinator drafts.
+async function withReviewSubmitCommand(result, argv, options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
+  if (!PENDING_DRAFT_RESULTS.has(result)) return result;
+  let human = true;
+  try {
+    const { author } = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild });
+    human = author?.is_bot !== true;
+  } catch { /* a failed read takes the human-style default; the operator still chooses in Phase 4 */ }
+  const openerPath = human
+    ? buildLogPath({ repo: options.repo, pr: options.pr, gate: "review", headSha: result.headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }).replace(/\.json$/u, ".opener.md")
+    : undefined;
+  const submitCommand = buildReviewSubmitCommand(argv, { cwd: process.cwd(), specRoot: repoRoot, mainRoot: resolveMainWorktreeRoot(repoRoot), openerPath });
+  return { ...result, submitCommand, ...(human ? { openerPath } : {}) };
 }
 export async function main(argv = process.argv.slice(2), runtime) {
   let options;
@@ -4562,7 +4656,7 @@ export async function main(argv = process.argv.slice(2), runtime) {
     return;
   }
   try {
-    const result = await upsertCheckpointVerdict(options, runtime);
+    const result = await withReviewSubmitCommand(await upsertCheckpointVerdict(options, runtime), argv, options, runtime);
     const inlineWarning = buildInlineExecutionWarning(result, options);
     // Emit the inline-execution warning only on success so the JSON error
     // envelope on stderr stays clean and machine-parseable on failures.

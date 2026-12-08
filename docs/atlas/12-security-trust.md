@@ -442,7 +442,7 @@ flowchart LR
   WG --> W2["Wrong-checkout deny"]
   WG --> W3["Main-agent read-only, opt-in"]
   WG --> W4["Coordinator read-only, opt-in"]
-  DG --> D0["decideAgentDispatch for dev-loop and gate-coordinator"]
+  DG --> D0["decideAgentDispatch for dev-loop, gate-coordinator and the main session"]
   BG --> DEC{"Deny?"}
   W0 --> DEC
   W1 --> DEC

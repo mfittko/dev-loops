@@ -1,9 +1,11 @@
 #!/usr/bin/env node
 /**
- * PreToolUse Agent/Task dispatch guard (GATE-EXEC-GATE-COORDINATOR, ADR 0112).
+ * PreToolUse Agent/Task dispatch guard (GATE-EXEC-GATE-COORDINATOR, ADRs 0112 and 3876).
  *
- * Always on. Only callers whose `agent_type` is `dev-loop` or `gate-coordinator` are
- * constrained; the decision lives in the pure `decideAgentDispatch` decider.
+ * Always on. Callers whose `agent_type` is `dev-loop` or `gate-coordinator` are constrained.
+ * The main session (no `agent_type`) is constrained too: it may not dispatch a `review` or
+ * `judge` whose prompt pulls a gate work order. The decision lives in the pure
+ * `decideAgentDispatch` decider.
  */
 import { decideAgentDispatch } from "./_hook-decisions.mjs";
 import { resolveIndexedWorkOrderRef } from "./_fixer-grants.mjs";

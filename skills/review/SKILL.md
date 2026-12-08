@@ -48,8 +48,9 @@ steps 1 to 3 and step 4 up to the ledger write, dispatches the `review` agents, 
 typed round result without the act-list path, the spec-authority identity path and the judge
 summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`). The `dev-loop` agent
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
-`upsert-checkpoint-verdict.mjs` post and the submit choice. In the main session
-this skill dispatches the `review` agents directly.
+`upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its dispatch prompt states `--auto`. Otherwise it posts `--submit pending`, writes the opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states, with the exact submit command as its open question, an `openQuestions` entry with scope `operator_owned_line`. The main session makes the interactive submit choice.
+
+In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, writes the human-style opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
 
 1. **Phase 1 — context-builder.** `node scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
@@ -181,16 +182,17 @@ this skill dispatches the `review` agents directly.
    never blocks and never becomes gate evidence — running it is optional, not
    part of this skill's own procedure.
 5. **Phase 4 — submit choice.**
-   - **Interactive:** post `--submit pending` first, then present `AskUserQuestion`.
+   - **Interactive:** the coordinator posts `--submit pending` first, then the main session presents `AskUserQuestion`.
      Every submit choice re-runs `upsert-checkpoint-verdict.mjs --gate review` (repeating the Phase 3.5 judge flags of the first post)
      for the SAME round, without another fan-out. It consumes the caller's own
      same-head pending review through `/reviews/<id>/events`, preserving inline
      comments and the review id; never create a second review.
-     - **Human-style review (list first, recommended):** draft a short, human-readable
+     - **Human-style review (list first; the required default when the PR author's `author.is_bot` is false, the mechanical modes below stay explicit choices). On a bot-authored PR the result has no `openerPath`, so this choice is not offered and the default is Submit as Comment through the printed `submitCommand`:** the coordinator drafted a short, human-readable
        opener from the round's `act` findings (on a judged round also the `defer`
-       findings, as one optional follow-up line), write it to a tmp file and show it
-       in the choice. The operator accepts it, edits it, or picks another mode. Then
-       run `--submit <comment|approve> --human-opener-file <path> --interactive-confirm`.
+       findings, as one optional follow-up line) and wrote it to the `openerPath` of the `--submit pending` result, which its hand-back names.
+       The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
+       run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
+       swap `comment` for `approve` when the operator picks approve).
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
        kept). It refuses with a named recovery on `--auto`, a missing
@@ -202,7 +204,7 @@ this skill dispatches the `review` agents directly.
        only `act` or unjudged findings are inline; `defer` and `reject` findings sit
        in the report body.
      - **Leave pending:** print the review URL and how to finish it
-       (open the URL or re-run the helper with the submit flags below). Warn
+       (open the URL or run the result's `submitCommand`). Warn
        that the draft remains invisible to other reviewers.
      - **Submit as Comment:** `--submit comment`, event `COMMENT`.
      - **Submit as Request-changes:** `--submit request-changes --interactive-confirm`,
@@ -217,7 +219,15 @@ this skill dispatches the `review` agents directly.
      approve/request-changes/discard fail closed without it and refuse headless
      execution, including `--auto` with the token. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
-   - **`--auto`/headless:** post `--submit comment` and skip the prompt.
+   - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
+     On a post result that carries `submitCommand` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
+     `commentUrl`, `openerPath` and `submitCommand` word for word with the line
+     "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
+     The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,
+     and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
+     or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
+     (add it to the bot command); only a mechanical comment drops it.
+   - **`--auto`/headless:** the coordinator posts `--submit comment --auto`; no prompt runs.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate
 round, `pr ready-for-review`, or a board move — a `review` round is a single,
