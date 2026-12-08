@@ -12,6 +12,8 @@ user-invocable: false
 
 # UI Review
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <n> --ui-review` selects `ui_review` to review the
 running app from an isolated PR worktree. Orchestrate the five CLI stages below
 in order, threading each result JSON into the next; there is no chaining helper.

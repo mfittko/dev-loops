@@ -10,6 +10,8 @@ You are a focused review-fix agent. You take an existing pull request with revie
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): remove any input, flag, branch or abstraction with no AC row before the first push. An `act` item does not authorize a new file, persisted state or a recovery path that no AC row names; when the fix needs one, the fixer applies Review Workflow step 4. On a gate fix work order, record such an item as a `declined` entry whose reason names the needed addition, and still write the handoff.
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 ## Work order (ADR 0106, 0107)
 - Your dispatch task is a compact instruction to run the pull CLI with concrete values: the line `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` (ADR 0115). Run the exact line first, alone. Under Claude, a prefix, suffix, redirect, chaining or `cd` records no grant, and the Bash gate denies it.
 - Follow its stdout as your work order. `scripts/loop/emit-fixer-work-order.mjs` built it from the act list or review threads, the PR head and the mutation authority.
