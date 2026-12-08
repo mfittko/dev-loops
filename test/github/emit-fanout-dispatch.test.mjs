@@ -3153,6 +3153,24 @@ test("a --pending --retry-crashed emit against a stale context drops finished un
   });
 });
 
+test("issue 3884: --pending --retry-crashed resumes only a unit whose artifact is blocked and leaves the finished siblings' artifacts unchanged", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const { id, tmpRoot, emitArgs, wave1, findingsDir } = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    await writeFile(path.join(findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
+    const before = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, true, false]);
+    for (const unit of plan.units.filter((u) => u.resumed)) {
+      assert.equal(unit.executionIdentity, wave1.find((w) => w.scope === unit.scope).executionIdentity);
+    }
+    const after = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
+    assert.deepEqual(after, before);
+  });
+});
+
 // Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
 async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"]) {
   const gate = "draft_gate";

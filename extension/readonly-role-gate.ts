@@ -1,5 +1,6 @@
 import { EXECUTION_IDENTITY_RE } from '@dev-loops/core/loop/work-order-digest';
 import { NATIVE_PI_PARENT_SESSION_MARKER, isNativePiAsyncContext } from '@dev-loops/core/loop/run-context';
+import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 /**
  * Pi enforcement of the read-only role boundary
@@ -184,15 +185,15 @@ export function decidePiToolCall({ toolName, input, agentType }: {
   if (parseSanctionedPullLine(command)) return { block: false };
   if (agentType === 'judge' && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes('..')) return { block: false };
   if (READ_SEARCH_ROLES.has(agentType) && isReadSearchCommand(command)) return { block: false };
-  return {
-    block: true,
-    reason:
-      `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
-      '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
-      (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
-      (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
-      '. Never run shell, test or build commands.',
-  };
+  const reason =
+    `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
+    '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
+    (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
+    (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
+    '. Never run shell, test or build commands.';
+  // Every reviewer denial carries the marker, whatever the command shape; the command stays denied (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
+  if (READ_SEARCH_ROLES.has(agentType)) return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason) };
+  return { block: true, reason };
 }
 
 /**
