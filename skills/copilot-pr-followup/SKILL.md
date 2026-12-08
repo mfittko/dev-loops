@@ -13,6 +13,8 @@ user-invocable: false
 
 # Copilot PR Follow-up
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 Canonical internal owner of post-PR mechanics behind public `dev-loop`: discovery,
 watch, fix/reply/resolve/re-request, gates, final approval and merge readiness.
 

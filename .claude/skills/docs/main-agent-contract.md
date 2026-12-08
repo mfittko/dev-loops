@@ -1,5 +1,7 @@
 # Main-agent delegation contract
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](./github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 How dev-loop work is structured depends on the harness.
 
 **Under the Claude Code harness, the main session dispatches the `dev-loops:dev-loop` coordinator

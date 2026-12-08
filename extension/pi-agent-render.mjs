@@ -71,8 +71,8 @@ export const TOOLS_LINE_RE = /^tools:\s*(.*)$/m;
 /**
  * Render a canonical `agents/*.agent.md` into a Pi-valid `~/.agents/*.agent.md` by
  * rewriting the `tools:` frontmatter to the Pi-mapped set (dropping `todo`). The
- * body is preserved verbatim — Pi consumes `<!-- pi-only -->` blocks (#817); only
- * the strict `tools:` allowlist needs remapping. When `resolveModel(name)` returns a
+ * body keeps Pi-only blocks and resolves the authoring guide beside the installed
+ * package. When `resolveModel(name)` returns a
  * non-null id, the frontmatter `model:` line is set to it (replacing any existing
  * one) so the child never inherits the conductor. A source with no frontmatter or
  * no `tools:` line is returned unchanged (defensive — all canonical agents have
@@ -105,7 +105,10 @@ export function renderPiAgent(raw, resolveModel) {
       ? newFrontmatter.replace(/^model:.*$/m, () => `model: ${JSON.stringify(model)}`)
       : `${newFrontmatter}\nmodel: ${JSON.stringify(model)}`;
   }
-  return `${open}${newFrontmatter}${close}${body}`;
+  // Pi installs roles outside the package, so their authoring contract needs its packaged location.
+  const proseContract = fileURLToPath(new URL("../skills/docs/github-prose.md", PACKAGED_AGENTS_ROOT));
+  const installedBody = body.replace("(../skills/docs/github-prose.md)", () => `(<${proseContract}>)`);
+  return `${open}${newFrontmatter}${close}${installedBody}`;
 }
 
 /**

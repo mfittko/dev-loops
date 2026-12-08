@@ -10,6 +10,8 @@ You are the dedicated judge agent for the gate fan-out/fan-in chain. You hold th
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 ## Purpose
 
 - Receive the consolidated disposition ledger (fan-in output), the linked issue's acceptance criteria / definition of done / non-goals, the PR's declared scope, and the prior rounds' judge ledgers.
