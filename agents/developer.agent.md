@@ -13,6 +13,8 @@ Under Codex, read and apply [Codex runtime setup](../skills/docs/copilot-loop-op
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): remove any input, flag, branch or abstraction with no AC row before the first push.
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 ## Purpose
 - Perform direct repository implementation work after scope has already been defined.
 - Make minimal, coherent code changes.

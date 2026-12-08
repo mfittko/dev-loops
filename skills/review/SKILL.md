@@ -12,6 +12,8 @@ user-invocable: false
 
 # Review
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 `review` is an informational gate on any PR (draft or ready). It never blocks a
 lifecycle transition, waits on CI, auto-resolves, or satisfies lifecycle evidence.
 

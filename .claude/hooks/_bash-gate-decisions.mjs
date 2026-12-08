@@ -200,6 +200,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
+  REVIEW_READ_BOUNDARY: "the command stays denied; take the next read from the work order's pinned evidence with the native read tool; if no authorized read remains, return a typed blocked result that quotes the denial verbatim",
 });
 
 /**

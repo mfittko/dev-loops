@@ -13,6 +13,7 @@ import {
   decideSubagentStopGuard, decideWorktreeCheckoutGuard, decideWriteGuard,
 } from "../src/claude/hook-decisions.mjs";
 import { ASK_APPROVAL_RECOVERY, buildApprovalQuestion } from "../src/github/ask-merge-approval.mjs";
+import { decidePiToolCall } from "../../../extension/readonly-role-gate.ts";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../..");
 const read = (rel) => fs.readFileSync(path.join(root, rel), "utf8");
@@ -24,7 +25,7 @@ const POLICY_KEYS = [
   "COORDINATOR-VERIFY-BOUNDARY", "OPS-EDITOR-TOOL-WRITES", "COORDINATOR_DELEGATION_BOUNDARY", "GATE_COORDINATOR_REQUIRED", "JUDGE_READ_BOUNDARY",
   "FIXER_PULL_LINE", "JUDGE_WRITE_BOUNDARY", "WORKTREE-WRONG-CHECKOUT-GUARD", "FIXER_NO_GRANT",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH", "GATE_COORDINATOR_DISPATCH_SCOPE", "GATE_DISPATCH_NOT_VERBATIM",
-  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER",
+  "MERGE_ASK_APPROVAL_NAME_HIT", "LOCAL-COMMIT-BEFORE-EXIT", "MERGE_PR_OWNER", "REVIEW_READ_BOUNDARY",
 ];
 const STOP_KEYS = [
   "UNRESOLVE_OWNER", "STOP-HUMAN-MERGE-001", "RAW-GH-PR-MERGE-BYPASS", "WORKTREE-SUBAGENT-PUSH-GUARD", "MAIN-AGENT-ORCHESTRATOR-PUSH", "GATE-COMMENT-DRAFT-REQUIREMENTS",
@@ -92,6 +93,7 @@ const FIXTURES = {
   "LOCAL-COMMIT-BEFORE-EXIT": () => decideSubagentStopGuard({ cwd: "/a/tmp/worktrees/x", porcelain: " M a" }).reason,
   UNRESOLVE_OWNER: () => bash("dev-loops-run scripts/github/unresolve-review-thread.mjs --repo o/r --pr 5 --thread-id T1", { agentType: "fixer" }),
   MERGE_PR_OWNER: () => bash("dev-loops-run scripts/github/merge-pr.mjs --check", { agentType: "developer" }),
+  REVIEW_READ_BOUNDARY: () => decidePiToolCall({ toolName: "bash", input: { command: "jq . a; git diff" }, agentType: "review" }).reason,
   "STOP-HUMAN-MERGE-001": () => bash("gh pr merge 5", { humanMergeOnly: true }),
   "RAW-GH-PR-MERGE-BYPASS": () => bash("gh pr merge 5"),
   "WORKTREE-SUBAGENT-PUSH-GUARD": () => bash("git push --force origin b", { agentType: "developer" }),

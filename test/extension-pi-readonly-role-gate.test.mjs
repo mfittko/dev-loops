@@ -5,6 +5,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { READONLY_SUBAGENT_ROLES, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
+import { POLICY_HOOK_COMPLIANT_FORMS } from "@dev-loops/core/loop/bash-gate-decisions";
 import { NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
 import extension from "../extension/index.ts";
 import { mapAgentToolsForPi, renderPiAgent } from "../extension/sync-packaged-agents.ts";
@@ -90,6 +91,43 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
     "find . -exec sh -c x ;", "find . -delete", 'dev-loops-run --repo-root "/Users/x/My Projects/a" scripts/github/verify-fresh-review-context.mjs && rm -rf /tmp/x', 'dev-loops-run --repo-root "/Users/x/a" scripts/github/edit-pr.mjs', "dev-loops-run scripts/other.mjs","dev-loops-run scripts/loop/other.mjs --file x", "cd /w && bun test", "git -C /w push",
     "rg '--pre' bun foo test/", "rg --p're' bun foo", 'git diff "--output=x"', 'git grep "-Obun" foo', "git grep -nObun foo", "file -bC -m x", "find . '-delete'", "rg foo *", "find . -delet?", "rg --hostname-bin=make foo", "rg --host=make foo", "file --compile -m x", "file --comp -m x"]) {
     assert.equal((await callAs("review", cmd)).block, true, cmd);
+  }
+});
+
+const REVIEW_MARKER = `policy-hook: REVIEW_READ_BOUNDARY; compliant form: ${POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY}`;
+const markerLines = (reason) => reason.split("\n").filter((l) => /^(?:policy-hook|stop):/.test(l));
+
+function assertReviewMarker(decision, expected, command) {
+  assert.equal(decision.block, true, command);
+  assert.equal(decision.reason.split("\n").at(-1), expected, command);
+  assert.equal(markerLines(decision.reason).length, 1, command);
+}
+
+// The guard returns `block: true` and never runs a command, so a denied command never executes.
+test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker, whatever the command shape", async () => {
+  for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
+    "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
+    "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
+    "", "grep 'foo src", "'bun' test"]) {
+    assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
+  }
+});
+
+test("the REVIEW_READ_BOUNDARY compliant form keeps the command denied and tells the reviewer to stop retrying", () => {
+  const form = POLICY_HOOK_COMPLIANT_FORMS.REVIEW_READ_BOUNDARY;
+  assert.match(form, /command stays denied/);
+  assert.match(form, /typed blocked result/);
+  assert.doesNotMatch(form, /re-?run|split|one per bash call|each read/i);
+});
+
+test("a judge and an unresolved role keep no marker, and the reviewer allow list is unchanged", async () => {
+  for (const role of ["judge", ""]) {
+    const decision = await callAs(role, "jq . a; git diff");
+    assert.equal(decision.block, true, role);
+    assert.ok(!decision.reason.includes("policy-hook:"), role);
+  }
+  for (const cmd of ["cd /w && jq . a", "cd /w && git diff", "jq . a", PULL]) {
+    assert.deepEqual(await callAs("review", cmd), { block: false }, cmd);
   }
 });
 

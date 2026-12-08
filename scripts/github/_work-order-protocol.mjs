@@ -25,6 +25,7 @@ export const materializationHash = sha256Hex;
 // The one source of the worker rule block (issue 3098): the fixer, judge, reviewer and coordinator work orders and the implementation brief render it verbatim.
 export const WORKER_RULE_BLOCK = `## Worker rules
 
+- Before drafting or revising GitHub prose, including findings or replies someone else will post, read and apply the GitHub prose contract at \`${path.join(TOOLCHAIN_ROOT, "skills/docs/github-prose.md")}\`.
 - Parse JSON with \`jq\` (when your role's Bash allowlist permits it) or a tool's \`--jq\` flag. Never run an inline interpreter (\`node -e\`, \`python3 -c\`, a heredoc interpreter). A scratch \`.mjs\`, \`.py\` or \`.sh\` script run in place of a denied command counts as an inline interpreter (\`OPS-NO-INLINE-INTERPRETER\`).
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
