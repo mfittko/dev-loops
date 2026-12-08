@@ -363,7 +363,7 @@ export async function buildHandoffEnvelopeCli(
   let verifiedResolverOutput = resolverOutput;
   if (binding?.pr && !STATELESS_UNIT_STRATEGIES.includes(trimmedOrNull(bundle?.selectedStrategy))) {
     const artifact = bundle.activeArtifact ?? bundle.canonicalState?.target;
-    // Emission rechecks only that the recorded unit is still a live closing issue. A secondary closing issue linked after startup is ownership-checked at the next startup.
+    // Emission rechecks only that the recorded unit is still the live closing issue, or the live lone `Refs #N [slice: <id>]` issue when GitHub links none. A secondary closing issue linked after startup is ownership-checked at the next startup.
     const recorded = artifact?.issue ?? null;
     const issue = selectPrClosingIssue(binding.pr, recorded);
     if (recorded !== issue) {
