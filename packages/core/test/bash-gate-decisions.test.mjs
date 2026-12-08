@@ -836,7 +836,7 @@ test("a redirection beside the literal recorder words keeps the recorder deny", 
   }
 });
 
-// Issue 2500: a subagent Bash command that runs the merge script is denied, `--check` included (the match is the run position, ADR 0331).
+// Issue 2500: a subagent Bash command that names the merge script is denied, `--check` included (the plain name check, issue 3744).
 const MERGE_DENY_FORMS = [
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 2630 --human-approved-by mfittko",
   "dev-loops-run scripts/github/merge-pr.mjs --repo mfittko/dev-loops --pr 5 --check",
@@ -867,7 +867,7 @@ test("any subagent role is denied a command that runs the merge script, --check 
   }
 });
 
-// Issue 3605 (ADR 0331): the deny matches the run position.
+// Issue 3605: every run form; issue 3744: every form whose text names the script, reads and data heredocs included.
 const MERGE_SCRIPT = ["merge", "pr.mjs"].join("-");
 const MERGE_PATH = `scripts/github/${MERGE_SCRIPT}`;
 const MERGE_RUN_FORMS = [
@@ -930,7 +930,7 @@ const MERGE_RUN_FORMS = [
   `stdbuf -o L node ${MERGE_PATH}`,
   `exec -a foo node ${MERGE_PATH}`,
   `bash -c "timeout 5 node ${MERGE_PATH}"`,
-  // Long value flags, positional durations and env -S payloads: any non-read-only command naming the script is denied.
+  // Long value flags, positional durations and env -S payloads.
   `timeout --signal KILL 5 node ${MERGE_PATH}`,
   `timeout 5s node ${MERGE_PATH}`,
   `timeout 1m ${MERGE_PATH}`,
@@ -942,7 +942,6 @@ const MERGE_RUN_FORMS = [
   `env -S 'node ${MERGE_PATH}'`,
   `env --split-string "node ${MERGE_PATH}"`,
   `env --split-string="node ${MERGE_PATH}"`,
-  // The read-only allowlist: a tool outside it (echo) that names the script is denied.
   `echo ${MERGE_PATH}`,
   // Every `sed` form that names the script is denied (issue 3812): the Read tool is the compliant form.
   `sed -n 1,20p ${MERGE_PATH}`,
@@ -963,7 +962,7 @@ const MERGE_RUN_FORMS = [
   `sed -n "1,20p;w /tmp/x" ${MERGE_PATH}`,
   `sed 1,20p ${MERGE_PATH}`,
   `sed --in-place -n 1p ${MERGE_PATH}`,
-  // An operand that expands at run time can supply `-i` (GNU sed permutes it): only plain literal operands pass.
+  // An operand that expands at run time can supply `-i` (GNU sed permutes it).
   `sed -n 1p ${MERGE_PATH} $X`,
   `sed -n 1p ${MERGE_PATH} \${X}`,
   `sed -n 1p ${MERGE_PATH} $(printf -- -i)`,
@@ -985,7 +984,7 @@ const MERGE_RUN_FORMS = [
   `FOO=${MERGE_SCRIPT} node x.mjs`,
   `NODE_OPTIONS="--import=${MERGE_PATH} --no-warnings" node x.mjs`,
   `NODE_OPTIONS="--require ${MERGE_PATH} --enable-source-maps" node x.mjs`,
-  // Issue 3744: the exemption is a literal allowlist. An exec flag, a path-qualified tool, an env-assignment word or a flag outside the tool's set voids it.
+  // Issue 3744 bypass forms: an exec flag, a path-qualified tool or an env-assignment word can run the script.
   `rg --pre node . ${MERGE_PATH}`,
   `rg --pre=node . ${MERGE_PATH}`,
   `git grep -Onode x -- ${MERGE_PATH}`,
@@ -1000,19 +999,19 @@ const MERGE_RUN_FORMS = [
   `PATH=./tmp cat ${MERGE_PATH}`,
   `RIPGREP_CONFIG_PATH=tmp/rc rg x ${MERGE_PATH}`,
   `cat -A ${MERGE_PATH}`,
-  // A word the shell expands can supply an exec flag or a command, so one non-literal word voids the exemption (issue 3744).
+  // A word the shell expands can supply an exec flag or a command (issue 3744).
   `rg {--pre,node} . ${MERGE_PATH}`,
   `rg $(printf %s --pre) node . ${MERGE_PATH}`,
   `cat x<(node ${MERGE_PATH})`,
   `cat x\\>|node ${MERGE_PATH}`,
-  // A read-only segment piped into a stage outside the allowlist runs the script (issue 3744).
+  // A read piped into an interpreter runs the script (issue 3744).
   `cat ${MERGE_PATH} | node`,
   `cat ${MERGE_PATH} | node --input-type=module`,
   `cat ${MERGE_PATH} | bun -`,
   `cat ${MERGE_PATH} | bash`,
   `ls ${MERGE_PATH} | xargs node`,
   `cd scripts/github && cat ${MERGE_SCRIPT} | node`,
-  // A function, alias, hash or enable can rebind a listed tool to an interpreter (issue 3744).
+  // A function, alias, hash or enable can rebind a read tool to an interpreter (issue 3744).
   `cat() { node "$@"; }; cat ${MERGE_PATH}`,
   `function cat { node "$@"; }; cat ${MERGE_PATH}`,
   `hash -p /usr/bin/node cat; cat ${MERGE_PATH}`,
@@ -1052,23 +1051,22 @@ const MERGE_RUN_FORMS = [
   `if true; then cat ${MERGE_PATH}; fi | node`,
   `for f in x; do cat ${MERGE_PATH}; done | node`,
   `while read; do cat ${MERGE_PATH}; done < x | node`,
-  // Any subscripted assignment can rebind a listed tool; `x[1]=y` is an accepted over-deny.
+  // A subscripted assignment can rebind a read tool.
   `BASH_CMDS[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
   `commands[cat]=/usr/bin/node; cat ${MERGE_PATH}`,
   `galiases[cat]=node; cat ${MERGE_PATH}`,
   `x[1]=y; cat ${MERGE_PATH}`,
-  // A builtin that assigns a subscripted name through an argument rebinds a listed tool too.
+  // A builtin that assigns a subscripted name through an argument rebinds a read tool too.
   `printf -v BASH_CMDS[cat] /usr/bin/node; cat ${MERGE_PATH}`,
   `printf -v 'BASH_CMDS[cat]' /usr/bin/node; cat ${MERGE_PATH}`,
   `declare -n r=BASH_CMDS[cat]; r=/usr/bin/node; cat ${MERGE_PATH}`,
   `read -a BASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
-  // A subscripted name attached to a short option or built from a parameter rebinds a listed tool too.
+  // A subscripted name attached to a short option or built from a parameter rebinds a read tool too.
   `printf -vBASH_CMDS[cat] /usr/bin/node; cat ${MERGE_PATH}`,
   `n=BASH_CMDS; printf -v "$n[cat]" /usr/bin/node; cat ${MERGE_PATH}`,
   `read -raBASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
-  // An accepted over-deny: a bracketed data word such as a grep pattern reads as a subscripted name.
   `grep -n 'a[0-9]' ${MERGE_PATH}`,
-  // The exemption needs literal grammar: each construct below voids it, also with no pipe into a non-read-only stage.
+  // Groups, subshells, functions, substitutions, compound commands and payload words.
   `{ cat ${MERGE_PATH}; }`,
   `(cat ${MERGE_PATH})`,
   `f() { :; }; cat ${MERGE_PATH}`,
@@ -1077,12 +1075,10 @@ const MERGE_RUN_FORMS = [
   `if true; then cat ${MERGE_PATH}; fi`,
   `cat ${MERGE_PATH} | tee /dev/null`,
   `bash -c 'cat ${MERGE_PATH}'`,
-  // An accepted over-deny: a segment that names the script only in an env word or a redirect target.
+  // A segment that names the script only in an env word or a redirect target.
   `X=${MERGE_PATH}`,
   `<${MERGE_PATH}`,
-];
-const MERGE_READ_ONLY_FORMS = [
-  // The name as an argument of a read-only tool is allowed: a separator inside a quoted pattern and a newline or continuation before the name do not make it a command head (ADR 3727).
+  // Issue 3744: every shell read and data heredoc that names the script is denied; a subagent reads it with the Read tool.
   `rg "foo|${MERGE_SCRIPT}" cli/`,
   `grep -nE "(${MERGE_SCRIPT}|x)" cli/`,
   `rg -n "a|b" ${MERGE_PATH} scripts/loop/copilot-pr-handoff.mjs scripts/github/upsert-checkpoint-verdict.mjs`,
@@ -1092,7 +1088,6 @@ const MERGE_READ_ONLY_FORMS = [
   `grep -n foo \\\n  ${MERGE_PATH}`,
   `git grep -n ${MERGE_SCRIPT} cli/`,
   `git grep ${MERGE_SCRIPT.replace(".mjs", "")} -- cli/`,
-  `git show origin/main:docs/decisions/0297-subagent-may-run-merge-test-files.md`,
   `git show origin/main:docs/decisions/0249-subagent-${MERGE_SCRIPT.replace(".mjs", "")}-deny.md`,
   `git show origin/main:${MERGE_PATH}`,
   `git diff origin/main -- ${MERGE_PATH}`,
@@ -1104,24 +1099,19 @@ const MERGE_READ_ONLY_FORMS = [
   `wc -l ${MERGE_PATH}`,
   `grep -n x ${MERGE_PATH}`,
   `rg ${MERGE_SCRIPT} cli/`,
-  // A launcher name as a search term or argument is not the command word.
   `grep -n node ${MERGE_PATH}`,
   `grep -n "node" ${MERGE_PATH}`,
   `rg -n bun ${MERGE_PATH}`,
   `git log --author node -- ${MERGE_PATH}`,
   `grep -n dev-loops-run ${MERGE_PATH}`,
-  // A quoted or escaped backtick is text, and a quoted `(` opens no command head.
   `echo '\`${MERGE_SCRIPT}\`'`,
   `echo \\\`${MERGE_SCRIPT}\\\``,
   `grep -nE "(${MERGE_SCRIPT})" cli/`,
   `cat ${MERGE_PATH}`,
   `head -20 ${MERGE_PATH}`,
-  `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
-  `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
-  // Issue 3744: a heredoc that only mentions the script as data is not judged.
+  // A data heredoc and a commit message that name the script: a subagent writes the text with the Write tool and passes the file.
   `cat > tmp/notes.md <<'EOF'\nsee ${MERGE_PATH}\nEOF`,
   `git commit -m "$(cat <<'EOF'\nfix ${MERGE_PATH}\nEOF\n)"`,
-  // A pipeline whose every later stage is a bare listed read-only command stays allowed (issue 3744).
   `rg -n x ${MERGE_PATH} | wc -l`,
   `cat ${MERGE_PATH} | head -20`,
 ];
@@ -1134,8 +1124,12 @@ test("every run form of the merge script is denied for a subagent (issue 3605)",
   }
 });
 
-test("a read-only mention of the merge script and its test files are allowed for a subagent (issue 3605)", () => {
-  for (const command of MERGE_READ_ONLY_FORMS) {
+test("a merge-pr test file and a command that names no merge script are allowed for a subagent (issue 3744)", () => {
+  for (const command of [
+    `bun test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
+    `node --test test/github/${MERGE_SCRIPT.replace(".mjs", ".test.mjs")}`,
+    "git show origin/main:docs/decisions/0297-subagent-may-run-merge-test-files.md",
+  ]) {
     assert.equal(decideMergePrOwnerDeny({ command, role: "developer" }), null, command);
   }
 });

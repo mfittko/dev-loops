@@ -52,7 +52,7 @@ import {
   commandContainsInlineInterpreter,
   inlineInterpreterDenyDetail,
   commandContainsCodeVerificationEntrypoint,
-  commandRunsMergeScript,
+  commandNamesMergeScript,
 } from "./_bash-command-classify.mjs";
 
 /**
@@ -199,7 +199,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
-  MERGE_PR_OWNER: "read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator",
+  MERGE_PR_OWNER: "read merge-pr.mjs with the Read tool; only the main session runs it",
 });
 
 /**
@@ -295,18 +295,16 @@ export function decideUnresolveOwnerDeny({ command, role }) {
 }
 
 /**
- * Merge ownership (issue 2500, ADRs 0331 and 3727): `merge-pr.mjs` is orchestrator-owned, so a subagent Bash command that RUNS it is denied, `--check` included.
- * The match is the run position on shell words (`commandRunsMergeScript`), with or without the `.mjs` extension; the tokenizer drops quotes and backslashes (`merge-""pr`, `merge\-pr`).
- * A read-only mention is allowed only when the whole command is literal grammar (no group, subshell, compound command, function, substitution or payload word, and pipes only into read-only stages)
- * and the naming segment is a bare listed command (`grep`, `git show`, `rg "a|merge-pr.mjs"`) with no env-assignment word, only literal words and only allowlisted flags; the literal sets are in ADR 3744.
- * A data heredoc stays exempt (ADR 3786). A command that can rebind a listed tool anywhere fails closed. A `.test.mjs` path does not run the script and is allowed.
- * The top-level session (role null) keeps the script. Keys on the role name alone, like the unresolve allowlist.
- * ponytail: ceiling: only the listed run forms are denied and any other shell form that runs the script is uncaught, for example an `eval` of an assembled string. A name assembled by variable or command substitution (`m=merge; ...$m-pr`) or by a shell glob or brace expansion of the file name (`merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
+ * Merge ownership (issue 2500, `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): `merge-pr.mjs` is orchestrator-owned, so any subagent role is denied a Bash command whose text names it, `--check`, shell reads and heredocs included.
+ * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It parses no shell grammar and has no exemption.
+ * A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) is allowed (ADR 0297). The compliant form is the Read tool.
+ * The top-level session (role null) keeps every form. Keys on the role name alone, like the unresolve allowlist.
+ * ponytail: ceiling: a name assembled at run time by a variable, a command substitution, a glob or a brace expansion (`m=merge; ...$m-pr`, `merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
  * @param {{command: string, role: string|null|undefined}} params
  * @returns {{ruleId: null, reason: string}|null}
  */
 export function decideMergePrOwnerDeny({ command, role }) {
-  if (typeof role !== "string" || typeof command !== "string" || !commandRunsMergeScript(command)) return null;
+  if (typeof role !== "string" || typeof command !== "string" || !commandNamesMergeScript(command)) return null;
   return {
     ruleId: null,
     reason: withHookMarker("MERGE_PR_OWNER",

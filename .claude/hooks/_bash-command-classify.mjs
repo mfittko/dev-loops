@@ -1254,100 +1254,17 @@ export function shellWriteTargets(command) {
   return out;
 }
 
-const MERGE_SCRIPT_WORD_RE = /(?:^|[/=])merge-pr(?:\.mjs)?$/;
-const READ_ONLY_TOOLS = new Set(["grep", "rg", "cat", "head", "tail", "wc", "ls", "diff", "jq"]);
-const READ_ONLY_GIT_SUBCOMMANDS = new Set(["diff", "show", "log", "grep"]);
-/** Flags a read-only command may carry and still be exempt; any other value that starts with `-` denies (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`). */
-const READ_ONLY_FLAGS = { grep: /^-n$/, rg: /^-n$/, "git grep": /^-n$/, wc: /^-l$/, head: /^-\d+$/, tail: /^-\d+$/, "git log": /^--author(?:=.*)?$/ };
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
-/** A raw first word that makes a segment a compound command, a pipeline modifier or a conditional instead of a simple command. */
-const COMPOUND_HEAD_RE = /^(?:if|then|elif|else|fi|for|while|until|do|done|case|esac|select|function|coproc|time|repeat|foreach|!|\[\[)$/;
-
-/** `isPayloadWord` with `git -C dir` masked: `-C` is a directory flag, not the `-c` exec flag `isPayloadWord` matches case-insensitively. */
-const mergePayloadWord = (words, k) => isPayloadWord(receiverOf(words) === "git" ? words.map((w) => (w.value === "-C" ? { ...w, value: "-C-dir" } : w)) : words, k);
 
 /**
- * Whether a segment's words form a bare listed read-only command: the command word is a listed tool (grep, rg, cat, head, tail, wc, ls, diff, jq, or git diff/show/log/grep) with no path,
- * no word is an env assignment, every word is literal (no expansion character outside single quotes) and every flag is in `READ_ONLY_FLAGS`.
+ * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).
+ * Every `\`, `'` and `"` and every `$` before a quote are removed, then `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
+ * No shell parsing: a run, a read, a heredoc body and a comment that name the script all match, with or without `.mjs`.
+ * ponytail: ceiling: a name assembled at run time (a variable, a command substitution, a glob or a brace expansion) is not caught.
+ * @param {string} command @returns {boolean}
  */
-function readOnlyCommand(words) {
-  const ws = words.filter((w) => !w.op && w.value);
-  if (!ws.length || ws.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw) || UNRESOLVABLE_WORD_RE.test(w.raw.replace(/'[^']*'/g, "")))) return false;
-  const vals = ws.map((w) => w.value);
-  let key = vals[0];
-  let g = 1;
-  if (key === "git") {
-    // Skip `-C dir`, `--no-pager` and `-P` before the subcommand; `-c k=v` stays unskipped and denied (it can run a pager or alias).
-    while (g < vals.length && (vals[g] === "--no-pager" || vals[g] === "-P" || (vals[g] === "-C" && ++g < vals.length))) g++;
-    if (!READ_ONLY_GIT_SUBCOMMANDS.has(vals[g])) return false;
-    key = `git ${vals[g++]}`;
-  } else if (!READ_ONLY_TOOLS.has(key)) return false;
-  for (; g < vals.length && vals[g] !== "--"; g++) {
-    if (key === "git log" && vals[g] === "--author") g++; // a bare `--author` takes the next word as its value
-    else if (vals[g].startsWith("-") && !READ_ONLY_FLAGS[key]?.test(vals[g])) return false;
-  }
-  return true;
-}
-
-/**
- * Whether a tokenized command is literal grammar: a list of simple commands joined by `;`, `&&`, `||` or a newline.
- * A backtick, a `$(...)`, an unquoted paren or brace (group, subshell, function definition, process substitution, arithmetic, brace expansion),
- * a `COMPOUND_HEAD_RE` first word, a `&`, a payload word, or a pipe into a stage that is not a `readOnlyCommand` voids it.
- * `unquoted` is the command with its data quote spans blanked; a backslash escape outside them is removed before the paren and brace test.
- */
-function literalGrammar(tok, unquoted) {
-  if (tok.ticks.length) return false;
-  return tok.segments.every((seg, k) => {
-    if (seg.sep === "&" || COMPOUND_HEAD_RE.test(seg.words[0]?.raw ?? "")) return false;
-    if (seg.pipedOut && !(tok.segments[k + 1] && readOnlyCommand(tok.segments[k + 1].words))) return false;
-    return seg.words.every((w, j) => !w.subs.length && !/[(){}]/.test(unquoted.slice(w.start, w.end).replace(/\\[\s\S]/g, "")) && !mergePayloadWord(seg.words, j));
-  });
-}
-
-/**
- * Whether the command RUNS `merge-pr.mjs` (ADR 3727, amended by `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): a segment with a word, env value or redirect target that names the script runs it,
- * unless the whole command is `literalGrammar` and the segment is a `readOnlyCommand`. A wrapper or launcher is never listed.
- * Literal grammar allows only a list of simple commands joined by `;`, `&&`, `||` or a newline, and a pipe only into a `readOnlyCommand` stage (`rg -n x <script> | wc -l`).
- * Any group, subshell, compound command, function definition, process or command substitution, backtick, `&` or payload word anywhere voids every exemption (fail closed).
- * A segment inside a `$(...)`, backtick or payload word is never exempt (`nested`), because its output can feed any command.
- * A command that can rebind a listed tool fails closed like an incomplete one: an unquoted `(` followed only by blanks and `)` (a function definition), a `function`, `alias`, `unalias`, `unfunction`, `hash`, `enable`, `eval`, `source` or `.` head, or any word whose quote-stripped value holds an identifier or a parameter directly followed by `[` at any position (`BASH_CMDS[cat]=`, zsh `commands[...]=`, `printf -v BASH_CMDS[cat]`, `printf -vBASH_CMDS[cat]`, `printf -v "$n[cat]"`, `declare -n r=BASH_CMDS[cat]`), anywhere in the command.
- * Judged on shell words, so a separator inside a quoted pattern or a newline before the name never makes the name a command head. Recurses into `$(...)` and payload words.
- * `sed` is not on the allowlist, so every `sed` form that names the script stays denied and the Read tool is the read path (`docs/decisions/3812-merge-owner-deny-names-read-tool.md`).
- * An unterminated quote, backtick or `$(` fails closed: true when the quote-stripped command holds `merge-pr`. A heredoc body is not walked: one whose quote-stripped text holds `merge-pr` also returns true, unless it is a data heredoc (`dataHeredocs` with a `cat`, `tee` or `jq` head, or a `cat` heredoc inside the one text-flag substitution of one root `git commit` segment, `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
- * @param {string} command @param {boolean} [nested] true for the text of a substitution or payload word @returns {boolean}
- */
-export function commandRunsMergeScript(command, nested = false) {
-  const tok = tokenizeShellCommand(command);
-  const failClosed = () => /merge-pr/.test(command.replace(/[\\"']/g, ""));
-  if (tok.incomplete) return failClosed();
-  // Single-quoted text and double-quoted text with no substitution are data, so they are blanked before the paren tests.
-  const unquoted = tok.spans.filter((s) => s.kind !== "double" || !/\$\(|`/.test(command.slice(s.start, s.end))).reduce((t, s) => t.slice(0, s.start) + " ".repeat(s.end - s.start) + t.slice(s.end), command);
-  // Any word whose quote-stripped value holds an identifier or a parameter (`$n`) directly followed by `[`, at any position, can rebind a command: an assignment (`BASH_CMDS[cat]=`, zsh `commands[`, `functions[`, `aliases[`, `galiases[`)
-  // or a builtin that assigns through an argument, also with the name attached to a short option or built from a parameter (`printf -vBASH_CMDS[cat]`, `printf -v "$n[cat]"`, `read -raBASH_CMDS[cat]`, `mapfile`, `declare -n r=`, `local`, `typeset`, `export`).
-  // The check is unanchored so no option or prefix position can hide the name. Every one fails closed; a bracketed data word such as a grep pattern `a[0-9]` is an accepted over-deny.
-  const rebinds = (segs) => segs.some((seg) => { const { ws, i } = resolveCommandHead(seg.words); return /^(?:function|alias|unalias|unfunction|hash|enable|eval|source|\.)$/.test(ws[i]?.value ?? "") || seg.words.some((w) => /[A-Za-z_$]\w*\[/.test(w.value) || rebinds(w.subs.flatMap((sub) => sub.segments))); });
-  if (/\(\s*\)/.test(unquoted) || rebinds(tok.segments)) return failClosed();
-  const literal = !nested && literalGrammar(tok, unquoted);
-  const runs = (words) => {
-    let named = false;
-    for (const w of words) {
-      // A redirect target names the script too (`node < merge-pr.mjs`).
-      if (w.op) named ||= MERGE_SCRIPT_WORD_RE.test(w.target ?? "");
-      // Fail closed: an env value holding several flags (NODE_OPTIONS="--require x --no-warnings") still names the script, so no word split.
-      else if (ENV_ASSIGNMENT_WORD_RE.test(w.raw)) named ||= w.value.includes("merge-pr");
-      // An unquoted leading `(`, `<(` or `>(` and a trailing `)` are stripped, so `(cat <script>)` names it; a quoted `(` is text.
-      else named ||= MERGE_SCRIPT_WORD_RE.test((!w.single && !w.double && !w.ansi ? w.value.replace(/^(?:[<>]?\(+)+/, "") : w.value).replace(/\)+$/, ""));
-    }
-    return named && !(literal && readOnlyCommand(words));
-  };
-  const dataBodies = new Set(dataHeredocs(tok.segments, "cat|tee|jq"));
-  const walk = (segments) => segments.some((seg) => {
-    // shortcut: a heredoc body is not walked; one naming the script stays denied per ADR 3727 unless it is data (ADR 3786), extend the tokenizer when a lane shows it.
-    if (seg.heredocs.some((h) => !dataBodies.has(h) && /merge-pr/.test(h.body.replace(/[\\"']/g, "")))) return true;
-    return runs(seg.words) || seg.words.some((w, k) => (mergePayloadWord(seg.words, k) && commandRunsMergeScript(w.value, true)) || walk(w.subs.flatMap((x) => x.segments)));
-  });
-  // Only real backtick substitutions (`ticks`) run; a quoted or escaped backtick is text.
-  return tok.ticks.some((t) => commandRunsMergeScript(t.slice(1, -1), true)) || walk(tok.segments);
+export function commandNamesMergeScript(command) {
+  return /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(command.replace(/\$(?=['"])|[\\'"]/g, ""));
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
@@ -1489,15 +1406,14 @@ const overridesConfig = (seg) => seg.words.some((w) => /^(?:-c|--config)|alias\.
  * Structural rule, counted over the whole tree: the command is exactly one `cat`/`tee` heredoc segment, or one root `git commit` segment (bare head) holding exactly one substitution that holds exactly one `cat` segment that writes no file. A top-level `git commit -F -` is not a host. Anything else keeps every heredoc body visible, so a later segment or substitution that runs a written file never sees a blanked body.
  * The host must write no file, carry no env-assignment word and no `-c`/alias override (`substitutionIsInert`); `echo`/`printf` are not hosts. The `cat`/`tee` head is the bare name or a `/bin/` or `/usr/bin/` path, with no env-assignment word and no `<(`/`>(` anywhere in a word.
  * Every other body executes and stays visible.
- * HEADS is the alternation of bare head names a host may have (default `cat|tee`; the merge owner deny adds `jq`, see `docs/decisions/3786-merge-owner-deny-reads-sed-and-data-heredocs.md`).
  * @returns {object[]}
  */
-function dataHeredocs(segments, heads = "cat|tee") {
+function dataHeredocs(segments) {
   if (segments.length !== 1) return []; // multi-segment: a later segment may run what the heredoc writes
   const seg = segments[0];
   const dataBody = (s) => { // closed, not piped onward, no process-substitution word (`>(sh)`, a `(`-target)
     if (s.pipedOut || s.words.some((w) => /[<>]\(/.test(w.raw) || /[<>]\(/.test(w.value))) return [];
-    if (!new RegExp(`^(?:\\/bin\\/|\\/usr\\/bin\\/)?(?:${heads})$`).test(rawHead(s)) || s.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw))) return []; // not cat/tee, or a path-prefixed or PATH-overridden `cat`, is an unknown program
+    if (!/^(?:\/bin\/|\/usr\/bin\/)?(?:cat|tee)$/.test(rawHead(s)) ||s.words.some((w) => ENV_ASSIGNMENT_WORD_RE.test(w.raw))) return []; // not cat/tee, or a path-prefixed or PATH-overridden `cat`, is an unknown program
     return s.heredocs.filter((x) => x.closed && (x.quoted || !/\$\(|`|\$\{[\s|]/.test(x.body.replace(/\\\n/g, ""))));
   };
   const subs = seg.words.flatMap((w, k) => w.subs.map((sub) => ({ sub, k })));
