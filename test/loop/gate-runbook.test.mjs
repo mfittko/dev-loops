@@ -400,7 +400,7 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
 });
 
 test("issue 3884: a blocked or result-less unit refused by fan-in stops as units_stalled with the step 7 retry recovery and no verdict", () => {
-  assert.match(runbook, /A refusal for a `blocked` unit artifact or a unit with no result stops with `units_stalled` \(GATE-EXEC-HARNESS-JOIN\): name the unit in `missing`, keep the finished siblings, post no verdict; step 7 `--pending --retry-crashed <unit>` resumes it\. A unit with no matching pull receipt stops the same way; `--pending` drops it, so its recovery is the v1.2.0 slice\./);
+  assert.match(runbook, /A refusal for a `blocked` unit artifact or a unit with no result stops with `units_stalled` \(GATE-EXEC-HARNESS-JOIN\): name the unit in `missing`, keep the finished siblings, post no verdict; step 7 `--pending --retry-crashed <unit>` resumes it\. A unit with a newer terminal artifact but no matching pull receipt stops the same way; its recovery is the v1.2.0 slice\./);
 });
 
 test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {
