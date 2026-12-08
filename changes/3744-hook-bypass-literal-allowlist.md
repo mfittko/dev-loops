@@ -1,3 +1,3 @@
 ### Fixed
 
-- Bash policy hooks now deny exec-flag and env-word reads of the merge script, `<>` writes and a cd joined by a non-&& separator (#3744)
+- A subagent Bash command that names the merge script is denied, `<>` writes and a cd joined by a non-&& separator are denied (#3744)
