@@ -120,6 +120,39 @@ test("single live closing issue binds startup and every harness emission to the 
   }, { prChanges: { closingIssuesReferences: [{ number: 3144 }] } });
 }, 30000);
 
+const SLICE_ISSUE_BODY = "## AC / DoD matrix\n\n| Criterion outcome | Required completion evidence |\n|---|---|\n| the feature works end to end | a focused test proves the feature works |\n\n## Non-goals\n\n- None.\n";
+
+test("a Refs slice-line PR with an empty closing list binds the slice issue at startup, emission and successor resume", async () => {
+  await fixture(async (f) => {
+    assert.equal(f.resolved.canonicalStateSummary.target.issue, 3144);
+    for (const harness of ["pi", "claude", "codex"]) {
+      const emission = await f.emit(harness);
+      assert.equal(emission.code, 0, emission.stderr);
+      const { workOrder } = JSON.parse(await readFile(JSON.parse(emission.stdout).planPath, "utf8"));
+      assert.deepEqual(workOrder.target, { kind: "pr", repo: "o/r", pr: 2848, issue: 3144 });
+      assert.ok(workOrder.allowedFiles.includes("changes/3144-*.md"));
+    }
+    const successor = await runNode(cli, ["loop", "startup", "--pr", "2848", "--no-reconcile"], { cwd: f.checkout, env: f.env });
+    assert.equal(successor.code, 0, successor.stderr);
+    assert.equal(JSON.parse(successor.stdout).canonicalStateSummary.target.issue, 3144);
+    const authority = await loadRefinementArtifact({ repo: "o/r", prData: f.pr, prDraft: true },
+      { runChild: async () => ({ code: 0, stdout: `${JSON.stringify({ body: SLICE_ISSUE_BODY })}\n`, stderr: "" }) });
+    assert.equal(authority.linkedIssue, 3144);
+    assert.equal(authority.specSource, "linked_issue");
+  }, { prChanges: { body: "Refs #3144 [slice: s1]", closingIssuesReferences: [] } });
+}, 30000);
+
+test("a slice line changed to another issue or removed after startup refuses emission instead of retargeting", async () => {
+  await fixture(async (f) => {
+    for (const body of ["Refs #900 [slice: s1]", DEFAULT_TEST_PR_BODY]) {
+      await f.changePr({ body });
+      const emission = await f.emit();
+      assert.notEqual(emission.code, 0);
+      assert.match(emission.stdout + emission.stderr, /closing issue changed since startup.*#3144/);
+    }
+  }, { prChanges: { body: "Refs #3144 [slice: s1]", closingIssuesReferences: [] } });
+}, 30000);
+
 test("an issue linked after a null startup record refuses emission, even when assigned to someone else", async () => {
   await fixture(async (f) => {
     assert.equal(f.resolved.canonicalStateSummary.target.issue, null);
