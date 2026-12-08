@@ -107,7 +107,8 @@ function assertReviewMarker(decision, expected, command) {
 test("every Pi reviewer denial ends with exactly one REVIEW_READ_BOUNDARY marker, whatever the command shape", async () => {
   for (const cmd of ["jq . a; git diff", "jq . a && git diff", "grep x a | sh", "cat a || cat b", "cat a & cat b",
     "cat a; cat b # note", "cd /w && jq . a; git diff", "bun test", "bun run build", "npm test",
-    "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /"]) {
+    "dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json; jq . a", "rm -rf /",
+    "", "grep 'foo src", "'bun' test"]) {
     assertReviewMarker(await callAs("review", cmd), REVIEW_MARKER, cmd);
   }
 });

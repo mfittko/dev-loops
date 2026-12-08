@@ -117,7 +117,6 @@ function isReadSearchCommand(rawCommand: string): boolean {
   if (program.value === 'find' && args.some((t) => FIND_EXEC_RE.test(t))) return false;
   return true;
 }
-
 export type PiToolCallDecision = { block: false } | { block: true; reason: string };
 
 /** Every dev-loops agent role: the `name` frontmatter of `agents/*.agent.md`. */
