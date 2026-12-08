@@ -48,29 +48,18 @@ const EXEC_FLAG_RE = /^(?:-[^-\s]*O|--op|--out|--ext|--tex)/;
 const RG_PRE_RE = /^--pre(?:-glob)?(?:=|$)/;
 const FIND_EXEC_RE = /^-(?:exec|execdir|ok|okdir|delete|fprint\w*|fls)$/;
 
-type Word = { value: string; quoted: boolean; start: number };
-const CHAIN_SEPARATORS = [';', '&&', '\n'];
+type Word = { value: string; quoted: boolean };
 
 // A word is fully unquoted, fully single-quoted or fully double-quoted. Returns null for anything else.
 // An unquoted `|` alone is the pipe token. Double quotes may not hold `$`, a backtick, `\` or `!`.
-// Only the deny-marker classifier recognizes chain separators, and it rejects shell comments.
-function tokenize(command: string, chain = false): Word[] | null {
+function tokenize(command: string): Word[] | null {
   const words: Word[] = [];
-  const boundary = chain ? /[ \t;&\n]/ : /[ \t]/;
   let i = 0;
   while (i < command.length) {
     if (/[ \t]/.test(command[i])) {
       i += 1;
       continue;
     }
-    const start = i;
-    const separator = chain ? CHAIN_SEPARATORS.find((s) => command.startsWith(s, i)) : undefined;
-    if (separator) {
-      words.push({ value: separator, quoted: false, start });
-      i += separator.length;
-      continue;
-    }
-    if (chain && command[i] === '#') return null;
     const quote = command[i] === "'" || command[i] === '"' ? command[i] : null;
     let value: string;
     if (quote) {
@@ -79,28 +68,27 @@ function tokenize(command: string, chain = false): Word[] | null {
       value = command.slice(i + 1, end);
       if (/[\n\r]/.test(value) || (quote === '"' && /[$`\\!]/.test(value))) return null;
       i = end + 1;
-      if (i < command.length && !boundary.test(command[i])) return null;
+      if (i < command.length && !/[ \t]/.test(command[i])) return null;
     } else {
       let end = i;
-      while (end < command.length && !boundary.test(command[end])) end += 1;
-      if (end === i) return null; // A lone `&` is not a chain separator.
+      while (end < command.length && !/[ \t]/.test(command[end])) end += 1;
       value = command.slice(i, end);
       if (value !== '|' && SHELL_ACTIVE_RE.test(value)) return null;
       i = end;
     }
-    words.push({ value, quoted: quote !== null, start });
+    words.push({ value, quoted: quote !== null });
   }
   return words;
 }
 
 const CUT_RE = /^-c\d+-\d+$/;
 
-function isReadSearchCommand(rawCommand: string, allowReviewerScript = true): boolean {
+function isReadSearchCommand(rawCommand: string): boolean {
   // Strip the mandated `cd <path> && ` and `git -C <path> ` forms first; their paths allow safe characters only.
   // A double-quoted --repo-root path (spaces allowed, no shell-active characters) is swapped for a bare placeholder before the shell-active check.
   const command = rawCommand.trim().replace(CD_PREFIX_RE, '').replace(GIT_C_RE, 'git ').replace(QUOTED_REPO_ROOT_RE, '$1x ');
   if (/[\n\r]/.test(command)) return false;
-  if (allowReviewerScript && REVIEWER_SCRIPT_RE.test(command) && !SHELL_ACTIVE_RE.test(command)) return true;
+  if (REVIEWER_SCRIPT_RE.test(command) && !SHELL_ACTIVE_RE.test(command)) return true;
   const words = tokenize(command);
   if (!words) return false;
   const pipe = words.findIndex((w) => !w.quoted && w.value === '|');
@@ -129,23 +117,6 @@ function isReadSearchCommand(rawCommand: string, allowReviewerScript = true): bo
   if (program.value === 'find' && args.some((t) => FIND_EXEC_RE.test(t))) return false;
   return true;
 }
-
-// Recognition only selects the denial text; the guard never rewrites or runs the command.
-function isChainedReadSearch(command: string): boolean {
-  const body = command.trim().replace(CD_PREFIX_RE, '');
-  const words = tokenize(body, true);
-  if (!words) return false;
-  const parts: string[] = [];
-  let start = 0;
-  for (const word of words) {
-    if (word.quoted || !CHAIN_SEPARATORS.includes(word.value)) continue;
-    parts.push(body.slice(start, word.start));
-    start = word.start + word.value.length;
-  }
-  return parts.length > 0 && [...parts, body.slice(start)].every((part) => isReadSearchCommand(part, false));
-}
-
-const CWD_REVIEW_FORM = 'run each read or search command alone, one per bash call, repeating the original cd <path> && prefix on each call, or use the native read tool with worktree-absolute file paths';
 
 export type PiToolCallDecision = { block: false } | { block: true; reason: string };
 
@@ -221,11 +192,8 @@ export function decidePiToolCall({ toolName, input, agentType }: {
     (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
     (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
     '. Never run shell, test or build commands.';
-  // A reviewer's chained reads stay denied; the marker names the one-read-per-call form (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
-  if (READ_SEARCH_ROLES.has(agentType) && isChainedReadSearch(command)) {
-    const form = CD_PREFIX_RE.test(command.trim()) ? CWD_REVIEW_FORM : null;
-    return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason, form) };
-  }
+  // Every reviewer denial carries the marker, whatever the command shape; the command stays denied (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
+  if (READ_SEARCH_ROLES.has(agentType)) return { block: true, reason: withHookMarker('REVIEW_READ_BOUNDARY', reason) };
   return { block: true, reason };
 }
 

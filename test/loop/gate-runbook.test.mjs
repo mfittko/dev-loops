@@ -266,11 +266,11 @@ test("the runbook keeps the carry set on a stopped round and emits a completed r
   assert.match(runbook, /every angle completed and no `\.rejudge`, emit without `--pending`/);
 });
 
-test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,650 characters", () => {
+test("AC4: every runbook command and prose flag appears in its CLI usage, every --help exits 0, and the runbook stays within 16,900 characters", () => {
   // The CONTRACT= line embeds the install path, so measure with a fixed 200-character path budget.
   const contractPath = path.join(DOCS, CONTRACT_FILE);
   const budgeted = runbook.length - contractPath.length + 200;
-  assert.ok(budgeted <= 16650, `runbook is ${budgeted} characters with a 200-character path budget`);
+  assert.ok(budgeted <= 16900, `runbook is ${budgeted} characters with a 200-character path budget`);
   const commands = runbookCommands();
   assert.ok(commands.every((c) => c.script && c.script !== "..."), "the launcher placeholder is not a command");
   const usage = new Map();
@@ -397,6 +397,10 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   // The Pi step on the same runbook keeps the blocking join, and the harness-neutral dispatch rules stay named.
   assert.match(runbook, /On Pi send the wave as ONE `subagent` call/);
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
+});
+
+test("issue 3884: a blocked or result-less unit refused by fan-in stops as units_stalled with the step 7 retry recovery and no verdict", () => {
+  assert.match(runbook, /A refusal for a `blocked` unit artifact or a unit with no result or receipt stops with `units_stalled` \(GATE-EXEC-HARNESS-JOIN\): name the unit in `missing`, keep the finished siblings, post no verdict; step 7 `--pending --retry-crashed <unit>` resumes it\./);
 });
 
 test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {
