@@ -19,10 +19,10 @@ This isn't about speed. It's about reliability. So what happens next? The coordi
 - [ ] Attach the output of `git rev-parse HEAD`.
 ```
 
-Cut the staged contrast and rhetorical question. Put the trigger first. Keep the qualification and unchecked evidence requirement verbatim:
+Rewrite the staged contrast as a direct statement and cut the rhetorical question. Put the trigger first. Keep the qualification and unchecked evidence requirement verbatim:
 
 ```markdown
-If the reviewer times out, the coordinator keeps the round open until the sentinel records an exit. A timeout does not prove that the reviewer exited.
+The coordinator must survive reviewer timeouts. If the reviewer times out, it keeps the round open until the sentinel records an exit. A timeout does not prove that the reviewer exited.
 
 - [ ] Attach the output of `git rev-parse HEAD`.
 ```
