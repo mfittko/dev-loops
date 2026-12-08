@@ -22,7 +22,7 @@ This isn't about speed. It's about reliability. So what happens next? The coordi
 Rewrite the staged contrast as a direct statement and cut the rhetorical question. Put the trigger first. Keep the qualification and unchecked evidence requirement verbatim:
 
 ```markdown
-The coordinator must survive reviewer timeouts. If the reviewer times out, the coordinator must keep the round open until the sentinel records an exit. A timeout does not prove that the reviewer exited.
+The coordinator should survive reviewer timeouts. If the reviewer times out, the coordinator should keep the round open until the sentinel records an exit. A timeout does not prove that the reviewer exited.
 
 - [ ] Attach the output of `git rev-parse HEAD`.
 ```
