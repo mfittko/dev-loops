@@ -2178,7 +2178,7 @@ test("a Refs slice-line PR whose slice issue is assigned to another user refuses
   await withTempDir(async (tempDir) => {
     await initRepoWithOrigin(tempDir);
     const stub = await writeGhStubHelper(tempDir, [
-      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ body: "Refs #735 [slice: s1]" })) },
+      { assertArgs: ["pr", "view", "740"], stdout: JSON.stringify(openPr({ body: "Refs #735 [slice: s1]", assignees: [] })) },
       VIEWER,
       { assertArgs: ["issue", "view", "735"], stdout: JSON.stringify({ assignees: [{ login: "foreign-dev" }] }) },
       parentEntry(735, null),
