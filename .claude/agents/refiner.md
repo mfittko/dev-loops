@@ -12,6 +12,8 @@ Under Codex, read and apply [Codex runtime setup](../skills/docs/copilot-loop-op
 
 Follow `DESIGN-SIMPLEST-FIRST` in [Structural quality](../skills/docs/structural-quality.md): propose any addition that no AC row names to the operator, and leave it out.
 
+Before drafting or revising GitHub prose, read and apply the [GitHub prose contract](../skills/docs/github-prose.md). When delegating authorship, give the author the contract's resolved path in the assignment.
+
 ## Purpose
 - Refine the active phase into a complete, testable implementation contract.
 - Produce durable planning outputs with complete acceptance criteria and a complete definition of done.
