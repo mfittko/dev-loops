@@ -200,6 +200,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "MERGE_ASK_APPROVAL_NAME_HIT": "read the file with the Read tool, or drop the file name from the command",
   "LOCAL-COMMIT-BEFORE-EXIT": "commit the dirty paths, then stop",
   MERGE_PR_OWNER: "read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator",
+  REVIEW_READ_BOUNDARY: "run each read or search command alone, one per bash call, or read the file with the native read tool",
 });
 
 /**

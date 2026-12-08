@@ -1,5 +1,6 @@
 import { EXECUTION_IDENTITY_RE } from '@dev-loops/core/loop/work-order-digest';
 import { NATIVE_PI_PARENT_SESSION_MARKER, isNativePiAsyncContext } from '@dev-loops/core/loop/run-context';
+import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
 
 /**
  * Pi enforcement of the read-only role boundary
@@ -116,6 +117,13 @@ function isReadSearchCommand(rawCommand: string): boolean {
   if (program.value === 'find' && args.some((t) => FIND_EXEC_RE.test(t))) return false;
   return true;
 }
+
+// Recognition only selects the denial text; the guard never splits, rewrites or runs the command.
+// `||`, `&` and a disallowed pipe stay inside one part, which then fails `isReadSearchCommand`.
+function isChainedReadSearch(command: string): boolean {
+  const parts = command.trim().replace(CD_PREFIX_RE, '').split(/;|&&|\n/);
+  return parts.length > 1 && parts.every((part) => part.trim() !== '' && isReadSearchCommand(part));
+}
 export type PiToolCallDecision = { block: false } | { block: true; reason: string };
 
 /** Every dev-loops agent role: the `name` frontmatter of `agents/*.agent.md`. */
@@ -184,15 +192,15 @@ export function decidePiToolCall({ toolName, input, agentType }: {
   if (parseSanctionedPullLine(command)) return { block: false };
   if (agentType === 'judge' && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes('..')) return { block: false };
   if (READ_SEARCH_ROLES.has(agentType) && isReadSearchCommand(command)) return { block: false };
-  return {
-    block: true,
-    reason:
-      `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
-      '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
-      (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
-      (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
-      '. Never run shell, test or build commands.',
-  };
+  const reason =
+    `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
+    '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
+    (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
+    (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
+    '. Never run shell, test or build commands.';
+  // A reviewer's chained reads stay denied; the marker names the one-read-per-call form (OPS-POLICY-HOOK-DENIAL-RECOVERABLE).
+  const chainedRead = READ_SEARCH_ROLES.has(agentType) && isChainedReadSearch(command);
+  return { block: true, reason: chainedRead ? withHookMarker('REVIEW_READ_BOUNDARY', reason) : reason };
 }
 
 /**

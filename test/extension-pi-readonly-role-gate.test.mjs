@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 
 import { READONLY_SUBAGENT_ROLES, decideBashGate } from "@dev-loops/core/claude/hook-decisions";
 import { NATIVE_PI_PARENT_SESSION_MARKER } from "@dev-loops/core/loop/run-context";
+import { withHookMarker } from "@dev-loops/core/loop/bash-gate-decisions";
 import extension from "../extension/index.ts";
 import { mapAgentToolsForPi, renderPiAgent } from "../extension/sync-packaged-agents.ts";
 import { BASH_RESTRICTED_ROLES, DEV_LOOPS_ROLES } from "../extension/readonly-role-gate.ts";
@@ -82,7 +83,8 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
     "cd /w/tree && dev-loops-run scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     "dev-loops-run --repo-root /w/tree scripts/github/verify-fresh-review-context.mjs --context-path a.json",
     'dev-loops-run --repo-root "/Users/x/My Projects/dev-loops/tmp/worktrees/a" scripts/github/verify-fresh-review-context.mjs',
-    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD']) {
+    "dev-loops-run scripts/github/emit-reviewer-blocked.mjs --head abc", "jq .adjacentCode a.json", "find src -name x.ts", 'git -C "/w/tree" diff origin/main...HEAD',
+    "jq .status validation.json", "git diff --cached --name-only"]) {
     assert.deepEqual(await callAs("review", cmd), { block: false }, cmd);
   }
   for (const cmd of ["bun run test", "npm test", "bun run build", "node script.mjs", "cat a > b", "git push", "grep x $(id)", "ls; bun test",
@@ -90,6 +92,32 @@ test("Pi reviewer reads and searches but cannot run tests or builds", async () =
     "find . -exec sh -c x ;", "find . -delete", 'dev-loops-run --repo-root "/Users/x/My Projects/a" scripts/github/verify-fresh-review-context.mjs && rm -rf /tmp/x', 'dev-loops-run --repo-root "/Users/x/a" scripts/github/edit-pr.mjs', "dev-loops-run scripts/other.mjs","dev-loops-run scripts/loop/other.mjs --file x", "cd /w && bun test", "git -C /w push",
     "rg '--pre' bun foo test/", "rg --p're' bun foo", 'git diff "--output=x"', 'git grep "-Obun" foo', "git grep -nObun foo", "file -bC -m x", "find . '-delete'", "rg foo *", "find . -delet?", "rg --hostname-bin=make foo", "rg --host=make foo", "file --compile -m x", "file --comp -m x"]) {
     assert.equal((await callAs("review", cmd)).block, true, cmd);
+  }
+});
+
+const REVIEW_MARKER = withHookMarker("REVIEW_READ_BOUNDARY", "").slice(1);
+const markerLines = (reason) => reason.split("\n").filter((l) => /^(?:policy-hook|stop):/.test(l));
+
+test("a reviewer's chained reads stay denied and end with the REVIEW_READ_BOUNDARY marker", async () => {
+  for (const cmd of ["jq .status validation.json; git diff --cached --name-only", "jq . a && git diff",
+    "jq . a\ngit diff", "cd /w && jq . a; git diff", "grep x a | cut -c1-200; cat b"]) {
+    const decision = await callAs("review", cmd);
+    assert.equal(decision.block, true, cmd);
+    assert.equal(decision.reason.split("\n").at(-1), REVIEW_MARKER, cmd);
+    assert.equal(markerLines(decision.reason).length, 1, cmd);
+  }
+});
+
+test("disallowed or unrecognized reviewer work and other roles stay terminal with no marker", async () => {
+  const cases = [["review", "cat a; rm b"], ["review", "jq . a && bun test"], ["review", "cat a || cat b"],
+    ["review", "cat a & cat b"], ["review", "cat a | sh; cat b"], ["review", "cat a > b; cat c"],
+    ["review", "cat a;"], ["review", "cat a;; cat b"], ["review", "bun test"],
+    ["judge", "jq .status validation.json; git diff --cached --name-only"],
+    ["", "jq .status validation.json; git diff --cached --name-only"]];
+  for (const [role, cmd] of cases) {
+    const decision = await callAs(role, cmd);
+    assert.equal(decision.block, true, `${role} ${cmd}`);
+    assert.ok(!decision.reason.includes("policy-hook:"), `${role} ${cmd}`);
   }
 });
 
