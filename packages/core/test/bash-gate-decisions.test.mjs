@@ -1062,6 +1062,10 @@ const MERGE_RUN_FORMS = [
   `printf -v 'BASH_CMDS[cat]' /usr/bin/node; cat ${MERGE_PATH}`,
   `declare -n r=BASH_CMDS[cat]; r=/usr/bin/node; cat ${MERGE_PATH}`,
   `read -a BASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
+  // A subscripted name attached to a short option or built from a parameter rebinds a listed tool too.
+  `printf -vBASH_CMDS[cat] /usr/bin/node; cat ${MERGE_PATH}`,
+  `n=BASH_CMDS; printf -v "$n[cat]" /usr/bin/node; cat ${MERGE_PATH}`,
+  `read -raBASH_CMDS[cat] <<< node; cat ${MERGE_PATH}`,
   // An accepted over-deny: a bracketed data word such as a grep pattern reads as a subscripted name.
   `grep -n 'a[0-9]' ${MERGE_PATH}`,
   // The exemption needs literal grammar: each construct below voids it, also with no pipe into a non-read-only stage.
