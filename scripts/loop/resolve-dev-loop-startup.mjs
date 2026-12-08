@@ -1128,7 +1128,7 @@ export function buildAutoResolvedInput({ issue, pr, cwd, targetPreference, input
       `issue #${expectedIssue} is linked to PR #${pr}, but that PR closes ${closingIssue === null ? "no issue" : `issue #${closingIssue}`}; fail closed — refusing to bind the coordinator to a unit the operator did not name.`,
     );
   }
-  // Body-reference fallback remains a foreign-ownership guard, never unit authority.
+  // A body `Closes #N` stays a foreign-ownership guard only; a lone `Refs #N [slice: <id>]` line also bound the target above.
   linkedIssueNumbers = resolveLinkedIssuesFromPr(prJson);
   const ownership = isCopilotLogin(prJson?.author?.login?.replace?.(/^app\//i, "")) ? "copilot" : "external_human";
   const resolvedTargetPreference = targetPreference ?? resolveTargetPreference(repoRoot);
