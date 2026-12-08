@@ -1292,7 +1292,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
  * review's `commit_id` matches this round's head, so the caller can submit a
  * same-head pending as-is but clear a stale one before creating fresh (a
  * stale pending left in place would 422 the create). Returns
- * `{ id, commitId, body, sameHead }` or `null`.
+ * `{ id, commitId, body, commentUrl, sameHead }` or `null`.
  */
 // Anchored to the START of the body (no `m` flag): a foreign draft that
 // merely quotes the header line lower down must never match (GATE-REVIEW-SUBMIT-MODES).
@@ -1313,6 +1313,7 @@ export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghComma
     id: match.id,
     commitId,
     body: typeof match.body === "string" ? match.body : "",
+    commentUrl: typeof match.html_url === "string" && match.html_url.trim().length > 0 ? match.html_url.trim() : null,
     sameHead: commitId !== null && commitId === headSha,
   };
 }
