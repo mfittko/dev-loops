@@ -1152,6 +1152,7 @@ export async function mergePr(options, runtime = {}) {
     error.mergePrFailure = {
       ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
       mergeClass: verdict.mergeClass, failures: [{ precondition: "deferral_target_closing", reason: deferralClosingReason }],
+      recovery: "replace the PR body closing reference with \"Refs #<issue> [slice: <id>]\" through edit-pr.mjs, or remove the manual issue link, then run merge-pr again",
     };
     throw error;
   }
