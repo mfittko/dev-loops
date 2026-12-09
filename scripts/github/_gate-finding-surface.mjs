@@ -623,16 +623,18 @@ const humanSentence = (text, cap) => {
 
 // A recommendation that is exactly one fenced code block replaces the anchored line: its content as a suggestion block, else null.
 function parseSuggestionBlock(recommendation) {
-  const match = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\1[ \t]*$/.exec(String(recommendation).trim());
-  if (!match || match[2].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
-  const code = wrapOperatorOwnedPhrases(encodeCommentDelimiters(match[2]));
+  const match = /^(([`~])\2{2,})[^\n]*\n([\s\S]*?)\n?\1\2*[ \t]*$/.exec(String(recommendation).trim());
+  if (!match || match[3].trim() === "" || match[3].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
+  const code = match[3];
+  // The author commits this text as written: encoding or wrapping would change it, and a column-0 line must not read as a judge header.
+  if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => RENDERED_HEADER_JUDGE_DISPOSITION_RE.test(line))) return null;
   const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
   return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
 }
 
 // The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
 function renderHumanInlineText(finding, members, severity) {
-  const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
+  let suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
   const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
   // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
   const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
@@ -647,6 +649,11 @@ function renderHumanInlineText(finding, members, severity) {
     renderedSummaries.add(normalized);
     problems.push(humanSentence(stripHumanLead(member.summary), PROBLEM_CAP));
     if (hasRecommendation(member)) fixes.push(humanSentence(member.recommendation, RECOMMENDATION_CAP));
+  }
+  // Merged members that add fixes make the primary's fix a plain sentence too, so the fixes read as one list.
+  if (suggestion !== null && fixes.length > 0) {
+    fixes.unshift(humanSentence(finding.recommendation, RECOMMENDATION_CAP));
+    suggestion = null;
   }
   // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.
   const lines = [`${humanLeadLabel(severity) ?? "**Problem:**"} ${problems.join(" ")}`];
@@ -1467,28 +1474,44 @@ let knownRuleIds;
  * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
  * `source` picks the recovery: "opener" names the opener file, anything else the finding and its ledger.
  */
-export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding" } = {}) {
-  const prose = String(text).split(REVIEW_DETAILS_OPEN)[0]
-    .replace(/<!--[\s\S]*?-->/g, "")
-    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)? {0,3}\1[ \t]*$/gm, "")
+export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding", where = "" } = {}) {
+  // Fenced blocks follow CommonMark: the close is a run of the same character at least as long as the opener, and a backtick opener has no backtick in its info string. An unclosed fence stays visible.
+  const lines = String(text).split(REVIEW_DETAILS_OPEN)[0].replace(/<!--[\s\S]*?-->/g, "").split("\n");
+  const visible = [];
+  for (let i = 0; i < lines.length; i++) {
+    const opener = /^ {0,3}(`{3,}|~{3,})([^\n]*)$/.exec(lines[i]);
+    if (opener && !(opener[1][0] === "`" && opener[2].includes("`"))) {
+      const close = new RegExp(`^ {0,3}${opener[1][0]}{${opener[1].length},}[ \\t]*$`);
+      const end = lines.findIndex((l, k) => k > i && close.test(l));
+      if (end > i) {
+        i = end;
+        continue;
+      }
+    }
+    visible.push(lines[i]);
+  }
+  const prose = visible.join("\n")
     .replace(/(`+)[^`]+\1/g, "")
-    .replace(/\]\([^)\s]*\)/g, "]");
+    .replace(/(\[[^\]\n]*\])\([^)\s]*\)/g, "$1");
   const labelRe = (name) => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     return new RegExp(`\\(\\s*${escaped}\\s*\\)|(?<![\\w-])${escaped}:`, "iu");
   };
+  const fromMatch = (kind, m) => m && [kind, m[0], m.index];
+  const ruleToken = (prose.match(RULE_ID_TOKEN_RE) ?? []).find((token) => (knownRuleIds ??= loadKnownRuleIds()).has(token));
   const hit = [
-    ["gate term", GATE_TERMS_RE.exec(prose)?.[0]],
-    ...angleNames.map((name) => ["angle label", labelRe(name).exec(prose)?.[0]]),
-    ["rule id", (prose.match(RULE_ID_TOKEN_RE) ?? []).find((token) => (knownRuleIds ??= loadKnownRuleIds()).has(token))],
-  ].find(([, found]) => found);
+    fromMatch("gate term", GATE_TERMS_RE.exec(prose)),
+    ...angleNames.map((name) => fromMatch("angle label", labelRe(name).exec(prose))),
+    ruleToken && ["rule id", ruleToken, prose.indexOf(ruleToken)],
+  ].find(Boolean);
   if (!hit) return;
-  const [kind, found] = hit;
+  const [kind, found, index] = hit;
   const recovery = source === "opener"
     ? "edit the opener file to reword or remove the term"
     : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
-  const line = prose.split("\n").find((l) => l.toLowerCase().includes(found.toLowerCase()))?.trim().slice(0, 100) ?? "";
-  throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}". Recovery: ${recovery}.`), { recovery });
+  const lineEnd = prose.indexOf("\n", index);
+  const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
+  throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });
 }
 
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {

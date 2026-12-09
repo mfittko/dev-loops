@@ -4319,8 +4319,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rendered, since the body carries the round number, the body-filed findings,
   // and the reduced per-angle digest that depends on them.
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
-  // A --interactive-confirm call reads the round but posts the untrusted-comments note only after previewOrConfirm accepts the hash, so a refusal writes nothing.
-  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: !needsPreview }, gh);
+  // The round is read here and its untrusted-comments note posts after the vocabulary guard and the preview, so a refusal writes nothing.
+  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: false }, gh);
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4346,7 +4346,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     options.nextAction = "rerun gate";
   }
   // Human mode (ADR 3911): a pending review of a human author's PR reads like one a person wrote. The one author read serves the body, the inline layout and the result.
-  const humanMode = isReviewGate && reviewSubmitMode === "pending" && await readHumanAuthor();
+  // A same-head own submitted review keeps its mechanical body, so a pending re-run over it renders no human body (the next run would not find it again and would duplicate the review).
+  const ownSubmitted = isReviewGate && !options.newRound
+    ? await findOwnSubmittedReview(
+      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
+      gh,
+    )
+    : null;
+  const humanMode = isReviewGate && reviewSubmitMode === "pending" && !ownSubmitted && await readHumanAuthor();
   const mechanicalBody = renderGateReviewCommentBody({
     ...options,
     headSha: canonicalHeadSha,
@@ -4374,28 +4381,26 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   if (humanMode) {
     const angleNames = reviewAngleNames();
     assertHumanReviewVocabulary(desiredBody, { angleNames });
-    for (const finding of inlineFindings) assertHumanReviewVocabulary(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: true }), { angleNames });
+    for (const finding of inlineFindings) {
+      const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
+      assertHumanReviewVocabulary(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: true }), { angleNames, where });
+    }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
   if (needsPreview) {
     const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
     if (preview) return preview;
-    if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   }
+  // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
+  if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
   // duplicate submitted review (findOwnPendingReview above only sees the
   // author-only PENDING draft, never a submitted one). --new-round is the
   // deliberate escape hatch that bypasses this dedup to force a fresh review.
-  // Runs AFTER resolveFindingSurface so findingSurface.locatable already tells
-  // us whether a correction needs a new inline comment GitHub cannot add to an
-  // already-submitted review. The lookup and its refusal run before the queued ticks.
-  const ownSubmitted = isReviewGate && !options.newRound
-    ? await findOwnSubmittedReview(
-      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
-      gh,
-    )
-    : null;
+  // The lookup is read-only and runs before the render (see humanMode); its refusal below
+  // runs before the queued ticks, once findingSurface.locatable tells whether a correction
+  // needs a new inline comment GitHub cannot add to an already-submitted review.
   // A still-unposted locatable finding would need an inline comment, and
   // GitHub exposes no endpoint to add one to an already-submitted review.
   // Fail closed rather than silently drop it to body text; --new-round

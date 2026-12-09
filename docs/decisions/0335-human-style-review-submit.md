@@ -8,9 +8,9 @@ Extends `GATE-REVIEW-SUBMIT-MODES` in [gate review comment contract](../../skill
 
 Amended by [ADR 3878](./3878-review-submit-command-and-author-default.md): the author-based submit default and the printed submit command.
 
-Amended by [ADR 3911](./3911-human-review-render.md): in the human mode a visible human part sits between the opener and the collapsed wrapper.
-
 Amended by [ADR 3905](./3905-human-review-pending-opener.md): the pending opener, the preview before the confirmed submit and the approve `Next action` line.
+
+Amended by [ADR 3911](./3911-human-review-render.md): in the human mode a visible human part sits between the opener and the collapsed wrapper.
 
 ## Context
 

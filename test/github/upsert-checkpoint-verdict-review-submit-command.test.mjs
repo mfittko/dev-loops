@@ -188,10 +188,11 @@ test("a pending re-run over an already-submitted same-head review adds no submit
     const calls = [];
     const result = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ calls, author: { is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "COMMENTED", body: JSON.parse(posted[0]).body }] })));
     assert.equal(result.submit, "pending");
+    // The own submitted review keeps its mechanical body: the re-run renders no human body and writes nothing.
+    assert.equal(result.action, "noop");
     assert.equal("submitCommand" in result, false);
     assert.equal("openerPath" in result, false);
-    // The pending create path reads the author once, before it renders the body.
-    assert.equal(calls.filter((c) => c.includes("--json author")).length, 1);
+    assert.equal(calls.filter((c) => c.includes("--json author")).length, 0);
   }, { prefix: "dev-loops-submit-cmd-submitted-" });
 });
 

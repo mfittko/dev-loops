@@ -9361,14 +9361,15 @@ function reviewGateFindingSurfaceEntries({ issueComments = [], reviews = [], thr
       stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }) + "\n",
     },
     ...(files === null ? [] : [{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/files?per_page=100"], stdout: JSON.stringify(files) + "\n" }]),
-    ...(author === undefined ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "author"], stdout: JSON.stringify({ author }) + "\n" }]),
     // findOwnSubmittedReview scan: same-head own SUBMITTED review dedup, run
-    // AFTER resolveFindingSurface (it needs the resolved locatable split).
+    // after resolveFindingSurface and before the body render (a submitted review
+    // keeps the mechanical body, so it decides the human mode).
     // Default [] = no prior submitted review, so the create path is taken; the
     // `api user` author-identity read only fires when a header/head candidate
     // matches, so it is omitted for the default empty scan.
     { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(submittedReviews) + "\n" },
     ...(submittedReviews.length > 0 ? [{ assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' }] : []),
+    ...(author === undefined ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "author"], stdout: JSON.stringify({ author }) + "\n" }]),
   ];
 }
 
@@ -14440,11 +14441,11 @@ const HUMAN_ROUND_UNJUDGED = [
   humanAt({ angle: "docs", files: undefined, line: undefined, summary: "The error text lacks context." }),
 ];
 
-async function postHumanRound(tempDir, findings, { judgeSpecSource, author = HUMAN_AUTHOR, post = true } = {}) {
+async function postHumanRound(tempDir, findings, { judgeSpecSource, author = HUMAN_AUTHOR, post = true, untrustedThread = false } = {}) {
   await writeFile(path.join(tempDir, ".devloops"), HUMAN_RENDER_CONFIG, "utf8");
   const ledgerPath = await writeReviewGateLedger(tempDir, findings, { overallVerdict: "findings_present" });
   const { runChild, calls } = makeGhMock([
-    ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }], author }),
+    ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }], author, threads: untrustedThread ? [UNTRUSTED_THREAD] : [] }),
     ...(post ? [{ assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":909,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-909"}\n' }] : []),
   ]);
   const run = () => upsertCheckpointVerdict({
@@ -14489,13 +14490,14 @@ test("human mode: a text that holds a gate term is refused with the finding reco
     [humanAt({ files: undefined, line: undefined, summary: "The ledger is stale.", judgeDisposition: "act" })],
   ]) {
     await withTempDir(async (tempDir) => {
-      const round = await postHumanRound(tempDir, findings, { judgeSpecSource: "issue", post: false });
+      const round = await postHumanRound(tempDir, findings, { judgeSpecSource: "issue", post: false, untrustedThread: true });
       let error;
       try { await round.run(); } catch (e) { error = e; }
       assert.ok(error, "expected a refusal");
       assert.match(error.message, /human review text refused: it holds the gate term "(?:judge|ledger)"/);
+      if (findings[0].files) assert.match(error.message, /\(src\/db\.mjs:\d+\)\./, "an inline refusal names the finding");
       assert.match(error.recovery, /write-gate-findings-log\.mjs.*--submit pending/);
-      assert.equal(round.calls.some((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m))), false);
+      assert.equal(round.calls.some((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m))), false, "no write, including the untrusted-comments note");
     }, { prefix: "dev-loops-upsert-human-refusal-" });
   }
 });
@@ -14528,6 +14530,12 @@ test("human mode: one collapsed block ends the body, header first in it, and the
     assert.equal(body.split("<summary>dev-loops review details</summary>").length - 1, 1);
     assert.ok(body.endsWith("\n\n</details>\n"));
     assert.ok(body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length).startsWith("### Gate review: `review`\n"));
+    // The same ledger by a bot author renders the mechanical body, which the human body holds between the collapsed-block markers.
+    await withTempDir(async (botDir) => {
+      const bot = await humanRound(botDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
+      const inner = body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length, body.lastIndexOf("\n\n</details>"));
+      assert.equal(bot.body, inner);
+    }, { prefix: "dev-loops-upsert-human-markers-bot-" });
     const withOpener = `Thanks for the change.\n\n${body}`;
     for (const text of [body, withOpener]) {
       const mock = makeGhMock([{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([{ id: 8001, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, body: text }]) + "\n" }]);
