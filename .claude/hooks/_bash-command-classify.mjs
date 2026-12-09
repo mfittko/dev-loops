@@ -1256,15 +1256,29 @@ export function shellWriteTargets(command) {
 
 const SHELL_KEYWORD_RE =/^(?:then|do|else|elif|while|until|if|!|\{)$/;
 
+const ANSI_SIMPLE = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
+// ANSI-C `$'...'` decoding: simple escapes, \xHH, \nnn, \uHHHH, \UHHHHHHHH; an unknown escape keeps its backslash.
+const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|.)/gs, (m, e) => {
+  if (e in ANSI_SIMPLE) return ANSI_SIMPLE[e];
+  if (/^[xuU]/.test(e) && e.length > 1) {
+    const cp = parseInt(e.slice(1), 16);
+    return cp > 0x10ffff ? m : String.fromCodePoint(cp); // out of range: keep the escape text instead of throwing
+  }
+  if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
+  return /^[\\'"?]$/.test(e) ? e : m;
+});
+
 /**
  * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).
- * Every `\`, `'` and `"` and every `$` before a quote are removed, then `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
+ * Each backslash-newline is deleted and each `$'...'` span is replaced with its text decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr`).
+ * Then every `\`, `'` and `"` and every `$` before a quote are removed, and `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
  * No shell parsing: a run, a read, a heredoc body and a comment that name the script all match, with or without `.mjs`.
  * ponytail: ceiling: a name assembled at run time (a variable, a command substitution, a glob or a brace expansion) is not caught.
  * @param {string} command @returns {boolean}
  */
 export function commandNamesMergeScript(command) {
-  return /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(command.replace(/\$(?=['"])|[\\'"]/g, ""));
+  const text = command.replace(/\\\n/g, "").replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, body) => decodeAnsiC(body));
+  return /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(text.replace(/\$(?=['"])|[\\'"]/g, ""));
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
@@ -1475,17 +1489,6 @@ function segmentsHaveQuotedHeredoc(segments) {
  * @returns {{ segments: object[], spans: {start:number,end:number,kind:string}[], ticks: string[], comments: string[], incomplete: boolean, incompleteAt: number }}
  */
 export function tokenizeShellCommand(command) {
-  const ANSI_SIMPLE = { a: "\x07", b: "\b", e: "\x1b", E: "\x1b", f: "\f", n: "\n", r: "\r", t: "\t", v: "\v" };
-  // ANSI-C `$'...'` decoding: simple escapes, \xHH, \nnn, \uHHHH, \UHHHHHHHH; an unknown escape keeps its backslash.
-  const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-9a-fA-F]{1,4}|U[0-9a-fA-F]{1,8}|.)/gs, (m, e) => {
-    if (e in ANSI_SIMPLE) return ANSI_SIMPLE[e];
-    if (/^[xuU]/.test(e) && e.length > 1) {
-      const cp = parseInt(e.slice(1), 16);
-      return cp > 0x10ffff ? m : String.fromCodePoint(cp); // out of range: keep the escape text instead of throwing
-    }
-    if (/^[0-7]/.test(e)) return String.fromCharCode(parseInt(e, 8) & 0xff);
-    return /^[\\'"?]$/.test(e) ? e : m;
-  });
   const n = command.length;
   const spans = [];
   const ticks = []; // terminated backtick substitutions the tokenizer actually reads (not inert backticks in quotes' literals or comments)

@@ -18,7 +18,7 @@ A denylist of exec flags and env names failed review three rounds in a row on PR
 
 ## Decision
 
-1. The merge owner check is a plain name check (operator decision of 2026-12-08, made in direct conversation). For a subagent (any role other than the main session, `role` non-null), `decideMergePrOwnerDeny` denies every Bash command whose text names the script. This covers running it, shell reads (`cat`, `grep`, `git diff` and the like), heredocs and every other form. The check is `commandNamesMergeScript(command)`. It removes every `\`, `'` and `"` and every `$` before a quote from the command text, then tests `/merge-pr\b(?![\w.-]*\.test\.mjs\b)/`. This is the raw-text test of ADR 0297. A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) stays allowed (ADR 0297). `commandNamesMergeScript` replaces `commandRunsMergeScript`.
+1. The merge owner check is a plain name check (operator decision of 2026-12-08, made in direct conversation). For a subagent (any role other than the main session, `role` non-null), `decideMergePrOwnerDeny` denies every Bash command whose text names the script. This covers running it, shell reads (`cat`, `grep`, `git diff` and the like), heredocs and every other form. The check is `commandNamesMergeScript(command)`. It first deletes each backslash-newline and replaces each `$'...'` span with its text decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr` reads as `merge-pr`). It then removes every `\`, `'` and `"` and every `$` before a quote from the command text, and tests `/merge-pr\b(?![\w.-]*\.test\.mjs\b)/`. This is the raw-text test of ADR 0297. A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) stays allowed (ADR 0297). `commandNamesMergeScript` replaces `commandRunsMergeScript`.
    - The check does no shell parsing and has no exemption: no read-only tool, flag, git subcommand, env-word, pipe or data heredoc exemption.
    - The parser code is deleted: `readOnlyCommand`, `literalGrammar`, `mergePayloadWord`, the rebinding check, the data-heredoc skip of the merge check, `READ_ONLY_FLAGS`, `COMPOUND_HEAD_RE`, `READ_ONLY_TOOLS`, `READ_ONLY_GIT_SUBCOMMANDS` and `MERGE_SCRIPT_WORD_RE`.
    - The deny keeps its reason sentence (ADR 3812) and ends with `policy-hook: MERGE_PR_OWNER; compliant form: read merge-pr.mjs with the Read tool; only the main session runs it`. This is the `MERGE_PR_OWNER` entry of `POLICY_HOOK_COMPLIANT_FORMS`.
@@ -58,6 +58,8 @@ The record accepts these over-denies. The recovery is the Read tool for a read, 
 - A data heredoc that names the script.
 - A commit message or note that names the script, including `git commit -m "$(cat <<'EOF' ... EOF)"`.
 - A name inside an env assignment, a redirect target or a bracketed grep pattern.
+
+A lane that edits the merge script cannot stage it with `git add` from Bash, so the operator commits such edits.
 
 The redirect operator words close these classes in the write-target check:
 

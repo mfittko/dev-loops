@@ -889,6 +889,11 @@ const MERGE_RUN_FORMS = [
   `bun "${MERGE_PATH}" --pr 5`,
   `bun ${MERGE_SCRIPT.replace("-", `-""`)} --pr 5`,
   `bun ${MERGE_SCRIPT.replace("-", "\\-")} --pr 5`,
+  // A backslash-newline and a `$'...'` ANSI-C escape inside the name (draft_gate round 6).
+  `node ${MERGE_PATH.replace("-", "-\\\n")} --check`,
+  `node ${MERGE_PATH.replace("-p", () => "-$'\\x70'")} --check`,
+  `node ${MERGE_PATH.replace("-", () => "$'\\x2d'")} --pr 5`,
+  `node ${MERGE_PATH.replace("r.mjs", () => "$'\\162'.mjs")}`,
   // A launcher word after a separator inside quotes stays denied.
   `echo "$(node ${MERGE_PATH} --pr 5)"`,
   `bash -c "echo x; node ${MERGE_PATH}"`,

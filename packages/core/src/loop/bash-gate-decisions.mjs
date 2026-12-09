@@ -296,7 +296,7 @@ export function decideUnresolveOwnerDeny({ command, role }) {
 
 /**
  * Merge ownership (issue 2500, `docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`): `merge-pr.mjs` is orchestrator-owned, so any subagent role is denied a Bash command whose text names it, `--check`, shell reads and heredocs included.
- * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It parses no shell grammar and has no exemption.
+ * The match is the plain name check `commandNamesMergeScript`, with or without the `.mjs` extension, after each backslash-newline is deleted, each `$'...'` span is decoded (`merge$'\x2d'pr`), and quotes, backslashes and a `$` before a quote are removed (`merge-""pr`, `merge\-pr`). It parses no shell grammar and has no exemption.
  * A `merge-pr` test-file path (`test/github/merge-pr.test.mjs`) is allowed (ADR 0297). The compliant form is the Read tool.
  * The top-level session (role null) keeps every form. Keys on the role name alone, like the unresolve allowlist.
  * ponytail: ceiling: a name assembled at run time by a variable, a command substitution, a glob or a brace expansion (`m=merge; ...$m-pr`, `merge-pr.m*`, `merge-pr.{mjs,}`) is not caught; the orchestrator is the only actor allowed to run the script.
