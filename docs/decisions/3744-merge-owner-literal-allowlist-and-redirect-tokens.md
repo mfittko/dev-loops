@@ -93,6 +93,7 @@ Every existing deny form stays denied, and the main agent keeps every run form.
 - Who owns the merge script, and the `MERGE_PR_OWNER` deny reason sentence (ADR 3812). Only the compliant form text changes.
 - Any exemption from the merge owner check: no read-only tool, flag, git subcommand, pipe or data heredoc exemption.
 - A script name assembled at run time: a variable, a command substitution, a glob or a brace expansion. This ceiling stays as PR 3733 records it.
+- Every obfuscated or run-time-built name form is out of scope for the hook, for example globs (`merge-p?.mjs`, `merge-*.mjs`), variables, command substitution, encodings and relative paths after `cd`. The check stays the plain name check plus the escape decode (operator decision of 2026-12-09). A follow-up in v1.2.0 moves the real boundary into the merge script itself as a runtime guard with no parsing.
 - A command that names no script and still runs it through state set outside the command text: an exported variable (`export GIT_EXTERNAL_DIFF=node; git diff -- scripts/github/`), the shell profile, git config and `.gitattributes` drivers (`diff.external`, textconv, `core.pager`), and an rg config file.
 - A script written to a file and run later.
 - The write-target shortcuts the code already names: `cp`/`mv -t`, `dd of=`, `install`, `ln`, `touch`, and the commands `OPS-EDITOR-TOOL-WRITES` leaves unclassified.
