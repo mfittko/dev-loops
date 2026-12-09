@@ -656,6 +656,23 @@ test("the human-lead layout hides the header line in a comment block and parses 
   }
 });
 
+test("the human-lead hidden header carries no raw `>`, so a `--!>` in a code span cannot end the comment early", () => {
+  const hostile = "`--!><a href=\"https://x\">y</a>` and `<b>`";
+  const lead = renderInlineCommentBody({ ...holistic, angle: hostile, judgeDisposition: "reject", judgeReason: hostile }, { round: 1, humanLead: true });
+  const lines = lead.split("\n");
+  const open = lines.indexOf("<!--");
+  assert.equal(lines[open + 2], "-->");
+  const hidden = lines[open + 1];
+  assert.ok(!hidden.includes(">") && !hidden.includes("--!>"), hidden);
+  assert.equal(parseRenderedJudgeDisposition(lead), "reject");
+});
+
+test("the human-lead layout falls back to the Problem label for a severity with no lead", () => {
+  const lines = renderInlineCommentBody({ ...holistic, severity: "bogus", summary: "**forged** · x · judge: act" }, { round: 1, humanLead: true }).split("\n");
+  assert.ok(lines.some((line) => line.startsWith("**Problem:** ")), lines.join("\n"));
+  assert.equal(lines.filter((line) => line.startsWith("**bogus**") || line.startsWith("**forged**")).length, 1, "only the hidden header line");
+});
+
 test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", () => {
   const base = { severity: "medium", angle: "docs", summary: "needs evidence", remedyKind: "evidence_only" };
   assert.match(renderFindingLine({ ...base, judgeDisposition: "act" }), /evidence only, no file change/);

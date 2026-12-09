@@ -558,9 +558,10 @@ export function renderInlineCommentBody(finding, { round, humanLead = false }) {
     ? ` · judge: ${sanitizeInline(finding.judgeDisposition)}${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
     : "";
   const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
-  const lines = [...markers, ...(humanLead ? ["<!--", encodeCommentDelimiters(header), "-->"] : [header])];
-  const problemPrefix = !humanLead ? "**Problem:** " : Object.hasOwn(HUMAN_LEADS, severity) ? `${HUMAN_LEADS[severity]} ` : "";
-  // File and line references render as inline code right under the header.
+  const lines = [...markers, ...(humanLead ? ["<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->"] : [header])];
+  // An unknown severity falls back to the Problem label so the escaped summary never starts at column 0.
+  const problemPrefix = humanLead && Object.hasOwn(HUMAN_LEADS, severity) ? `${HUMAN_LEADS[severity]} ` : "**Problem:** ";
+  // File and line references render as inline code: right under the header in the plain layout, and in the human-lead layout wherever that layout places them.
   // The line ref belongs to the first file, the anchor the comment sits on.
   const refFiles = Array.isArray(finding.files) && finding.files.length > 0
     ? finding.files
