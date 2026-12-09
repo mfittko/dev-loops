@@ -1,0 +1,107 @@
+import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "bun:test";
+import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { loadDevLoopConfig } from "@dev-loops/core/config";
+import { buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, parseWriteGateContextCliArgs, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
+
+// Issue 3884, slice 2a: the replacement pass repairs a refused fan-in inside the same round.
+const HEAD_SHA = "c".repeat(40);
+const REPO = "o/r";
+const PR = "7";
+const GATE = "draft_gate";
+const ANGLES = ["srp", "soc", "pr-description"];
+const script = (name) => path.resolve(name);
+
+async function withRound(fn) {
+  const repoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-same-round-"));
+  try {
+    await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: ANGLES.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+    const { config } = await loadDevLoopConfig({ repoRoot });
+    const id = { repo: REPO, pr: Number(PR), gate: GATE, headSha: HEAD_SHA };
+    const tmpRoot = path.join(repoRoot, "tmp");
+    const options = parseWriteGateContextCliArgs(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--angles", JSON.stringify(ANGLES), "--pr-body", "Body"]);
+    await writeGateContext({ ...options, config, fanoutDispatch: resolveFanoutDispatch(config, "draft", ANGLES, { maxAnglesPerGroup: 6 }) }, { repoRoot });
+    const ciFile = path.join(repoRoot, "ci.json");
+    await writeFile(ciFile, JSON.stringify({ ok: true, status: "success", settled: true, ciStatus: "success", headSha: HEAD_SHA }), "utf8");
+    const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
+    const run = (cli, args) => spawnSync("node", [script(cli), ...args], { encoding: "utf8", cwd: repoRoot });
+    const emit = (...extra) => {
+      const result = run("scripts/github/emit-fanout-dispatch.mjs", ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--ci-file", ciFile, ...extra]);
+      assert.equal(result.status, 0, result.stderr || result.stdout);
+      return JSON.parse(result.stdout);
+    };
+    const pull = (unit) => {
+      const result = run("scripts/github/pull-work-order.mjs", [unit.executionIdentity]);
+      assert.equal(result.status, 0, result.stdout + result.stderr);
+    };
+    const fanin = (...extra) => run("scripts/loop/consolidate-fanin.mjs", ["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", GATE, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot, ...extra]);
+    // The full emission clears the findings directory, so each write recreates it.
+    const write = async (angle, verdict) => {
+      await mkdir(findingsDir, { recursive: true });
+      await writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict, headSha: HEAD_SHA, findings: [] }), "utf8");
+    };
+    const prefixHash = createHash("sha256").update(await readFile(buildGateContextPath({ ...id, tmpRoot }).replace(/\.json$/, ".briefing-prefix.txt"))).digest("hex");
+    const writeSentinel = (unit) => writeFile(path.join(tmpRoot, `checkpoint-context-sentinel-${unit.scope}-${HEAD_SHA}.json`), JSON.stringify({ scope: unit.scope, prefixHash }), "utf8");
+    // Every receipt and sentinel file under the round's tmp root, by path.
+    const snapshot = async () => {
+      const files = (await readdir(tmpRoot, { recursive: true })).filter((file) => /(work-order-receipts|checkpoint-context-sentinel).*\.json$/.test(file));
+      return new Map(await Promise.all(files.map(async (file) => [file, await readFile(path.join(tmpRoot, file), "utf8")])));
+    };
+    const readPlan = async () => JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    await fn({ emit, pull, fanin, write, writeSentinel, snapshot, readPlan, findingsDir });
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true }).catch(() => {});
+  }
+}
+
+// The two finished siblings pull, then write their clean results; the third unit is left to the scenario.
+async function finishSiblings({ emit, pull, write, writeSentinel }) {
+  const wave1 = emit().units;
+  assert.equal(wave1.length, 3);
+  const [srp, soc, third] = ANGLES.map((angle) => wave1.find((unit) => unit.angles[0] === angle));
+  for (const unit of [srp, soc]) pull(unit);
+  for (const unit of wave1) await writeSentinel(unit);
+  for (const angle of ["srp", "soc"]) await write(angle, "clean");
+  return third;
+}
+
+async function replaceAndFanIn(round, third, thirdWrites) {
+  const { emit, pull, fanin, write, snapshot, readPlan, findingsDir } = round;
+  const before = await snapshot();
+  assert.ok([...before.keys()].filter((file) => /work-order-receipts/.test(file)).length >= 2);
+  const siblingBytes = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
+  assert.notEqual(fanin().status, 0);
+  const replacement = emit("--pending", "--retry-pending");
+  assert.deepEqual(replacement.units.map((unit) => unit.angles), [[third.angles[0]]]);
+  pull(replacement.units[0]);
+  await thirdWrites(write);
+  const done = fanin("--expected-dispatch-units", String(replacement.count));
+  assert.equal(done.status, 0, done.stderr || done.stdout);
+  assert.equal(JSON.parse(done.stdout).overallVerdict, "clean");
+  const after = await snapshot();
+  // The replaced unit's receipt is rewritten under its new execution identity; every sibling file stays byte-identical.
+  for (const [file, bytes] of before) if (!bytes.includes(`"${third.scope}"`)) assert.equal(after.get(file), bytes, file);
+  assert.deepEqual(await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8"))), siblingBytes);
+  assert.deepEqual((await readPlan()).units.map((unit) => unit.resumed === true), [true, true, false]);
+}
+
+test("issue 3884: a blocked unit is replaced in the same round, the siblings stay resumed, and fan-in passes", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    round.pull(third);
+    await round.write("pr-description", "blocked");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});
+
+test("issue 3884: a terminal unit with no pull receipt is replaced in the same round and fan-in passes", async () => {
+  await withRound(async (round) => {
+    const third = await finishSiblings(round);
+    await round.write("pr-description", "clean");
+    await replaceAndFanIn(round, third, (write) => write("pr-description", "clean"));
+  });
+});

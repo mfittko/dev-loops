@@ -3141,7 +3141,9 @@ test("emit-fanout-dispatch.mjs draft_gate without --ci-file refuses with ci_file
 
 test("a --pending --retry-crashed emit against a stale context drops finished units and keeps their identity (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { id, tmpRoot, emitArgs, wave1 } = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs, wave1 } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
     const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     assert.deepEqual(JSON.parse(retry.stdout).units.map((unit) => unit.angles), [["pr-description"]]);
@@ -3155,7 +3157,9 @@ test("a --pending --retry-crashed emit against a stale context drops finished un
 
 test("issue 3884: --pending --retry-crashed resumes only a unit whose artifact is blocked and leaves the finished siblings' artifacts unchanged", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { id, tmpRoot, emitArgs, wave1, findingsDir } = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs, wave1, findingsDir } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
     await writeFile(path.join(findingsDir, "pr-description.json"), JSON.stringify({ angle: "pr-description", verdict: "blocked", headSha: HEAD_SHA, findings: [] }), "utf8");
     const before = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
     const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
@@ -3170,6 +3174,52 @@ test("issue 3884: --pending --retry-crashed resumes only a unit whose artifact i
     assert.deepEqual(after, before);
   });
 });
+
+const promptHasSameHeadRetry = async (unit) => (await readFile(unit.promptPath, "utf8")).includes("--same-head-retry");
+
+test("issue 3884: --pending emits a receipt-less unit with newer clean artifacts, --retry-crashed accepts it, and a unit with a matching receipt stays resumed", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    const { id, tmpRoot, emitArgs } = round;
+    await pullFinished(round, repoRoot, ["srp"]);
+    const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "soc"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    const soc = units.find((unit) => unit.angles[0] === "soc");
+    assert.equal(await promptHasSameHeadRetry(soc), true);
+    assert.equal(await promptHasSameHeadRetry(units.find((unit) => unit.angles[0] === "pr-description")), false);
+    const plan = JSON.parse(await readFile(buildGateEmitPlanPath({ ...id, tmpRoot }), "utf8"));
+    assert.deepEqual(plan.units.map((unit) => unit.resumed === true), [true, false, false]);
+  });
+});
+
+test("issue 3884: --pending --retry-pending emits each pending unit with --same-head-retry, and --retry-pending alone is a usage error", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    const { emitArgs } = round;
+    await pullFinished(round, repoRoot, ["srp"]);
+    const retry = runEmitCli([...emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 0, retry.stderr || retry.stdout);
+    const units = JSON.parse(retry.stdout).units;
+    assert.deepEqual(units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"]]);
+    for (const unit of units) assert.equal(await promptHasSameHeadRetry(unit), true);
+    const usage = runEmitCli([...emitArgs, "--retry-pending"], { cwd: repoRoot });
+    assert.equal(usage.status, 2);
+    assert.match(usage.stderr, /--retry-pending applies only to a --pending emission/);
+  });
+});
+
+// Pulls each finished unit's work order, then rewrites its artifact so the result is newer than the pull receipt.
+async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
+  for (const unit of wave1.filter((w) => angles.includes(w.angles[0]))) {
+    const pulled = runPullCli(unit, { cwd: repoRoot });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+  }
+  for (const angle of angles) await writeArtifact(angle);
+}
 
 // Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
 async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"]) {
@@ -3202,6 +3252,7 @@ test("fan-in accepts the resumed units and the retried unit of a --pending --ret
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     };
     for (const unit of wave1.filter((w) => w.angles[0] !== "pr-description")) pull(unit);
+    for (const angle of ["srp", "soc"]) await writeArtifact(angle);
     const retry = runEmitCli([...emitArgs, "--pending", "--retry-crashed", "pr-description"], { cwd: repoRoot });
     assert.equal(retry.status, 0, retry.stderr || retry.stdout);
     pull(JSON.parse(retry.stdout).units[0]);
@@ -3232,7 +3283,9 @@ test("a --pending emit drops nothing when the context was rebuilt after the arti
 
 test("a --pending emit with every unit finished refuses with fan-in recovery and keeps the keyed plan (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { id, tmpRoot, emitArgs, contextPath } = await setupThreeAngleRound(repoRoot);
+    const round = await setupThreeAngleRound(repoRoot);
+    const { id, tmpRoot, emitArgs, contextPath } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
     const past = new Date(Date.now() - 60_000);
     await utimes(contextPath, past, past);
     const pending = runEmitCli([...emitArgs, "--pending"], { cwd: repoRoot });
@@ -3247,7 +3300,9 @@ test("a --pending emit with every unit finished refuses with fan-in recovery and
 
 test("a --pending emit whose keyed-plan restore fails returns the structured refusal (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {
-    const { tmpRoot, contextPath } = await setupThreeAngleRound(repoRoot);
+    const round = await setupThreeAngleRound(repoRoot);
+    const { tmpRoot, contextPath } = round;
+    await pullFinished(round, repoRoot, ["srp", "soc", "pr-description"]);
     const past = new Date(Date.now() - 60_000);
     await utimes(contextPath, past, past);
     const writes = [];
