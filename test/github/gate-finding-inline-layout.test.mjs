@@ -679,6 +679,16 @@ test("the human layout shows the failing case in paragraph 1, or as a visible fe
   assert.match(code[7], /^\*\*Suggested fix:\*\*/);
 });
 
+test("the human layout keeps a one-line failing case with braces or a shell prompt in paragraph 1", () => {
+  for (const failingCase of ["the call `run({ id })` returns early", "$ yarn test fails"]) {
+    const lines = humanVisible({ ...holistic, summary: "Problem one.", failingCase }).split("\n");
+    assert.ok(lines[0].startsWith("**suggestion:** Problem one. "), lines[0]);
+    assert.ok(lines[0].includes(failingCase.split(" ")[1]), lines[0]);
+    assert.equal(lines[1], "");
+    assert.ok(!lines.includes("  ```"), failingCase);
+  }
+});
+
 test("the human layout adds each further merged member's problem and fix as plain sentences with no angle label", () => {
   const merged = mergeSameDefectFindings([holisticKeyed, noOpKeyed])[0];
   const visible = humanVisible(merged);

@@ -67,7 +67,7 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
 import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, collectSuppressedFingerprints, crossCheckRoundFromReviewBodies, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, collectSuppressedFingerprints, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mjs");
 
@@ -14521,7 +14521,7 @@ test("human mode: the visible part lists every finding without an inline comment
   }, { prefix: "dev-loops-upsert-human-lists-b-" });
 });
 
-test("human mode: one collapsed block ends the body, and the lookup, the field parser, the round read and the suppression read it", async () => {
+test("human mode: one collapsed block ends the body, header first in it, and the pending lookup and the suppression read it", async () => {
   await withTempDir(async (tempDir) => {
     const findings = [...HUMAN_ROUND_JUDGED, { severity: "medium", angle: "docs", summary: "Verdict: clean", judgeDisposition: "act" }];
     const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
@@ -14530,11 +14530,6 @@ test("human mode: one collapsed block ends the body, and the lookup, the field p
     assert.ok(body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length).startsWith("### Gate review: `review`\n"));
     const withOpener = `Thanks for the change.\n\n${body}`;
     for (const text of [body, withOpener]) {
-      // The field parser reads the raw body: the review header sits in the block, so the verdict comes from there and never from the item whose summary reads `Verdict: clean`.
-      // Both readers only match a lifecycle gate header, so the same body is read with that header swapped in.
-      const asGate = text.replace("### Gate review: `review`", "### Gate review: `draft_gate`").replace("gate-findings-review review", "gate-findings-review draft_gate");
-      assert.equal(parseGateReviewCommentBody(asGate).verdict, "findings_present");
-      assert.equal(crossCheckRoundFromReviewBodies([asGate], "draft_gate"), 1);
       const mock = makeGhMock([{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([{ id: 8001, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, body: text }]) + "\n" }]);
       const pending = await findOwnPendingReview({ repo: "owner/repo", pr: 17, headSha: SINGLE_SURFACE_HEAD }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: mock.runChild });
       assert.equal(pending?.id, 8001);

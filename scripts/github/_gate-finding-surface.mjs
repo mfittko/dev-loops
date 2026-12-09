@@ -634,7 +634,8 @@ function parseSuggestionBlock(recommendation) {
 function renderHumanInlineText(finding, members, severity) {
   const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
   const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
-  const codeLike = failingCase !== null && isCodeLike(failingCase);
+  // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
+  const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
   const problems = [humanSentence(stripHumanLead(finding.summary), PROBLEM_CAP)];
   if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
   const fixes = hasRecommendation(finding) && suggestion === null ? [humanSentence(finding.recommendation, RECOMMENDATION_CAP)] : [];
