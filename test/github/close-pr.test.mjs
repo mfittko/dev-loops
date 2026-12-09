@@ -149,6 +149,8 @@ test("close --delete-branch: a failed ref DELETE after the close reports branch_
   assert.equal(refusal.reason, "branch_delete_failed");
   assert.match(refusal.error, /closed/);
   assert.match(refusal.error, /issuecomment-123/);
+  assert.match(refusal.recovery, /operator/);
+  assert.doesNotMatch(refusal.recovery, /by hand/);
 });
 
 test("close --delete-branch: deletes a same-repo non-default head that backs no other open PR", async () => {

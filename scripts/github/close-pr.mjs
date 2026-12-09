@@ -183,7 +183,7 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
         result.branchDeleted = true;
       }
     } catch (error) {
-      throw refusal("branch_delete_failed", `PR ${options.pr} is closed (comment ${comment.commentUrl}) but the branch delete failed: ${error instanceof Error ? error.message : String(error)}`, "The PR is closed; retry the branch delete by hand or leave the branch.");
+      throw refusal("branch_delete_failed", `PR ${options.pr} is closed (comment ${comment.commentUrl}) but the branch delete failed: ${error instanceof Error ? error.message : String(error)}`, "The PR is closed and the branch stays; leave it, or ask the operator to delete it after checking that no open PR uses it as head or base.");
     }
   }
   return result;
