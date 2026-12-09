@@ -63,6 +63,7 @@ test("a gh failure other than 422 exits 1 with a recovery", async () => {
   assert.equal(code, 1);
   assert.match(JSON.parse(err).error, /boom/);
   assert.ok(JSON.parse(err).recovery);
+  assert.doesNotMatch(JSON.parse(err).recovery, /view-issue/);
 });
 
 test("--jq projects the result; an invalid --jq exits 2 before any gh call", async () => {

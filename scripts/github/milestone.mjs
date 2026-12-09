@@ -34,7 +34,7 @@ Exit codes:
   2  Invalid --jq filter`.trim();
 const parseError = buildParseError(USAGE);
 
-const DEFAULT_RECOVERY = "Read the milestone with scripts/github/view-issue.mjs --json milestone before retrying.";
+const DEFAULT_RECOVERY = "Rerun the same milestone.mjs command once. On a repeat failure, hand the gh error to the operator.";
 
 const refusal = (reason, message, recovery) => Object.assign(new Error(message), { reason, recovery });
 
@@ -84,7 +84,7 @@ export function parseMilestoneCliArgs(argv) {
     throw fail("create requires --title and accepts only --due-on and --description besides", "Rerun create with --title <t> and no --milestone or --state.");
   }
   if (options.action === "edit") {
-    if (options.milestone === undefined) throw fail("edit requires --milestone <number>", "Read the number with view-issue.mjs --json milestone and rerun.");
+    if (options.milestone === undefined) throw fail("edit requires --milestone <number>", "Read the number with scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json milestone, on an issue in that milestone, and rerun.");
     if (options.title === undefined && options.dueOn === undefined && options.description === undefined && options.state === undefined) {
       throw fail("edit needs at least one of --title, --due-on, --description, --state", "Rerun edit with at least one change flag.");
     }
@@ -113,7 +113,7 @@ export async function milestone(options, { env = process.env, ghCommand = "gh", 
   if (result.code !== 0) {
     // GitHub answers a title already in use with HTTP 422 `already_exists`.
     if (`${result.stdout}${result.stderr}`.includes("already_exists")) {
-      throw refusal("title_exists", `A milestone titled ${JSON.stringify(options.title)} already exists in ${options.repo} (open or closed)`, "Pick another title, or edit the existing milestone by its number (view-issue.mjs --json milestone).");
+      throw refusal("title_exists", `A milestone titled ${JSON.stringify(options.title)} already exists in ${options.repo} (open or closed)`, "Pick another title, or edit the existing milestone by its number (scripts/github/view-issue.mjs --repo <owner/name> --issue <number> --json milestone, on an issue in that milestone).");
     }
     throw new Error(`gh api milestones failed: ${result.stderr.trim() || `exit code ${result.code}`}`);
   }
