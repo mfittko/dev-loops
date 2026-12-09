@@ -69,7 +69,7 @@ files the finding (a rejected finding is never fileable). Every
 judge-deferred thread is filed to the deferral comment. The
 round's FILEABLE deferrals (judge-deferred thread targets plus judge-deferred folded findings) go
 as ONE batched comment on the linked spec issue (tracker.provider is github and
-the PR has exactly one closing issue reference). A PR target posts no comment:
+the PR has exactly one closing issue reference; with no closing reference, a lone \`Refs #N [slice: <id>]\` line names issue N). A PR target posts no comment:
 a folded entry is recorded by its Details marker in the verdict-body group it renders under (Deferred, Rejected or Not judged; only thread and Deferred-group markers carry issue=<pr>),
 a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This tool never creates an issue. A fingerprint the
 target already lists is not appended again. A target that came from the closing

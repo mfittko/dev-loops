@@ -44,9 +44,12 @@ export function releaseClosingRefs(body, { ownRepo, issue, pr }) {
     return `${hits.length - 1}`;
   });
   const live = new Set([...stripFencesAndCodeSpans(marked).matchAll(/(\d+)/g)].map((token) => Number(token[1])));
-  const released = marked.replace(/(\d+)/g, (_, index) => (live.has(Number(index)) ? `Refs #${issue}` : hits[Number(index)]));
+  const released = marked.replace(/(\d+)/g, (match, index) => (live.has(Number(index)) ? `Refs #${issue}` : (hits[Number(index)] ?? match)));
   const slice = extractSliceRef(released);
-  return slice?.issue === issue && slice.keyword === "Refs" ? released : `${released.trimEnd()}\n\nRefs #${issue} [slice: pr-${pr}]`;
+  if (slice?.issue === issue && slice.keyword === "Refs") return released;
+  const line = `Refs #${issue} [slice: pr-${pr}]`;
+  const trimmed = released.trimEnd();
+  return trimmed === "" ? line : `${trimmed}\n\n${line}`;
 }
 // The reopened issue the slice PR closes: armed only when the PR body holds exactly one distinct closing reference, it is local, and it names an issue a Non-goals reopen line (spec or PR body) names; [] otherwise.
 export const sliceLinkageIssues = (specNonGoals, prBody, ownRepo) => {

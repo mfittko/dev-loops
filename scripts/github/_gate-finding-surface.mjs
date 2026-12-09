@@ -17,6 +17,7 @@ import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
 import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { detectClosingKeyword } from "@dev-loops/core/github/closing-ref-guard";
 import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
@@ -269,7 +270,7 @@ export function declineClosedFingerprints(resolvedGateThreads, since, actFps) {
 // A judge `defer` disposition (judge-pass.mjs's relevance defer) is recorded as ONE
 // batched comment per tool run on the linked spec issue (the configured
 // tracker is GitHub and the PR has exactly one closing issue reference). A PR
-// target posts no comment: a folded deferral is recorded by its Details marker, a stamped
+// target posts no comment (with no closing reference, a lone `Refs #N [slice: <id>]` line names issue N): a folded deferral is recorded by its Details marker, a stamped
 // thread by its thread marker (issue=<pr>) plus resolving reply. No tool creates an
 // issue here.
 
@@ -365,17 +366,26 @@ const releaseRecovery = (issue, bodyCloses) => (bodyCloses
 async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, run, editPr = coreEditPr }) {
   const read = () => ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"], { env, ghCommand, runChild: run });
   const before = await read();
-  const body = typeof before?.body === "string" ? before.body : "";
+  if (typeof before?.body !== "string") {
+    return { issue, released: false, reason: `the PR body could not be read for pull request ${pr}`, recovery: releaseRecovery(issue, true) };
+  }
+  const body = before.body;
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
     const left = closingRefs(next, repo);
-    if (left.length > 0 || selectPrClosingIssue({ body: next }) !== issue) {
+    if (left.length > 0 || detectClosingKeyword(next) || selectPrClosingIssue({ body: next }) !== issue) {
       const reason = left.length > 0
         ? `the PR body keeps a closing reference that the release does not rewrite: ${left.map((ref) => `${ref.repo || repo}#${ref.number}`).join(", ")}`
-        : `the PR body would not hold exactly one Refs slice line for issue ${issue}`;
+        : detectClosingKeyword(next)
+          ? "the PR body keeps a closing keyword"
+          : `the PR body would not hold exactly one Refs slice line for issue ${issue}`;
       return { issue, released: false, reason, recovery: releaseRecovery(issue, true) };
     }
-    await editPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
+    try {
+      await editPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
+    } catch (error) {
+      return { issue, released: false, reason: error?.message ?? String(error), recovery: releaseRecovery(issue, true) };
+    }
   }
   const after = await read();
   const linked = keepSameRepoClosingRefs(after, repo).closingIssuesReferences?.some((ref) => ref?.number === issue) === true;
@@ -384,7 +394,7 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
   return {
     issue,
     released: false,
-    reason: bodyCloses ? `the PR body closes issue ${issue}` : `issue ${issue} is linked to the PR outside its body`,
+    reason: bodyCloses ? `the PR body closes issue ${issue}` : `issue ${issue} is still linked to the PR outside its body (a manual issue link, or GitHub has not updated the link yet)`,
     recovery: releaseRecovery(issue, bodyCloses),
   };
 }

@@ -120,7 +120,8 @@ Inputs:
                                \`defer\` finding additionally carries \`followUpIssueNumber\`
                                — the deferral comment target's number: the PR's linked
                                spec issue when tracker.provider is github and the PR has
-                               exactly one closing reference, otherwise the PR itself.
+                               exactly one closing reference (with no closing reference, a lone
+                               \`Refs #N [slice: <id>]\` line names issue N), otherwise the PR itself.
                                The round's defers go as ONE batched comment on a linked
                                spec issue target only; a PR target posts no comment and
                                followUpIssueNumber records the PR number (a folded defer
