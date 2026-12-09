@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-10 ([issue 3911](https://github.com/mfittko/dev-loops/issues/3911)).
 
-Amends [ADR 3905](./3905-human-review-pending-opener.md) for the `--audience human` render mode that record rejected: the human mode below is selected by the author read, not by a flag, and no second poster exists. Every other decision of that record stays in force, and that record changes only inside its `Status` section, except its Consequences line about the confirm token.
+Amends [ADR 3905](./3905-human-review-pending-opener.md) for the `--audience human` render mode that record rejected: the human mode below is selected by the author read, not by a flag, and no second poster exists. It also corrects the confirm-token claim of its Consequences: `--confirmed-preview` binds the write to the previewed submit mode and body, and `--interactive-confirm` still proves only the documented command shape (ADR 0054). Every other decision of that record stays in force, and that record changes only inside its `Status` section.
 
 Amends [ADR 0335](./0335-human-style-review-submit.md) for decision 3 and its rejected re-rendering of the report: in the human mode a visible human part sits between the opener and the collapsed wrapper, and the poster renders it. Every other decision of that record stays in force, and that record changes only inside its `Status` section.
 
