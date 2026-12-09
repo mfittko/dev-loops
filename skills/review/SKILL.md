@@ -201,7 +201,11 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
-       kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.` It refuses with a named recovery on `--auto`, a missing
+       kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.`
+       For a human author the pending draft already renders in the human mode: inline comments with a bold lead, the problem and failing case, then `**Suggested fix:**`
+       (a `suggestion` block when the fix is one fenced block); a visible body with the opener, "A few more things" and "Later, not for this PR"; and the one collapsed block at the end
+       with the metadata and the rejected list. A vocabulary guard refuses gate words, angle labels and rule ids in the visible part: for a hit in the opener, edit the opener file; for a hit in a finding,
+       reword it, rewrite the ledger through `write-gate-findings-log.mjs` and rerun `--submit pending`. It refuses with a named recovery on `--auto`, a missing
        `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
        unreadable opener file, an opener that holds an HTML comment, declaration, processing instruction (`<?`) or
        block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line, or an unclosed code fence (edit the opener file), no same-head pending draft, or an

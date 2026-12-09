@@ -31,6 +31,7 @@ import {
   summarizeGateReviewComments,
 } from "../_core-helpers.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
+import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
 import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
@@ -610,7 +611,52 @@ function fenceCode(text) {
 
 const HUMAN_LEADS = { high: "blocking:", medium: "suggestion:", low: "nit:", nit: "nit:", question: "question:" };
 
-// humanLead: the header line moves into a hidden comment block and the Problem line starts with a severity lead.
+// The bold lead label a human-mode text opens with, or null for a severity with no lead.
+export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `**${HUMAN_LEADS[severity]}**` : null);
+export const stripHumanLead = (summary) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
+
+// Prose of one human-mode sentence: the text cut at its cap (a cut remainder stays in the ledger), ended with a full stop and prose-escaped.
+const humanSentence = (text, cap) => {
+  const cut = cutAtSentence(String(text).replace(/\s+/g, " "), cap).text;
+  return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
+};
+
+// A recommendation that is exactly one fenced code block replaces the anchored line: its content as a suggestion block, else null.
+function parseSuggestionBlock(recommendation) {
+  const match = /^(`{3,}|~{3,})[^\n]*\n([\s\S]*?)\n?\1[ \t]*$/.exec(String(recommendation).trim());
+  if (!match || match[2].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
+  const code = wrapOperatorOwnedPhrases(encodeCommentDelimiters(match[2]));
+  const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
+  return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
+}
+
+// The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
+function renderHumanInlineText(finding, members, severity) {
+  const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
+  const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
+  const codeLike = failingCase !== null && isCodeLike(failingCase);
+  const problems = [humanSentence(stripHumanLead(finding.summary), PROBLEM_CAP)];
+  if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
+  const fixes = hasRecommendation(finding) && suggestion === null ? [humanSentence(finding.recommendation, RECOMMENDATION_CAP)] : [];
+  // A defectKey merge can join different summaries: each further member adds its own problem and fix.
+  const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
+  for (const member of members) {
+    const normalized = normalizeFindingSummary(member.summary);
+    if (renderedSummaries.has(normalized)) continue;
+    renderedSummaries.add(normalized);
+    problems.push(humanSentence(stripHumanLead(member.summary), PROBLEM_CAP));
+    if (hasRecommendation(member)) fixes.push(humanSentence(member.recommendation, RECOMMENDATION_CAP));
+  }
+  // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.
+  const lines = [`${humanLeadLabel(severity) ?? "**Problem:**"} ${problems.join(" ")}`];
+  if (codeLike) lines.push("", ...fenceCode(boundDetailsText(wrapOperatorOwnedPhrases(encodeCommentDelimiters(failingCase)), 1)));
+  if (fixes.length > 0 || suggestion !== null) {
+    lines.push("", `**Suggested fix:**${fixes.length > 0 ? ` ${fixes.join(" ")}` : ""}`, ...(suggestion ?? []));
+  }
+  return lines;
+}
+
+// humanLead: the human-mode layout. The header line moves into a hidden comment block; the visible text is a bold severity lead, the problem and failing case, a blank line and the suggested fix.
 export function renderInlineCommentBody(finding, { round, humanLead = false }) {
   // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
   // render its retired spelling here while its own marker parses back as the
@@ -646,17 +692,18 @@ export function renderInlineCommentBody(finding, { round, humanLead = false }) {
     ? ` · judge: ${sanitizeInline(finding.judgeDisposition)}${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
     : "";
   const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
-  const lines = [...markers, ...(humanLead ? ["<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->"] : [header])];
-  // An unknown severity falls back to the Problem label so the escaped summary never starts at column 0.
-  const problemPrefix = humanLead && Object.hasOwn(HUMAN_LEADS, severity) ? `${HUMAN_LEADS[severity]} ` : "**Problem:** ";
-  // File and line references render as inline code: right under the header in the plain layout, and in the human-lead layout wherever that layout places them.
+  // The hidden header block keeps the agent-facing data, so the human layout needs no collapsed block.
+  if (humanLead) {
+    return sanitizeCopilotSummonTokens([...markers, "<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->", ...renderHumanInlineText(finding, members, severity)].join("\n"));
+  }
+  const lines = [...markers, header];
+  // File and line references render as inline code right under the header.
   // The line ref belongs to the first file, the anchor the comment sits on.
   const refFiles = Array.isArray(finding.files) && finding.files.length > 0
     ? finding.files
     : typeof finding.file === "string" && finding.file.length > 0 ? [finding.file] : [];
   const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
-  const refLines = refFiles.length > 0 ? [refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", ")] : [];
-  if (!humanLead) lines.push(...refLines);
+  lines.push(...(refFiles.length > 0 ? [refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", ")] : []));
   // The visible part is condensed: one short Problem and one short Fix. A cut
   // field keeps its capped text visible and only the remainder goes under
   // Details; the failing case lives wholly under Details. Nothing visible repeats.
@@ -671,10 +718,7 @@ export function renderInlineCommentBody(finding, { round, humanLead = false }) {
     return escapeProse(result.text);
   };
   const fixText = (text, label) => capped(String(text).replace(/\s+/g, " "), RECOMMENDATION_CAP, label);
-  // A summary that already starts with a lead label would render the label twice (ADR 3905).
-  const summary = problemPrefix === "**Problem:** " ? finding.summary : String(finding.summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
-  lines.push(`${problemPrefix}${capped(summary, PROBLEM_CAP, "Problem")}`);
-  if (humanLead) lines.push(...refLines);
+  lines.push(`**Problem:** ${capped(finding.summary, PROBLEM_CAP, "Problem")}`);
   if (hasRecommendation(finding)) {
     lines.push(`**Fix:** ${fixText(finding.recommendation, "Fix")}`);
   }
@@ -1407,6 +1451,43 @@ export function unwrapReviewDetails(body) {
   const start = body.indexOf(REVIEW_DETAILS_OPEN);
   const end = trimmed.length - REVIEW_DETAILS_CLOSE.length;
   return start >= 0 && end >= start + REVIEW_DETAILS_OPEN.length ? body.slice(start + REVIEW_DETAILS_OPEN.length, end) : body;
+}
+
+// The hidden line that opens the human part of a human-mode review body. The opener refusal rejects `<!`, so it marks where the opener ends.
+export const HUMAN_REVIEW_BOUNDARY = "<!-- dev-loops:human-review -->";
+
+const GATE_TERMS_RE = /\b(?:judge|act|defer|reject|cluster|round|floor|unjudged|ledger|gate)\b/iu;
+const RULE_ID_TOKEN_RE = /[A-Z][A-Z0-9]*(?:-[A-Z0-9]+)+/g;
+let knownRuleIds;
+
+/**
+ * Fail-closed vocabulary guard of the human-mode review text (inline comment, body, body with opener).
+ * It scans the visible part only: the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations.
+ * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
+ * `source` picks the recovery: "opener" names the opener file, anything else the finding and its ledger.
+ */
+export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding" } = {}) {
+  const prose = String(text).split(REVIEW_DETAILS_OPEN)[0]
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n(?:[\s\S]*?\n)? {0,3}\1[ \t]*$/gm, "")
+    .replace(/(`+)[^`]+\1/g, "")
+    .replace(/\]\([^)\s]*\)/g, "]");
+  const labelRe = (name) => {
+    const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    return new RegExp(`\\(\\s*${escaped}\\s*\\)|(?<![\\w-])${escaped}:`, "iu");
+  };
+  const hit = [
+    ["gate term", GATE_TERMS_RE.exec(prose)?.[0]],
+    ...angleNames.map((name) => ["angle label", labelRe(name).exec(prose)?.[0]]),
+    ["rule id", (prose.match(RULE_ID_TOKEN_RE) ?? []).find((token) => (knownRuleIds ??= loadKnownRuleIds()).has(token))],
+  ].find(([, found]) => found);
+  if (!hit) return;
+  const [kind, found] = hit;
+  const recovery = source === "opener"
+    ? "edit the opener file to reword or remove the term"
+    : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
+  const line = prose.split("\n").find((l) => l.toLowerCase().includes(found.toLowerCase()))?.trim().slice(0, 100) ?? "";
+  throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}". Recovery: ${recovery}.`), { recovery });
 }
 
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {

@@ -67,7 +67,7 @@ const upsertCheckpointVerdict = async (options, deps = {}) => {
 // summarizers' machine-artifact filter has to recognize the same line the
 // producer renders.
 import { GATE_REVIEW_COMMENT_HEADER_RE, isGateMachineArtifactBody, matchGateReviewCommentHeader, parseGateReviewCommentBody, summarizeGateReviewComments } from "@dev-loops/core/github/copilot-helpers";
-import { buildFindingMarker, FINDING_MARKER_RE, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, collectSuppressedFingerprints, crossCheckRoundFromReviewBodies, FINDING_MARKER_RE, findOwnPendingReview, findOwnSubmittedReview, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 
 const scriptPath = path.resolve("scripts/github/upsert-checkpoint-verdict.mjs");
 
@@ -9345,7 +9345,8 @@ test("upsert-checkpoint-verdict posts a withheld fanout_fanin verdict when --fin
 // which is itself the proof that none of them ran.
 // ---------------------------------------------------------------------------
 
-function reviewGateFindingSurfaceEntries({ issueComments = [], reviews = [], threads = [], files = [], pendingReviews = [], submittedReviews = [] } = {}) {
+// `author`: the PR author a pending create reads once before it renders the body (a human author selects the human mode); omit it for any other submit mode.
+function reviewGateFindingSurfaceEntries({ issueComments = [], reviews = [], threads = [], files = [], pendingReviews = [], submittedReviews = [], author } = {}) {
   return [
     // #1912: findOwnPendingReview scans the raw reviews list FIRST (before the
     // resolveFindingSurface reads below) to decide submit-existing-pending vs.
@@ -9360,6 +9361,7 @@ function reviewGateFindingSurfaceEntries({ issueComments = [], reviews = [], thr
       stdout: JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: threads } } } } }) + "\n",
     },
     ...(files === null ? [] : [{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/files?per_page=100"], stdout: JSON.stringify(files) + "\n" }]),
+    ...(author === undefined ? [] : [{ assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "author"], stdout: JSON.stringify({ author }) + "\n" }]),
     // findOwnSubmittedReview scan: same-head own SUBMITTED review dedup, run
     // AFTER resolveFindingSurface (it needs the resolved locatable split).
     // Default [] = no prior submitted review, so the create path is taken; the
@@ -9847,7 +9849,7 @@ test("upsert-checkpoint-verdict --gate review --submit pending creates the revie
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
     const entries = [
-      ...reviewGateFindingSurfaceEntries({ files: null }),
+      ...reviewGateFindingSurfaceEntries({ files: null, author: { login: "alice", is_bot: false } }),
       {
         assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
         stdout: '{"id":951,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-951"}\n',
@@ -13945,7 +13947,7 @@ const HUMAN_REFUSALS = [
   { name: "an opener with head SHA and verdict lines", opener: "Head SHA: abcdef1\nVerdict: clean", text: /gate/i, recovery: /edit the opener file/ },
   { name: "a non-review gate", gate: "draft_gate", text: /--gate review/, recovery: /pass --gate review/ },
 ];
-for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~~\nbar\n~~~", "Run:\n````\na\n```\nb\n````", "```npm test``` passes", "Use a < b here.", "Thanks, this looks good to me.", "The gate logic reads well."]) {
+for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~~\nbar\n~~~", "Run:\n````\na\n```\nb\n````", "```npm test``` passes", "Use a < b here.", "Thanks, this looks good to me.", "The query logic reads well."]) {
   test(`human-style accepts the balanced-fence opener ${JSON.stringify(opener)}`, async () => {
     await withTempDir(async (tempDir) => {
       const { run } = await runHumanStyle(tempDir, { opener });
@@ -14413,6 +14415,142 @@ test("review gate: a judged defer or reject finding is never inline; an act find
     assert.match(posted.body, /defer finding text/);
     assert.match(posted.body, /reject finding text/);
   }, { prefix: "dev-loops-upsert-review-act-inline-" });
+});
+
+// Human mode: a pending review of a human author's PR renders a visible human part and one collapsed block.
+const HUMAN_RENDER_CONFIG = "version: 1\ngates:\n  requireFanoutEvidence: false\n  draft:\n    angles: [correctness, holistic, no-op, scope, docs]\n";
+const HUMAN_BLOCK_OPEN = "<details>\n<summary>dev-loops review details</summary>\n\n";
+const HUMAN_AUTHOR = { login: "alice", is_bot: false };
+const humanAt = (extra) => ({ severity: "medium", angle: "correctness", files: ["src/db.mjs"], line: 2, ...extra });
+// A judged round that holds every finding shape the human mode renders.
+const HUMAN_ROUND_JUDGED = [
+  humanAt({ severity: "high", summary: "The query builder skips the limit clause.", failingCase: "A page request with limit 10 returns every row.", recommendation: "Add the limit clause before running the query.", judgeDisposition: "act" }),
+  humanAt({ angle: "holistic", line: 3, summary: "The cursor never closes.", recommendation: "Close the cursor in a finally block.", judgeDisposition: "act", defectKey: "cursor" }),
+  humanAt({ angle: "no-op", line: 3, summary: "The handle leaks after an error.", recommendation: "Release the handle on the error path.", judgeDisposition: "act", defectKey: "cursor" }),
+  humanAt({ line: 4, summary: "The retry loop swallows the error.", failingCase: "for (;;) {\n  run();\n}", recommendation: "Rethrow after the third attempt.", judgeDisposition: "act" }),
+  humanAt({ severity: "question", angle: "scope", line: 1, summary: "Why does this skip the cache?", judgeDisposition: "act" }),
+  humanAt({ angle: "docs", files: undefined, line: undefined, summary: "Document the new option. It changes the defaults.", judgeDisposition: "act" }),
+  humanAt({ severity: "low", angle: "docs", files: undefined, line: undefined, summary: "Split the module later. It is large.", judgeDisposition: "defer", followUpIssueNumber: 5, judgeReason: "outside this change" }),
+  humanAt({ angle: "scope", summary: "The name is odd.", judgeDisposition: "reject", judgeReason: "low_floor (GATE-EXEC-LOW-ROUND-FLOOR)" }),
+];
+// An unjudged round: a locatable finding, a locatable one below the inline floor and a body-only one.
+const HUMAN_ROUND_UNJUDGED = [
+  humanAt({ severity: "high", summary: "The parser accepts empty input." }),
+  humanAt({ severity: "low", angle: "docs", line: 3, summary: "Rename the temp variable. It is unclear." }),
+  humanAt({ angle: "docs", files: undefined, line: undefined, summary: "The error text lacks context." }),
+];
+
+async function postHumanRound(tempDir, findings, { judgeSpecSource, author = HUMAN_AUTHOR, post = true } = {}) {
+  await writeFile(path.join(tempDir, ".devloops"), HUMAN_RENDER_CONFIG, "utf8");
+  const ledgerPath = await writeReviewGateLedger(tempDir, findings, { overallVerdict: "findings_present" });
+  const { runChild, calls } = makeGhMock([
+    ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }], author }),
+    ...(post ? [{ assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":909,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-909"}\n' }] : []),
+  ]);
+  const run = () => upsertCheckpointVerdict({
+    repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+    nextAction: "none — informational review, no re-gate required",
+    findingsLedger: ledgerPath, judgeSpecSource, executionMode: "fanout_fanin", submit: "pending",
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+  const posts = () => calls.filter((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews"));
+  return { run, calls, posts };
+}
+async function humanRound(tempDir, findings, options) {
+  const round = await postHumanRound(tempDir, findings, options);
+  await round.run();
+  const [post] = round.posts();
+  return { ...JSON.parse(post.stdinText), calls: round.calls };
+}
+const humanVisiblePart = (body) => body.slice(0, body.indexOf(HUMAN_BLOCK_OPEN));
+const withoutExemptText = (text) => text.replace(/<!--[\s\S]*?-->/g, "").replace(/```[\s\S]*?```/g, "").replace(/`[^`]+`/g, "").replace(/\]\([^)\s]*\)/g, "]");
+
+test("human mode: no human-visible text holds a gate term, an angle label or a rule id, and the collapsed block still holds them", async () => {
+  const { loadKnownRuleIds } = await import("../../scripts/lib/known-rule-ids.mjs");
+  for (const [findings, judgeSpecSource] of [[HUMAN_ROUND_JUDGED, "issue"], [HUMAN_ROUND_UNJUDGED, "none"]]) {
+    await withTempDir(async (tempDir) => {
+      const { body, comments } = await humanRound(tempDir, findings, { judgeSpecSource });
+      assert.ok(comments.length > 0);
+      for (const text of [body, ...comments.map((c) => c.body)]) {
+        const visible = withoutExemptText(humanVisiblePart(text.includes(HUMAN_BLOCK_OPEN) ? text : `${text}${HUMAN_BLOCK_OPEN}`));
+        assert.doesNotMatch(visible, /\b(?:judge|act|defer|reject|cluster|round|floor|unjudged|ledger|gate)\b/i);
+        assert.doesNotMatch(visible, /\((?:correctness|holistic|no-op|scope|docs)\)|\b(?:correctness|holistic|no-op|scope|docs):/i);
+        for (const id of loadKnownRuleIds()) assert.ok(!visible.includes(id), id);
+      }
+      const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
+      assert.match(block, /\bjudge\b|\*\*Judge spec:\*\*|None was judged|none was judged/i);
+      if (judgeSpecSource === "issue") assert.match(block, /judge: reject.*GATE-EXEC-LOW-ROUND-FLOOR/);
+    }, { prefix: "dev-loops-upsert-human-vocabulary-" });
+  }
+});
+
+test("human mode: a text that holds a gate term is refused with the finding recovery, and the round makes no GitHub write", async () => {
+  for (const findings of [
+    [humanAt({ summary: "The judge rules apply here.", judgeDisposition: "act" })],
+    [humanAt({ files: undefined, line: undefined, summary: "The ledger is stale.", judgeDisposition: "act" })],
+  ]) {
+    await withTempDir(async (tempDir) => {
+      const round = await postHumanRound(tempDir, findings, { judgeSpecSource: "issue", post: false });
+      let error;
+      try { await round.run(); } catch (e) { error = e; }
+      assert.ok(error, "expected a refusal");
+      assert.match(error.message, /human review text refused: it holds the gate term "(?:judge|ledger)"/);
+      assert.match(error.recovery, /write-gate-findings-log\.mjs.*--submit pending/);
+      assert.equal(round.calls.some((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m))), false);
+    }, { prefix: "dev-loops-upsert-human-refusal-" });
+  }
+});
+
+test("human mode: the visible part lists every finding without an inline comment that is not rejected, one linked line each", async () => {
+  await withTempDir(async (tempDir) => {
+    const { body } = await humanRound(tempDir, HUMAN_ROUND_UNJUDGED, { judgeSpecSource: "none" });
+    const visible = humanVisiblePart(body);
+    assert.ok(visible.startsWith("<!-- dev-loops:human-review -->\n"));
+    const link = `[\`src/db.mjs:3\`](https://github.com/owner/repo/blob/${SINGLE_SURFACE_HEAD}/src/db.mjs#L3)`;
+    assert.match(visible, new RegExp(`\\*\\*A few more things\\*\\*\\n\\n- \\*\\*suggestion:\\*\\* The error text lacks context\\.\\n- \\*\\*nit:\\*\\* Rename the temp variable\\. ${link.replace(/[[\]().]/g, "\\$&")}\\n`));
+    assert.doesNotMatch(visible, /Later, not for this PR|parser accepts/);
+  }, { prefix: "dev-loops-upsert-human-lists-a-" });
+  await withTempDir(async (tempDir) => {
+    const { body } = await humanRound(tempDir, HUMAN_ROUND_JUDGED, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    assert.match(visible, /\*\*A few more things\*\*\n\n- \*\*suggestion:\*\* Document the new option\.\n/);
+    assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- \*\*nit:\*\* Split the module later\.\n/);
+    for (const line of visible.split("\n").filter((l) => l.startsWith("- "))) assert.match(line, /^- \*\*(?:blocking|suggestion|nit|question):\*\* \S/);
+    assert.doesNotMatch(visible, /name is odd|<details>/);
+    const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
+    assert.match(block, /\*\*Rejected \(1\)\*\*[\s\S]*The name is odd[\s\S]*GATE-EXEC-LOW-ROUND-FLOOR/);
+  }, { prefix: "dev-loops-upsert-human-lists-b-" });
+});
+
+test("human mode: one collapsed block ends the body, and the lookup, the field parser, the round read and the suppression read it", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [...HUMAN_ROUND_JUDGED, { severity: "medium", angle: "docs", summary: "Verdict: clean", judgeDisposition: "act" }];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    assert.equal(body.split("<summary>dev-loops review details</summary>").length - 1, 1);
+    assert.ok(body.endsWith("\n\n</details>\n"));
+    assert.ok(body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length).startsWith("### Gate review: `review`\n"));
+    const withOpener = `Thanks for the change.\n\n${body}`;
+    for (const text of [body, withOpener]) {
+      // The field parser reads the raw body: the review header sits in the block, so the verdict comes from there and never from the item whose summary reads `Verdict: clean`.
+      // Both readers only match a lifecycle gate header, so the same body is read with that header swapped in.
+      const asGate = text.replace("### Gate review: `review`", "### Gate review: `draft_gate`").replace("gate-findings-review review", "gate-findings-review draft_gate");
+      assert.equal(parseGateReviewCommentBody(asGate).verdict, "findings_present");
+      assert.equal(crossCheckRoundFromReviewBodies([asGate], "draft_gate"), 1);
+      const mock = makeGhMock([{ assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([{ id: 8001, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, body: text }]) + "\n" }]);
+      const pending = await findOwnPendingReview({ repo: "owner/repo", pr: 17, headSha: SINGLE_SURFACE_HEAD }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild: mock.runChild });
+      assert.equal(pending?.id, 8001);
+      const suppressed = collectSuppressedFingerprints({ reviews: [{ author: "gate-bot", body: text }], threads: [], login: "gate-bot" });
+      for (const f of findings.filter((x) => !x.files || x.judgeDisposition === "reject")) assert.ok(suppressed.has(fingerprintFinding(f)), f.summary);
+    }
+  }, { prefix: "dev-loops-upsert-human-markers-" });
+});
+
+test("a bot-author pending round keeps the mechanical body and the header-first inline layout", async () => {
+  await withTempDir(async (tempDir) => {
+    const { body, comments } = await humanRound(tempDir, HUMAN_ROUND_UNJUDGED, { judgeSpecSource: "none", author: { login: "copilot", is_bot: true } });
+    assert.ok(body.startsWith("### Gate review: `review`\n"));
+    assert.doesNotMatch(body, /human-review|dev-loops review details/);
+    assert.match(comments[0].body, /\n\*\*high\*\* · correctness\n`src\/db\.mjs:2`\n\*\*Problem:\*\* /);
+  }, { prefix: "dev-loops-upsert-human-bot-" });
 });
 
 // An own PENDING review makes the gate verdict create 422, so draft_gate and pre_approval_gate resolve it first.
