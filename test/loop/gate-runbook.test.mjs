@@ -399,8 +399,12 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
 });
 
-test("issue 3884: a blocked or result-less unit refused by fan-in stops as units_stalled with the step 7 retry recovery and no verdict", () => {
-  assert.match(runbook, /A refusal for a `blocked` unit artifact or a unit with no result stops with `units_stalled` \(GATE-EXEC-HARNESS-JOIN\): name the unit in `missing`, keep the finished siblings, post no verdict; step 7 `--pending --retry-crashed <unit>` resumes it\. A unit with a newer terminal artifact but no matching pull receipt stops the same way; its recovery is the v1.2.0 slice\./);
+test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
+  const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
+  assert.match(step, /except a refusal for a `blocked` unit artifact, a unit with no result or a unit with no matching pull receipt: run/);
+  assert.match(step, /one replacement pass, at most once per round: step 7 with `--pending --retry-pending`, step 9 for its stdout `units`, then fan-in again with its `count`/);
+  assert.match(step, /The siblings stay `resumed: true`; post no verdict between\. A second refusal stops with `units_stalled`\./);
+  assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
 test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {
