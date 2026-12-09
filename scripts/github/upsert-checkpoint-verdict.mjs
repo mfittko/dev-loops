@@ -3695,7 +3695,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       // A supplied summary or --findings-file may carry the dropped tooling text, so neither survives.
       options.findingsSummary = "0 findings.";
       options.findingsFile = undefined;
-      // Same rule as the ledger path: nothing is left to fix, so findings_present posts as clean.
+      // Same rule as the ledger path: a findings_present round with nothing left after the gate-evidence filter posts as clean, from a ledger or from --findings-json.
       if (!options.findingsLedger && options.verdict === "findings_present") options.verdict = "clean";
     }
     else if (structuredFindings && toolingDropped && !options.findingsLedger && options.verdict === "findings_present"

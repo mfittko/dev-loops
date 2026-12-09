@@ -282,7 +282,7 @@ counts as `act`: the judge disposed it `act`, or it has no judge disposition (an
 counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
 `pre_approval_gate` keep their inline rules.
 On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
-On the `review` gate, a `findings_present` ledger left with no finding after the `gate-evidence` filter posts as `clean`; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
+On the `review` gate, a `findings_present` round left with no finding after the `gate-evidence` filter posts as `clean`, from a ledger or from `--findings-json`, including when only clean angle sections remain; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
 The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).
 
 A `--gate review --submit pending` result that leaves a pending draft (`created`, `updated` by the pending opener, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
