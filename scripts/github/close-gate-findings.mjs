@@ -72,7 +72,9 @@ as ONE batched comment on the linked spec issue (tracker.provider is github and
 the PR has exactly one closing issue reference). A PR target posts no comment:
 a folded entry is recorded by its Details marker in the verdict-body group it renders under (Deferred, Rejected or Not judged; only thread and Deferred-group markers carry issue=<pr>),
 a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This tool never creates an issue. A fingerprint the
-target already lists is not appended again. A FILED thread's marker is stamped
+target already lists is not appended again. A target that came from the closing
+relationship is released after its comment: the PR body stops closing it (ADR 3892)
+and the result carries closingRelationship { issue, released, reason, recovery }. A FILED thread's marker is stamped
 \`disposition=deferred issue=<n>\` (n = the target's number) before it is resolved, so
 on a linked-issue target the deferral is never parked only in the thread marker and the ephemeral tmp
 findings ledger (on a PR target a stamped thread's marker and resolving reply are the record). A contract-violating disposition=deferred stamp — on a thread the judge did not
@@ -396,6 +398,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
     ...foldedEntries,
   ];
   let issueNumber;
+  let closingRelationship;
   let foldedFiled = 0;
   if (entries.length > 0) {
     const posted = await commentDeferredFindings(
@@ -403,6 +406,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
       { env, ghCommand, run: runChild },
     );
     issueNumber = posted.issueNumber;
+    closingRelationship = posted.closingRelationship;
     foldedFiled = foldedEntries.filter((entry) => posted.appendedFingerprints.has(entry.fingerprint)).length;
   }
 
@@ -436,6 +440,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
   }
   const result = { deferredResolved, foldedFiled };
   if (issueNumber !== undefined) result.followUpIssueNumber = issueNumber;
+  if (closingRelationship !== undefined) result.closingRelationship = closingRelationship;
   if (dispositionFailures.length > 0) result.dispositionFailures = dispositionFailures;
   return result;
 }
@@ -951,7 +956,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
   const trackerProvider = errors.length > 0 ? null : resolveTrackerProvider(config);
-  const { deferredResolved, foldedFiled, followUpIssueNumber, dispositionFailures } = await runDispositionPass(
+  const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
     { repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings, foldedEntries, trackerProvider, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
@@ -1003,6 +1008,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   if (followUpIssueNumber !== undefined) {
     result.followUpIssueNumber = followUpIssueNumber;
   }
+  // ADR 3892: present when the deferral target came from the closing relationship.
+  if (closingRelationship !== undefined) result.closingRelationship = closingRelationship;
   // GATE-EXEC-THREAD-DISPOSITION: surface any target whose reply could not be built/posted this pass,
   // so a malformed thread body is diagnosable instead of silently swallowed
   // (it also keeps unresolvedGateThreadCount non-zero, blocking gate close).

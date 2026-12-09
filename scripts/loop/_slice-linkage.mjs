@@ -1,6 +1,7 @@
 // SPEC-SLICE-PR-KEEPS-CLOSING-REF: the slice-PR linkage rule, shared by the spec context, the judge work order and the judge pass.
 import { resolvePrDescriptionSpec } from "@dev-loops/core/loop/spec-authority";
 import { stripFencesAndCodeSpans } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 
 export const SLICE_LINKAGE_RULE_ID = "SPEC-SLICE-PR-KEEPS-CLOSING-REF";
 export const SLICE_LINKAGE_SENTENCE = `${SLICE_LINKAGE_RULE_ID}: a slice PR that closes its issue keeps its closing reference (Closes #N) and its Non-goals reopen line; changing Closes to Refs is never a judge remedy, because the swap goes through the operator. A slice PR links with the line Refs #<n> [slice: <id>] and has spec authority through the linked issue, or it keeps Closes #N with a Non-goals reopen line. A Refs #<n> line without the slice line has no spec authority.`;
@@ -31,6 +32,22 @@ export const closingRefs = (body, ownRepo) => {
   }
   return [...refs.values()];
 };
+// The gate deferral release (ADR 3892): each closing reference to `issue` in `ownRepo` outside fences and code spans becomes `Refs #<issue>`, and a body with no `Refs #<issue> [slice: <id>]` line gains `Refs #<issue> [slice: pr-<pr>]` as its last line.
+// Every other byte of the body stays as it was.
+export function releaseClosingRefs(body, { ownRepo, issue, pr }) {
+  const hits = [];
+  // Each match becomes a private-use token, so the fence and code-span strip shows which matches sit outside code.
+  const marked = body.replace(BODY_CLOSING, (match, urlRepo, qualifiedRepo, number) => {
+    const named = (urlRepo ?? qualifiedRepo ?? "").toLowerCase();
+    if (Number(number) !== issue || (named !== "" && named !== String(ownRepo).toLowerCase())) return match;
+    hits.push(match);
+    return `${hits.length - 1}`;
+  });
+  const live = new Set([...stripFencesAndCodeSpans(marked).matchAll(/(\d+)/g)].map((token) => Number(token[1])));
+  const released = marked.replace(/(\d+)/g, (_, index) => (live.has(Number(index)) ? `Refs #${issue}` : hits[Number(index)]));
+  const slice = extractSliceRef(released);
+  return slice?.issue === issue && slice.keyword === "Refs" ? released : `${released.trimEnd()}\n\nRefs #${issue} [slice: pr-${pr}]`;
+}
 // The reopened issue the slice PR closes: armed only when the PR body holds exactly one distinct closing reference, it is local, and it names an issue a Non-goals reopen line (spec or PR body) names; [] otherwise.
 export const sliceLinkageIssues = (specNonGoals, prBody, ownRepo) => {
   const closing = closingRefs(prBody, ownRepo);

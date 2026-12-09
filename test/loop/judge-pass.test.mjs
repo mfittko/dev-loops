@@ -789,21 +789,31 @@ test("judgePassCli: rejecting a clean+act round posts no deferral comment and wr
 // throws, so no test here can create an issue. `commentIssue` is stubbed so
 // nothing hits the real API. `closing` lists the PR's closing issue numbers;
 // `listed` holds the target's existing comment bodies.
-function stubDeferralDeps({ closing = [], listed = [] } = {}) {
+// The stub is stateful like GitHub (ADR 3892): a posted comment joins the target's list, and a `pr edit` replaces
+// the PR body and drops the closing relationship. `body` is the PR body.
+function stubDeferralDeps({ closing = [], listed = [], body = "" } = {}) {
   const runCalls = [];
   const commentCalls = [];
+  const posted = [...listed];
+  const state = { closing, body };
   const run = async (_cmd, args) => {
     runCalls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
-      return { code: 0, stdout: JSON.stringify({ closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "dev-loops", owner: { login: "mfittko" } } })) }), stderr: "" };
+      return { code: 0, stdout: JSON.stringify({ body: state.body, closingIssuesReferences: state.closing.map((number) => ({ number, repository: { name: "dev-loops", owner: { login: "mfittko" } } })) }), stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "edit") {
+      state.body = args[args.indexOf("--body") + 1];
+      state.closing = [];
+      return { code: 0, stdout: "", stderr: "" };
     }
     if (args[0] === "api" && args.some((arg) => /\/issues\/\d+\/comments/.test(arg))) {
-      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([listed.map((body) => ({ body }))])), stderr: "" };
+      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([posted.map((text) => ({ body: text }))])), stderr: "" };
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
   const commentIssue = async (opts) => {
     commentCalls.push(opts);
+    posted.push(opts.body);
     return { ok: true, repo: opts.repo, issue: opts.issue, commentUrl: `https://github.com/${opts.repo}/issues/${opts.issue}#issuecomment-1` };
   };
   return { deps: { run, commentIssue }, runCalls, commentCalls };
@@ -866,6 +876,48 @@ test("judgePassCli: GitHub tracker + one closing reference — one batched comme
   assert.equal(enriched.findings[1].followUpIssueNumber, 2425);
   assert.equal(enriched.findings[2].followUpIssueNumber, 2425);
   assertNoIssueCreate(runCalls);
+});
+
+const prEdits = (runCalls) => runCalls.filter((args) => args[0] === "pr" && args[1] === "edit");
+
+test("judgePassCli: a deferral to a closing issue releases it, prints closingRelationship, and a rerun records the issue through the slice line (ADR 3892)", async () => {
+  const stub = stubDeferralDeps({ closing: [2425], body: "Closes #2425" });
+  const round = () => runDeferRound({
+    findings: [finding({ summary: "defer this", severity: "medium" }), finding({ summary: "defer that too", severity: "low" })],
+    dispositions: [{ index: 0, ...DEFER }, { index: 1, ...DEFER }],
+    deps: stub.deps,
+  });
+  const first = await round();
+  assert.deepEqual(first.payload.closingRelationship, { issue: 2425, released: true, reason: null, recovery: null });
+  assert.equal(prEdits(stub.runCalls).length, 1);
+  const rerun = await round();
+  assert.equal(rerun.payload.closingRelationship, undefined, "a Refs slice target holds no closing reference to release");
+  assert.deepEqual(rerun.enriched.findings.map((f) => f.followUpIssueNumber), [2425, 2425]);
+  assert.equal(stub.commentCalls.length, 1, "the rerun posts no new comment");
+  assert.equal(prEdits(stub.runCalls).length, 1, "the rerun writes no body");
+});
+
+test("judgePassCli: the review gate posts no deferral comment and makes no PR body edit", async () => {
+  const stub = stubDeferralDeps({ closing: [2425], body: "Closes #2425" });
+  const { payload } = await runDeferRound({ findings: [finding({ summary: "defer this", severity: "medium" })], dispositions: [{ index: 0, ...DEFER }], deps: stub.deps, gate: "review" });
+  assert.equal(stub.commentCalls.length, 0);
+  assert.equal(prEdits(stub.runCalls).length, 0);
+  assert.equal(payload.closingRelationship, undefined);
+});
+
+test("judgePassCli: the merged PR 3888 shape (a lone Refs slice line for issue 3884) keeps a pre_approval_gate low_floor defer as defer, with no body write", async () => {
+  const stub = stubDeferralDeps({ closing: [], body: "## Summary\n\nRefs #3884 [slice: s1]\n" });
+  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-3888-"));
+  await writeFile(path.join(tmpDir, "ledger.json"), JSON.stringify({ overallVerdict: "clean", findings: [finding({ severity: "low", summary: "low one" })] }));
+  await writeFile(path.join(tmpDir, "judge-verdict.json"), JSON.stringify(verdict({ dispositions: [{ index: 0, disposition: "act", title: "t", detail: "d", fix: "f", reason: "r", rationale: "tempting to fix" }] })));
+  await judgePassCli(
+    { repo: "mfittko/dev-loops", pr: "3888", gate: "pre_approval_gate", headSha: HEAD, findingsFile: "./ledger.json", judgeVerdict: "./judge-verdict.json", out: "./act.json", ledgerOut: "./enriched.json" },
+    { repoRoot: tmpDir, ...stub.deps },
+  );
+  const enriched = JSON.parse(await readFile(path.join(tmpDir, "enriched.json"), "utf8")).findings[0];
+  assert.equal(enriched.judgeDisposition, "defer");
+  assert.equal(enriched.followUpIssueNumber, 3884);
+  assert.equal(prEdits(stub.runCalls).length, 0);
 });
 
 for (const [label, closing] of [["no closing reference", []], ["more than one closing reference", [2425, 2426]]]) {

@@ -16,7 +16,9 @@ import { DRAFT_VERDICT_PREFIX } from "@dev-loops/core/loop/reviewer-loop-state";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { matchGateReviewCommentHeader } from "@dev-loops/core/github/copilot-helpers";
 import { isTrustedRestComment } from "@dev-loops/core/github/comment-trust";
-import { commentIssue as coreCommentIssue } from "@dev-loops/core/github/issue-ops";
+import { commentIssue as coreCommentIssue, keepSameRepoClosingRefs, selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
+import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { editPr as coreEditPr } from "./edit-pr.mjs";
 import { JUDGE_DISPOSITIONS, SEVERITY_ORDER, VALID_SEVERITIES, hasLocatableShape, normalizeSeverity, resolveFindingFile } from "@dev-loops/core/loop/gate-fanin";
 import { assertGhSuccess, runChild as defaultRunChild } from "../_cli-primitives.mjs";
 import {
@@ -314,30 +316,77 @@ export function buildDeferredFindingsComment({ repo, pr, entries }) {
   ].join("\n"));
 }
 
+// True for a deferral comment body that names `pr` as its source (the first line is the marker, the second names the PR).
+export const isDeferralCommentFromPr = (body, { repo, pr }) => typeof body === "string"
+  && body.startsWith(DEFERRED_SUMMARY_MARKER)
+  && body.toLowerCase().includes(`deferred from https://github.com/${repo}/pull/${pr} (`.toLowerCase());
+
 /**
  * Resolve the comment target for a round's deferred findings. The target is
  * the PR's linked spec issue when `trackerProvider` is `github` and the PR has
  * exactly one closing issue reference in this repo; otherwise it is the PR
- * itself (no linked issue, more than one, a cross-repo reference, or a tracker
- * other than GitHub). Never creates anything. Returns the target number.
+ * itself (more than one, a cross-repo reference, or a tracker other than
+ * GitHub). With no closing reference, a lone `Refs #N [slice: <id>]` line
+ * names issue N. Never creates anything. Returns `{ target, fromClosing }`:
+ * the target number and whether it came from the closing relationship.
  */
 export async function resolveDeferralCommentTarget(
   { repo, pr, trackerProvider = "github" },
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
-  if (trackerProvider !== "github") return pr;
+  const prTarget = { target: pr, fromClosing: false };
+  if (trackerProvider !== "github") return prTarget;
   const view = await ghJson(
-    ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences"],
+    ["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"],
     { env, ghCommand, runChild: run },
   );
   const refs = Array.isArray(view?.closingIssuesReferences) ? view.closingIssuesReferences : [];
-  if (refs.length !== 1) return pr;
+  // No closing relationship: a lone `Refs #N [slice: <id>]` line names issue N (the ADR 3893 selector).
+  if (refs.length === 0) return { target: selectPrClosingIssue({ body: view?.body }) ?? pr, fromClosing: false };
+  if (refs.length !== 1) return prTarget;
   const [ref] = refs;
   const owner = ref?.repository?.owner?.login;
   const name = ref?.repository?.name;
   // A reference with no repository data is treated as foreign (fail closed to the PR).
   const sameRepo = Boolean(owner && name) && `${owner}/${name}`.toLowerCase() === repo.toLowerCase();
-  return sameRepo && Number.isInteger(ref?.number) && ref.number > 0 ? ref.number : pr;
+  return sameRepo && Number.isInteger(ref?.number) && ref.number > 0 ? { target: ref.number, fromClosing: true } : prTarget;
+}
+
+const releaseRecovery = (issue, bodyCloses) => (bodyCloses
+  ? `edit the PR body with scripts/github/edit-pr.mjs so it holds one "Refs #${issue} [slice: <id>]" line and no closing keyword, then run the same gate command again`
+  : `remove the manual issue link from the PR, then run the same gate command again`);
+
+/**
+ * Release the PR's closing reference to the deferral target (ADR 3892): rewrite the body read just now so it no
+ * longer closes `issue`, then reread GitHub's closing relationship. Returns `closingRelationship`
+ * `{ issue, released, reason, recovery }`; it writes nothing when the rewritten body would not resolve to `issue`
+ * through the selectPrClosingIssue rule.
+ */
+async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, run, editPr = coreEditPr }) {
+  const read = () => ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"], { env, ghCommand, runChild: run });
+  const before = await read();
+  const body = typeof before?.body === "string" ? before.body : "";
+  const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
+  if (next !== body) {
+    const left = closingRefs(next, repo);
+    if (left.length > 0 || selectPrClosingIssue({ body: next }) !== issue) {
+      const reason = left.length > 0
+        ? `the PR body keeps a closing reference that the release does not rewrite: ${left.map((ref) => `${ref.repo || repo}#${ref.number}`).join(", ")}`
+        : `the PR body would not hold exactly one Refs slice line for issue ${issue}`;
+      return { issue, released: false, reason, recovery: releaseRecovery(issue, true) };
+    }
+    await editPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
+  }
+  const after = await read();
+  const linked = keepSameRepoClosingRefs(after, repo).closingIssuesReferences?.some((ref) => ref?.number === issue) === true;
+  if (!linked) return { issue, released: true, reason: null, recovery: null };
+  const bodyCloses = closingRefs(after?.body, repo).some((ref) => ref.repo === "" && ref.number === issue);
+  return {
+    issue,
+    released: false,
+    reason: bodyCloses ? `the PR body closes issue ${issue}` : `issue ${issue} is linked to the PR outside its body`,
+    recovery: releaseRecovery(issue, bodyCloses),
+  };
 }
 
 // A listed fingerprint always renders as the LEADING token of a list bullet —
@@ -380,8 +429,9 @@ export async function fetchListedFingerprints(
  * entry by its Details marker in the verdict body (a Deferred-group marker also carries `issue=<pr>`), so a caller's
  * `foldedFiled` counts those folded entries again on a rerun. Entries whose fingerprint the target
  * already lists are skipped; nothing is posted when none remain. Returns
- * `{ issueNumber, appendedFingerprints }` where `issueNumber` is the target's
- * number (an issue or the PR). Dependencies are injectable for tests;
+ * `{ issueNumber, appendedFingerprints, closingRelationship? }` where `issueNumber` is the target's
+ * number (an issue or the PR). A target that came from the closing relationship is released after the
+ * comment: the PR body stops closing it and `closingRelationship` reports the reread (ADR 3892). Dependencies are injectable for tests;
  * `commentIssue` defaults to the sanctioned core wrapper, never a raw `gh`.
  */
 export async function commentDeferredFindings(
@@ -391,7 +441,7 @@ export async function commentDeferredFindings(
   if (!Array.isArray(entries) || entries.length === 0) {
     throw new Error("commentDeferredFindings: entries must be a non-empty array");
   }
-  const target = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
+  const { target, fromClosing } = await resolveDeferralCommentTarget({ repo, pr, trackerProvider }, { env, ghCommand, run });
   // A PR target needs no comment: a stamped thread is recorded by its thread marker (issue=<pr>)
   // and resolving reply, a folded entry by its Details marker in the verdict body, so every entry counts as recorded.
   if (target === pr) {
@@ -405,7 +455,17 @@ export async function commentDeferredFindings(
       { env, ghCommand, run },
     );
   }
-  return { issueNumber: target, appendedFingerprints: new Set(fresh.map((entry) => entry.fingerprint)) };
+  const result = { issueNumber: target, appendedFingerprints: new Set(fresh.map((entry) => entry.fingerprint)) };
+  // A slice-line target holds no closing reference to release.
+  if (!fromClosing) return result;
+  // The comment precedes the body write: the reread must list every fingerprint before the closing reference goes (ADR 3892).
+  const confirmed = await fetchListedFingerprints({ repo, target }, { env, ghCommand, run });
+  const missing = entries.filter((entry) => !confirmed.has(entry.fingerprint));
+  if (missing.length > 0) {
+    throw new Error(`commentDeferredFindings: the deferral comment on issue ${target} does not list ${missing.map((entry) => entry.fingerprint).join(", ")}, so the PR body keeps its closing reference. Recovery: run the same gate command again.`);
+  }
+  result.closingRelationship = await releaseDeferralClosingRef({ repo, pr, issue: target }, { env, ghCommand, run });
+  return result;
 }
 
 // ---------------------------------------------------------------------------

@@ -209,12 +209,12 @@ function patchReviewCommentEntry(commentId) {
   };
 }
 
-// The deferral comment target lookup: `gh pr view --json closingIssuesReferences`.
-// `closing` lists the PR's closing issue numbers.
-function prViewEntry(closing = []) {
+// The deferral comment target lookup: `gh pr view --json closingIssuesReferences --json body`.
+// `closing` lists the PR's closing issue numbers; `body` is the PR body.
+function prViewEntry(closing = [], body = "") {
   return {
-    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "closingIssuesReferences"],
-    stdout: `${JSON.stringify({ closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`,
+    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "closingIssuesReferences", "body"],
+    stdout: `${JSON.stringify({ body, closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`,
   };
 }
 
@@ -242,7 +242,24 @@ function appendFollowUpIssueEntry(issueNumber, { contains = [], notContains = []
 // No `gh issue create` fixture exists: any issue-create call overflows the
 // sequential stub and fails the run.
 function deferralCommentEntries(target, { listed = [], contains = [], notContains = [] } = {}) {
-  return [prViewEntry([target]), targetCommentsEntry(target, listed), appendFollowUpIssueEntry(target, { contains, notContains })];
+  return [prViewEntry([target]), targetCommentsEntry(target, listed), appendFollowUpIssueEntry(target, { contains, notContains }), ...releaseEntries(target, { listed })];
+}
+
+// ADR 3892: after the comment, the reread of the target's comments sees what the run just posted, then the
+// release reads the PR body (it already holds its Refs slice line, so nothing is written) and rereads the closing relationship.
+function releaseEntries(target, { listed = [], posted = true } = {}) {
+  return [
+    {
+      assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/issues/${target}/comments?per_page=100`],
+      stdout: ({ calls }) => {
+        const comment = calls.findLast((call) => call.args[0] === "issue" && call.args[1] === "comment");
+        const body = comment?.args[comment.args.indexOf("--body") + 1];
+        return `${JSON.stringify(trustCommentFixtures([...listed, ...(posted && body ? [{ body }] : [])]))}\n`;
+      },
+    },
+    prViewEntry([target], `Refs #${target} [slice: s1]`),
+    prViewEntry([]),
+  ];
 }
 
 // closeGateFindings' fixed gh call order: `api user`, reviews, issue comments,
@@ -1409,6 +1426,7 @@ test("stampDeferredDisposition skips the PATCH when the marker's OWN disposition
       // The target already lists this fingerprint, so no comment is posted.
       prViewEntry([9500]),
       targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE.fp + "` **medium** (`perf`): stale cache" }]),
+      ...releaseEntries(9500, { listed: [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE.fp + "` **medium** (`perf`): stale cache" }], posted: false }),
       getReviewCommentEntry(6501, alreadyStamped),
       // No patchReviewCommentEntry: a PATCH here would overflow the stub and
       // fail the test — the already-stamped guard must skip straight to
@@ -1465,6 +1483,7 @@ test("a disposition pass whose every fingerprint the target already lists posts 
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [threadA, threadB] }),
       prViewEntry([9500]),
       targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B" }]),
+      ...releaseEntries(9500, { listed: [{ body: "<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B" }], posted: false }),
       getReviewCommentEntry(6801, first),
       postReplyEntry(6801, { id: 7801 }),
       resolveThreadEntry("THREAD_A"),
@@ -2289,6 +2308,7 @@ test("#2263: re-running the folded filing does not re-append a fingerprint the t
       prViewEntry([9500]),
       targetCommentsEntry(9500, [{ body: `<!-- dev-loops:deferred-summary -->\n- \`${fp}\` **low** (\`naming\`): casing nit in a local constant` }]),
       // No appendFollowUpIssueEntry: the fingerprint is already listed.
+      ...releaseEntries(9500, { listed: [{ body: `<!-- dev-loops:deferred-summary -->\n- \`${fp}\` **low** (\`naming\`): casing nit in a local constant` }], posted: false }),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
@@ -2317,6 +2337,8 @@ test("#2263: folded and thread deferrals of one round go in ONE batched comment"
       assert.equal(result.deferredResolved, 1);
       assert.equal(result.foldedFiled, 1);
       assert.equal(result.followUpIssueNumber, 9700);
+      // ADR 3892: the target came from the closing relationship, so the result reports the release.
+      assert.deepEqual(result.closingRelationship, { issue: 9700, released: true, reason: null, recovery: null });
     },
   ));
 });
