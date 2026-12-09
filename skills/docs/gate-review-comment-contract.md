@@ -113,7 +113,7 @@ is read from that review body; a verdict posted as an ISSUE comment still valida
 corrected on its own surface (back-compat read).
 
 <!-- rule: GATE-COMMENT-INLINE-LAYOUT -->
-`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The header line reads
+`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The one exception is the human-lead layout of a pending `--gate review --submit` post for a human author or a failed author read, described in the human-lead paragraph under `GATE-REVIEW-SUBMIT-MODES`. The header line reads
 `**<severity>** · <angle>[, <angle>][ · judge: <disposition>]`. A line of `file:line` references in inline code follows the header when the finding has a file. The body lines are `**Problem:**`
 and `**Fix:**`, each one short statement. The renderer bounds each at a sentence boundary, never
 inside a code span or fence. Supporting reasoning, evidence and the `**Failing case:**` (when the
