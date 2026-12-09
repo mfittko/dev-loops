@@ -96,8 +96,44 @@ test("close: an operator-owned line in --comment-file is refused before any writ
     const { code, calls, err } = await run([...BASE, "--reason", "replaced", "--comment-file", file]);
     assert.equal(code, 1);
     assert.equal(writes(calls).length, 0);
-    assert.match(JSON.parse(err).error, /OPERATOR-OWNED-LINE/);
+    const refusal = JSON.parse(err);
+    assert.equal(refusal.reason, "comment_refused");
+    assert.match(refusal.error, /OPERATOR-OWNED-LINE/);
+    assert.ok(!calls.some(isClose));
   });
+});
+
+test("close: an empty or missing --comment-file is refused with no gh call", async () => {
+  await withTempDir(async (dir) => {
+    const empty = join(dir, "empty.md");
+    await writeFile(empty, "  \n");
+    for (const [file, reason] of [[empty, "comment_file_empty"], [join(dir, "missing.md"), "comment_file_unreadable"]]) {
+      const { code, calls, err } = await run([...BASE, "--reason", "replaced", "--comment-file", file]);
+      assert.equal(code, 1);
+      assert.equal(calls.length, 0);
+      const refusal = JSON.parse(err);
+      assert.equal(refusal.reason, reason);
+      assert.match(refusal.recovery, /--comment-file/);
+    }
+  });
+});
+
+test("close --delete-branch: a failed ref DELETE after the close reports branch_delete_failed", async () => {
+  const { run: stub, calls } = makeGhStub([
+    { match: isRead, resp: { stdout: prPayload() } },
+    { match: isOthers, resp: { stdout: othersPayload() } },
+    { match: isComment, resp: { stdout: `${COMMENT_URL}\n` } },
+    { match: isClose, resp: {} },
+    { match: isDelete, resp: { code: 1, stderr: "boom" } },
+  ]);
+  const stderr = captureStream();
+  const code = await runCli([...BASE, "--reason", "superseded", "--delete-branch"], { run: stub, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  assert.ok(calls.some(isClose));
+  const refusal = JSON.parse(stderr.get());
+  assert.equal(refusal.reason, "branch_delete_failed");
+  assert.match(refusal.error, /closed/);
+  assert.match(refusal.error, /issuecomment-123/);
 });
 
 test("close --delete-branch: deletes a same-repo non-default head that backs no other open PR", async () => {

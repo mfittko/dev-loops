@@ -124,6 +124,17 @@ async function branchKeepReason(pr, defaultBranch, { owner, name }, ctx) {
 export async function closePr(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
   const ctx = { env, ghCommand, run };
   const slug = parseRepoSlug(options.repo);
+  let commentText;
+  if (options.commentFile !== undefined) {
+    try {
+      commentText = (await readFile(options.commentFile, "utf8")).trim();
+    } catch (error) {
+      throw refusal("comment_file_unreadable", `Cannot read --comment-file ${options.commentFile}: ${error instanceof Error ? error.message : String(error)}`, "Fix the path given to --comment-file, then rerun.");
+    }
+    if (commentText === "") {
+      throw refusal("comment_file_empty", `--comment-file ${options.commentFile} is empty`, "Put the closing note in --comment-file or drop the flag, then rerun.");
+    }
+  }
   const data = await graphql(PR_QUERY, { owner: slug.owner, name: slug.name, number: options.pr }, ctx);
   const pr = data?.repository?.pullRequest;
   const base = { ok: true, repo: options.repo, pr: options.pr, reason: options.reason ?? null, commentUrl: null, branchDeleted: false, branchKeptReason: null };
@@ -148,18 +159,26 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
   if (pr.state !== "OPEN") {
     throw refusal(pr.state === "MERGED" ? "pr_merged" : "pr_already_closed", `PR ${options.pr} is ${pr.state}; only an open PR closes`, "Read the PR with scripts/github/view-pr.mjs.");
   }
-  assertGithubWriteStubbedInTestMode(run, "pr close", { env });
   let body = `Closing as ${options.reason}.`;
-  if (options.commentFile !== undefined) body += `\n\n${(await readFile(options.commentFile, "utf8")).trim()}`;
-  const comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
+  if (commentText !== undefined) body += `\n\n${commentText}`;
+  let comment;
+  try {
+    comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
+  } catch (error) {
+    throw refusal("comment_refused", error instanceof Error ? error.message : String(error), "Remove the operator-owned line or bare hash reference from --comment-file, then rerun; the PR is still open.");
+  }
   assertGhSuccess(await run(ghCommand, ghArgs("close"), env), "gh pr close");
   const result = { ...base, action: "closed", commentUrl: comment.commentUrl };
   if (options.deleteBranch && pr.headRef) {
-    result.branchKeptReason = await branchKeepReason(pr, data.repository.defaultBranchRef?.name, slug, ctx);
-    if (result.branchKeptReason === null) {
-      const ref = pr.headRef.name.split("/").map(encodeURIComponent).join("/");
-      assertGhSuccess(await run(ghCommand, ["api", "-X", "DELETE", `repos/${options.repo}/git/refs/heads/${ref}`], env), "gh api DELETE git ref");
-      result.branchDeleted = true;
+    try {
+      result.branchKeptReason = await branchKeepReason(pr, data.repository.defaultBranchRef?.name, slug, ctx);
+      if (result.branchKeptReason === null) {
+        const ref = pr.headRef.name.split("/").map(encodeURIComponent).join("/");
+        assertGhSuccess(await run(ghCommand, ["api", "-X", "DELETE", `repos/${options.repo}/git/refs/heads/${ref}`], env), "gh api DELETE git ref");
+        result.branchDeleted = true;
+      }
+    } catch (error) {
+      throw refusal("branch_delete_failed", `PR ${options.pr} is closed (comment ${comment.commentUrl}) but the branch delete failed: ${error instanceof Error ? error.message : String(error)}`, "The PR is closed; retry the branch delete by hand or leave the branch.");
     }
   }
   return result;
