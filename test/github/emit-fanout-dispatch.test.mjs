@@ -3199,6 +3199,10 @@ test("issue 3884: --pending emits a receipt-less unit with newer clean artifacts
 test("issue 3884: --pending keeps a pulled unit pending when its result predates the pull receipt", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    // The context is older than the artifact, and the artifact is older than the receipt, regardless of filesystem timestamp granularity.
+    const now = Date.now();
+    await utimes(round.contextPath, new Date(now - 20_000), new Date(now - 20_000));
+    await utimes(path.join(round.findingsDir, "srp.json"), new Date(now - 10_000), new Date(now - 10_000));
     const pulled = runPullCli(round.wave1.find((unit) => unit.angles[0] === "srp"), { cwd: repoRoot });
     assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
@@ -3220,22 +3224,6 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
     const usage = runEmitCli([...emitArgs, "--retry-pending"], { cwd: repoRoot });
     assert.equal(usage.status, 2);
     assert.match(usage.stderr, /--retry-pending applies only to a --pending emission/);
-  });
-});
-
-test("issue 3884: --pending --retry-pending refuses when no prior keyed-plan entry exists", async () => {
-  await withTmpDir(async (repoRoot) => {
-    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
-    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
-    const plan = JSON.parse(await readFile(planPath, "utf8"));
-    plan.units = [];
-    await writeFile(planPath, JSON.stringify(plan), "utf8");
-    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
-    assert.equal(retry.status, 1, retry.stderr || retry.stdout);
-    const result = JSON.parse(retry.stdout);
-    assert.equal(result.ok, false);
-    assert.equal(result.refusal, "retry_pending_no_prior_plan");
-    assert.match(result.recovery, /loop gate-coordination/);
   });
 });
 

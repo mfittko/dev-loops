@@ -74,7 +74,9 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   const before = await snapshot();
   assert.ok([...before.keys()].filter((file) => /work-order-receipts/.test(file)).length >= 2);
   const siblingBytes = await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8")));
-  assert.notEqual(fanin().status, 0);
+  const refused = fanin("--expected-dispatch-units", "3");
+  assert.notEqual(refused.status, 0);
+  assert.match(`${refused.stderr}${refused.stdout}`, new RegExp(`${third.scope}|receipt_missing|blocked`));
   const replacement = emit("--pending", "--retry-pending");
   assert.deepEqual(replacement.units.map((unit) => unit.angles), [[third.angles[0]]]);
   pull(replacement.units[0]);
