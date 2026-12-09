@@ -306,12 +306,15 @@ function formatDeferredFindingEntry({ fingerprint, severity, angle, summary, ref
 
 const DEFERRED_SUMMARY_MARKER = "<!-- dev-loops:deferred-summary -->";
 
+// The one definition of the second line: the builder writes it and isDeferralCommentFromPr matches it.
+const deferralSourceLine = (repo, pr) => `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`;
+
 export function buildDeferredFindingsComment({ repo, pr, entries }) {
   // The body can land on the PR conversation, so neutralize @copilot / /copilot like the sibling PR-surface renderers.
   return sanitizeCopilotSummonTokens([
     // Machine marker: isGateMachineArtifactBody excludes this comment from PR-comment scans.
     DEFERRED_SUMMARY_MARKER,
-    `Gate findings deferred from https://github.com/${repo}/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):`,
+    deferralSourceLine(repo, pr),
     "",
     ...entries.map(formatDeferredFindingEntry),
   ].join("\n"));
@@ -320,7 +323,7 @@ export function buildDeferredFindingsComment({ repo, pr, entries }) {
 // True for a deferral comment body that names `pr` as its source (the first line is the marker, the second names the PR).
 export const isDeferralCommentFromPr = (body, { repo, pr }) => typeof body === "string"
   && body.startsWith(DEFERRED_SUMMARY_MARKER)
-  && body.toLowerCase().includes(`deferred from https://github.com/${repo}/pull/${pr} (`.toLowerCase());
+  && body.split("\n")[1]?.toLowerCase() === deferralSourceLine(repo, pr).toLowerCase();
 
 /**
  * Resolve the comment target for a round's deferred findings. The target is
@@ -363,7 +366,7 @@ const releaseRecovery = (issue, bodyCloses) => (bodyCloses
  * `{ issue, released, reason, recovery }`; it writes nothing when the rewritten body would not resolve to `issue`
  * through the selectPrClosingIssue rule.
  */
-async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, run, editPr = coreEditPr }) {
+async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, run }) {
   const read = () => ghJson(["pr", "view", String(pr), "--repo", repo, "--json", "closingIssuesReferences", "--json", "body"], { env, ghCommand, runChild: run });
   const before = await read();
   if (typeof before?.body !== "string") {
@@ -373,16 +376,17 @@ async function releaseDeferralClosingRef({ repo, pr, issue }, { env, ghCommand, 
   const next = releaseClosingRefs(body, { ownRepo: repo, issue, pr });
   if (next !== body) {
     const left = closingRefs(next, repo);
+    const keptKeyword = next.split("\n").find((line) => detectClosingKeyword(line))?.trim();
     if (left.length > 0 || detectClosingKeyword(next) || selectPrClosingIssue({ body: next }) !== issue) {
       const reason = left.length > 0
         ? `the PR body keeps a closing reference that the release does not rewrite: ${left.map((ref) => `${ref.repo || repo}#${ref.number}`).join(", ")}`
         : detectClosingKeyword(next)
-          ? "the PR body keeps a closing keyword"
+          ? `the PR body keeps a closing keyword: ${keptKeyword ?? "(see the PR body)"}`
           : `the PR body would not hold exactly one Refs slice line for issue ${issue}`;
       return { issue, released: false, reason, recovery: releaseRecovery(issue, true) };
     }
     try {
-      await editPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
+      await coreEditPr({ repo, pr, body: next, addAssignees: [], removeAssignees: [] }, { env, ghCommand, run, currentBody: body });
     } catch (error) {
       return { issue, released: false, reason: error?.message ?? String(error), recovery: releaseRecovery(issue, true) };
     }

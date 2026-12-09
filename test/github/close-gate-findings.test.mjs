@@ -12,6 +12,7 @@ import {
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mjs";
 import { buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -2915,7 +2916,9 @@ async function writePrBodyActFixture(repoRoot, findings, { recordedBody = BODY_O
   if (recordedBody !== null) {
     const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, tmpRoot: "tmp" }));
     await mkdir(path.dirname(contextFile), { recursive: true });
-    await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(recordedBody) }] }), "utf8");
+    const bodyPath = path.join("tmp", `pr-body-${prBodySha256(recordedBody).slice(0, 12)}.md`);
+    await writeFile(path.join(repoRoot, bodyPath), `${recordedBody}\n`, "utf8");
+    await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", path: bodyPath, sha256: prBodySha256(recordedBody) }] }), "utf8");
   }
 }
 
@@ -2939,6 +2942,41 @@ test("a cap-round PR with three prior-ledger pr_body act threads closes them all
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.prBodyActClosed, 3);
       assert.equal(result.unresolvedGateThreadCount, 0);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+const BODY_CLOSING = "pr body at the round-1 verdict\n\nCloses #77";
+const releaseOf = (body) => releaseClosingRefs(body, { ownRepo: REPO, issue: 77, pr: PR });
+
+test("a pr_body act thread stays open while the live body is exactly the deferral release of the recorded body", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(releaseOf(BODY_CLOSING))],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread closes when the live body carries another edit besides the deferral release", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }),
+      livePrBodyEntry(`${releaseOf(BODY_CLOSING)}\n\nNon-goals: none`),
+      postReplyEntry(6100, { id: 7100 }),
+      resolveThreadEntry("THREAD_B0"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 1);
       assert.equal(result.dispositionFailures, undefined);
     },
   ));

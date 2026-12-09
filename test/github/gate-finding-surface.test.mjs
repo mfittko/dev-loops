@@ -25,6 +25,7 @@ import {
   filterTrustedRoundInputs,
   fingerprintFinding,
   isBelowInlineFloor,
+  isDeferralCommentFromPr,
   isDeferredAtRound,
   isFileableDeferral,
   isLocatableFinding,
@@ -1274,6 +1275,17 @@ test("buildDeferredFindingsComment: every entry listed, the PR linked, no issue-
   assert.doesNotThrow(() => guardCommentBodyNoIssuePrIds(body, { ref: "test deferral comment" }));
 });
 
+test("isDeferralCommentFromPr: matches what the builder writes, case-insensitively, on the second line only", () => {
+  const built = buildDeferredFindingsComment({ repo: "o/r", pr: 5, entries: deferralEntries() });
+  assert.equal(isDeferralCommentFromPr(built, { repo: "o/r", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built, { repo: "O/R", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built, { repo: "o/r", pr: 55 }), false);
+  // A bullet of PR 6's deferral comment that quotes PR 5's source line.
+  const quoted = `${buildDeferredFindingsComment({ repo: "o/r", pr: 6, entries: [] })}\n- \`0123456789abcdef\` **low** (\`a\`): quotes deferred from https://github.com/o/r/pull/5 (`;
+  assert.equal(isDeferralCommentFromPr(quoted, { repo: "o/r", pr: 5 }), false);
+  assert.equal(isDeferralCommentFromPr(built.split("\n").slice(1).join("\n"), { repo: "o/r", pr: 5 }), false);
+});
+
 test("buildDeferredFindingsComment: summaries quoting @copilot and /copilot never summon Copilot", () => {
   const body = buildDeferredFindingsComment({
     repo: "o/r",
@@ -1483,7 +1495,8 @@ test("commentDeferredFindings release: a closing keyword the release cannot rewr
   const result = await runDefer(gh);
   assert.equal(editCalls(gh.calls).length, 0);
   assert.equal(result.closingRelationship.released, false);
-  assert.equal(result.closingRelationship.reason, "the PR body keeps a closing keyword");
+  assert.equal(result.closingRelationship.reason, "the PR body keeps a closing keyword: Closes #77_x");
+  assert.match(result.closingRelationship.recovery, /edit-pr\.mjs/);
 });
 
 test("commentDeferredFindings release: a deferral fingerprint missing from the reread throws before any body write", async () => {

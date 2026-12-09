@@ -31,6 +31,9 @@ import { GATE_CONFIG_KEY, isOpenActItem } from "@dev-loops/core/loop/gate-fanin"
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
 Run a closed gate round's THREAD DISPOSITION pass. This helper posts NO review of
@@ -706,6 +709,22 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
   }
 }
 
+// The digest of the recorded pr-body read after the deferral release (ADR 3892) rewrote its single same-repository closing
+// reference; null when the context holds no readable body for `digest` or the body has no single local closing reference.
+// A live body equal to it carries only the tool's own edit, never the judge's PR-body remedy.
+async function readReleasedBodyDigest({ repo, pr, gate }, verdictHead, digest, repoRoot) {
+  try {
+    const context = await readGateContext({ repo, pr, gate, headSha: verdictHead }, { repoRoot });
+    const read = Array.isArray(context?.requiredReads) ? context.requiredReads.find((r) => r?.kind === "pr-body" && r.sha256 === digest) : null;
+    if (typeof read?.path !== "string") return null;
+    const text = await readFile(path.resolve(repoRoot, read.path), "utf8");
+    const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
+    return local.length === 1 ? prBodySha256(releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })) : null;
+  } catch {
+    return null;
+  }
+}
+
 // PR-body act close (GATE-EXEC-THREAD-DISPOSITION): a gate-authored thread whose every marker the judge disposed `act`
 // with remedyKind pr_body closes once the live PR body digest differs from the pr-body digest the gate context recorded at
 // that marker's verdict head. The changed digest is the evidence (ADR 0271); the reply cites both digests and no commit.
@@ -728,11 +747,14 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
         continue;
       }
       const recorded = [];
+      const releasedDigests = [];
       for (const { head: verdictHead, digest: ledgerDigest } of judgement.verdicts) {
         // The disposing ledger's own digest wins; the context path (with its fail-closed refusals) serves only a ledger that recorded none.
         const digest = ledgerDigest ?? (verdictHead ? await readRecordedBodyDigest({ repo, pr, gate, findingsLedger: ledgerPath }, verdictHead, repoRoot) : null);
         if (!digest) throw new Error(`body_read_unrecorded: no pr-body digest is recorded for the verdict head of thread ${thread.threadId} (${verdictHead || "unknown head"}); left open`);
         recorded.push(digest);
+        const released = await readReleasedBodyDigest({ repo, pr, gate }, verdictHead, digest, repoRoot);
+        if (released) releasedDigests.push(released);
       }
       if (liveFailure) throw new Error(liveFailure);
       if (liveDigest === undefined) {
@@ -743,7 +765,7 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
           throw new Error(liveFailure);
         }
       }
-      if (recorded.includes(liveDigest)) continue; // The body edit is not applied yet.
+      if (recorded.includes(liveDigest) || releasedDigests.includes(liveDigest)) continue; // The body edit is not applied yet (the release rewrite alone is not the remedy).
       const summary = escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
       const was = [...new Set(recorded)].map((d) => d.slice(0, 12)).join(", ");
       const message = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
