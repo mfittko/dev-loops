@@ -112,8 +112,11 @@ Optional:
   --retry-pending              Only with --pending. Emits the same stdout units as --pending and
                                retries every one of them, exactly as if each unit name were passed
                                to --retry-crashed. Used by the one replacement pass after a refused
-                               fan-in, only after the join has ended every dispatched unit. Combined with --retry-crashed, the named units must still
-                               be emitted units.
+                               fan-in, only after the join has ended every dispatched unit.
+                               Combined with --retry-crashed, the named units must still be
+                               emitted units. With no prior keyed-plan entry for this gate and
+                               head it refuses with refusal "retry_pending_no_prior_plan" and a
+                               recovery naming loop gate-coordination.
   --carry-forward-plan-file <absolute path>  Resolver output (or its carried array), read from a
                                file (the keyed <gate>-<headSha>.carry-forward-plan.json).
                                Required for a zero-unit pending round; persisted with the
@@ -715,6 +718,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs }, { repoRoot: process.cwd(), config }));
     const receiptTmpRoot = resolveGateArtifactTmpRoot(path.dirname(path.resolve(tmpRoot)));
     const priorEntries = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((entry) => entry !== null && typeof entry === "object") : [];
+    if (retryPending && priorEntries.length === 0) {
+      return finish({ ok: false, refusal: "retry_pending_no_prior_plan", error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing --retry-pending: no prior keyed emit plan entry exists for ${gate} at ${headSha}, so no unit was dispatched to retry`, recovery: `Run loop gate-coordination for a fresh read of this gate and head, then follow its next action instead of retrying every pending unit` }, false);
+    }
     const entryDelivered = async (entry) => {
       const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
       const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;

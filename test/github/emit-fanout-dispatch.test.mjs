@@ -3223,6 +3223,22 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
   });
 });
 
+test("issue 3884: --pending --retry-pending refuses when no prior keyed-plan entry exists", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    plan.units = [];
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const retry = runEmitCli([...round.emitArgs, "--pending", "--retry-pending"], { cwd: repoRoot });
+    assert.equal(retry.status, 1, retry.stderr || retry.stdout);
+    const result = JSON.parse(retry.stdout);
+    assert.equal(result.ok, false);
+    assert.equal(result.refusal, "retry_pending_no_prior_plan");
+    assert.match(result.recovery, /loop gate-coordination/);
+  });
+});
+
 test("issue 3884: --pending keeps a unit pending when no prior plan entry covers its angles", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
