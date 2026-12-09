@@ -129,7 +129,7 @@ Operator focus (GATE-EXEC-OPERATOR-FOCUS): pass the named file unchanged. Step 3
 
 ## Stop conditions
 
-Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; fan-in exits non-zero; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
+Return the typed observation, not the result, when: step 0 finds no dispatch tool (\`FANOUT_UNAVAILABLE\`); the head changed (step 1 or a script); the emitter refuses \`ci_not_green\`; a dispatch fails with a hard 4xx; a join returns \`units_stalled\` or \`round_retired\`; a step 10 stop; gate prior-heads exits non-zero; the judge or \`judge-pass\` fails twice; \`judge-pass\` returns \`humanDecisionRequired\`. A script refusal with a \`recovery\` field runs that command once, then re-runs the refused step once (RECOVERY-COMMAND-REQUIRED); hand the refusal back when the recovery fails, names \`operator\`, or recurs. Never repair a refused step by hand (GATE-EXEC-NO-DEAD-END).
 
 ## Boundary
 
