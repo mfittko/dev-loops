@@ -234,7 +234,7 @@ function normalizeThreadNode(node, bodyMax) {
     commentId,
     bodyCommentId,
     author,
-    // The viewer's own unsubmitted draft: finding markers in it must not suppress findings (#3905).
+    // The viewer's own unsubmitted draft: its finding markers must not suppress findings (gate-review-comment-contract, human-style review).
     ...(rootComment?.pullRequestReview?.state === "PENDING" ? { pendingDraft: true } : {}),
     body: excerptBody(trustedComment?.body, bodyMax),
     isResolved: Boolean(node?.isResolved),
