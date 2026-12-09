@@ -14302,6 +14302,31 @@ test("review gate: a findings_present verdict over only a gate-evidence --findin
   }, { prefix: "dev-loops-upsert-review-only-tooling-present-" });
 });
 
+test("review gate: a clean correctness section beside a gate-evidence finding posts as clean and keeps the roster", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const clean = { angle: "correctness", verdict: "clean", findings: [] };
+    await postNoLedgerReview(tempDir, runChild, [clean, TOOLING_ACT_ANGLE], { verdict: "findings_present", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.match(posted.body, /correctness/);
+  }, { prefix: "dev-loops-upsert-review-clean-angle-tooling-" });
+});
+
+test("review gate: the severity totals and a supplied summary no longer count a dropped gate-evidence finding", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    await postNoLedgerReview(tempDir, runChild, [REAL_ACT_ANGLE, TOOLING_ACT_ANGLE], { findingsSeverityCounts: { medium: 2 } });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /1 angle reviewed; 1 finding /);
+    const only = noLedgerReviewHarness();
+    await postNoLedgerReview(tempDir, only.runChild, [TOOLING_ACT_ANGLE], { verdict: "clean", findingsSummary: "base_stale_integrate_first: no suite ran", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const onlyPosted = JSON.parse(only.calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(onlyPosted.body, /base_stale_integrate_first/);
+    assert.match(onlyPosted.body, /0 findings\./);
+  }, { prefix: "dev-loops-upsert-review-tooling-counts-" });
+});
+
 test("review gate: a ledger whose only finding is gate-evidence renders a coherent verdict and Next action line", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [{ severity: "medium", angle: "gate-evidence", summary: "gate base stale note", files: ["src/db.mjs"], line: 3, judgeDisposition: "act" }], { overallVerdict: "findings_present" });

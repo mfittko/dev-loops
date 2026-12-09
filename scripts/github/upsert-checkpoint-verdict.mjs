@@ -3663,15 +3663,26 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       : (Array.isArray(parsed?.angles) ? parsed.angles : (Array.isArray(parsed?.findings) ? parsed.findings : null));
     // ADR 3905: the review gate leaves the gate's own tooling findings (angle gate-evidence) out of the posted digest, list and act count; the operator gets them.
     let toolingDropped = false;
+    const droppedTooling = [];
     if (isReviewGate && Array.isArray(candidate)) {
       const isTooling = (e) => e?.angle === "gate-evidence";
       for (const e of candidate.filter(isTooling)) {
         for (const f of looksLikePerAngleEntry(e) ? e.findings.map((x) => ({ angle: e.angle, ...x })) : [e]) {
+          droppedTooling.push(f);
           if (!operatorOnly.some((o) => fingerprintFinding(o) === fingerprintFinding(f))) operatorOnly.push(f);
         }
         toolingDropped = true;
       }
       candidate = candidate.filter((e) => !isTooling(e));
+      // The supplied severity totals counted the dropped findings too; take them out so the digest matches what stays.
+      if (options.findingsSeverityCounts) {
+        const counts = { ...options.findingsSeverityCounts };
+        for (const f of droppedTooling) {
+          const sev = normalizeSeverity(f?.severity);
+          if (counts[sev] > 0) counts[sev] -= 1;
+        }
+        options.findingsSeverityCounts = counts;
+      }
     }
     rawFindingsInput = candidate;
     try {
@@ -3681,9 +3692,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // Only tooling findings were given: nothing is left to render, so the free-text summary stands.
     if (!structuredFindings && toolingDropped && candidate.length === 0) {
-      options.findingsSummary ??= "0 findings.";
+      // A supplied summary or --findings-file may carry the dropped tooling text, so neither survives.
+      options.findingsSummary = "0 findings.";
+      options.findingsFile = undefined;
       // Same rule as the ledger path: nothing is left to fix, so findings_present posts as clean.
       if (!options.findingsLedger && options.verdict === "findings_present") options.verdict = "clean";
+    }
+    else if (structuredFindings && toolingDropped && !options.findingsLedger && options.verdict === "findings_present"
+      && structuredFindings.every((a) => a.findings.length === 0 && !(Array.isArray(a.unparseable) && a.unparseable.length > 0))) {
+      // Only clean angle sections remain (the roster stays): nothing is left to read, so a no-ledger findings_present posts as clean. A blocked verdict is untouched.
+      options.verdict = "clean";
     }
     else if (!structuredFindings) {
       throw new Error(`--findings-json "${options.findingsJson}" did not contain any renderable findings (expected a non-empty per-angle array of { angle, findings } entries, or a flat per-finding array of { severity, summary, angle? } entries)`);
@@ -4751,7 +4769,10 @@ function markPendingDraftResult(result, human) {
 async function withReviewSubmitCommand(result, argv, options, { repoRoot = process.cwd() } = {}) {
   if (!PENDING_DRAFT_RESULTS.has(result)) return result;
   const human = PENDING_DRAFT_RESULTS.get(result);
-  const openerPath = human
+  // A supplied --human-opener-file path is the one the submit command reuses.
+  const openerPath = human && options.humanOpenerFile
+    ? path.resolve(options.humanOpenerFile)
+    : human
     ? buildLogPath({ repo: options.repo, pr: options.pr, gate: "review", headSha: result.headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }).replace(/\.json$/u, ".opener.md")
     : undefined;
   const submitCommand = buildReviewSubmitCommand(argv, { cwd: process.cwd(), specRoot: repoRoot, mainRoot: resolveMainWorktreeRoot(repoRoot), openerPath });
