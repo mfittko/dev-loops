@@ -46,6 +46,8 @@ subagent routes them to the orchestrator:
 - Issue creation, through `scripts/github/create-issue.mjs`.
 - Board-item removal, through `scripts/projects/remove-queue-item.mjs` (undo of a wrong queue add only).
 - ADR tripwire waiver, through `scripts/github/waive-adr-tripwire.mjs` (`node <dev-loops-package-root>/cli/index.mjs pr waive-adr-tripwire`).
+- PR close or reopen, through `scripts/github/close-pr.mjs` (reopen undoes a wrong close only).
+- Milestone create or edit, through `scripts/github/milestone.mjs` (main agent only).
 
 <!-- rule: MAIN-AGENT-ORCHESTRATOR-PUSH -->
 `MAIN-AGENT-ORCHESTRATOR-PUSH`: The main agent runs two `git push` forms and no others. The first is `git -C <worktree> push --force-with-lease origin <lane-branch>` after a rebase reconciliation (step 9 of the copilot-pr-followup skill). It targets a lane branch, never the default branch, and uses `--force-with-lease` only. The second is the release tag push of step 2 of the [release runbook](release-runbook.md) and the tag re-cut forms under its "Failure modes". Every other main agent `git push` stays forbidden. Neither form needs a default-branch guard bypass. The Claude Bash gate denies a main agent `git push` that carries a `DEVLOOPS_ALLOW_MAIN=` assignment, `--no-verify` (or a unique git prefix of it) or a `core.hooksPath` override, and where `ensure-worktree` installed it, the `WORKTREE-DEFAULT-BRANCH-GUARD` pre-push hook refuses every other push to the default branch. A checkout without the guard (a `core.hooksPath` already set, a foreign hook, an unresolved base; ADR 0044) has no such refusal. The main agent deny reads the same shell words and has the same limits as `WORKTREE-SUBAGENT-PUSH-GUARD`. The deny reads the managed repo of the session cwd, not a `git -C` target. A stable release tag push follows the operator approval record that the release runbook requires before the tag push. The gate cannot tell a branch name from a tag name, so the `--force-with-lease` limit on a lane branch stays a contract rule.
@@ -53,7 +55,7 @@ subagent routes them to the orchestrator:
 Review-thread unresolve (`scripts/github/unresolve-review-thread.mjs`) is listed under lifecycle. Only the main agent and the `dev-loop` coordinator may run it. The Claude Code Bash hook denies every other agent type. Pi does not restrict non-read-only roles (see `COPILOT-FOLLOWUP-REPLY-RESOLVE-HELPER`).
 
 <!-- rule: RAW-GH-WRAPPER-ONLY -->
-`RAW-GH-WRAPPER-ONLY`: The Bash gate denies, for every actor, each raw `gh` form that has a sanctioned wrapper: the `gh issue` verbs create, edit, close, reopen, view and list, the `gh pr` verb view, and `gh label create`, and for a subagent `gh run rerun`. The main agent keeps raw `gh run rerun`: the Gate evidence recovery of `merge-pr` and a release-run flake have no wrapper. A `--help` form passes. A subagent's raw issue creation is the exception: the subagent external-write deny checks it first and keeps the terminal `SUBAGENT_EXTERNAL_WRITE` stop for every `--repo` value, because issue creation is orchestrator-owned. The deny names the wrapper and its flags as the compliant form. The rows live in `RAW_GH_WRAPPERS` in `packages/core/src/loop/bash-gate-decisions.mjs`, and `SANCTIONED_COMMANDS.rawGh` shows the same rows. A new wrapper adds one row. Issue search for intake dedup uses `gh search issues`, which has no wrapper.
+`RAW-GH-WRAPPER-ONLY`: The Bash gate denies, for every actor, each raw `gh` form that has a sanctioned wrapper: the `gh issue` verbs create, edit, close, reopen, view and list, the `gh pr` verb view, and `gh label create`, and for a subagent `gh run rerun`. The main agent keeps raw `gh run rerun`: the Gate evidence recovery of `merge-pr` and a release-run flake have no wrapper. A `--help` form passes. A subagent's raw issue creation is the exception: the subagent external-write deny checks it first and keeps the terminal `SUBAGENT_EXTERNAL_WRITE` stop for every `--repo` value, because issue creation is orchestrator-owned. The deny names the wrapper and its flags as the compliant form. The rows live in `RAW_GH_WRAPPERS` in `packages/core/src/loop/bash-gate-decisions.mjs`, and `SANCTIONED_COMMANDS.rawGh` shows the same rows. A new wrapper adds one row. The wrappers `close-pr.mjs` and `milestone.mjs` have no row yet: the gate lets their raw `gh pr close` and `gh api` milestone forms through until the hook-deny child of epic 2692 lands. Issue search for intake dedup uses `gh search issues`, which has no wrapper.
 
 Every `ok: true` result of `node <dev-loops-package-root>/cli/index.mjs loop startup` carries an `operatorBriefing` field that points
 to the index and to this section.
@@ -300,7 +302,7 @@ The main agent is **read-only** for every file tracked by the repository. Every
 write, edit, delete, commit, branch, push, and PR lifecycle operation must flow
 through the `dev-loop` async subagent. The exceptions are the orchestrator-owned
 operations in [Sanctioned tooling](#sanctioned-tooling): merge, board status
-transitions, issue creation, board-item removal, and the ADR tripwire waiver. The main agent performs them through their wrappers.
+transitions, issue creation, board-item removal, the ADR tripwire waiver, PR close or reopen, and milestone create or edit. The main agent performs them through their wrappers.
 
 This contract is a hard rule, not a default or guideline. The main agent must
 never rationalize a direct mutation — not because the work is small, not
@@ -315,6 +317,7 @@ because "the user said yes," not because it is running from a worktree.
 - Merge through `scripts/github/merge-pr.mjs` (orchestrator-owned)
 - Board status transitions through `scripts/projects/sync-item-status.mjs` or `scripts/projects/move-queue-item.mjs` (orchestrator-owned)
 - Board-item removal through `scripts/projects/remove-queue-item.mjs` and the ADR tripwire waiver through `scripts/github/waive-adr-tripwire.mjs` (orchestrator-owned)
+- PR close or reopen through `scripts/github/close-pr.mjs` and milestone create or edit through `scripts/github/milestone.mjs` (orchestrator-owned)
 - Issue close through `scripts/github/edit-issue.mjs --state closed [--reason completed|not_planned]` (GitHub API, not file mutations)
 - PR reads through `scripts/github/view-pr.mjs` (read-only GitHub API)
 - PR listing through `gh pr list` and issue search through `gh search issues` (no sanctioned wrapper exists; read-only GitHub API)
