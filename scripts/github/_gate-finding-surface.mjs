@@ -1812,7 +1812,8 @@ export function collectSuppressedFingerprints({ reviews, threads, login }) {
     if (review.author === login) collectFingerprints(review.body, suppressed);
   }
   for (const thread of threads ?? []) {
-    if (thread.author === login) collectFingerprints(thread.body, suppressed);
+    // A pending draft is deleted before the new review lands, so its markers must not suppress.
+    if (thread.author === login && thread.pendingDraft !== true) collectFingerprints(thread.body, suppressed);
   }
   return suppressed;
 }

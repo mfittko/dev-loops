@@ -36,6 +36,9 @@ export const LIST_REVIEW_THREADS_QUERY = [
   "              body",
   "              authorAssociation",
   "              viewerDidAuthor",
+  "              pullRequestReview {",
+  "                state",
+  "              }",
   "              author {",
   "                login",
   "                __typename",
@@ -231,6 +234,8 @@ function normalizeThreadNode(node, bodyMax) {
     commentId,
     bodyCommentId,
     author,
+    // The viewer's own unsubmitted draft: finding markers in it must not suppress findings (#3905).
+    ...(rootComment?.pullRequestReview?.state === "PENDING" ? { pendingDraft: true } : {}),
     body: excerptBody(trustedComment?.body, bodyMax),
     isResolved: Boolean(node?.isResolved),
     isOutdated: Boolean(node?.isOutdated),

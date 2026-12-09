@@ -192,11 +192,11 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        To show the draft on GitHub before the choice, run the poster with `--submit pending --human-opener-file <openerPath>` (no `--interactive-confirm`): it rewrites the own pending draft in place and prints the same `submitCommand`.
        The first run of `submitCommand` previews: it writes nothing and returns `previewSubmit`, `previewBody` and `previewSha256`.
        Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
-       The hash covers the submit mode and the body, so a hash from another mode is refused.
+       `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
        kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.` It refuses with a named recovery on `--auto`, a missing
-       `--interactive-confirm`, a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
+       `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
        unreadable opener file, an opener that holds an HTML comment, declaration, processing instruction (`<?`) or
        block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line, or an unclosed code fence (edit the opener file), no same-head pending draft, or an
        issue/PR reference in the body. With `approve`, explain that the event satisfies

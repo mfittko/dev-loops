@@ -529,7 +529,9 @@ Optional:
                                             every --submit mode: the call writes
                                             nothing and returns action "preview"
                                             with previewSubmit, previewBody and
-                                            previewSha256; rerun with
+                                            previewSha256 (the sha256 of
+                                            the submit mode, a newline and
+                                            previewBody); rerun with
                                             --confirmed-preview <previewSha256>
                                             to submit that mode and body.
                                             Pass it ONLY from the review skill's
@@ -538,11 +540,12 @@ Optional:
                                             it is not a headless bypass and is
                                             refused together with --auto.
   --confirmed-preview <sha256>             SCOPED TO --gate review ONLY. The
-                                            previewSha256 of the previewed body.
+                                            previewSha256, the sha256 of the submit
+                                            mode, a newline and previewBody.
                                             Needs --interactive-confirm, refused
                                             with --auto. The submit mode and body are
-                                            recomputed and submitted only when their
-                                            sha256 (mode, newline, body) matches; a
+                                            recomputed and submitted only when
+                                            that sha256 matches; a
                                             mismatch is refused before any write.
   --human-opener-file <path>               SCOPED TO --gate review ONLY. Human-style
                                             review: the file's content is the visible
@@ -899,7 +902,7 @@ function assertHumanOpenerFlags(options, submit, makeError) {
   const interactiveRecovery = "run the interactive submit choice (--interactive-confirm with --submit comment or approve, never --auto)";
   const refuse = (reason, recovery) => Object.assign(makeError(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
   if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "pass --gate review");
-  if (options.auto) throw refuse("it is refused with --auto.", interactiveRecovery);
+  if (options.auto) throw refuse("it is refused with --auto.", submit === "pending" ? "drop --auto (a pending opener post needs no --interactive-confirm)" : interactiveRecovery);
   // A pending draft is author-only and sends no review event, so the pending opener needs no confirm token (ADR 3905).
   if (submit !== "pending" && options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
   if (submit == null) throw refuse("it requires --submit pending, comment or approve.", interactiveRecovery);

@@ -13906,7 +13906,7 @@ test("parseUpsertCheckpointVerdictCliArgs refuses --human-opener-file combinatio
     try { parseUpsertCheckpointVerdictCliArgs([...base, ...extra]); } catch (e) { error = e; }
     assert.ok(error, extra.join(" "));
     assert.match(error.message, /--human-opener-file refused/);
-    assert.match(error.recovery, /interactive submit choice/);
+    assert.match(error.recovery, extra.includes("pending") ? /drop --auto/ : /interactive submit choice/);
   }
 });
 
@@ -13914,7 +13914,7 @@ const HUMAN_REFUSALS = [
   { name: "no --interactive-confirm", extra: { interactiveConfirm: false }, text: /interactive/i, recovery: /interactive submit choice/ },
   { name: "--auto", extra: { auto: true }, text: /--auto/, recovery: /interactive submit choice/ },
   { name: "no --submit", submit: null, text: /--submit/, recovery: /interactive submit choice/ },
-  { name: "--submit pending with --auto", submit: "pending", extra: { auto: true }, text: /--auto/, recovery: /interactive submit choice/ },
+  { name: "--submit pending with --auto", submit: "pending", extra: { auto: true }, text: /--auto/, recovery: /drop --auto.*needs no --interactive-confirm/ },
   { name: "--submit pending with no own same-head pending draft", submit: "pending", extra: { interactiveConfirm: false }, pending: [], text: /pending/i, recovery: /--submit pending first/ },
   { name: "--submit request-changes", submit: "request-changes", text: /--submit/, recovery: /interactive submit choice/ },
   { name: "--submit discard", submit: "discard", text: /--submit/, recovery: /interactive submit choice/ },
@@ -13954,8 +13954,14 @@ for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~
     }, { prefix: "dev-loops-upsert-human-style-fence-ok-" });
   });
 }
-for (const { name, text, recovery, ...rest } of HUMAN_REFUSALS) {
-  test(`human-style refuses ${name} before any GitHub write, naming its recovery`, async () => {
+// AC row 1: every opener-content refusal also holds for the pending opener post (no --interactive-confirm).
+const isOpenerContentCase = (c) => c.opener !== undefined || c.openerIsDir === true;
+const HUMAN_REFUSAL_RUNS = [
+  ...HUMAN_REFUSALS.map((c) => ({ ...c, label: c.name })),
+  ...HUMAN_REFUSALS.filter(isOpenerContentCase).map((c) => ({ ...c, label: `${c.name} (--submit pending)`, submit: "pending", extra: { interactiveConfirm: false } })),
+];
+for (const { name, label, text, recovery, ...rest } of HUMAN_REFUSAL_RUNS) {
+  test(`human-style refuses ${label} before any GitHub write, naming its recovery`, async () => {
     await withTempDir(async (tempDir) => {
       const { run, calls } = await runHumanStyle(tempDir, rest);
       let error;

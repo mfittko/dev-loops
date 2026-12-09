@@ -237,7 +237,10 @@ pending review per user per PR, whatever head it sits on. When the caller alread
 SAME-HEAD PENDING review, a `--submit comment|request-changes|approve` re-run SUBMITS it via
 `POST /pulls/<pr>/reviews/<id>/events` (mapped event, preserving the pending review's inline
 comments) instead of POSTing a second review; `--submit discard` DELETES it; `--submit pending`
-leaves it in place (a noop). A STALE own pending review on a DIFFERENT head is DELETED before the
+leaves it in place (a noop), except that `--human-opener-file` with `--submit pending` rewrites the
+draft body. A call with `--interactive-confirm` previews first in every mode and writes only after
+the matching `--confirmed-preview` hash, so a `comment|request-changes|approve` re-run with
+`--interactive-confirm` submits no draft before that preview. A STALE own pending review on a DIFFERENT head is DELETED before the
 round creates a fresh review at the current head; with `--interactive-confirm` that delete runs only
 after the previewed body is confirmed with `--confirmed-preview` (ADR 3905). `--submit discard` deletes the caller's own
 pending review regardless of head. The submit path detects the own pending review directly off
@@ -263,7 +266,7 @@ The line stays because the review parser requires it. A body that already carrie
 `--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
 The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
 A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`).
-It returns `action: "preview"`, `previewSubmit` (the submit mode), `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and that body.
+It returns `action: "preview"`, `previewSubmit` (the submit mode), `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and `previewBody`.
 The hash binds the mode, so a hash from a `request-changes` or `discard` preview never confirms an `approve` over the same draft body.
 The same call with `--confirmed-preview <previewSha256>` recomputes the mode and the body and writes only when the hash matches.
 A mismatch is refused before any write, and its `recovery` names the re-run without `--confirmed-preview`.
@@ -279,6 +282,7 @@ counts as `act`: the judge disposed it `act`, or it has no judge disposition (an
 counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
 `pre_approval_gate` keep their inline rules.
 On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
+On the `review` gate, a `findings_present` ledger left with no finding after the `gate-evidence` filter posts as `clean`; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
 The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).
 
 A `--gate review --submit pending` result that leaves a pending draft (`created`, `updated` by the pending opener, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.

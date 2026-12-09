@@ -592,6 +592,20 @@ test("collectSuppressedFingerprints folds OWN-authored markers only, and only at
   assert.deepEqual([...suppressed], ["1111111111111111"]);
 });
 
+test("collectSuppressedFingerprints skips a pending-draft thread and still folds a submitted own thread", () => {
+  const draft = buildFindingMarker({ fp: "4444444444444444", severity: "nice-to-have", angle: "naming", round: 1 });
+  const sent = buildFindingMarker({ fp: "5555555555555555", severity: "nice-to-have", angle: "naming", round: 1 });
+  const suppressed = collectSuppressedFingerprints({
+    reviews: [],
+    threads: [
+      { body: draft, author: "gate-bot", pendingDraft: true },
+      { body: sent, author: "gate-bot" },
+    ],
+    login: "gate-bot",
+  });
+  assert.deepEqual([...suppressed], ["5555555555555555"]);
+});
+
 test("collectVerdictHeadShas: only a genuine verdict header with a parseable reviewed head counts", () => {
   const genuine = renderGateReviewCommentBody({
     gate: "draft_gate",
