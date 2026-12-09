@@ -37,6 +37,7 @@ import {
   isVisibleFinding,
   renderInlineCommentBody,
   resolveGateRound,
+  unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -59,6 +60,15 @@ const PATCH_DB = ["@@ -1,3 +1,5 @@", " line1", "-old line2", "+new line2", "+new
 // ---------------------------------------------------------------------------
 // Fingerprint
 // ---------------------------------------------------------------------------
+
+test("unwrapReviewDetails unwraps only a body that ends with the wrapper", () => {
+  const wrapped = "opener\n\n<details>\n<summary>dev-loops review details</summary>\n\nBODY\n\n</details>";
+  assert.equal(unwrapReviewDetails(wrapped), "BODY");
+  assert.equal(unwrapReviewDetails(`${wrapped}\n`), "BODY");
+  for (const foreign of [`quote\n\n${wrapped.slice(wrapped.indexOf("<details>"))}\n\nmore text`, "<details>\n<summary>dev-loops review details</summary>\n\nBODY"]) {
+    assert.equal(unwrapReviewDetails(foreign), foreign);
+  }
+});
 
 test("fingerprintFinding excludes line: the same file+summary at a shifted line dedupes", () => {
   const a = { files: ["src/a.mjs"], summary: "Missing null check" };
@@ -596,6 +606,20 @@ test("collectSuppressedFingerprints folds OWN-authored markers only, and only at
     login: "gate-bot",
   });
   assert.deepEqual([...suppressed], ["1111111111111111"]);
+});
+
+test("collectSuppressedFingerprints skips a pending-draft thread and still folds a submitted own thread", () => {
+  const draft = buildFindingMarker({ fp: "4444444444444444", severity: "nice-to-have", angle: "naming", round: 1 });
+  const sent = buildFindingMarker({ fp: "5555555555555555", severity: "nice-to-have", angle: "naming", round: 1 });
+  const suppressed = collectSuppressedFingerprints({
+    reviews: [],
+    threads: [
+      { body: draft, author: "gate-bot", pendingDraft: true },
+      { body: sent, author: "gate-bot" },
+    ],
+    login: "gate-bot",
+  });
+  assert.deepEqual([...suppressed], ["5555555555555555"]);
 });
 
 test("collectVerdictHeadShas: only a genuine verdict header with a parseable reviewed head counts", () => {

