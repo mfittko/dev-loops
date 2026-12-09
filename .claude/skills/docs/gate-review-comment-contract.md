@@ -113,7 +113,7 @@ is read from that review body; a verdict posted as an ISSUE comment still valida
 corrected on its own surface (back-compat read).
 
 <!-- rule: GATE-COMMENT-INLINE-LAYOUT -->
-`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The header line reads
+`GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The one exception is the human-lead layout of a pending `--gate review --submit` post for a human author or a failed author read, described in the human-lead paragraph under `GATE-REVIEW-SUBMIT-MODES`. The header line reads
 `**<severity>** · <angle>[, <angle>][ · judge: <disposition>]`. A line of `file:line` references in inline code follows the header when the finding has a file. The body lines are `**Problem:**`
 and `**Fix:**`, each one short statement. The renderer bounds each at a sentence boundary, never
 inside a code span or fence. Supporting reasoning, evidence and the `**Failing case:**` (when the
@@ -267,7 +267,8 @@ counts as `act`). A `defer` or `reject` finding is listed in the report body. `d
 
 A `--gate review --submit pending` result that leaves a pending draft (`created`, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
 `submitCommand` always carries `--require-pending` (`--gate review` only, refused at parse time on any other gate): with it the "no own same-head pending review draft" refusal fires without `--human-opener-file`, so a stale command never creates a second review.
-The poster reads the PR author once on that result. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
+The poster reads the PR author once per `--gate review --submit pending` run, before the inline comments render. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
+On that same pending run, for a human author or a failed read, each inline comment takes the human-lead layout: a hidden `<!-- -->` block holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early), and the first visible line is the lead and the Problem text (`blocking:` for `high`, `suggestion:` for `medium`, `nit:` for `low` and `nit`, `question:` for `question`), followed by the file reference line. `draft_gate`, `pre_approval_gate`, a bot author and every other submit mode keep the header-first layout, and the Phase 4 submit mode does not change a comment already posted.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,
