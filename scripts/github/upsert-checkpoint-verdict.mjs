@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { createHash } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import { buildParseError, formatCliError, isDirectCliRun, parseJsonText, sanitizeCopilotSummonTokens } from "../_core-helpers.mjs";
@@ -60,7 +61,10 @@ import {
   renderVerdictDetailsBlock,
   renderInlineCommentBody,
   resolveGateRound,
+  REVIEW_DETAILS_CLOSE,
+  REVIEW_DETAILS_OPEN,
   submitPendingReview,
+  unwrapReviewDetails,
   updateGateReview,
 } from "./_gate-finding-surface.mjs";
 import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
@@ -520,19 +524,34 @@ Optional:
                                             token for --submit
                                             approve|request-changes|discard
                                             (#1888/#1912). It is also required
-                                            with --human-opener-file.
+                                            with --human-opener-file on comment|approve.
+                                            Alone it only PREVIEWS (ADR 3905): the
+                                            call writes nothing and returns
+                                            action "preview" with previewBody and
+                                            previewSha256; rerun with
+                                            --confirmed-preview <previewSha256>
+                                            to submit that body.
                                             Pass it ONLY from the review skill's
                                             interactive multiple-choice submit
                                             step after a human made the choice;
                                             it is not a headless bypass and is
                                             refused together with --auto.
+  --confirmed-preview <sha256>             SCOPED TO --gate review ONLY. The
+                                            previewSha256 of the previewed body.
+                                            Needs --interactive-confirm, refused
+                                            with --auto. The body is recomputed and
+                                            submitted only when its sha256 matches;
+                                            a mismatch is refused before any write.
   --human-opener-file <path>               SCOPED TO --gate review ONLY. Human-style
-                                            review: submit the own same-head pending
-                                            draft in place with the file's content as
-                                            the visible opener and the draft body in a
-                                            collapsed details block. Requires
-                                            --interactive-confirm and --submit
-                                            comment|approve; refused with --auto, an
+                                            review: the file's content is the visible
+                                            opener and the draft body sits in a
+                                            collapsed details block. With --submit
+                                            pending it rewrites the own same-head
+                                            pending draft in place (no
+                                            --interactive-confirm); with comment|approve
+                                            it submits that draft (requires
+                                            --interactive-confirm; approve rewrites the
+                                            block's Next action line). Refused with --auto, an
                                             opener with an unclosed code fence, an
                                             HTML comment, declaration, processing
                                             instruction (<?) or block tag, or a
@@ -879,9 +898,43 @@ function assertHumanOpenerFlags(options, submit, makeError) {
   const refuse = (reason, recovery) => Object.assign(makeError(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
   if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "pass --gate review");
   if (options.auto) throw refuse("it is refused with --auto.", interactiveRecovery);
-  if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
-  if (submit == null) throw refuse("it requires --submit comment or --submit approve.", interactiveRecovery);
-  if (submit !== "comment" && submit !== "approve") throw refuse(`--submit ${submit} is not supported (only comment or approve).`, interactiveRecovery);
+  // A pending draft is author-only and sends no review event, so the pending opener needs no confirm token (ADR 3905).
+  if (submit !== "pending" && options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.", interactiveRecovery);
+  if (submit == null) throw refuse("it requires --submit pending, comment or approve.", interactiveRecovery);
+  if (submit !== "pending" && submit !== "comment" && submit !== "approve") throw refuse(`--submit ${submit} is not supported (only pending, comment or approve).`, interactiveRecovery);
+}
+// Human-style body (ADR 0335, ADR 3905): the opener, then the mechanical body in a collapsed block.
+// A body that already carries the wrapper is unwrapped first, so a pending re-run and the later submit never nest the block.
+// On approve the block's Next action line says the PR is approved; the line stays because parseGateReviewCommentBody requires it.
+function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
+  let inner = unwrapReviewDetails(body);
+  const at = inner.lastIndexOf("**Next action:**");
+  if (approve && at >= 0) {
+    const eol = inner.indexOf("\n", at);
+    inner = `${inner.slice(0, at)}**Next action:** none; the reviewer approved this PR.${eol < 0 ? "" : inner.slice(eol)}`;
+  }
+  return `${opener}\n\n${REVIEW_DETAILS_OPEN}${inner}${REVIEW_DETAILS_CLOSE}\n`;
+}
+// ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
+// The same call plus --confirmed-preview <sha256> submits only when the recomputed body still hashes to that value.
+function previewOrConfirm(options, body, baseResult) {
+  const previewSha256 = createHash("sha256").update(body ?? "").digest("hex");
+  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewBody: body ?? "", previewSha256 };
+  if (options.confirmedPreview !== previewSha256) {
+    const recovery = "rerun without --confirmed-preview to print the current body and its previewSha256, then confirm that hash";
+    throw Object.assign(new Error(`--confirmed-preview refused: the hash does not match the body that would be submitted now. Recovery: ${recovery}.`), { recovery });
+  }
+  return null;
+}
+// --confirmed-preview carries the hash of a previewed body, so it only means something next to --interactive-confirm.
+function assertConfirmedPreviewFlags(options, makeError) {
+  if (options.confirmedPreview === undefined) return;
+  const recovery = "run the interactive submit choice without --confirmed-preview first (--interactive-confirm, never --auto), then rerun with the printed previewSha256";
+  const refuse = (reason) => Object.assign(makeError(`--confirmed-preview refused: ${reason} Recovery: ${recovery}.`), { recovery });
+  if (options.gate !== "review") throw refuse("it is scoped to --gate review.");
+  if (options.auto) throw refuse("it is refused with --auto.");
+  if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.");
+  if (!/^[0-9a-f]{64}$/u.test(options.confirmedPreview)) throw refuse("the value must be the 64-character sha256 that the preview printed.");
 }
 
 export function parseUpsertCheckpointVerdictCliArgs(argv) {
@@ -912,6 +965,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       auto: { type: "boolean" },
       "interactive-confirm": { type: "boolean" },
       "human-opener-file": { type: "string" },
+      "confirmed-preview": { type: "string" },
       "require-pending": { type: "boolean" },
       "spec-authority": { type: "string" },
       "judge-spec-source": { type: "string" },
@@ -1130,6 +1184,10 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
       options.humanOpenerFile = requireTokenValue(token, parseError).trim();
       continue;
     }
+    if (token.name === "confirmed-preview") {
+      options.confirmedPreview = requireTokenValue(token, parseError).trim().toLowerCase();
+      continue;
+    }
     if (token.name === "require-pending") {
       options.requirePending = true;
       continue;
@@ -1245,6 +1303,7 @@ export function parseUpsertCheckpointVerdictCliArgs(argv) {
   // review skill's interactive multiple-choice.
   // Human-style refusals come first so they carry the human-style wording and a `recovery`.
   if (options.humanOpenerFile !== undefined) assertHumanOpenerFlags(options, options.submit, (message) => parseError(message));
+  assertConfirmedPreviewFlags(options, (message) => parseError(message));
   if (options.gate === "review" && options.auto && options.submit !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(options.submit)) {
     throw parseError(
       `--submit ${options.submit} is not allowed with --auto (headless review runs may only leave a review pending or submit it as a comment); approve/request-changes/discard are reachable only via the interactive submit choice.`,
@@ -3053,6 +3112,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   const readHumanAuthor = () => humanAuthorRead ??= runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild })
     .then(({ author }) => author?.is_bot !== true, () => true);
   // Human-style review: fail closed before any GitHub call, each refusal naming its recovery.
+  assertConfirmedPreviewFlags(options, (message) => new Error(message));
   let humanOpener;
   if (options.humanOpenerFile !== undefined) {
     const refuse = (reason, recovery) => Object.assign(new Error(`--human-opener-file refused: ${reason} Recovery: ${recovery}.`), { recovery });
@@ -3458,9 +3518,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // withheld-tier coverage check and resolveFindingSurface so the file is
   // read once.
   let unjudgedLedgerFindings = [];
+  // ADR 3905: on the review gate the gate's own tooling findings (angle gate-evidence) go to the operator only, so they reach no review surface, digest or act count.
+  let operatorOnly = [];
   if (options.findingsLedger) {
     preloadedFindingsLedger ??= await loadMatchingFindingsLedger(options, canonicalHeadSha);
     assertJudgeSpecSourceMatchesLedger(options, preloadedFindingsLedger.findings ?? []);
+    if (isReviewGate) {
+      operatorOnly = (preloadedFindingsLedger.findings ?? []).filter((f) => f?.angle === "gate-evidence");
+      if (operatorOnly.length > 0) preloadedFindingsLedger = { ...preloadedFindingsLedger, findings: preloadedFindingsLedger.findings.filter((f) => !operatorOnly.includes(f)) };
+    }
     // A fan-out draft or pre-approval round ran a judge, so the act list must come from judge-enriched data:
     // a ledger finding without a disposition is pre-judge, and only an enriched --findings-json can stand in.
     // The angle checks, tick and recorded marker all key on options.executionMode, so a ledger-declared
@@ -4110,26 +4176,24 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { recovery: "post --submit pending first, then run the interactive submit choice" },
       );
     }
+    // The confirm token previews first (ADR 3905): approve, request-changes, discard and a human-style comment submit only after the previewed hash comes back.
+    const needsPreview = options.interactiveConfirm === true && (["approve", "request-changes", "discard"].includes(reviewSubmitMode) || (reviewSubmitMode === "comment" && humanOpener !== undefined));
     if (reviewSubmitMode === "discard") {
       // Discard deletes the caller's own pending review (any head); with none
       // present it is a no-op (nothing to delete) and must NOT fall through to
       // create one.
       if (ownPending) {
+        const preview = needsPreview ? previewOrConfirm(options, ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+        if (preview) return preview;
         await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id }, gh);
       }
       return { ...baseResult, action: ownPending ? "discarded" : "noop", commentId: ownPending ? ownPending.id : null };
     }
     if (ownPending && ownPending.sameHead) {
-      // Leave pending: keep the author-only same-head draft in place (noop).
-      if (reviewSubmitMode === "pending") {
-        return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
-      }
-      // comment | request-changes | approve: submit the existing same-head
-      // pending review via /events with the mapped event, preserving its inline
-      // comments.
+      // comment | request-changes | approve (and the pending opener) act on the existing same-head pending review.
       let wrappedBody;
       if (humanOpener !== undefined) {
-        wrappedBody = `${humanOpener}\n\n<details>\n<summary>dev-loops review details</summary>\n\n${ownPending.body}\n\n</details>\n`;
+        wrappedBody = wrapHumanReviewBody(humanOpener, ownPending.body, { approve: reviewSubmitMode === "approve" });
         try {
           guardCommentBodyNoIssuePrIds(wrappedBody, { ref: "human-style review body", allowedRefs: options.allowedRefs });
         } catch (error) {
@@ -4139,6 +4203,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
           throw Object.assign(new Error(`--human-opener-file refused: ${error.message} Recovery: ${recovery}.`), { recovery });
         }
       }
+      if (reviewSubmitMode === "pending") {
+        // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).
+        if (wrappedBody === undefined) {
+          return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
+        }
+        const updated = await updateGateReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id, body: wrappedBody, allowedRefs: options.allowedRefs }, gh);
+        return markPendingDraftResult({ ...baseResult, action: "updated", commentId: updated.reviewId ?? ownPending.id, ...((updated.reviewUrl ?? ownPending.commentUrl) ? { commentUrl: updated.reviewUrl ?? ownPending.commentUrl } : {}) }, await readHumanAuthor());
+      }
+      const preview = needsPreview ? previewOrConfirm(options, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+      if (preview) return preview;
       const submitted = await submitPendingReview(
         { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode), body: wrappedBody },
         gh,
@@ -4263,6 +4337,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
         executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
         ...findingSurfaceFields,
+        ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
         ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
         ...(specAuthority ? { specAuthority } : {}),
       };
@@ -4558,6 +4633,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
     executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
     ...findingSurfaceFields,
+    ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
     ...(isReviewGate ? { submit: reviewSubmitMode } : {}),
     ...(options.inlineReason ? { inlineReason: options.inlineReason } : {}),
     ...(warning ? { warning } : {}),
@@ -4583,11 +4659,11 @@ export function buildInlineExecutionWarning(result, options) {
   return reason.length > 0 ? `${base} Reason: ${reason}` : base;
 }
 const SUBMIT_COMMAND_DROPPED_FLAGS = new Set(["--auto", "--silent", "-s"]);
-const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields"]);
+const SUBMIT_COMMAND_DROPPED_VALUE_FLAGS = new Set(["--submit", "--jq", "--fields", "--human-opener-file", "--confirmed-preview"]);
 const SUBMIT_COMMAND_PATH_FLAGS = new Set(["--findings-file", "--findings-json", "--findings-ledger", "--operator-focus-file", "--converged-json", "--size-budget-json", "--spec-authority", "--context-tmp-root"]);
 
 // The other string options. Their separate value token is kept verbatim, even when it looks like a flag.
-const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--human-opener-file", "--judge-spec-source", "--judge-unavailable-reason"]);
+const SUBMIT_COMMAND_KEPT_VALUE_FLAGS = new Set(["--repo", "--pr", "--gate", "--head-sha", "--verdict", "--findings-summary", "--next-action", "--findings-severity-counts", "--execution-mode", "--inline-reason", "--allowed-refs", "--judge-spec-source", "--judge-unavailable-reason"]);
 
 // The Phase 4 re-run of a pending review: the poster's own argv without the output and mode flags, path values made absolute, and the human-style or plain comment submit as the tail. A relative --spec-authority resolves against specRoot, as the poster resolves it.
 export function buildReviewSubmitCommand(argv, { cwd, specRoot = cwd, mainRoot, openerPath }) {
