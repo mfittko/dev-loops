@@ -1284,6 +1284,9 @@ test("isDeferralCommentFromPr: matches what the builder writes, case-insensitive
   const quoted = `${buildDeferredFindingsComment({ repo: "o/r", pr: 6, entries: [] })}\n- \`0123456789abcdef\` **low** (\`a\`): quotes deferred from https://github.com/o/r/pull/5 (`;
   assert.equal(isDeferralCommentFromPr(quoted, { repo: "o/r", pr: 5 }), false);
   assert.equal(isDeferralCommentFromPr(built.split("\n").slice(1).join("\n"), { repo: "o/r", pr: 5 }), false);
+  // A comment edited in the web UI is stored with CRLF line endings.
+  assert.equal(isDeferralCommentFromPr(built.replaceAll("\n", "\r\n"), { repo: "o/r", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built.replaceAll("\n", "\r\n"), { repo: "o/r", pr: 6 }), false);
 });
 
 test("buildDeferredFindingsComment: summaries quoting @copilot and /copilot never summon Copilot", () => {

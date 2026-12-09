@@ -13,6 +13,7 @@ import {
 } from "../../scripts/github/close-gate-findings.mjs";
 import { buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -2913,6 +2914,13 @@ async function writePrBodyActFixture(repoRoot, findings, { recordedBody = BODY_O
   const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
   await mkdir(findingsDir, { recursive: true });
   await writeFile(path.join(findingsDir, `draft_gate-${verdictHead}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", ...(ledgerDigest ? { prBodySha256: ledgerDigest } : {}), findings }), "utf8");
+  // write-gate-context retains each round's body at a digest-keyed path that a same-head rebuild leaves in place.
+  for (const body of [recordedBody, ledgerBody]) {
+    if (body === null) continue;
+    const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(body).slice(0, 12)}.md` }));
+    await mkdir(path.dirname(keyed), { recursive: true });
+    await writeFile(keyed, `${body}\n`, "utf8");
+  }
   if (recordedBody !== null) {
     const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, tmpRoot: "tmp" }));
     await mkdir(path.dirname(contextFile), { recursive: true });
@@ -2960,6 +2968,38 @@ test("a pr_body act thread stays open while the live body is exactly the deferra
       assert.equal(result.prBodyActClosed, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
       assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open after a same-head context rebuild rewrote the pr-body read with the released body", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  const released = releaseOf(BODY_CLOSING);
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(released)],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING, ledgerBody: BODY_CLOSING }); // The disposing ledger recorded the digest.
+      const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp" }));
+      await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(released) }] }), "utf8");
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open with a body_read_unrecorded failure when the digest-keyed pr-body file is missing", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) })],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      await rm(path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_CLOSING).slice(0, 12)}.md` })));
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.match(result.dispositionFailures[0].error, /^body_read_unrecorded/);
     },
   ));
 });
@@ -3144,6 +3184,8 @@ test("a merged thread whose pr_body markers sit at two verdict heads stays open 
       const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head2, tmpRoot: "tmp" }));
       await mkdir(path.dirname(contextFile), { recursive: true });
       await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(BODY_NEW) }] }), "utf8"); // Round 2: body unchanged since.
+      const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head2, tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_NEW).slice(0, 12)}.md` }));
+      await writeFile(keyed, `${BODY_NEW}\n`, "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.prBodyActClosed, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
@@ -3260,6 +3302,10 @@ test("a pr_body act thread closes when run from the reviewed worktree that holds
       const contextFile = path.join(worktree, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp" }));
       await mkdir(path.dirname(contextFile), { recursive: true });
       await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(BODY_OLD) }] }), "utf8");
+      // The retained body sits under the main-anchored tmp root, like the ledger.
+      const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_OLD).slice(0, 12)}.md` }));
+      await mkdir(path.dirname(keyed), { recursive: true });
+      await writeFile(keyed, `${BODY_OLD}\n`, "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot: worktree });
       assert.equal(result.prBodyActClosed, 1);
       assert.equal(result.dispositionFailures, undefined);

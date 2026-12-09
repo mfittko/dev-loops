@@ -323,7 +323,7 @@ export function buildDeferredFindingsComment({ repo, pr, entries }) {
 // True for a deferral comment body that names `pr` as its source (the first line is the marker, the second names the PR).
 export const isDeferralCommentFromPr = (body, { repo, pr }) => typeof body === "string"
   && body.startsWith(DEFERRED_SUMMARY_MARKER)
-  && body.split("\n")[1]?.toLowerCase() === deferralSourceLine(repo, pr).toLowerCase();
+  && body.split(/\r?\n/)[1]?.toLowerCase() === deferralSourceLine(repo, pr).toLowerCase();
 
 /**
  * Resolve the comment target for a round's deferred findings. The target is
