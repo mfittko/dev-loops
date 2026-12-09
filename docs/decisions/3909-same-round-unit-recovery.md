@@ -1,8 +1,10 @@
-# 3884. The gate coordinator replaces a blocked, result-less or receipt-less unit in the same round
+# 3909. The gate coordinator replaces a blocked, result-less or receipt-less unit in the same round
 
 ## Status
 
-Accepted — 2026-12-09 (https://github.com/mfittko/dev-loops/issues/3884)
+Accepted — 2026-12-09 (https://github.com/mfittko/dev-loops/pull/3909)
+
+Amends [3884](./3884-pi-reviewer-denial-blocked-result.md) for D-C: a receipt-less unit and a blocked or result-less unit are replaced in the same round.
 
 ## Context
 
