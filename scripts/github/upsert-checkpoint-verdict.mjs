@@ -2545,19 +2545,21 @@ async function postSkipNoteForRound({ options, headSha, hasLedger, post = true }
     // fall past the default 200-char listing excerpt, so widen the excerpt.
     const fetched = await fetchAllReviewThreadsWithSkips({ repo: options.repo, pr: options.pr }, { ...gh, bodyMax: MERGED_THREAD_BODY_MAX });
     skipped = fetched.skipped.filter((entry) => !entry.isResolved);
-    read = { login, reviews, issueComments, threads: fetched.threads };
+    read = { login, reviews, issueComments, threads: fetched.threads, skipped };
   } catch (error) {
     // Ledger rounds need these reads, so their failure stays fatal as before; otherwise the note is best-effort.
     if (hasLedger) throw error;
     return null;
   }
-  if (!post) return read;
+  if (post) await postSkipNoteFromRead({ options, headSha, read }, gh);
+  return read;
+}
+async function postSkipNoteFromRead({ options, headSha, read }, gh) {
   try {
-    await postUntrustedSkipNote({ repo: options.repo, pr: options.pr, headSha, skipped, issueComments: read.issueComments, login: read.login }, gh);
+    await postUntrustedSkipNote({ repo: options.repo, pr: options.pr, headSha, skipped: read.skipped, issueComments: read.issueComments, login: read.login }, gh);
   } catch (error) {
     process.stderr.write(`warning: could not post the untrusted-comments note: ${error.message}\n`);
   }
-  return read;
 }
 async function resolveFindingSurface({ options, headSha, repoRoot, isUpdate, preloadedLedger, inlineSeverityFloor, blockingSeverities = [], roundRead }, gh) {
   // The withheld-tier coverage check above already loaded and validated this
@@ -4197,6 +4199,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       submit: reviewSubmitMode,
       executionMode: options.executionMode ?? DEFAULT_EXECUTION_MODE,
       blockCleanOnFindingSeverities: activeGateConfig.blockCleanOnFindingSeverities,
+      ...(operatorOnly.length > 0 ? { operatorOnly } : {}),
       ...(findingsLedgerWarning ? { findingsLedgerWarning } : {}),
     };
     if ((humanOpener !== undefined || options.requirePending) && !ownPending?.sameHead) {
@@ -4265,8 +4268,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rendered, since the body carries the round number, the body-filed findings,
   // and the reduced per-angle digest that depends on them.
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
-  // A preview call (--interactive-confirm without --confirmed-preview) writes nothing, so it reads the round but posts no untrusted-comments note.
-  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: !(needsPreview && options.confirmedPreview === undefined) }, gh);
+  // A --interactive-confirm call reads the round but posts the untrusted-comments note only after previewOrConfirm accepts the hash, so a refusal writes nothing.
+  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: !needsPreview }, gh);
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4314,6 +4317,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   if (needsPreview) {
     const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
     if (preview) return preview;
+    if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   }
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
@@ -4351,6 +4355,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // Validate every live checklist against its dry-run first, so a concurrent row change refuses before any body write.
   for (const write of pendingTickWrites) await write(true);
   for (const write of pendingTickWrites) await write();
+  // The stale pending draft is deleted after the confirmed preview (ADR 3905), so no preview call writes, and before the submitted-review update, whose early returns must not leave it behind.
+  if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   const findingSurfaceFields = findingSurface
     ? {
         round: findingSurface.round,
@@ -4415,8 +4421,6 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         ...(verificationWarning ? { verificationWarning } : {}),
       };
   }
-  // The stale pending draft is deleted only after the confirmed preview (ADR 3905), so no preview call writes.
-  if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   const desiredExecutionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   const compositionResultFields = checkpointComposition
     ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers }

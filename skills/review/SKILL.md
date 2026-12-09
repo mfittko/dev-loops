@@ -223,7 +223,7 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        own pending draft (`DELETE /pulls/<pr>/reviews/<id>`), leaving no review.
      `--interactive-confirm` records the human's choice in this prompt;
      approve/request-changes/discard fail closed without it and refuse headless
-     execution, including `--auto` with the token. With the token and no `--confirmed-preview`, every submit mode only previews:
+     execution, including `--auto` with the token. With the token and no `--confirmed-preview`, every submit mode only previews (`--submit discard` with no own pending draft returns `noop` and writes nothing):
      show `previewBody` (for discard, the draft that would be deleted) in the question, then re-run the same mode with `--confirmed-preview <previewSha256>` after the operator confirms. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
    - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
@@ -235,6 +235,7 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
      and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
      or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
      (add it to the bot command); only a mechanical comment drops it.
+     A draft that carries the pending opener stays human-style: approve and comment keep `--human-opener-file <openerPath>`, and a mechanical mode needs Discard and a fresh `--submit pending` first.
    - **`--auto`/headless:** the coordinator posts `--submit comment --auto`; no prompt runs.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate

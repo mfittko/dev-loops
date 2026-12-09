@@ -14039,8 +14039,12 @@ for (const { name, submit, extra } of [
       assert.equal(done.action, submit === "discard" ? "discarded" : "submitted");
       const [write] = writeCalls(calls);
       // Without an opener the draft body is submitted unchanged; with one the submitted body is the previewed wrapper.
-      if ("humanOpenerFile" in extra) assert.equal(preview.previewBody, HUMAN_PENDING_BODY);
-      else assert.equal(JSON.parse(write.stdinText).body, preview.previewBody);
+      if ("humanOpenerFile" in extra) {
+        assert.equal(preview.previewBody, HUMAN_PENDING_BODY);
+        // request-changes sends no body, so GitHub keeps the previewed draft body; discard deletes the previewed review id.
+        if (submit === "discard") assert.ok(write.args.includes("DELETE") && write.args.includes("repos/owner/repo/pulls/17/reviews/8001"));
+        else assert.equal(JSON.parse(write.stdinText).body, undefined);
+      } else assert.equal(JSON.parse(write.stdinText).body, preview.previewBody);
     }, { prefix: "dev-loops-upsert-preview-" });
   });
 }
@@ -14169,6 +14173,73 @@ test("a --interactive-confirm preview call posts no untrusted-comments note; the
     assert.equal(done.action, "created");
     assert.equal(confirm.notes.length, 1);
   }, { prefix: "dev-loops-upsert-preview-note-" });
+});
+
+test("a stale --confirmed-preview hash on the create path is refused before the untrusted-comments note, with its recovery and zero writes", async () => {
+  await withTempDir(async (tempDir) => {
+    const stale = noLedgerReviewHarness({ threads: [UNTRUSTED_THREAD] });
+    let error;
+    try { await postNoLedgerReview(tempDir, stale.runChild, [REAL_ACT_ANGLE], { submit: "approve", interactiveConfirm: true, confirmedPreview: "0".repeat(64) }); } catch (e) { error = e; }
+    assert.ok(error, "expected a refusal");
+    assert.match(error.recovery, /rerun without --confirmed-preview/);
+    assert.equal(stale.notes.length, 0);
+    assert.equal(writeCalls(stale.calls).length, 0);
+  }, { prefix: "dev-loops-upsert-preview-stale-note-" });
+});
+
+test("review gate: a flat --findings-json array routes its gate-evidence finding to operatorOnly and keeps the correctness finding", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const flat = [
+      { severity: "medium", angle: "gate-evidence", summary: "flat gate base stale note", judgeDisposition: "act" },
+      { severity: "medium", angle: "correctness", summary: "flat real act finding text", judgeDisposition: "act" },
+    ];
+    const result = await postNoLedgerReview(tempDir, runChild, flat);
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.doesNotMatch(`${posted.body}\n${JSON.stringify(posted.comments ?? [])}`, /flat gate base stale note/);
+    assert.match(`${posted.body}\n${JSON.stringify(posted.comments ?? [])}`, /flat real act finding text/);
+    assert.equal(result.operatorOnly.length, 1);
+    assert.equal(result.operatorOnly[0].summary, "flat gate base stale note");
+  }, { prefix: "dev-loops-upsert-review-flat-operator-only-" });
+});
+
+test("review gate: a round with only a gate-evidence finding and no --findings-summary posts the 0 findings. summary", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [TOOLING_ACT_ANGLE], { verdict: "clean", findingsSummary: undefined, findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /0 findings\./);
+    assert.doesNotMatch(posted.body, /gate base stale note/);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-only-tooling-nosummary-" });
+});
+
+test("review gate: a same-head --submit pending re-run over an own draft still returns the gate-evidence finding as operatorOnly", async () => {
+  await withTempDir(async (tempDir) => {
+    const finding = { severity: "medium", angle: "gate-evidence", summary: "gate base stale note", files: ["src/db.mjs"], line: 3, judgeDisposition: "act" };
+    const { call } = await runHumanStyle(tempDir, { submit: "pending", findings: [finding], ledger: { overallVerdict: "findings_present" }, extra: { interactiveConfirm: false, humanOpenerFile: undefined, judgeSpecSource: "issue" } });
+    const result = await call();
+    assert.equal(result.action, "noop");
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-pending-operator-only-" });
+});
+
+test("review gate: a stale own pending draft is deleted after the confirm even when an own same-head submitted review is the surface", async () => {
+  await withTempDir(async (tempDir) => {
+    const { ledgerPath, body } = await createReviewGateAndCaptureBody(tempDir, { nextAction: "none — informational review, no re-gate required" });
+    const submitted = seededSubmittedReview({ id: 980, body });
+    const stalePending = { id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" };
+    const { runChild, calls } = makeGhMock([
+      ...reviewGateFindingSurfaceEntries({ files: null, pendingReviews: [stalePending, submitted], reviews: [submitted], submittedReviews: [submitted] }),
+      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
+    ]);
+    const result = await upsertCheckpointVerdict({
+      repo: "owner/repo", pr: 17, gate: "review", headSha: SINGLE_SURFACE_HEAD, nextAction: "none — informational review, no re-gate required",
+      findingsLedger: ledgerPath, executionMode: "fanout_fanin", submit: "comment",
+    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+    assert.equal(result.action, "noop");
+    assert.ok(calls.some((c) => c.args.includes("DELETE") && c.args.includes("repos/owner/repo/pulls/17/reviews/7777")), "expected a DELETE of the stale pending draft");
+  }, { prefix: "dev-loops-upsert-review-stale-pending-submitted-" });
 });
 
 for (const { name, submit, opener, expectedAction } of [

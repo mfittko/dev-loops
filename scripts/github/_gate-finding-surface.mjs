@@ -1313,8 +1313,11 @@ export const REVIEW_DETAILS_OPEN = "<details>\n<summary>dev-loops review details
 export const REVIEW_DETAILS_CLOSE = "\n\n</details>";
 // The mechanical body inside the wrapper; a body without the wrapper is returned as it is. The opener cannot hold `<details>` (ADR 3905), so the first wrapper and the last close are the wrapper's own.
 export function unwrapReviewDetails(body) {
+  // Only a body that ends with the close marker is wrapped, so a manual draft that quotes a wrapped review and adds text after it stays foreign (GATE-REVIEW-SUBMIT-MODES).
+  const trimmed = body.trimEnd();
+  if (!trimmed.endsWith(REVIEW_DETAILS_CLOSE)) return body;
   const start = body.indexOf(REVIEW_DETAILS_OPEN);
-  const end = body.lastIndexOf(REVIEW_DETAILS_CLOSE);
+  const end = trimmed.length - REVIEW_DETAILS_CLOSE.length;
   return start >= 0 && end >= start + REVIEW_DETAILS_OPEN.length ? body.slice(start + REVIEW_DETAILS_OPEN.length, end) : body;
 }
 

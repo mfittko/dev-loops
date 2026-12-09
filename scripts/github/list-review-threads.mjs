@@ -76,7 +76,8 @@ Output (stdout, JSON):
   { "ok": true, "repo": "owner/name", "pr": N, "threads": [
     { "threadId": "...", "trusted": true, "commentId": N|null, "author": "..."|null,
       "bodyCommentId": N|null, "body": "...", "isResolved": bool, "isOutdated": bool,
-      "path": "..."|null, "line": N|null }, ...
+      "path": "..."|null, "line": N|null,
+      "pendingDraft": true (only on a thread of the viewer's own PENDING draft) }, ...
   ], "skippedUntrusted": [ { "threadId": "...", "authors": [...], "isResolved": bool, "remedy": "..." } ] }
   commentId and author belong to the root (first) comment, the reply target; body is the
   first trusted comment's text; bodyCommentId is the id of that trusted comment. "trusted": true is the ingestion marker consumers require.

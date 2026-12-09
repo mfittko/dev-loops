@@ -36,6 +36,7 @@ import {
   isVisibleFinding,
   renderInlineCommentBody,
   resolveGateRound,
+  unwrapReviewDetails,
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
@@ -53,6 +54,15 @@ const PATCH_DB = ["@@ -1,3 +1,5 @@", " line1", "-old line2", "+new line2", "+new
 // ---------------------------------------------------------------------------
 // Fingerprint
 // ---------------------------------------------------------------------------
+
+test("unwrapReviewDetails unwraps only a body that ends with the wrapper", () => {
+  const wrapped = "opener\n\n<details>\n<summary>dev-loops review details</summary>\n\nBODY\n\n</details>";
+  assert.equal(unwrapReviewDetails(wrapped), "BODY");
+  assert.equal(unwrapReviewDetails(`${wrapped}\n`), "BODY");
+  for (const foreign of [`quote\n\n${wrapped.slice(wrapped.indexOf("<details>"))}\n\nmore text`, "<details>\n<summary>dev-loops review details</summary>\n\nBODY"]) {
+    assert.equal(unwrapReviewDetails(foreign), foreign);
+  }
+});
 
 test("fingerprintFinding excludes line: the same file+summary at a shifted line dedupes", () => {
   const a = { files: ["src/a.mjs"], summary: "Missing null check" };
