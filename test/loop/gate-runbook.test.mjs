@@ -226,7 +226,7 @@ test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pas
   assert.match(usageOf("scripts/loop/judge-pass.mjs").text, /humanDecisionRequired/);
   assert.match(runbook, /PJ="\$\(dev-loops-run --repo-root "\$W" cli\/index\.mjs gate prior-heads --repo "\$R" --pr "\$N" --gate "\$GATE" --head-sha "\$H"\)"/);
   assert.match(runbook, /PRIORS="\$\(jq -r '\.priorHeads\[\]' <<<"\$PJ"\)"; PREV="\$\(jq -r '\.priorHeads\[-1\] \/\/ empty' <<<"\$PJ"\)"/);
-  assert.match(runbook, /fan-in exits non-zero; gate prior-heads exits non-zero;/);
+  assert.match(runbook, /a step 10 stop; gate prior-heads exits non-zero;/);
   assert.doesNotMatch(runbook, /dispatch arguments/);
   assert.match(runbook, /--prior-approvals "\$W\/tmp\/gate-judge\/\$SLUG\/pr-\$N\/\$GATE-<head>\/approvals\.json"` for the latest head in `\$PRIORS` whose file exists\. When none exists \(fresh approval chain\) omit it and the `--changed-paths`\/`--coverage-map` pair/);
   assert.match(runbook, /`--changed-paths <file> --coverage-map <file>` together/);
@@ -399,8 +399,15 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
   assert.match(runbook, /GATE-EXEC-HARNESS-JOIN/);
 });
 
-test("issue 3884: a blocked or result-less unit refused by fan-in stops as units_stalled with the step 7 retry recovery and no verdict", () => {
-  assert.match(runbook, /A refusal for a `blocked` unit artifact or a unit with no result stops with `units_stalled` \(GATE-EXEC-HARNESS-JOIN\): name the unit in `missing`, keep the finished siblings, post no verdict; step 7 `--pending --retry-crashed <unit>` resumes it\. A unit with a newer terminal artifact but no matching pull receipt stops the same way; its recovery is the v1.2.0 slice\./);
+test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
+  const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
+  assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
+  assert.match(step, /starts one replacement pass \(GATE-EXEC-HARNESS-JOIN\)/);
+  assert.match(step, /A non-zero exit of that emission stops with `units_stalled`, the first refusal, `missing` empty\./);
+  assert.match(step, /A second refusal stops with `units_stalled`; `missing` names each stdout unit of the replacement emission/);
+  assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, steps 8 and 9 for its stdout `units`, then fan-in again with its `count`/);
+  assert.match(step, /The siblings stay `resumed: true`; post no verdict between\./);
+  assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
 
 test("AC6: the USAGE, CLI description and changelog call the output a pinned projection, never compiled or generated", () => {

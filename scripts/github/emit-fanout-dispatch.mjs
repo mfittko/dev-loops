@@ -12,7 +12,7 @@ import { parseCliTokens } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, materializationHash, workOrderDigest, writeExecutionIndex } from "./_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, materializationHash, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "./_work-order-protocol.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -26,7 +26,7 @@ import { preFanoutCiObservation } from "../loop/_coordinator-handback.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mjs";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mjs";
 
-const USAGE = `Usage: emit-fanout-dispatch.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--pending [--retry-crashed <unit>]...] [--operator-focus-file <path>] [--ci-file <path>] [--tmp-root <path>] [--help]
+const USAGE = `Usage: emit-fanout-dispatch.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha> [--pending [--retry-pending] [--retry-crashed <unit>]...] [--operator-focus-file <path>] [--ci-file <path>] [--tmp-root <path>] [--help]
 The SANCTIONED one-shot gate fan-out dispatch step: given a gate +
 head whose write-gate-context.mjs bundle is already on disk, it reads the resolved
 fan-out plan (the artifact's fanout.groups / fanout.pendingGroups, resolveFanoutGroups
@@ -95,9 +95,13 @@ Optional:
                                exceed the stdout count. Only the stdout "units"
                                are dispatched, and --expected-dispatch-units
                                takes the stdout count.
-                               A unit whose angles all have a terminal artifact newer
-                               than the gate-context file is dropped and stays in the
-                               plan as resumed. When every pending unit is dropped the
+                               A unit is dropped and stays in the plan as resumed only when
+                               every angle has a terminal artifact newer than the gate-context
+                               file AND the unit's entry in the prior keyed plan passes the join
+                               check (verifyPullReceipt and verifyPulledResult: a matching pull
+                               receipt and a post-pull result per angle). A unit with no prior
+                               plan entry, no matching receipt or no post-pull result stays
+                               pending. When every pending unit is dropped the
                                run refuses and its recovery names consolidate-fanin.mjs.
   --retry-crashed <unit>       Repeatable, only with --pending. <unit> is the "name" field of an emitted
                                stdout unit. The unit's
@@ -105,6 +109,12 @@ Optional:
                                --same-head-retry to the sentinel check, so its stale sentinel is replaced.
                                A plain --pending keeps a running unit's sentinel refusal. A name that
                                matches no emitted unit, or more than one, refuses with a recovery.
+  --retry-pending              Only with --pending. Emits the same stdout units as --pending and
+                               retries every one of them, exactly as if each unit name were passed
+                               to --retry-crashed. Used by the one replacement pass after a refused
+                               fan-in, only after the join has ended every dispatched unit.
+                               Combined with --retry-crashed, the named units must still be
+                               emitted units.
   --carry-forward-plan-file <absolute path>  Resolver output (or its carried array), read from a
                                file (the keyed <gate>-<headSha>.carry-forward-plan.json).
                                Required for a zero-unit pending round; persisted with the
@@ -420,6 +430,7 @@ const FLAG_OPTIONS = {
   "head-sha": { type: "string" },
   pending: { type: "boolean" },
   "retry-crashed": { type: "string" },
+  "retry-pending": { type: "boolean" },
   "operator-focus-file": { type: "string" },
   "ci-file": { type: "string" },
   "tmp-root": { type: "string" },
@@ -484,6 +495,11 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   }
   if (retryCrashed.size > 0 && !pendingOnly) {
     process.stderr.write(`${formatCliError(Object.assign(parseError("--retry-crashed applies only to a --pending emission."), { recovery: "re-run with --pending --retry-crashed <unit name> for each unit whose agent ended without result artifacts" }))}\n`);
+    return 2;
+  }
+  const retryPending = optionTokens.some((token) => token.name === "retry-pending");
+  if (retryPending && !pendingOnly) {
+    process.stderr.write(`${formatCliError(Object.assign(parseError("--retry-pending applies only to a --pending emission."), { recovery: "re-run with --pending --retry-pending to retry every pending unit" }))}\n`);
     return 2;
   }
   const operatorFocusArg = flagValue("operator-focus-file");
@@ -696,8 +712,27 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     units = fanout.pendingGroups;
     // Drop a unit whose angles all have a terminal artifact written after the gate-context file was built.
     // Artifacts older than the context (a body-only rerun rebuilt it) are not trusted as finished.
+    // The unit must also pass the join and fan-in check on its prior keyed plan entry: a matching pull receipt and a post-pull result for each angle.
     liveCompleted = new Set(await readCompletedAnglesForHead({ repo, pr, gate, headSha, tmpRoot, newerThanMs: (await stat(contextPath)).mtimeMs }, { repoRoot: process.cwd(), config }));
-    units = units.filter((unit) => !(normalizeUnitAngles(unit).length > 0 && normalizeUnitAngles(unit).every((angle) => liveCompleted.has(angle))));
+    const receiptTmpRoot = resolveGateArtifactTmpRoot(path.dirname(path.resolve(tmpRoot)));
+    const priorEntries = priorPlan?.gate === gate && priorPlan.headSha === headSha && Array.isArray(priorPlan.units) ? priorPlan.units.filter((entry) => entry !== null && typeof entry === "object") : [];
+    const entryDelivered = async (entry) => {
+      const query = { receiptTmpRoot, role: "review", workOrderRef: entry.workOrderRef, workOrderDigest: entry.workOrderDigest, executionIdentity: entry.executionIdentity };
+      const refs = entry.workOrder?.outputRefs ?? entry.outputRefs;
+      const entryAngles = Array.isArray(entry.angles) ? entry.angles : [];
+      if (!Array.isArray(refs) || refs.length !== entryAngles.length || !(await verifyPullReceipt(query)).ok) return false;
+      return (await Promise.all(refs.map((resultPath) => verifyPulledResult({ resultPath, ...query })))).every((result) => result.ok);
+    };
+    const kept = [];
+    for (const unit of units) {
+      const unitAngles = normalizeUnitAngles(unit);
+      const entries = priorEntries.filter((entry) => Array.isArray(entry.angles) && entry.angles.some((angle) => unitAngles.includes(angle)));
+      const finished = unitAngles.length > 0 && unitAngles.every((angle) => liveCompleted.has(angle))
+        && unitAngles.every((angle) => entries.some((entry) => entry.angles.includes(angle)))
+        && (await Promise.all(entries.map(entryDelivered))).every(Boolean);
+      if (!finished) kept.push(unit);
+    }
+    units = kept;
   } else {
     units = fanout.groups;
   }
@@ -801,7 +836,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
   let dispatchUnits = expandDispatchUnits(units, configuredGroupNames, unitBound);
   // --retry-crashed matches only an emitted dispatch unit name (pendingGroups already holds the cap-split units).
   const emittedNames = dispatchUnits.map((unit) => unit.name);
-  const retryEmitted = new Set(dispatchUnits.filter((unit) => retryCrashed.has(unit.name)));
+  const retryEmitted = new Set(dispatchUnits.filter((unit) => retryPending || retryCrashed.has(unit.name)));
   const notPending = [...retryCrashed].filter((name) => !emittedNames.includes(name));
   if (notPending.length > 0) {
     return finish({ ok: false, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing: --retry-crashed names ${notPending.map((n) => JSON.stringify(n)).join(", ")}, which is not a pending unit`, recovery: `The emitted units are ${emittedNames.map((n) => JSON.stringify(n)).join(", ") || "(none)"}; name only an emitted unit whose agent ended without result artifacts.` }, false);
