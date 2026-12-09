@@ -4,6 +4,8 @@
 
 Accepted — 2026-12-08 (https://github.com/mfittko/dev-loops/pull/3888)
 
+Amended by [3909](./3909-same-round-unit-recovery.md): D-C recovery of a receipt-less, blocked or result-less unit runs in the same round.
+
 ## Context
 
 A denied command can stop a reviewer before it records a result and strand a review round. [Issue 3884](https://github.com/mfittko/dev-loops/issues/3884) tracks the problem. [PR 3888](https://github.com/mfittko/dev-loops/pull/3888) has a saved round with two verified dispatch units and one missing unit.
