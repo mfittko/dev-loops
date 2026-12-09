@@ -31,6 +31,10 @@ import { GATE_CONFIG_KEY, isOpenActItem } from "@dev-loops/core/loop/gate-fanin"
 import { neutralizeBareIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 import { prBodySha256, readGateContext, readReviewedBodySha256 } from "./write-gate-context.mjs";
+import { readFile } from "node:fs/promises";
+import path from "node:path";
+import { closingRefs, releaseClosingRefs } from "../loop/_slice-linkage.mjs";
+import { buildGateArtifactPath } from "./_gate-artifact-paths.mjs";
 
 const USAGE = `Usage: close-gate-findings.mjs --ledger <findings-log path> [--tmp-root <dir>]
 Run a closed gate round's THREAD DISPOSITION pass. This helper posts NO review of
@@ -69,10 +73,12 @@ files the finding (a rejected finding is never fileable). Every
 judge-deferred thread is filed to the deferral comment. The
 round's FILEABLE deferrals (judge-deferred thread targets plus judge-deferred folded findings) go
 as ONE batched comment on the linked spec issue (tracker.provider is github and
-the PR has exactly one closing issue reference). A PR target posts no comment:
+the PR has exactly one closing issue reference; with no closing reference, a lone \`Refs #N [slice: <id>]\` line names issue N). A PR target posts no comment:
 a folded entry is recorded by its Details marker in the verdict-body group it renders under (Deferred, Rejected or Not judged; only thread and Deferred-group markers carry issue=<pr>),
 a stamped thread by its thread marker (issue=<pr>) plus resolving reply. This tool never creates an issue. A fingerprint the
-target already lists is not appended again. A FILED thread's marker is stamped
+target already lists is not appended again. A target that came from the closing
+relationship is released after its comment: the PR body stops closing it (ADR 3892)
+and the result carries closingRelationship { issue, released, reason, recovery }. A FILED thread's marker is stamped
 \`disposition=deferred issue=<n>\` (n = the target's number) before it is resolved, so
 on a linked-issue target the deferral is never parked only in the thread marker and the ephemeral tmp
 findings ledger (on a PR target a stamped thread's marker and resolving reply are the record). A contract-violating disposition=deferred stamp — on a thread the judge did not
@@ -199,7 +205,7 @@ function extractFindingSummary(body) {
   // The fixed inline layout carries the summary on its `**Problem:**` line;
   // a body posted before that layout keeps the single-line form.
   const match = typeof body === "string"
-    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu))
+    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:blocking|suggestion|nit|question):\s+(.+)$/mu))
     : null;
   const summary = match?.[1]?.replace(/\s+— judge:.*$/u, "").trim();
   if (!summary) {
@@ -396,6 +402,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
     ...foldedEntries,
   ];
   let issueNumber;
+  let closingRelationship;
   let foldedFiled = 0;
   if (entries.length > 0) {
     const posted = await commentDeferredFindings(
@@ -403,6 +410,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
       { env, ghCommand, run: runChild },
     );
     issueNumber = posted.issueNumber;
+    closingRelationship = posted.closingRelationship;
     foldedFiled = foldedEntries.filter((entry) => posted.appendedFingerprints.has(entry.fingerprint)).length;
   }
 
@@ -436,6 +444,7 @@ async function runDispositionPass({ repo, pr, gate, headSha, tmpRoot, repoRoot, 
   }
   const result = { deferredResolved, foldedFiled };
   if (issueNumber !== undefined) result.followUpIssueNumber = issueNumber;
+  if (closingRelationship !== undefined) result.closingRelationship = closingRelationship;
   if (dispositionFailures.length > 0) result.dispositionFailures = dispositionFailures;
   return result;
 }
@@ -701,10 +710,38 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
   }
 }
 
+// The digest of the recorded pr-body read after the deferral release (ADR 3892) rewrote its single same-repository closing
+// reference; null when the recorded body has no single local closing reference. The body comes from the digest-keyed file
+// write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing
+// or unreadable file throws body_read_unrecorded, so the thread stays open. write-gate-context writes the file under the tmp of
+// the checkout it ran in (the reviewed worktree), so each ledger checkout's tmp is probed first, then the configured tmpRoot;
+// the error is thrown only when no root holds the file. A live body equal to the result carries only the
+// tool's own edit, never the judge's PR-body remedy.
+async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
+  const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
+  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
+  let text;
+  let lastError;
+  for (const bodyPath of new Set(bodyPaths)) {
+    try {
+      text = await readFile(bodyPath, "utf8");
+      break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (text === undefined) {
+    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
+  }
+  const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
+  return local.length === 1 ? prBodySha256(releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })) : null;
+}
+
 // PR-body act close (GATE-EXEC-THREAD-DISPOSITION): a gate-authored thread whose every marker the judge disposed `act`
 // with remedyKind pr_body closes once the live PR body digest differs from the pr-body digest the gate context recorded at
 // that marker's verdict head. The changed digest is the evidence (ADR 0271); the reply cites both digests and no commit.
-// An unchanged digest leaves the thread open silently; an unrecorded or unreadable baseline fails closed in dispositionFailures.
+// An unchanged digest leaves the thread open silently, and so does a live body equal to the deferral release of the recorded
+// body (ADR 3892: the tool's own edit is not the remedy); an unrecorded or unreadable baseline fails closed in dispositionFailures.
 async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, snapshot, login, findings, tmpRoot, repoRoot, ledgerPath, currentBodySha256 = null, allowedRefs = [] }, { env, ghCommand, runChild }) {
   let prBodyActClosed = 0;
   const dispositionFailures = [];
@@ -723,11 +760,14 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
         continue;
       }
       const recorded = [];
+      const releasedDigests = [];
       for (const { head: verdictHead, digest: ledgerDigest } of judgement.verdicts) {
         // The disposing ledger's own digest wins; the context path (with its fail-closed refusals) serves only a ledger that recorded none.
         const digest = ledgerDigest ?? (verdictHead ? await readRecordedBodyDigest({ repo, pr, gate, findingsLedger: ledgerPath }, verdictHead, repoRoot) : null);
         if (!digest) throw new Error(`body_read_unrecorded: no pr-body digest is recorded for the verdict head of thread ${thread.threadId} (${verdictHead || "unknown head"}); left open`);
         recorded.push(digest);
+        const released = await readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot);
+        if (released) releasedDigests.push(released);
       }
       if (liveFailure) throw new Error(liveFailure);
       if (liveDigest === undefined) {
@@ -738,7 +778,7 @@ async function runPrBodyActClosePass({ repo, pr, gate, headSha, round, threads, 
           throw new Error(liveFailure);
         }
       }
-      if (recorded.includes(liveDigest)) continue; // The body edit is not applied yet.
+      if (recorded.includes(liveDigest) || releasedDigests.includes(liveDigest)) continue; // The body edit is not applied yet (the release rewrite alone is not the remedy).
       const summary = escapeProse(extractFindingSummary(thread.body)).replace(/"/g, "'");
       const was = [...new Set(recorded)].map((d) => d.slice(0, 12)).join(", ");
       const message = `${GATE_REJECT_CLOSE_REPLY_PREFIX}round ${round}, fingerprint ${marker.fp}, severity ${marker.severity}, angle ${marker.angle}): Examined on merits: "${summary}" was accepted by the judge with a PR-body remedy, and the PR body changed after the verdict (digest ${was} to ${liveDigest.slice(0, 12)}), so no file change applies.`;
@@ -951,7 +991,7 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   const { threads, snapshot } = await fetchThreadsWithFullBodies({ repo, pr }, gh);
   const foldedEntries = selectFoldedFileableEntries({ findings, floor: inlineSeverityFloor });
   const trackerProvider = errors.length > 0 ? null : resolveTrackerProvider(config);
-  const { deferredResolved, foldedFiled, followUpIssueNumber, dispositionFailures } = await runDispositionPass(
+  const { deferredResolved, foldedFiled, followUpIssueNumber, closingRelationship, dispositionFailures } = await runDispositionPass(
     { repo, pr, gate, headSha, tmpRoot, repoRoot, round, threads, snapshot, login, findings, foldedEntries, trackerProvider, allowedRefs: options.allowedRefs ?? [] },
     gh,
   );
@@ -1003,6 +1043,8 @@ export async function closeGateFindings(options, { env = process.env, ghCommand 
   if (followUpIssueNumber !== undefined) {
     result.followUpIssueNumber = followUpIssueNumber;
   }
+  // ADR 3892: present when the deferral target came from the closing relationship.
+  if (closingRelationship !== undefined) result.closingRelationship = closingRelationship;
   // GATE-EXEC-THREAD-DISPOSITION: surface any target whose reply could not be built/posted this pass,
   // so a malformed thread body is diagnosable instead of silently swallowed
   // (it also keeps unresolvedGateThreadCount non-zero, blocking gate close).

@@ -11,7 +11,9 @@ import {
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -24,6 +26,8 @@ import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/confi
 const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mjs");
 const REPO = "owner/repo";
 const PR = 42;
+// A deferral comment from this PR: marker and source line, then the given bullets.
+const deferralFromPr = (bullets) => `${buildDeferredFindingsComment({ repo: REPO, pr: PR, entries: [] })}\n${bullets}`;
 const HEAD_SHA = "abc123def4560000000000000000000000000000";
 
 // The `gh api user` login closeGateFindings resolves once and uses as the sole
@@ -209,12 +213,12 @@ function patchReviewCommentEntry(commentId) {
   };
 }
 
-// The deferral comment target lookup: `gh pr view --json closingIssuesReferences`.
-// `closing` lists the PR's closing issue numbers.
-function prViewEntry(closing = []) {
+// The deferral comment target lookup: `gh pr view --json closingIssuesReferences --json body`.
+// `closing` lists the PR's closing issue numbers; `body` is the PR body.
+function prViewEntry(closing = [], body = "") {
   return {
-    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "closingIssuesReferences"],
-    stdout: `${JSON.stringify({ closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`,
+    assertArgs: ["pr", "view", String(PR), "--repo", REPO, "--json", "closingIssuesReferences", "body"],
+    stdout: `${JSON.stringify({ body, closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`,
   };
 }
 
@@ -242,7 +246,24 @@ function appendFollowUpIssueEntry(issueNumber, { contains = [], notContains = []
 // No `gh issue create` fixture exists: any issue-create call overflows the
 // sequential stub and fails the run.
 function deferralCommentEntries(target, { listed = [], contains = [], notContains = [] } = {}) {
-  return [prViewEntry([target]), targetCommentsEntry(target, listed), appendFollowUpIssueEntry(target, { contains, notContains })];
+  return [prViewEntry([target]), targetCommentsEntry(target, listed), appendFollowUpIssueEntry(target, { contains, notContains }), ...releaseEntries(target, { listed })];
+}
+
+// ADR 3892: after the comment, the reread of the target's comments sees what the run just posted, then the
+// release reads the PR body (it already holds its Refs slice line, so nothing is written) and rereads the closing relationship.
+function releaseEntries(target, { listed = [], posted = true } = {}) {
+  return [
+    {
+      assertArgs: ["api", "--paginate", "--slurp", `repos/${REPO}/issues/${target}/comments?per_page=100`],
+      stdout: ({ calls }) => {
+        const comment = calls.findLast((call) => call.args[0] === "issue" && call.args[1] === "comment");
+        const body = comment?.args[comment.args.indexOf("--body") + 1];
+        return `${JSON.stringify(trustCommentFixtures([...listed, ...(posted && body ? [{ body }] : [])]))}\n`;
+      },
+    },
+    prViewEntry([target], `Refs #${target} [slice: s1]`),
+    prViewEntry([]),
+  ];
 }
 
 // closeGateFindings' fixed gh call order: `api user`, reviews, issue comments,
@@ -963,6 +984,26 @@ test("an unanswered, judge-rejected question thread is reply-closed with the rej
   ));
 });
 
+test("a judge-rejected human-lead thread is reply-closed with the lead-line summary", async () => {
+  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
+  const body = renderInlineCommentBody(finding, { round: 1, humanLead: true });
+  assert.match(body, /^question: why this approach\?$/mu);
+  assert.match(buildMeritRationale({ body, judgeRationale: "r" }), /why this approach/);
+  const thread = threadNode({ id: "THREAD_Q_LEAD", commentId: 6272, body });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      { ...postReplyEntry(6272, { id: 7272 }), assertStdinIncludes: ["the judge rejected this question", "Already decided elsewhere"] },
+      resolveThreadEntry("THREAD_Q_LEAD"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.rejectClosed, 1);
+      assert.equal(result.unresolvedGateThreadCount, 0);
+    },
+  ));
+});
+
 test("a gate act thread the coordinator resolved with a rejected reply counts as resolved and gets no further mutation", async () => {
   const finding = { severity: "high", angle: "scope", summary: "must fix the cache", judgeDisposition: "act", judgeRationale: "Worth fixing." };
   const fp = fingerprintFinding(finding);
@@ -1408,7 +1449,8 @@ test("stampDeferredDisposition skips the PATCH when the marker's OWN disposition
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [thread] }),
       // The target already lists this fingerprint, so no comment is posted.
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE.fp + "` **medium** (`perf`): stale cache" }]),
+      targetCommentsEntry(9500, [{ body: deferralFromPr("- `" + STALE.fp + "` **medium** (`perf`): stale cache") }]),
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr("- `" + STALE.fp + "` **medium** (`perf`): stale cache") }], posted: false }),
       getReviewCommentEntry(6501, alreadyStamped),
       // No patchReviewCommentEntry: a PATCH here would overflow the stub and
       // fail the test — the already-stamped guard must skip straight to
@@ -1464,7 +1506,8 @@ test("a disposition pass whose every fingerprint the target already lists posts 
     [
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [threadA, threadB] }),
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B" }]),
+      targetCommentsEntry(9500, [{ body: deferralFromPr("- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B") }]),
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr("- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B") }], posted: false }),
       getReviewCommentEntry(6801, first),
       postReplyEntry(6801, { id: 7801 }),
       resolveThreadEntry("THREAD_A"),
@@ -1492,7 +1535,7 @@ test("a mixed disposition pass comments once, for only the not-yet-listed finger
     [
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [threadStamped, threadUnstamped] }),
       ...deferralCommentEntries(9500, {
-        listed: [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE_C.fp + "` **medium** (`perf`): stale cache C" }],
+        listed: [{ body: deferralFromPr("- `" + STALE_C.fp + "` **medium** (`perf`): stale cache C") }],
         contains: [WFN.fp],
         notContains: [STALE_C.fp],
       }),
@@ -2287,8 +2330,9 @@ test("#2263: re-running the folded filing does not re-append a fingerprint the t
     [
       ...roundEntries({ threads: [] }),
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: `<!-- dev-loops:deferred-summary -->\n- \`${fp}\` **low** (\`naming\`): casing nit in a local constant` }]),
+      targetCommentsEntry(9500, [{ body: deferralFromPr(`- \`${fp}\` **low** (\`naming\`): casing nit in a local constant`) }]),
       // No appendFollowUpIssueEntry: the fingerprint is already listed.
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr(`- \`${fp}\` **low** (\`naming\`): casing nit in a local constant`) }], posted: false }),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
@@ -2317,6 +2361,8 @@ test("#2263: folded and thread deferrals of one round go in ONE batched comment"
       assert.equal(result.deferredResolved, 1);
       assert.equal(result.foldedFiled, 1);
       assert.equal(result.followUpIssueNumber, 9700);
+      // ADR 3892: the target came from the closing relationship, so the result reports the release.
+      assert.deepEqual(result.closingRelationship, { issue: 9700, released: true, reason: null, recovery: null });
     },
   ));
 });
@@ -2870,10 +2916,19 @@ async function writePrBodyActFixture(repoRoot, findings, { recordedBody = BODY_O
   const findingsDir = path.join(repoRoot, "tmp", "gate-findings", REPO.replace("/", "-"), `pr-${PR}`);
   await mkdir(findingsDir, { recursive: true });
   await writeFile(path.join(findingsDir, `draft_gate-${verdictHead}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, verdict: "findings_present", loggedAt: "2026-09-10T00:00:00.000Z", ...(ledgerDigest ? { prBodySha256: ledgerDigest } : {}), findings }), "utf8");
+  // write-gate-context retains each round's body at a digest-keyed path that a same-head rebuild leaves in place.
+  for (const body of [recordedBody, ledgerBody]) {
+    if (body === null) continue;
+    const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(body).slice(0, 12)}.md` }));
+    await mkdir(path.dirname(keyed), { recursive: true });
+    await writeFile(keyed, `${body}\n`, "utf8");
+  }
   if (recordedBody !== null) {
     const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: verdictHead, tmpRoot: "tmp" }));
     await mkdir(path.dirname(contextFile), { recursive: true });
-    await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(recordedBody) }] }), "utf8");
+    const bodyPath = path.join("tmp", `pr-body-${prBodySha256(recordedBody).slice(0, 12)}.md`);
+    await writeFile(path.join(repoRoot, bodyPath), `${recordedBody}\n`, "utf8");
+    await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", path: bodyPath, sha256: prBodySha256(recordedBody) }] }), "utf8");
   }
 }
 
@@ -2897,6 +2952,73 @@ test("a cap-round PR with three prior-ledger pr_body act threads closes them all
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.prBodyActClosed, 3);
       assert.equal(result.unresolvedGateThreadCount, 0);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+const BODY_CLOSING = "pr body at the round-1 verdict\n\nCloses #77";
+const releaseOf = (body) => releaseClosingRefs(body, { ownRepo: REPO, issue: 77, pr: PR });
+
+test("a pr_body act thread stays open while the live body is exactly the deferral release of the recorded body", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(releaseOf(BODY_CLOSING))],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open after a same-head context rebuild rewrote the pr-body read with the released body", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  const released = releaseOf(BODY_CLOSING);
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }), livePrBodyEntry(released)],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING, ledgerBody: BODY_CLOSING }); // The disposing ledger recorded the digest.
+      const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp" }));
+      await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(released) }] }), "utf8");
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.equal(result.dispositionFailures, undefined);
+    },
+  ));
+});
+
+test("a pr_body act thread stays open with a body_read_unrecorded failure when the digest-keyed pr-body file is missing", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) })],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      await rm(path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_CLOSING).slice(0, 12)}.md` })));
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 0);
+      assert.equal(result.unresolvedGateThreadCount, 1);
+      assert.match(result.dispositionFailures[0].error, /^body_read_unrecorded/);
+    },
+  ));
+});
+
+test("a pr_body act thread closes when the live body carries another edit besides the deferral release", async () => {
+  const findings = [prBodyFinding("first body edit")];
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: findings.map(prBodyThread) }),
+      livePrBodyEntry(`${releaseOf(BODY_CLOSING)}\n\nNon-goals: none`),
+      postReplyEntry(6100, { id: 7100 }),
+      resolveThreadEntry("THREAD_B0"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      await writePrBodyActFixture(repoRoot, findings, { recordedBody: BODY_CLOSING });
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.prBodyActClosed, 1);
       assert.equal(result.dispositionFailures, undefined);
     },
   ));
@@ -3064,6 +3186,8 @@ test("a merged thread whose pr_body markers sit at two verdict heads stays open 
       const contextFile = path.join(repoRoot, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head2, tmpRoot: "tmp" }));
       await mkdir(path.dirname(contextFile), { recursive: true });
       await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(BODY_NEW) }] }), "utf8"); // Round 2: body unchanged since.
+      const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head2, tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_NEW).slice(0, 12)}.md` }));
+      await writeFile(keyed, `${BODY_NEW}\n`, "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
       assert.equal(result.prBodyActClosed, 0);
       assert.equal(result.unresolvedGateThreadCount, 1);
@@ -3180,6 +3304,10 @@ test("a pr_body act thread closes when run from the reviewed worktree that holds
       const contextFile = path.join(worktree, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp" }));
       await mkdir(path.dirname(contextFile), { recursive: true });
       await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(BODY_OLD) }] }), "utf8");
+      // write-gate-context retains the body in the reviewed worktree's tmp, next to the context; the ledger sits under the main checkout.
+      const keyed = path.join(worktree, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_OLD).slice(0, 12)}.md` }));
+      await mkdir(path.dirname(keyed), { recursive: true });
+      await writeFile(keyed, `${BODY_OLD}\n`, "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot: worktree });
       assert.equal(result.prBodyActClosed, 1);
       assert.equal(result.dispositionFailures, undefined);

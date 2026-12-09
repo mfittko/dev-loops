@@ -25,6 +25,7 @@ import {
   filterTrustedRoundInputs,
   fingerprintFinding,
   isBelowInlineFloor,
+  isDeferralCommentFromPr,
   isDeferredAtRound,
   isFileableDeferral,
   isLocatableFinding,
@@ -39,6 +40,11 @@ import {
   updateGateReview,
 } from "../../scripts/github/_gate-finding-surface.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
+import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
+import { resolveLinkedIssuesFromPr } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
+import { extractClosingIssueNumbers } from "@dev-loops/core/github/closing-ref-guard";
+import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
+import { selectPrClosingIssue } from "@dev-loops/core/github/issue-ops";
 
 // #1592: several fixtures below deliberately keep pre-rename severity
 // spellings ("must-fix"/"worth-fixing-now"/"nice-to-have") as INPUT — this is
@@ -1224,24 +1230,41 @@ function deferralEntries() {
 // A fake `gh`: answers the closing-reference lookup and the target's comment
 // list; records every call; throws on anything else (an issue create
 // included). `closing` is a list of closing refs ({ number, repository? }).
-function fakeGh({ closing = [], listedComments = [] } = {}) {
+// The fake is stateful like GitHub: a posted comment joins the list, a `pr edit` replaces the body and, unless
+// `stickyClosing` keeps the link (a manual issue link), drops the closing relationship. `body` is the PR body;
+// `concurrentEdit` is appended to it just before the second `pr view` (a body edit that lands between the two reads).
+function fakeGh({ closing = [], listedComments = [], body = "", stickyClosing = false, concurrentEdit = "", ignoreEdit = false } = {}) {
   const calls = [];
+  const posted = [...listedComments];
+  const state = { closing, body, views: 0 };
   const run = async (_cmd, args) => {
     calls.push(args);
     if (args[0] === "pr" && args[1] === "view") {
-      return { code: 0, stdout: JSON.stringify({ closingIssuesReferences: closing }), stderr: "" };
+      state.views += 1;
+      if (state.views === 2 && concurrentEdit) state.body += concurrentEdit;
+      return { code: 0, stdout: JSON.stringify({ closingIssuesReferences: state.closing, body: state.body }), stderr: "" };
     }
     if (args[0] === "api" && args.some((arg) => /\/issues\/\d+\/comments/.test(arg))) {
       // A string body becomes a maintainer comment; an object keeps its own author fields.
-      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([listedComments.map((c) => (typeof c === "string" ? { body: c } : c))])), stderr: "" };
+      return { code: 0, stdout: JSON.stringify(trustCommentFixtures([posted.map((c) => (typeof c === "string" ? { body: c } : c))])), stderr: "" };
     }
     if (args[0] === "issue" && args[1] === "comment") {
+      posted.push(args[args.indexOf("--body") + 1]);
       return { code: 0, stdout: `https://github.com/o/r/issues/${args[2]}#issuecomment-1\n`, stderr: "" };
+    }
+    if (args[0] === "pr" && args[1] === "edit") {
+      if (ignoreEdit) return { code: 0, stdout: "", stderr: "" }; // a write that does not take effect
+      state.body = args[args.indexOf("--body") + 1];
+      if (!stickyClosing) state.closing = [];
+      return { code: 0, stdout: "", stderr: "" };
     }
     throw new Error(`unexpected gh call: ${args.join(" ")}`);
   };
-  return { run, calls };
+  return { run, calls, state };
 }
+const sameRepo = (number) => ({ number, repository: { name: "r", owner: { login: "o" } } });
+const editCalls = (calls) => calls.filter((args) => args[0] === "pr" && args[1] === "edit");
+const commentCalls = (calls) => calls.filter((args) => args[0] === "issue" && args[1] === "comment");
 
 test("buildDeferredFindingsComment: every entry listed, the PR linked, no issue-create wording", () => {
   const body = buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries: deferralEntries() });
@@ -1250,6 +1273,20 @@ test("buildDeferredFindingsComment: every entry listed, the PR linked, no issue-
   assert.match(body, /^- `1111111111111111` \*\*low\*\* \(`naming`\): casing nit$/m);
   assert.match(body, /^- `2222222222222222` \*\*medium\*\* \(`perf`\): stale cache$/m);
   assert.doesNotThrow(() => guardCommentBodyNoIssuePrIds(body, { ref: "test deferral comment" }));
+});
+
+test("isDeferralCommentFromPr: matches what the builder writes, case-insensitively, on the second line only", () => {
+  const built = buildDeferredFindingsComment({ repo: "o/r", pr: 5, entries: deferralEntries() });
+  assert.equal(isDeferralCommentFromPr(built, { repo: "o/r", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built, { repo: "O/R", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built, { repo: "o/r", pr: 55 }), false);
+  // A bullet of PR 6's deferral comment that quotes PR 5's source line.
+  const quoted = `${buildDeferredFindingsComment({ repo: "o/r", pr: 6, entries: [] })}\n- \`0123456789abcdef\` **low** (\`a\`): quotes deferred from https://github.com/o/r/pull/5 (`;
+  assert.equal(isDeferralCommentFromPr(quoted, { repo: "o/r", pr: 5 }), false);
+  assert.equal(isDeferralCommentFromPr(built.split("\n").slice(1).join("\n"), { repo: "o/r", pr: 5 }), false);
+  // A comment edited in the web UI is stored with CRLF line endings.
+  assert.equal(isDeferralCommentFromPr(built.replaceAll("\n", "\r\n"), { repo: "o/r", pr: 5 }), true);
+  assert.equal(isDeferralCommentFromPr(built.replaceAll("\n", "\r\n"), { repo: "o/r", pr: 6 }), false);
 });
 
 test("buildDeferredFindingsComment: summaries quoting @copilot and /copilot never summon Copilot", () => {
@@ -1266,21 +1303,29 @@ test("buildDeferredFindingsComment: summaries quoting @copilot and /copilot neve
 
 test("resolveDeferralCommentTarget: github tracker + exactly one same-repo closing reference -> that issue", async () => {
   const { run, calls } = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }] });
-  assert.equal(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "github" }, { run }), 77);
-  assert.deepEqual(calls[0], ["pr", "view", "42", "--repo", "o/r", "--json", "closingIssuesReferences"]);
+  assert.deepEqual(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "github" }, { run }), { target: 77, fromClosing: true });
+  assert.deepEqual(calls[0], ["pr", "view", "42", "--repo", "o/r", "--json", "closingIssuesReferences", "--json", "body"]);
 });
 
 test("resolveDeferralCommentTarget: no closing reference, more than one, a cross-repo one, or one without repository data -> the PR", async () => {
   for (const closing of [[], [{ number: 77 }], [{ number: 77 }, { number: 78 }], [{ number: 77, repository: { name: "other", owner: { login: "o" } } }]]) {
     const { run } = fakeGh({ closing });
-    assert.equal(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "github" }, { run }), 42, JSON.stringify(closing));
+    assert.deepEqual(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "github" }, { run }), { target: 42, fromClosing: false }, JSON.stringify(closing));
   }
 });
 
 test("resolveDeferralCommentTarget: a tracker other than github -> the PR, with no gh call at all", async () => {
   const { run, calls } = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }] });
-  assert.equal(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "jira" }, { run }), 42);
+  assert.deepEqual(await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "jira" }, { run }), { target: 42, fromClosing: false });
   assert.equal(calls.length, 0);
+});
+
+test("resolveDeferralCommentTarget: with no closing reference a lone Refs slice line names its issue; every other body keeps the PR", async () => {
+  const resolve = async (body) => (await resolveDeferralCommentTarget({ repo: "o/r", pr: 42, trackerProvider: "github" }, { run: fakeGh({ body }).run }));
+  assert.deepEqual(await resolve("Intro\n\nRefs #77 [slice: s1]\n"), { target: 77, fromClosing: false });
+  for (const body of ["Refs #77", "Refs #77 [slice: s1]\nRefs #77 [slice: s2]", "Refs #77 [slice: s1]\nCloses other/repo#9", "no reference at all"]) {
+    assert.deepEqual(await resolve(body), { target: 42, fromClosing: false }, body);
+  }
 });
 
 test("fetchListedFingerprints: reads only leading-bullet fingerprints from the target's comments", async () => {
@@ -1313,18 +1358,15 @@ test("fetchListedFingerprints: a deferral marker comment from an untrusted autho
 });
 
 test("commentDeferredFindings: one closing reference -> ONE batched comment on that issue, never an issue create", async () => {
-  const { run, calls } = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }] });
-  const commentCalls = [];
-  const commentIssue = async (opts) => {
-    commentCalls.push(opts);
-    return { ok: true, repo: opts.repo, issue: opts.issue, commentUrl: "https://github.com/o/r/issues/77#issuecomment-1" };
-  };
-  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run, commentIssue });
+  const { run, calls } = fakeGh({ closing: [sameRepo(77)], body: "Closes #77" });
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run });
   assert.equal(result.issueNumber, 77);
   assert.deepEqual([...result.appendedFingerprints], ["1111111111111111", "2222222222222222"]);
-  assert.equal(commentCalls.length, 1);
-  assert.equal(commentCalls[0].issue, 77);
+  assert.equal(commentCalls(calls).length, 1);
+  assert.equal(commentCalls(calls)[0][2], "77");
   assert.equal(calls.some((args) => args.includes("create")), false);
+  const firstEdit = calls.findIndex((args) => args[1] === "edit");
+  assert.ok(calls.findIndex((args) => args[0] === "issue") < firstEdit, "the comment precedes the body write");
 });
 
 test("commentDeferredFindings: no closing reference -> the PR is the target and no comment is posted", async () => {
@@ -1339,15 +1381,27 @@ test("commentDeferredFindings: a fingerprint the target already lists is not app
   const { run, calls } = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }], listedComments: ["<!-- dev-loops:deferred-summary -->\n- `1111111111111111` **low** (`naming`): casing nit"] });
   const first = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run });
   assert.deepEqual([...first.appendedFingerprints], ["2222222222222222"]);
-  const bodyArg = calls.at(-1)[calls.at(-1).indexOf("--body") + 1];
+  const bodyArg = commentCalls(calls)[0][commentCalls(calls)[0].indexOf("--body") + 1];
   assert.doesNotMatch(bodyArg, /1111111111111111/);
   assert.match(bodyArg, /2222222222222222/);
 
-  const retry = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }], listedComments: ["<!-- dev-loops:deferred-summary -->\n- `1111111111111111` x\n- `2222222222222222` y"] });
+  const retry = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }], listedComments: [`${buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries: deferralEntries() })}`], body: "Closes #77" });
   const second = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run: retry.run });
   assert.equal(second.issueNumber, 77);
   assert.equal(second.appendedFingerprints.size, 0);
   assert.equal(retry.calls.some((args) => args[0] === "issue"), false, "a pure retry posts no comment");
+});
+
+test("commentDeferredFindings: another PR's comment listing every fingerprint still gets a source-only comment naming this PR before the closing reference is released", async () => {
+  const other = buildDeferredFindingsComment({ repo: "o/r", pr: 41, entries: deferralEntries() });
+  const gh = fakeGh({ closing: [sameRepo(77)], listedComments: [other], body: "Closes #77" });
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run: gh.run });
+  assert.equal(result.appendedFingerprints.size, 0);
+  assert.equal(commentCalls(gh.calls).length, 1);
+  const body = commentCalls(gh.calls)[0][commentCalls(gh.calls)[0].indexOf("--body") + 1];
+  assert.ok(isDeferralCommentFromPr(body, { repo: "o/r", pr: 42 }));
+  assert.doesNotMatch(body, /^- `/m, "no finding bullet is duplicated");
+  assert.equal(result.closingRelationship.released, true);
 });
 
 test("commentDeferredFindings rejects an empty entries array", async () => {
@@ -1355,6 +1409,197 @@ test("commentDeferredFindings rejects an empty entries array", async () => {
     () => commentDeferredFindings({ repo: "o/r", pr: 42, entries: [] }, {}),
     /entries must be a non-empty array/,
   );
+});
+
+// ADR 3892: a target that came from the closing relationship is released after the comment.
+const runDefer = (gh, { pr = 42, trackerProvider } = {}, deps = {}) => commentDeferredFindings({ repo: "o/r", pr, entries: deferralEntries(), trackerProvider }, { run: gh.run, ...deps });
+const writtenBody = (gh) => { const [args] = editCalls(gh.calls); return args[args.indexOf("--body") + 1]; };
+const resolvesToIssue = (body, issue) => {
+  assert.equal(selectPrClosingIssue({ closingIssuesReferences: [], body }), issue);
+  assert.equal(extractClosingIssueNumbers(body).includes(issue), false);
+  assert.deepEqual(resolveLinkedIssuesFromPr({ closingIssuesReferences: [], body }), [issue]);
+  assert.ok(validateTrackerBackedPrBodySpec({ body }).closesIssues.includes(issue));
+};
+
+test("commentDeferredFindings release: a closing keyword, colon and reference form each become `Refs #N` plus one appended slice line", async () => {
+  for (const keyword of ["close", "Closes", "CLOSED", "fix", "fixes", "Fixed", "resolve", "resolves", "RESOLVED"]) {
+    for (const colon of ["", ":"]) {
+      for (const form of ["#77", "o/r#77", "O/R#77", "https://github.com/o/r/issues/77"]) {
+        const gh = fakeGh({ closing: [sameRepo(77)], body: `Intro\n\n${keyword}${colon} ${form}\n\nSee #5\n` });
+        const result = await runDefer(gh);
+        const label = `${keyword}${colon} ${form}`;
+        assert.equal(writtenBody(gh), "Intro\n\nRefs #77\n\nSee #5\n\nRefs #77 [slice: pr-42]", label);
+        resolvesToIssue(writtenBody(gh), 77);
+        assert.deepEqual(result.closingRelationship, { issue: 77, released: true, reason: null, recovery: null }, label);
+      }
+    }
+  }
+});
+
+test("commentDeferredFindings release: an existing slice tag is kept and nothing is appended; an inline reference keeps its line; two references add one slice line", async () => {
+  const tagged = fakeGh({ closing: [sameRepo(77)], body: "Closes #77 [slice: s1]\n" });
+  await runDefer(tagged);
+  assert.equal(writtenBody(tagged), "Refs #77 [slice: s1]\n");
+  resolvesToIssue(writtenBody(tagged), 77);
+
+  const inline = fakeGh({ closing: [sameRepo(77)], body: "this fixes #77.\n" });
+  await runDefer(inline);
+  assert.equal(writtenBody(inline), "this Refs #77.\n\nRefs #77 [slice: pr-42]");
+  resolvesToIssue(writtenBody(inline), 77);
+
+  const twice = fakeGh({ closing: [sameRepo(77)], body: "Closes #77\n\nAlso Closes #77\n" });
+  await runDefer(twice);
+  assert.equal(writtenBody(twice).match(/\[slice:/g).length, 1);
+  resolvesToIssue(writtenBody(twice), 77);
+});
+
+test("releaseClosingRefs: a fenced block, a code span and another repository's reference stay byte-identical", () => {
+  const protectedText = "```\nCloses #77\n```\nand `Fixes #77` and Closes other/repo#77 and Closes #78\n";
+  const released = releaseClosingRefs(`Closes #77\n${protectedText}`, { ownRepo: "o/r", issue: 77, pr: 42 });
+  assert.equal(released, `Refs #77\n${protectedText}\nRefs #77 [slice: pr-42]`);
+});
+
+test("commentDeferredFindings release: other closing references and every ordinary reference are untouched", async () => {
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77\nRefs #5\nSee #6\n" });
+  await runDefer(gh);
+  assert.equal(writtenBody(gh), "Refs #77\nRefs #5\nSee #6\n\nRefs #77 [slice: pr-42]");
+  resolvesToIssue(writtenBody(gh), 77);
+});
+
+test("commentDeferredFindings release: a rewritten body that would not resolve to the issue writes nothing and returns the reason and recovery", async () => {
+  const keeps = fakeGh({ closing: [sameRepo(77)], body: "Closes #77\nFixes https://github.com/other/repo/issues/9\n" });
+  const kept = await runDefer(keeps);
+  assert.equal(editCalls(keeps.calls).length, 0);
+  assert.equal(kept.closingRelationship.released, false);
+  assert.match(kept.closingRelationship.reason, /other\/repo#9/);
+  assert.match(kept.closingRelationship.recovery, /edit-pr\.mjs.*Refs #77 \[slice: <id>\].*run the same gate command again/);
+
+  const twoSlices = fakeGh({ closing: [sameRepo(77)], body: "Closes #77 [slice: a]\nRefs #77 [slice: b]\n" });
+  const refused = await runDefer(twoSlices);
+  assert.equal(editCalls(twoSlices.calls).length, 0);
+  assert.equal(refused.closingRelationship.released, false);
+  assert.match(refused.closingRelationship.reason, /exactly one Refs slice line for issue 77/);
+});
+
+test("commentDeferredFindings release: the body is read again before the write and a concurrent edit survives", async () => {
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77", concurrentEdit: "\n\nAdded paragraph." });
+  await runDefer(gh);
+  assert.equal(writtenBody(gh), "Refs #77\n\nAdded paragraph.\n\nRefs #77 [slice: pr-42]");
+  resolvesToIssue(writtenBody(gh), 77);
+  const editAt = gh.calls.findIndex((args) => args[0] === "pr" && args[1] === "edit");
+  assert.equal(gh.calls.slice(0, editAt).filter((args) => args[0] === "pr" && args[1] === "view").length, 2, "no pr view between the body read and the edit: editPr got currentBody");
+});
+
+test("commentDeferredFindings release: an editPr failure and an unreadable body return released false with the reason and recovery", async () => {
+  const checked = fakeGh({ closing: [sameRepo(77)], body: "## Acceptance criteria\n\n- [x] Done Closes #77 here\n" });
+  const rejected = await runDefer(checked);
+  assert.equal(editCalls(checked.calls).length, 0);
+  assert.equal(rejected.closingRelationship.released, false);
+  assert.match(rejected.closingRelationship.reason, /CHECKLIST-SCOPE-ONE-MODEL/);
+  assert.match(rejected.closingRelationship.recovery, /edit-pr\.mjs/);
+
+  const unreadable = fakeGh({ closing: [sameRepo(77)], body: null });
+  const unread = await runDefer(unreadable);
+  assert.equal(editCalls(unreadable.calls).length, 0);
+  assert.equal(unread.closingRelationship.released, false);
+  assert.match(unread.closingRelationship.reason, /could not be read/);
+});
+
+test("commentDeferredFindings release: a closing keyword the release cannot rewrite is named as a closing keyword", async () => {
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77_x\n" });
+  const result = await runDefer(gh);
+  assert.equal(editCalls(gh.calls).length, 0);
+  assert.equal(result.closingRelationship.released, false);
+  assert.equal(result.closingRelationship.reason, "the PR body keeps a closing keyword: Closes #77_x");
+  assert.match(result.closingRelationship.recovery, /edit-pr\.mjs/);
+});
+
+test("commentDeferredFindings release: a deferral fingerprint missing from the reread throws before any body write", async () => {
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77" });
+  await assert.rejects(
+    () => runDefer(gh, {}, { commentIssue: async () => ({ ok: true }) }),
+    /does not list 1111111111111111, 2222222222222222.*Recovery: run the same gate command again/,
+  );
+  assert.equal(editCalls(gh.calls).length, 0);
+});
+
+test("commentDeferredFindings release: a link that survives the write reports why, by the reread body", async () => {
+  const manual = fakeGh({ closing: [sameRepo(77)], body: "Closes #77", stickyClosing: true });
+  const outside = await runDefer(manual);
+  assert.deepEqual(outside.closingRelationship, {
+    issue: 77,
+    released: false,
+    reason: "issue 77 is still linked to the PR outside its body (a manual issue link, or GitHub has not updated the link yet)",
+    recovery: "remove the manual issue link from the PR, then run the same gate command again",
+  });
+
+  const lost = fakeGh({ closing: [sameRepo(77)], body: "Closes #77", stickyClosing: true, ignoreEdit: true });
+  const inBody = await runDefer(lost);
+  assert.equal(inBody.closingRelationship.released, false);
+  assert.equal(inBody.closingRelationship.reason, "the PR body closes issue 77");
+  assert.match(inBody.closingRelationship.recovery, /edit-pr\.mjs/);
+});
+
+test("commentDeferredFindings retries: a run interrupted after the comment rewrites the body with no new comment", async () => {
+  const listed = [buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries: deferralEntries() })];
+  const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77", listedComments: listed });
+  const result = await runDefer(gh);
+  assert.equal(commentCalls(gh.calls).length, 0);
+  assert.equal(result.appendedFingerprints.size, 0);
+  assert.equal(result.closingRelationship.released, true);
+  assert.equal(writtenBody(gh), "Refs #77\n\nRefs #77 [slice: pr-42]");
+  resolvesToIssue(writtenBody(gh), 77);
+});
+
+test("commentDeferredFindings retries: a run interrupted after the body write resolves the issue by its slice line, with no comment and no body write", async () => {
+  const listed = ["<!-- dev-loops:deferred-summary -->\n- `1111111111111111` x\n- `2222222222222222` y"];
+  const gh = fakeGh({ closing: [], body: "Refs #77\n\nRefs #77 [slice: pr-42]", listedComments: listed });
+  const result = await runDefer(gh);
+  assert.equal(result.issueNumber, 77);
+  assert.equal(result.appendedFingerprints.size, 0);
+  assert.equal(result.closingRelationship, undefined);
+  assert.equal(commentCalls(gh.calls).length, 0);
+  assert.equal(editCalls(gh.calls).length, 0);
+});
+
+test("commentDeferredFindings: a lone Refs slice line posts one comment on its issue and writes no body", async () => {
+  const gh = fakeGh({ closing: [], body: "Intro\n\nRefs #77 [slice: s1]\n" });
+  const result = await runDefer(gh);
+  assert.equal(result.issueNumber, 77);
+  assert.deepEqual([...result.appendedFingerprints], ["1111111111111111", "2222222222222222"]);
+  assert.equal(commentCalls(gh.calls).length, 1);
+  assert.equal(commentCalls(gh.calls)[0][2], "77");
+  assert.equal(editCalls(gh.calls).length, 0);
+});
+
+test("commentDeferredFindings: no slice line, two slice lines, two closing references, a cross-repository reference and a non-GitHub tracker keep the PR as target", async () => {
+  const cases = [
+    { gh: fakeGh({ body: "Refs #77" }) },
+    { gh: fakeGh({ body: "Refs #77 [slice: a]\nRefs #77 [slice: b]" }) },
+    { gh: fakeGh({ closing: [sameRepo(77), sameRepo(78)], body: "Closes #77\nCloses #78" }) },
+    { gh: fakeGh({ closing: [{ number: 77, repository: { name: "other", owner: { login: "o" } } }], body: "Closes o/other#77" }) },
+    { gh: fakeGh({ closing: [sameRepo(77)], body: "Closes #77" }), trackerProvider: "jira" },
+  ];
+  for (const { gh, trackerProvider } of cases) {
+    const result = await runDefer(gh, { trackerProvider });
+    assert.equal(result.issueNumber, 42);
+    assert.equal(commentCalls(gh.calls).length, 0);
+    assert.equal(editCalls(gh.calls).length, 0);
+  }
+});
+
+test("commentDeferredFindings: the PR 3888 shapes: a body that closes issue 3884 is rewritten; the merged Refs slice body posts on 3884 with no body write", async () => {
+  const closes = fakeGh({ closing: [sameRepo(3884)], body: "## Summary\n\nCloses #3884\n" });
+  const first = await runDefer(closes, { pr: 3888 });
+  assert.equal(first.issueNumber, 3884);
+  assert.equal(writtenBody(closes), "## Summary\n\nRefs #3884\n\nRefs #3884 [slice: pr-3888]");
+  resolvesToIssue(writtenBody(closes), 3884);
+
+  const merged = fakeGh({ closing: [], body: "## Summary\n\nRefs #3884 [slice: s1]\n" });
+  const second = await runDefer(merged, { pr: 3888 });
+  assert.equal(second.issueNumber, 3884);
+  assert.equal(commentCalls(merged.calls).length, 1);
+  assert.equal(editCalls(merged.calls).length, 0);
 });
 
 // A finding's untrusted summary/angle carrying a bare `#<digits>` (single or
@@ -1368,7 +1613,7 @@ test("commentDeferredFindings: a bare #<digits> in summary or angle is neutraliz
   ];
   const { run, calls } = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }] });
   await commentDeferredFindings({ repo: "o/r", pr: 7, entries }, { run });
-  const bodyArg = calls.at(-1)[calls.at(-1).indexOf("--body") + 1];
+  const bodyArg = commentCalls(calls)[0][commentCalls(calls)[0].indexOf("--body") + 1];
   assert.doesNotMatch(bodyArg, /#\d/);
   assert.doesNotMatch(bodyArg, /&#35;/);
   assert.match(bodyArg, /duplicates 123456 behavior/);

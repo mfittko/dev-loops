@@ -2221,6 +2221,8 @@ test("OPS-EDITOR-TOOL-WRITES: an unresolvable target is denied with the literal-
   const d = shellGate("echo x > $out", "developer");
   assert.match(d.reason, /rerun with a literal path/);
   assert.match(shellGate("echo x > $out", "dev-loop", true).reason, /rerun with a literal path/);
+  // A literal relative target after a `cd` joined with `;` names the absolute-path and `&&` remedies.
+  assert.match(shellGate("cd /tmp; echo x > notes.md", "developer").reason, /rerun with a literal path: an absolute path, or a relative path after a `cd` joined to the write with `&&`/);
 });
 
 test("OPS-EDITOR-TOOL-WRITES: a worker keeps copy to a new path, rename and rm; a coordinator does not (rows 7 and 8)", () => {

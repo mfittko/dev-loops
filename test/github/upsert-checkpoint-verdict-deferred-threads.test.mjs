@@ -122,7 +122,8 @@ function makeCloseRunChild(nodes, calls, gate, { failThreadRead = false } = {}) 
     if (a.includes("--slurp") && a.includes(`pulls/${PR}/reviews`)) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("--slurp") && a.includes(`issues/${PR}/comments`)) return { code: 0, stdout: `${JSON.stringify(verdictComment)}\n`, stderr: "" };
     if (a.includes("--slurp")) return { code: 0, stdout: "[]\n", stderr: "" };
-    if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [{ number: 9500, repository: { name: "repo", owner: { login: "owner" } } }] })}\n`, stderr: "" };
+    // The target resolves through the lone Refs slice line (the PR no longer closes the issue, ADR 3892).
+    if (a.includes("pr view")) return { code: 0, stdout: `${JSON.stringify({ closingIssuesReferences: [], body: "Refs #9500 [slice: s1]" })}\n`, stderr: "" };
     if (a.includes("issue comment")) return { code: 0, stdout: "https://github.com/owner/repo/issues/9500#issuecomment-1\n", stderr: "" };
     const commentId = a.match(/pulls\/comments\/(\d+)/)?.[1];
     if (commentId) return { code: 0, stdout: `${JSON.stringify({ id: Number(commentId), body: nodes.find((n) => String(n.comments.nodes[0].databaseId) === commentId).comments.nodes[0].body })}\n`, stderr: "" };
