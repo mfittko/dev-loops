@@ -190,6 +190,51 @@ test("adr_tripwire re-issues a stale covered waiver through the writer, re-reads
   assert.equal(mergeCalls(calls).length, 1);
 });
 
+// ADR 3892, merge-preconditions.md item 17 (deferral_target_closing): a closing issue that holds a trusted deferral comment from this PR refuses the merge.
+const DEFERRAL_COMMENT = (pr = 5) => `<!-- dev-loops:deferred-summary -->\nGate findings deferred from https://github.com/mfittko/dev-loops/pull/${pr} (recorded as a comment; no issue is created for a deferred finding):\n\n- \`1111111111111111\` **low** (\`naming\`): casing nit`;
+const TRUSTED = (body) => ({ body, author_association: "OWNER", user: { login: "mfittko", type: "User" } });
+const CLOSES_2425 = [{ number: 2425, repository: { name: "dev-loops", owner: { login: "mfittko" } } }];
+function deferralTarget({ body, closing = CLOSES_2425, issueComments = [TRUSTED(DEFERRAL_COMMENT())], prView = {} }) {
+  const { runtime, calls } = makeRuntime({ prView: { baseRefName: "main", body, closingIssuesReferences: closing, ...prView } });
+  const base = runtime.ghJson;
+  runtime.ghJson = async (args) => (args.join(" ").includes("issues/2425/comments") ? issueComments : base(args));
+  return { runtime, calls };
+}
+
+test("deferral_target_closing refuses a body that closes the issue holding this PR's deferral comment, naming the source and the recovery", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Closes #2425" });
+  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.match(error.message, /deferral_target_closing \(issue 2425 still closes with this PR and holds a deferral comment from it \(source: the PR body\); recovery: replace the closing reference with "Refs #2425 \[slice: <id>\]" through edit-pr\.mjs, then run merge-pr again\)/);
+  assert.equal(error.mergePrFailure.failures[0].precondition, "deferral_target_closing");
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("deferral_target_closing refuses a manual issue link and names its recovery", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Refs #2425 [slice: s1]" });
+  const error = await mergePr(baseOptions(), runtime).catch((e) => e);
+  assert.match(error.message, /deferral_target_closing \(issue 2425 .*\(source: a manual issue link\); recovery: remove the manual issue link, then run merge-pr again\)/);
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
+test("deferral_target_closing passes a Refs slice body, a deferral comment from another PR and one from an untrusted author", async () => {
+  const slice = deferralTarget({ body: "Refs #2425 [slice: s1]", closing: [] });
+  assert.equal((await mergePr(baseOptions(), slice.runtime)).merged, true);
+  const otherPr = deferralTarget({ body: "Closes #2425", issueComments: [TRUSTED(DEFERRAL_COMMENT(6))] });
+  assert.equal((await mergePr(baseOptions(), otherPr.runtime)).merged, true);
+  const stranger = deferralTarget({ body: "Closes #2425", issueComments: [{ body: DEFERRAL_COMMENT(), author_association: "NONE", user: { login: "stranger", type: "User" } }] });
+  assert.equal((await mergePr(baseOptions(), stranger.runtime)).merged, true);
+});
+
+test("deferral_target_closing: --check lists it with the other failures", async () => {
+  const { runtime, calls } = deferralTarget({ body: "Closes #2425", prView: { mergeable: "CONFLICTING" } });
+  const result = await mergePr(baseOptions({ check: true }), runtime);
+  assert.equal(result.ok, false);
+  const names = result.failures.map((f) => f.precondition);
+  assert.ok(names.includes("deferral_target_closing"), names.join(","));
+  assert.ok(names.length > 1, "the other failures are listed too");
+  assert.equal(mergeCalls(calls).length, 0);
+});
+
 // Assembled at runtime so this file's own diff carries no whole credential.
 const SCAN_TOKEN = ["ghp_", "E".repeat(34), "f5"].join("");
 const secretDiff = (line) => ["diff --git a/cfg.sh b/cfg.sh", "--- /dev/null", "+++ b/cfg.sh", "@@ -0,0 +1,2 @@", "+clean", `+${line}`].join("\n");

@@ -120,14 +120,18 @@ Inputs:
                                \`defer\` finding additionally carries \`followUpIssueNumber\`
                                — the deferral comment target's number: the PR's linked
                                spec issue when tracker.provider is github and the PR has
-                               exactly one closing reference, otherwise the PR itself.
+                               exactly one closing reference (with no closing reference, a lone
+                               \`Refs #N [slice: <id>]\` line names issue N), otherwise the PR itself.
                                The round's defers go as ONE batched comment on a linked
                                spec issue target only; a PR target posts no comment and
                                followUpIssueNumber records the PR number (a folded defer
                                is recorded by its Details marker in the Deferred group, a
                                stamped thread by its thread marker plus resolving reply). This tool never
                                creates an issue. A re-run does not append a fingerprint
-                               the target already lists.
+                               the target already lists. A target that came from the
+                               closing relationship is released after its comment: the PR
+                               body stops closing it (ADR 3892) and the result carries
+                               closingRelationship { issue, released, reason, recovery }.
   --tmp-root <path>            Ledger root for the round count and prior-round reads; pass the
                                ledger writer's --tmp-root. Default: the main checkout's tmp/.
   --context-tmp-root <path>    Root of the round's gate-context bundle and keyed emit plan; pass the
@@ -540,7 +544,7 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider,
     angle: f.angle,
     summary: f.summary,
   })).filter((entry) => !seen.has(entry.fingerprint) && seen.add(entry.fingerprint));
-  const { issueNumber } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
+  const { issueNumber, closingRelationship } = await commentDeferredFindings({ repo, pr, entries, trackerProvider }, deps);
   for (const f of deferred) f.followUpIssueNumber = issueNumber;
   // GATE-EXEC-LOW-ROUND-FLOOR: a pre_approval_gate low_floor defer needs a target other than the PR itself; with none the whole cluster (nit members included) is a reject.
   if (gate === "pre_approval_gate" && issueNumber === pr) {
@@ -551,6 +555,7 @@ async function applyDeferralComment(enriched, { repo, pr, gate, trackerProvider,
       delete f.followUpIssueNumber;
     }
   }
+  return closingRelationship;
 }
 
 /**
@@ -1030,10 +1035,11 @@ export async function judgePassCli(
   // thread's marker plus reply
   // is the record. Idempotent across re-runs via the target's listed fingerprints.
   // The review gate keeps one visible surface (the review body), so its defers post no comment.
+  let closingRelationship;
   if (options.gate === "review") {
     for (const f of result.enriched) f.fingerprint = fingerprintFinding(f);
   } else {
-    await applyDeferralComment(
+    closingRelationship = await applyDeferralComment(
       result.enriched,
       { repo: options.repo, pr: Number(options.pr), gate: options.gate, trackerProvider, operatorDeferred: pinned.order.operatorDeferred ?? [] },
       { env, ghCommand, run, commentIssue },
@@ -1140,6 +1146,7 @@ export async function judgePassCli(
     ...(escalationsSkipped ? { escalationsSkipped } : {}),
     ...(overridden.length > 0 ? { overridden } : {}),
     ...(questions.length > 0 ? { questions } : {}),
+    ...(closingRelationship ? { closingRelationship } : {}),
     ledgerOut: options.ledgerOut || undefined,
     out: options.out || undefined,
     specAuthority: specAuthority || undefined,
