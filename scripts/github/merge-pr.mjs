@@ -46,6 +46,9 @@ import { waiveAdrTripwire as defaultWaiveAdrTripwire } from "./waive-adr-tripwir
 import { hasSpikePrMarker, spikePrRefusal } from "./_spike-pr-marker.mjs";
 import { scanDiffText } from "@dev-loops/core/security/secret-scan";
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
+import { isDeferralCommentFromPr, resolveTrustedEvidencePredicate } from "./_gate-finding-surface.mjs";
+import { keepSameRepoClosingRefs } from "@dev-loops/core/github/issue-ops";
+import { closingRefs } from "../loop/_slice-linkage.mjs";
 
 const VALID_METHODS = new Set(["squash", "merge", "rebase"]);
 
@@ -126,7 +129,10 @@ Preconditions (each refuses with a machine-readable reason naming the failing on
   refusal JSON is the last stderr line),
   human_approver, mergeable, ci_green, title_markers, gate_evidence,
   copilot_convergence, size_budget_human_approval, merge_approval, adr_tripwire,
-  secret_scan, spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
+  secret_scan, deferral_target_closing (a same-repository closing issue holds a
+  trusted deferral comment from this PR; ADR 3892: replace a body closing reference
+  with "Refs #N [slice: <id>]" through edit-pr.mjs, or remove a manual issue link,
+  then run merge-pr again), spike_pr (the PR body carries the ADR 0293 spike no-merge marker),
   retrospective_checkpoint (only when workflow.requireRetrospective is true),
   base_not_integrated (one base + PR-head fetch with an explicit refspec runs at
   the top; after the ADR step, origin/<base> must be an ancestor of the PR head,
@@ -786,6 +792,23 @@ function gateEvidenceRunRecovery(refusal, { repo, pr, statusState }) {
   return `run \`dev-loops-run --repo-root <checkout> scripts/github/reconcile-gate-evidence-status.mjs --repo ${repo} --pr ${pr}\` (it re-fires the run when the evidence is satisfied; when it reports evidence-not-satisfied-fail-closed, run merge-pr with --check and fix the other failures it lists), then call merge-pr again`;
 }
 
+// ADR 3892, merge-preconditions.md item 17: a same-repository closing issue that holds a trusted deferral comment from this PR would close with the merge.
+// Returns the refusal reason, or null.
+async function resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson }) {
+  const issues = (keepSameRepoClosingRefs(prView, options.repo).closingIssuesReferences ?? []).map((ref) => ref?.number).filter(Number.isInteger);
+  for (const issue of issues) {
+    const comments = flattenPaginatedSlurp(await ghJson(
+      ["api", "--paginate", "--slurp", `repos/${options.repo}/issues/${issue}/comments?per_page=100`],
+      { env, ghCommand, runChild },
+    ));
+    const isTrusted = await resolveTrustedEvidencePredicate(comments, { env, ghCommand, runChild });
+    if (!comments.filter(isTrusted).some((comment) => isDeferralCommentFromPr(comment?.body, { repo: options.repo, pr: options.pr }))) continue;
+    const bodyCloses = closingRefs(prView?.body, options.repo).some((ref) => ref.repo === "" && ref.number === issue);
+    return `issue ${issue} still closes with this PR and holds a deferral comment from it (source: ${bodyCloses ? "the PR body" : "a manual issue link"}); recovery: ${bodyCloses ? `replace the closing reference with "Refs #${issue} [slice: <id>]" through edit-pr.mjs` : "remove the manual issue link"}, then run merge-pr again`;
+  }
+  return null;
+}
+
 export async function mergePr(options, runtime = {}) {
   const {
     env = process.env,
@@ -816,7 +839,7 @@ export async function mergePr(options, runtime = {}) {
   assertGithubWriteStubbedInTestMode(runChild, "pr merge", { env });
 
   const readPrView = () => ghJson(
-    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup"],
+    ["pr", "view", String(options.pr), "--repo", options.repo, "--json", "mergeable,mergeStateStatus,title,headRefOid,headRefName,baseRefName,body,url,statusCheckRollup,closingIssuesReferences"],
     { env, ghCommand, runChild },
   );
   const headOf = (view) => {
@@ -1060,6 +1083,7 @@ export async function mergePr(options, runtime = {}) {
   const refusalClassFields = verdict.mergeClass === MERGE_CLASS.ESCALATED ? approval : { mergeClass: approval.mergeClass };
   // --check collects this failure with the rest; a real run raises it after the verdict so an escalated refusal names the approval.
   if (fetchReason !== null && !options.check) refuseBaseNotIntegrated(fetchReason, refusalClassFields);
+  const deferralClosingReason = await resolveDeferralTargetClosingRefusal({ options, prView }, { env, ghCommand, runChild, ghJson });
 
   if (options.check) {
     // Read-only: the same remaining steps run, but the ADR waiver re-issue (a PR body write) is refused,
@@ -1069,6 +1093,7 @@ export async function mergePr(options, runtime = {}) {
     if (gateRunReason !== null) checkFailures.push({ precondition: "gate_evidence_run", reason: gateRunReason });
     // GitHub blocks the merge (required check or ruleset) even when the CI projection is green; --check cannot know which rule, so it must not report ok.
     if (prView?.mergeStateStatus === "BLOCKED") checkFailures.push({ precondition: "merge_state_blocked", reason: "GitHub reports mergeStateStatus BLOCKED (a required check or ruleset is unmet)" });
+    if (deferralClosingReason !== null) checkFailures.push({ precondition: "deferral_target_closing", reason: deferralClosingReason });
     if (humanMergeOnly) checkFailures.push({ precondition: "human_merge_only", reason: "autonomy.humanMergeOnly is set — merge is a human-only action; the agent hands off and does not run the merge" });
     if (fetchReason !== null) {
       checkFailures.push({ precondition: "base_not_integrated", reason: fetchReason });
@@ -1118,6 +1143,16 @@ export async function mergePr(options, runtime = {}) {
       copilotDisposition: verdict.copilotDisposition,
       copilotCarriedConvergence: copilotAbsentReviewDisposition?.carriedConvergence ?? null,
       copilotBodyDisposition: verdict.copilotBodyDisposition,
+    };
+    throw error;
+  }
+
+  if (deferralClosingReason !== null) {
+    const error = new Error(`Merge preconditions not satisfied: deferral_target_closing (${deferralClosingReason})`);
+    error.mergePrFailure = {
+      ok: false, merged: false, repo: options.repo, pr: options.pr, headSha: currentHeadSha, approvedBy: options.humanApprovedBy,
+      mergeClass: verdict.mergeClass, failures: [{ precondition: "deferral_target_closing", reason: deferralClosingReason }],
+      recovery: "replace the PR body closing reference with \"Refs #<issue> [slice: <id>]\" through edit-pr.mjs, or remove the manual issue link, then run merge-pr again",
     };
     throw error;
   }
