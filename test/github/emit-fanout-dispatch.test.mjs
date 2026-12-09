@@ -3196,6 +3196,17 @@ test("issue 3884: --pending emits a receipt-less unit with newer clean artifacts
   });
 });
 
+test("issue 3884: --pending keeps a pulled unit pending when its result predates the pull receipt", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp"]);
+    const pulled = runPullCli(round.wave1.find((unit) => unit.angles[0] === "srp"), { cwd: repoRoot });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["soc"], ["srp"]]);
+  });
+});
+
 test("issue 3884: --pending --retry-pending emits each pending unit with --same-head-retry, and --retry-pending alone is a usage error", async () => {
   await withTmpDir(async (repoRoot) => {
     const round = await setupThreeAngleRound(repoRoot, ["srp"]);
