@@ -48,7 +48,7 @@ function makeRunChild({ posted = [], calls = [], reviews = [], author }) {
     if (a.includes("graphql")) return { code: 0, stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"pageInfo":{"hasNextPage":false,"endCursor":null},"nodes":[]}}}}}\n', stderr: "" };
     if (a.includes("issues/7/comments")) return { code: 0, stdout: "[]\n", stderr: "" };
     if (a.includes("pulls/7/reviews")) return { code: 0, stdout: JSON.stringify(reviews) + "\n", stderr: "" };
-    if (a.includes("pulls/7/files")) return { code: 0, stdout: "[]\n", stderr: "" };
+    if (a.includes("pulls/7/files")) return { code: 0, stdout: JSON.stringify([{ filename: "src/db.mjs", status: "modified", patch: "@@ -1,1 +1,2 @@\n a\n+b" }]) + "\n", stderr: "" };
     if (a.includes("--json") && a.includes("headRefOid") && !a.includes("state") && !a.includes("statusCheckRollup")) return { code: 0, stdout: JSON.stringify({ headRefOid: HEAD }) + "\n", stderr: "" };
     if (a.includes("--json") && a.includes("files") && !a.includes("statusCheckRollup")) return { code: 0, stdout: "src/db.mjs\n", stderr: "" };
     if (a.includes("--json")) return { code: 0, stdout: prJson, stderr: "" };
@@ -104,6 +104,43 @@ test("a pending post for a human author prints submitCommand and openerPath, and
     assert.equal(noop.submitCommand, created.submitCommand);
     assert.equal(noop.openerPath, created.openerPath);
   }, { prefix: "dev-loops-submit-cmd-human-" });
+});
+
+async function writeInlineLedger(dir) {
+  const ledgerPath = path.join(dir, "inline-ledger.json");
+  await writeFile(ledgerPath, JSON.stringify({
+    repo: "owner/repo", pr: 7, gate: "review", headSha: HEAD, verdict: "findings_present", overallVerdict: "findings_present",
+    loggedAt: "2026-09-23T00:00:00.000Z",
+    findings: [{ severity: "medium", angle: "correctness", summary: "an inline finding", file: "src/db.mjs", line: 2, judgeDisposition: "act", judgeRationale: "r" }],
+  }), "utf8");
+  return ledgerPath;
+}
+const inlineBodies = (posted) => posted.flatMap((p) => JSON.parse(p).comments ?? []).map((c) => c.body);
+
+test("a pending post posts human-lead inline comments for a human author and for a failed author read, with one author read", async () => {
+  for (const author of [{ login: "alice", is_bot: false }, "fail"]) {
+    await withTempDir(async (dir) => {
+      const posted = []; const calls = [];
+      const result = JSON.parse(await runMain(reviewArgs(await writeInlineLedger(dir), "pending"), makeRunChild({ posted, calls, author })));
+      const bodies = inlineBodies(posted);
+      assert.equal(bodies.length, 1);
+      assert.match(bodies[0], /-->\nsuggestion: an inline finding\n`src\/db\.mjs:2`/);
+      assert.equal(calls.filter((c) => c.includes("--json author")).length, 1);
+      assert.ok(result.submitCommand.endsWith(humanTail(result.openerPath)));
+    }, { prefix: "dev-loops-submit-cmd-lead-" });
+  }
+});
+
+test("a pending post for a bot author and a comment submit keep the header-first inline layout", async () => {
+  await withTempDir(async (dir) => {
+    for (const [submit, author] of [["pending", { login: "copilot", is_bot: true }], ["comment", { login: "alice", is_bot: false }]]) {
+      const posted = [];
+      await runMain(reviewArgs(await writeInlineLedger(dir), submit), makeRunChild({ posted, author }));
+      const [body] = inlineBodies(posted);
+      assert.match(body, /\n\*\*medium\*\* · correctness · judge: act\n/);
+      assert.doesNotMatch(body, /suggestion:/);
+    }
+  }, { prefix: "dev-loops-submit-cmd-header-first-" });
 });
 
 test("a pending post for a bot author ends with --submit comment and has no openerPath", async () => {

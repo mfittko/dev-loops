@@ -3048,6 +3048,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // fail-closed guard is re-enforced here structurally — never trust
   // the caller's self-identification.
   const reviewSubmitMode = isReviewGate ? (options.submit ?? DEFAULT_REVIEW_SUBMIT_MODE) : undefined;
+  // The PR author read of a pending review run: made at most once, on first use. The inline layout and the submit command both follow it; a failed read takes the human-style default.
+  let humanAuthorRead;
+  const readHumanAuthor = () => humanAuthorRead ??= runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild })
+    .then(({ author }) => author?.is_bot !== true, () => true);
   // Human-style review: fail closed before any GitHub call, each refusal naming its recovery.
   let humanOpener;
   if (options.humanOpenerFile !== undefined) {
@@ -4118,7 +4122,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (ownPending && ownPending.sameHead) {
       // Leave pending: keep the author-only same-head draft in place (noop).
       if (reviewSubmitMode === "pending") {
-        return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) });
+        return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
       }
       // comment | request-changes | approve: submit the existing same-head
       // pending review via /events with the mapped event, preserving its inline
@@ -4227,8 +4231,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     );
   }
   // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the ticks.
-  for (const finding of findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : []) {
-    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
+  const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
+  const humanLead = reviewSubmitMode === "pending" && inlineFindings.length > 0 && await readHumanAuthor();
+  for (const finding of inlineFindings) {
+    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
@@ -4470,7 +4476,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       path: resolveFindingFile(finding),
       line: finding.line,
       side: "RIGHT",
-      body: renderInlineCommentBody(finding, { round: findingSurface.round }),
+      body: renderInlineCommentBody(finding, { round: findingSurface.round, humanLead }),
     })),
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),
@@ -4562,7 +4568,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(specAuthority ? { specAuthority } : {}),
     ...compositionResultFields,
   };
-  return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult) : createdResult;
+  return isReviewGate && reviewSubmitMode === "pending" ? markPendingDraftResult(createdResult, await readHumanAuthor()) : createdResult;
 }
 // The post result carries the mode the posted review records (a ledger can promote it to
 // fanout_fanin), so it wins over the parse-time default. On the draft_gate already-satisfied
@@ -4612,21 +4618,17 @@ export function buildReviewSubmitCommand(argv, { cwd, specRoot = cwd, mainRoot, 
   return ["dev-loops-run", "--repo-root", mainRoot, "scripts/github/upsert-checkpoint-verdict.mjs", ...kept, "--require-pending", ...tail].map(shellQuote).join(" ");
 }
 
-// Results that leave a pending draft in place. An already-submitted review has no draft for the submit command to act on.
-const PENDING_DRAFT_RESULTS = new WeakSet();
-function markPendingDraftResult(result) {
-  PENDING_DRAFT_RESULTS.add(result);
+// Results that leave a pending draft in place, mapped to whether the PR author is human. An already-submitted review has no draft for the submit command to act on.
+const PENDING_DRAFT_RESULTS = new WeakMap();
+function markPendingDraftResult(result, human) {
+  PENDING_DRAFT_RESULTS.set(result, human);
   return result;
 }
 
 // A pending draft result owes Phase 4: add the ready-to-run submit command, and for a human author the path of the opener the coordinator drafts.
-async function withReviewSubmitCommand(result, argv, options, { env = process.env, ghCommand = "gh", repoRoot = process.cwd(), runChild = defaultRunChild } = {}) {
+async function withReviewSubmitCommand(result, argv, options, { repoRoot = process.cwd() } = {}) {
   if (!PENDING_DRAFT_RESULTS.has(result)) return result;
-  let human = true;
-  try {
-    const { author } = await runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild });
-    human = author?.is_bot !== true;
-  } catch { /* a failed read takes the human-style default; the operator still chooses in Phase 4 */ }
+  const human = PENDING_DRAFT_RESULTS.get(result);
   const openerPath = human
     ? buildLogPath({ repo: options.repo, pr: options.pr, gate: "review", headSha: result.headSha, tmpRoot: resolveGateArtifactTmpRoot(repoRoot) }).replace(/\.json$/u, ".opener.md")
     : undefined;
