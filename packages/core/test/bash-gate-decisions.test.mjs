@@ -894,6 +894,11 @@ const MERGE_RUN_FORMS = [
   `node ${MERGE_PATH.replace("-p", () => "-$'\\x70'")} --check`,
   `node ${MERGE_PATH.replace("-", () => "$'\\x2d'")} --pr 5`,
   `node ${MERGE_PATH.replace("r.mjs", () => "$'\\162'.mjs")}`,
+  // A literal `$'` opens no span in the shell, so an unquoted escaped letter in the name stays denied (draft_gate round 7).
+  `echo '$'; node ${MERGE_PATH.replace("-pr", "-p\\r")}; echo ''`,
+  `echo '$'; node ${MERGE_PATH.replace("e-", "\\e-")} #'`,
+  `echo "$'"; node ${MERGE_PATH.replace("e-", "\\e-")}; echo "'"`,
+  `# $'\nnode ${MERGE_PATH.replace("e-", "\\e-")} # '`,
   // A launcher word after a separator inside quotes stays denied.
   `echo "$(node ${MERGE_PATH} --pr 5)"`,
   `bash -c "echo x; node ${MERGE_PATH}"`,

@@ -1269,15 +1269,17 @@ const decodeAnsiC = (text) => text.replace(/\\(x[0-9a-fA-F]{1,2}|[0-7]{1,3}|u[0-
 
 /**
  * Whether the command text names `merge-pr` (`docs/decisions/3744-merge-owner-literal-allowlist-and-redirect-tokens.md`, which restores the raw-text test of ADR 0297).
- * Each backslash-newline is deleted and each `$'...'` span is replaced with its text decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr`).
- * Then every `\`, `'` and `"` and every `$` before a quote are removed, and `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
+ * Each backslash-newline is deleted. Two views of that text are checked: the plain text, and the text with each `$'...'` span replaced with its body decoded by the tokenizer's `decodeAnsiC` (`merge$'\x2d'pr`).
+ * In each view every `\`, `'` and `"` and every `$` before a quote are removed, and `merge-pr` at a word end matches unless it starts a `.test.mjs` file name (`test/github/merge-pr.test.mjs`).
+ * The command names the script when either view matches, so a false span opened at a literal `$'` (`'$'`, `"$'"`, a comment) cannot hide a name the plain view catches.
  * No shell parsing: a run, a read, a heredoc body and a comment that name the script all match, with or without `.mjs`.
- * ponytail: ceiling: a name assembled at run time (a variable, a command substitution, a glob or a brace expansion) is not caught.
+ * ponytail: ceiling: a name assembled at run time (a variable, a command substitution, a glob or a brace expansion) is not caught, and neither is a real `$'...'` escape after a false span (`echo '$'; node merge-$'\x70'r.mjs; echo ''`).
  * @param {string} command @returns {boolean}
  */
 export function commandNamesMergeScript(command) {
-  const text = command.replace(/\\\n/g, "").replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, body) => decodeAnsiC(body));
-  return /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(text.replace(/\$(?=['"])|[\\'"]/g, ""));
+  const joined = command.replace(/\\\n/g, "");
+  const decoded = joined.replace(/\$'((?:[^'\\]|\\[\s\S])*)'/g, (_, body) => decodeAnsiC(body));
+  return [joined, decoded].some((text) => /merge-pr\b(?![\w.-]*\.test\.mjs\b)/.test(text.replace(/\$(?=['"])|[\\'"]/g, "")));
 }
 
 // git accepts any unique prefix of a long option: `--de`..`--delete` (`--d` also names `--dry-run`) and `--no-v`..`--no-verify`.
