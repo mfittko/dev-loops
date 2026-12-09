@@ -671,7 +671,9 @@ export function renderInlineCommentBody(finding, { round, humanLead = false }) {
     return escapeProse(result.text);
   };
   const fixText = (text, label) => capped(String(text).replace(/\s+/g, " "), RECOMMENDATION_CAP, label);
-  lines.push(`${problemPrefix}${capped(finding.summary, PROBLEM_CAP, "Problem")}`);
+  // A summary that already starts with a lead label would render the label twice (ADR 3905).
+  const summary = problemPrefix === "**Problem:** " ? finding.summary : String(finding.summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
+  lines.push(`${problemPrefix}${capped(summary, PROBLEM_CAP, "Problem")}`);
   if (humanLead) lines.push(...refLines);
   if (hasRecommendation(finding)) {
     lines.push(`**Fix:** ${fixText(finding.recommendation, "Fix")}`);
@@ -1394,12 +1396,26 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
 // pre_approval_gate only, so `review`'s own header is matched locally here.
 const REVIEW_GATE_PENDING_HEADER_RE = /^###[ \t]+Gate review:[ \t]*`review`[ \t]*(?:\r?\n|$)/;
 
+// The human-style wrapper of ADR 0335: the opener, then the mechanical review body in a collapsed block.
+export const REVIEW_DETAILS_OPEN = "<details>\n<summary>dev-loops review details</summary>\n\n";
+export const REVIEW_DETAILS_CLOSE = "\n\n</details>";
+// The mechanical body inside the wrapper; a body without the wrapper is returned as it is. The opener cannot hold `<details>` (ADR 3905), so the first wrapper and the last close are the wrapper's own.
+export function unwrapReviewDetails(body) {
+  // Only a body that ends with the close marker is wrapped, so a manual draft that quotes a wrapped review and adds text after it stays foreign (GATE-REVIEW-SUBMIT-MODES).
+  const trimmed = body.trimEnd();
+  if (!trimmed.endsWith(REVIEW_DETAILS_CLOSE)) return body;
+  const start = body.indexOf(REVIEW_DETAILS_OPEN);
+  const end = trimmed.length - REVIEW_DETAILS_CLOSE.length;
+  return start >= 0 && end >= start + REVIEW_DETAILS_OPEN.length ? body.slice(start + REVIEW_DETAILS_OPEN.length, end) : body;
+}
+
 export async function findOwnPendingReview({ repo, pr, headSha }, { env, ghCommand, runChild = defaultRunChild }) {
   const payload = await ghJson(prReviewsApiArgs(repo, pr), { env, ghCommand, runChild });
+  // A draft that carries a pending opener (ADR 3905) starts with the opener, so the header is read inside the wrapper.
   const match = flattenPaginatedSlurp(payload).find((r) =>
     r?.state === "PENDING"
     && Number.isInteger(r?.id)
-    && REVIEW_GATE_PENDING_HEADER_RE.test(typeof r?.body === "string" ? r.body : ""),
+    && REVIEW_GATE_PENDING_HEADER_RE.test(unwrapReviewDetails(typeof r?.body === "string" ? r.body : "")),
   );
   if (!match) return null;
   const commitId = typeof match.commit_id === "string" ? match.commit_id : null;
@@ -1887,7 +1903,8 @@ export function collectSuppressedFingerprints({ reviews, threads, login }) {
     if (review.author === login) collectFingerprints(review.body, suppressed);
   }
   for (const thread of threads ?? []) {
-    if (thread.author === login) collectFingerprints(thread.body, suppressed);
+    // A pending draft is deleted before the new review lands, so its markers must not suppress.
+    if (thread.author === login && thread.pendingDraft !== true) collectFingerprints(thread.body, suppressed);
   }
   return suppressed;
 }

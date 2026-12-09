@@ -27,7 +27,7 @@ afterAll(async () => {
 });
 
 // author: an object for the `pr view --json author` read, or "fail" for a failed read.
-function makeRunChild({ posted = [], calls = [], reviews = [], author }) {
+function makeRunChild({ posted = [], calls = [], reviews = [], author, puts = [] }) {
   const prJson = JSON.stringify({
     number: 7, state: "OPEN", isDraft: true, headRefOid: HEAD, body: DEFAULT_TEST_PR_BODY,
     closingIssuesReferences: [], reviews: [], statusCheckRollup: [{ __typename: "CheckRun", status: "COMPLETED", conclusion: "SUCCESS", name: "ci" }],
@@ -38,6 +38,10 @@ function makeRunChild({ posted = [], calls = [], reviews = [], author }) {
     calls.push(a);
     if (a.startsWith("pr view") && a.includes("--json author")) {
       return author === "fail" ? { code: 1, stdout: "", stderr: "boom" } : { code: 0, stdout: JSON.stringify({ author }) + "\n", stderr: "" };
+    }
+    if (a.includes("pulls/7/reviews/101") && a.includes("-X PUT")) {
+      puts.push(String(stdin ?? ""));
+      return { code: 0, stdout: '{"id":101,"html_url":"https://github.com/owner/repo/pull/7#pullrequestreview-101"}\n', stderr: "" };
     }
     if (a.includes("pulls/7/reviews") && a.includes("-X POST")) {
       posted.push(String(stdin ?? ""));
@@ -198,10 +202,42 @@ test("the printed human-style command submits the pending draft in place with th
     await writeFile(created.openerPath, "Thanks for the change. Two small points below.\n", "utf8");
     assert.equal(created.submitCommand.includes("'"), false);
     const argv = created.submitCommand.split(" ").slice(4);
-    const submitted = JSON.parse(await runMain(argv, makeRunChild({ author: { is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body: JSON.parse(posted[0]).body }] })));
+    const draft = { id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body: JSON.parse(posted[0]).body };
+    // The printed command carries --interactive-confirm, so its first run previews; the previewed hash then submits.
+    const before = [];
+    const preview = JSON.parse(await runMain(argv, makeRunChild({ posted: before, author: { is_bot: false }, reviews: [draft] })));
+    assert.equal(preview.action, "preview");
+    assert.equal(before.length, 0);
+    const submitted = JSON.parse(await runMain([...argv, "--confirmed-preview", preview.previewSha256], makeRunChild({ author: { is_bot: false }, reviews: [draft] })));
     assert.equal(submitted.action, "submitted");
     assert.equal("submitCommand" in submitted, false);
   }, { prefix: "dev-loops-submit-cmd-roundtrip-" });
+});
+
+test("a pending post with --human-opener-file rewrites the draft in place and prints a submitCommand that holds the flag once", async () => {
+  await withTempDir(async (dir) => {
+    const ledgerPath = await writeLedger(dir);
+    const posted = [];
+    const created = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author: { login: "alice", is_bot: false } })));
+    await mkdir(path.dirname(created.openerPath), { recursive: true });
+    await writeFile(created.openerPath, "Thanks for the change.\n", "utf8");
+    const draft = { id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body: JSON.parse(posted[0]).body };
+    const puts = [];
+    const args = [...reviewArgs(ledgerPath, "pending"), "--human-opener-file", created.openerPath];
+    const updated = JSON.parse(await runMain(args, makeRunChild({ puts, author: { login: "alice", is_bot: false }, reviews: [draft] })));
+    assert.equal(updated.action, "updated");
+    assert.equal(updated.commentId, 101);
+    assert.equal(puts.length, 1);
+    assert.equal(JSON.parse(puts[0]).body, `Thanks for the change.\n\n<details>\n<summary>dev-loops review details</summary>\n\n${draft.body}\n\n</details>\n`);
+    assert.equal(updated.submitCommand.split("--human-opener-file").length - 1, 1);
+    assert.ok(updated.submitCommand.endsWith(humanTail(created.openerPath)));
+  }, { prefix: "dev-loops-submit-cmd-pending-opener-" });
+});
+
+test("the command drops an incoming --human-opener-file and --confirmed-preview before the human tail", () => {
+  const argv = ["--repo", "owner/repo", "--pr", "7", "--gate", "review", "--submit", "pending", "--human-opener-file", "o.md", "--confirmed-preview=abc"];
+  const command = buildReviewSubmitCommand(argv, { cwd: "/work/dir", mainRoot: "/main", openerPath: "/o/opener.md" });
+  assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --require-pending --submit comment --human-opener-file /o/opener.md --interactive-confirm"].join(" "));
 });
 
 test("the command keeps every flag but the dropped ones and makes the eight path values absolute and quoted", () => {

@@ -42,6 +42,28 @@ function commentNode({ databaseId, body, login, authorAssociation = "MEMBER" }) 
   return { databaseId, body, authorAssociation, author: { login, __typename: bot ? "Bot" : "User" } };
 }
 
+test("list-review-threads marks a thread whose root comment is in a PENDING review as pendingDraft", async () => {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-list-threads-"));
+  try {
+    const gh = await writeGhStub(tempDir, [
+      {
+        stdout: threadsPayload({
+          nodes: [
+            threadNode({ id: "T_DRAFT", comment: { ...commentNode({ databaseId: 201, body: "draft", login: "alice" }), pullRequestReview: { state: "PENDING" } } }),
+            threadNode({ id: "T_SENT", comment: { ...commentNode({ databaseId: 202, body: "sent", login: "alice" }), pullRequestReview: { state: "COMMENTED" } } }),
+          ],
+        }),
+      },
+    ]);
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env: gh.env });
+    assert.equal(result.code, 0);
+    const parsed = JSON.parse(result.stdout);
+    assert.deepEqual(parsed.threads.map((t) => [t.threadId, t.pendingDraft]), [["T_DRAFT", true], ["T_SENT", undefined]]);
+  } finally {
+    await rm(tempDir, { recursive: true, force: true });
+  }
+});
+
 test("list-review-threads returns the reply-resolve shape for a single page", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-list-threads-"));
   try {

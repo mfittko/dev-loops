@@ -635,6 +635,24 @@ test("the human-lead layout leads with the severity lead and the Problem text, t
   }
 });
 
+test("the human-lead layout renders a summary's own lead label once, and the plain layout keeps it", () => {
+  for (const [severity, lead] of [["medium", "suggestion:"], ["high", "blocking:"], ["low", "nit:"], ["question", "question:"]]) {
+    const body = renderInlineCommentBody({ ...holistic, severity, summary: `${lead} Short problem.` }, { round: 1, humanLead: true });
+    assert.equal(body.split("\n")[body.split("\n").indexOf("-->") + 1], `${lead} Short problem.`, severity);
+    assert.doesNotMatch(body, new RegExp(`${lead} ${lead}`));
+  }
+  const plain = renderInlineCommentBody({ ...holistic, summary: "suggestion: Short problem." }, { round: 1 });
+  assert.ok(plain.includes("**Problem:** suggestion: Short problem."));
+});
+
+test("a fix sentence with a balanced code span keeps its backticks in the inline comment", () => {
+  const recommendation = "Call `scaleWidget()` from `mount()` and from the ready callback, so the widget never renders unscaled.";
+  for (const humanLead of [false, true]) {
+    const body = renderInlineCommentBody({ ...holistic, summary: "Short problem.", recommendation }, { round: 1, humanLead });
+    assert.ok(body.includes("**Fix:** Call `scaleWidget()` from `mount()` and from the ready callback"), body);
+  }
+});
+
 test("the human-lead layout hides the header line in a comment block and parses to the same disposition", () => {
   const cases = [
     holistic,

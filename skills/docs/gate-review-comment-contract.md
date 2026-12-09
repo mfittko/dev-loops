@@ -237,8 +237,12 @@ pending review per user per PR, whatever head it sits on. When the caller alread
 SAME-HEAD PENDING review, a `--submit comment|request-changes|approve` re-run SUBMITS it via
 `POST /pulls/<pr>/reviews/<id>/events` (mapped event, preserving the pending review's inline
 comments) instead of POSTing a second review; `--submit discard` DELETES it; `--submit pending`
-leaves it in place (a noop). A STALE own pending review on a DIFFERENT head is DELETED before the
-round creates a fresh review at the current head. `--submit discard` deletes the caller's own
+leaves it in place (a noop), except that `--human-opener-file` with `--submit pending` rewrites the
+draft body. A call with `--interactive-confirm` previews first in every mode and writes only after
+the matching `--confirmed-preview` hash, so a `comment|request-changes|approve` re-run with
+`--interactive-confirm` submits no draft before that preview. A STALE own pending review on a DIFFERENT head is DELETED before the
+round creates a fresh review at the current head; with `--interactive-confirm` that delete runs only
+after the previewed body is confirmed with `--confirmed-preview` (ADR 3905). `--submit discard` deletes the caller's own
 pending review regardless of head. The submit path detects the own pending review directly off
 the raw reviews list, because the same-head marker scan (`summarizeExistingComment`) cannot see an
 author-only review.
@@ -256,19 +260,35 @@ Human-style review (part of `GATE-REVIEW-SUBMIT-MODES`): `--gate review --submit
 file content with trailing whitespace removed and leading indentation kept. The draft's existing body follows unchanged inside a collapsed
 `<details>` block with the summary `dev-loops review details` and a blank line after `</summary>`,
 so the gate header, head SHA, verdict, `Next action` line and every marker sit inside the block.
-A `review` verdict is never lifecycle evidence, so the kept markers stay safe. The mode is refused,
-before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm`,
-with any `--submit` other than `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
+A `review` verdict is never lifecycle evidence, so the kept markers stay safe. On `approve` the
+poster rewrites the `Next action` line inside the block to `**Next action:** none; the reviewer approved this PR.`
+The line stays because the review parser requires it. A body that already carries the wrapper is unwrapped first, so the block never nests.
+`--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
+The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
+A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`), except that `--submit discard` with no own pending draft returns `action: "noop"` and writes nothing.
+It returns `action: "preview"`, `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and `previewBody`.
+The hash binds the mode, so a hash from a `request-changes` or `discard` preview never confirms an `approve` over the same draft body.
+The same call with `--confirmed-preview <previewSha256>` recomputes the mode and the body and writes only when the hash matches.
+A mismatch is refused before any write, and its `recovery` names the re-run without `--confirmed-preview`.
+A `--submit pending --human-opener-file` call without `--interactive-confirm` still rewrites the draft at once.
+`--confirmed-preview` without `--interactive-confirm`, with `--auto`, on another gate or with a value that is not a sha256 is refused.
+The poster keeps no preview record, and `--interactive-confirm` stays a token that proves only the documented command shape (ADR 0054).
+The mode is refused,
+before any GitHub write and with a named `recovery`, with `--auto`, without `--interactive-confirm` (except `--submit pending`),
+with any `--submit` other than `pending`, `comment` or `approve`, with an empty or unreadable opener file (the refusal names the error code), with an opener that holds an HTML comment, declaration, processing instruction (`<?`) or block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line that the gate parser would read as evidence, or an unclosed code fence, with
 no own same-head pending draft (post `--submit pending` first), and on a body the issue/PR-id guard
 refuses (edit the opener file or repeat the original `--allowed-refs`). On `--gate review` only, a finding takes the inline track when it
 counts as `act`: the judge disposed it `act`, or it has no judge disposition (an unjudged finding
 counts as `act`). A `defer` or `reject` finding is listed in the report body. `draft_gate` and
 `pre_approval_gate` keep their inline rules.
+On `--gate review` only, a finding with the angle `gate-evidence` is left out of the posted review: no inline comment, body list, digest or act count carries it.
+On the `review` gate, a `findings_present` round left with no finding after the `gate-evidence` filter posts as `clean`, from a ledger or from `--findings-json`, including when only clean angle sections remain; `blocked` stays; the durable findings log (ADR 0275) is unchanged and keeps its verdict.
+The poster returns those findings in the result field `operatorOnly`, and the coordinator reports them to the operator in its hand-back (ADR 3905, narrowing ADR 0138 for this gate).
 
-A `--gate review --submit pending` result that leaves a pending draft (`created`, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
+A `--gate review --submit pending` result that leaves a pending draft (`created`, `updated` by the pending opener, or the `noop` over an own same-head pending draft) carries `submitCommand`, the ready-to-run Phase 4 re-run, and, for a human PR author, `openerPath`, where the coordinator writes the opener.
 `submitCommand` always carries `--require-pending` (`--gate review` only, refused at parse time on any other gate): with it the "no own same-head pending review draft" refusal fires without `--human-opener-file`, so a stale command never creates a second review.
 The poster reads the PR author once per `--gate review --submit pending` run, before the inline comments render. When `author.is_bot` is false, or the read fails, `submitCommand` ends with the human-style flags; for a bot author it ends with `--submit comment` and the result has no `openerPath`.
-On that same pending run, for a human author or a failed read, each inline comment takes the human-lead layout: a hidden `<!-- -->` block holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early), and the first visible line is the lead and the Problem text (`blocking:` for `high`, `suggestion:` for `medium`, `nit:` for `low` and `nit`, `question:` for `question`), followed by the file reference line. `draft_gate`, `pre_approval_gate`, a bot author and every other submit mode keep the header-first layout, and the Phase 4 submit mode does not change a comment already posted.
+On that same pending run, for a human author or a failed read, each inline comment takes the human-lead layout: a hidden `<!-- -->` block holds the header line `**<severity>** · <angles> · judge: <disposition>` (passed through `encodeCommentDelimiters`, with every `>` in it replaced by `&gt;` so the block cannot close early), and the first visible line is the lead and the Problem text (`blocking:` for `high`, `suggestion:` for `medium`, `nit:` for `low` and `nit`, `question:` for `question`), followed by the file reference line. A summary that starts with any of the four lead labels (`blocking:`, `suggestion:`, `nit:` or `question:`) loses that prefix before the poster adds its own lead, so one label renders. `draft_gate`, `pre_approval_gate`, a bot author and every other submit mode keep the header-first layout, and the Phase 4 submit mode does not change a comment already posted.
 
 A `fanout_fanin` verdict posted with `--findings-json` but NO `--findings-ledger` emits a
 one-line advisory warning naming `--findings-ledger` as the missing inline-comment source,

@@ -195,10 +195,14 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
        run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
        swap `comment` for `approve` when the operator picks approve).
+       To show the draft on GitHub before the choice, run the poster with `--submit pending --human-opener-file <openerPath>` (no `--interactive-confirm`): it rewrites the own pending draft in place and prints the same `submitCommand`.
+       The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
+       Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
+       `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible
        and the whole mechanical report inside a collapsed `<details>` block (markers
-       kept). It refuses with a named recovery on `--auto`, a missing
-       `--interactive-confirm`, a missing or non-comment/approve `--submit`, an empty or
+       kept); on `approve` the block's `Next action` line reads `none; the reviewer approved this PR.` It refuses with a named recovery on `--auto`, a missing
+       `--interactive-confirm` (except `--submit pending`), a missing or non-pending/comment/approve `--submit`, a `--confirmed-preview` hash that no longer matches the body (re-run without it), an empty or
        unreadable opener file, an opener that holds an HTML comment, declaration, processing instruction (`<?`) or
        block tag (`<details>`, `<summary>`, `<pre>`, `<script>`, `<style>`, `<textarea>`), a gate, head SHA or verdict field line, or an unclosed code fence (edit the opener file), no same-head pending draft, or an
        issue/PR reference in the body. With `approve`, explain that the event satisfies
@@ -219,16 +223,19 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        own pending draft (`DELETE /pulls/<pr>/reviews/<id>`), leaving no review.
      `--interactive-confirm` records the human's choice in this prompt;
      approve/request-changes/discard fail closed without it and refuse headless
-     execution, including `--auto` with the token. Submit leaves one review,
+     execution, including `--auto` with the token. With the token and no `--confirmed-preview`, every submit mode only previews (`--submit discard` with no own pending draft returns `noop` and writes nothing):
+     show `previewBody` (for discard, the draft that would be deleted) in the question, then re-run the same mode with `--confirmed-preview <previewSha256>` after the operator confirms. Submit leaves one review,
      leave-pending keeps one draft, discard leaves none.
    - **Coordinator hand-back:** a `dev-loop` coordinator cannot ask the operator, so it stops at `--submit pending`.
      On a post result that carries `submitCommand` the hand-back packet sets `nextAction` to `phase4_submit_choice` and carries the result's
      `commentUrl`, `openerPath` and `submitCommand` word for word with the line
      "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
+     When the post result carries `operatorOnly` (findings with the angle `gate-evidence`, left out of the posted review), the hand-back also lists them for the operator.
      The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,
      and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
      or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
      (add it to the bot command); only a mechanical comment drops it.
+     A draft that carries the pending opener stays human-style: approve and comment keep `--human-opener-file <openerPath>`, and a mechanical mode needs Discard and a fresh `--submit pending` first.
    - **`--auto`/headless:** the coordinator posts `--submit comment --auto`; no prompt runs.
 
 **Stop here.** After the post and the submit choice, never proceed to the fix cycle, a re-gate

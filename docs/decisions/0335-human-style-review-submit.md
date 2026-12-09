@@ -8,6 +8,8 @@ Extends `GATE-REVIEW-SUBMIT-MODES` in [gate review comment contract](../../skill
 
 Amended by [ADR 3878](./3878-review-submit-command-and-author-default.md): the author-based submit default and the printed submit command.
 
+Amended by [ADR 3905](./3905-human-review-pending-opener.md): the pending opener, the preview before the confirmed submit and the approve `Next action` line.
+
 ## Context
 
 The standalone `review` route ends with a submit choice for the mechanical gate report. For a human-authored PR the report is the wrong first impression. Its visible part leads with the gate header, the head SHA, the verdict and a `Next action` line. On an unjudged round that line says the review does not approve or block the PR, so submitting the same body as `APPROVE` contradicts itself. The only workaround, a prose review through `gh pr review`, is refused for every actor under `OPERATOR-OWNED-LINE`, so the operator had to type the approval in the GitHub UI.
