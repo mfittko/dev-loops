@@ -1,4 +1,4 @@
-# 3910. close-pr.mjs and milestone.mjs are orchestrator-owned wrappers
+# 2698. close-pr.mjs and milestone.mjs are orchestrator-owned wrappers
 
 ## Status
 

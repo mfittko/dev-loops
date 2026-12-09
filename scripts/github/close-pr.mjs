@@ -5,6 +5,7 @@ import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helper
 import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
+import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
 import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-mode-write-guard";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
@@ -39,6 +40,9 @@ Output (stdout, JSON):
   { "ok": true, "repo": "owner/repo", "pr": 17, "action": "closed", "reason": "superseded", "commentUrl": "https://...", "branchDeleted": false, "branchKeptReason": null }
 Error output (stderr, JSON):
   ${JQ_OUTPUT_ERROR_ENVELOPE}
+  A refusal also carries a "reason": pr_not_found, not_closed, closed_by_other, head_branch_missing,
+  pr_merged, pr_already_closed, comment_file_unreadable, comment_file_empty, comment_refused or
+  branch_delete_failed. A gh failure carries no reason.
 ${JQ_OUTPUT_USAGE}
 Exit codes:
   0  Success
@@ -161,12 +165,13 @@ export async function closePr(options, { env = process.env, ghCommand = "gh", ru
   }
   let body = `Closing as ${options.reason}.`;
   if (commentText !== undefined) body += `\n\n${commentText}`;
-  let comment;
+  // Only the guard throw is a comment_refused; a commentIssue failure reaches runCli with DEFAULT_RECOVERY.
   try {
-    comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
+    guardCommentBodyNoIssuePrIds(body, { ref: "issue comment body" });
   } catch (error) {
     throw refusal("comment_refused", error instanceof Error ? error.message : String(error), "Remove the operator-owned line or bare hash reference from --comment-file, then rerun; the PR is still open.");
   }
+  const comment = await commentIssue({ repo: options.repo, issue: options.pr, body }, ctx);
   assertGhSuccess(await run(ghCommand, ghArgs("close"), env), "gh pr close");
   const result = { ...base, action: "closed", commentUrl: comment.commentUrl };
   if (options.deleteBranch && pr.headRef) {

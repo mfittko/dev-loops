@@ -103,6 +103,21 @@ test("close: an operator-owned line in --comment-file is refused before any writ
   });
 });
 
+test("close: a failing gh issue comment is not comment_refused, keeps DEFAULT_RECOVERY and never closes", async () => {
+  const { run: stub, calls } = makeGhStub([
+    { match: isRead, resp: { stdout: prPayload() } },
+    { match: isComment, resp: { code: 1, stderr: "HTTP 502" } },
+    { match: isClose, resp: {} },
+  ]);
+  const stderr = captureStream();
+  const code = await runCli([...BASE, "--reason", "superseded"], { run: stub, stdout: captureStream(), stderr });
+  assert.equal(code, 1);
+  const refusal = JSON.parse(stderr.get());
+  assert.notEqual(refusal.reason, "comment_refused");
+  assert.match(refusal.recovery, /Read the PR with scripts\/github\/view-pr\.mjs/);
+  assert.ok(!calls.some(isClose));
+});
+
 test("close: an empty or missing --comment-file is refused with no gh call", async () => {
   await withTempDir(async (dir) => {
     const empty = join(dir, "empty.md");
