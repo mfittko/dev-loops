@@ -126,7 +126,7 @@ test("the request-helper deny marker names the Copilot helper and the human hand
 
 test("the merge owner deny ends with a policy-hook line that names the Read tool (issue 3812)", () => {
   const last = FIXTURES.MERGE_PR_OWNER().split("\n").at(-1);
-  assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read scripts/github/merge-pr.mjs with the Read tool; to merge, hand back the merge-ready evidence to the orchestrator");
+  assert.equal(last, "policy-hook: MERGE_PR_OWNER; compliant form: read merge-pr.mjs with the Read tool; only the main session runs it");
 });
 
 test("the deny-site count is pinned, so a new deny site must join the fixture table", () => {

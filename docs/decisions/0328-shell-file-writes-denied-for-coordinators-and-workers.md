@@ -6,6 +6,8 @@ Accepted — 2026-11-26 ([issue 2683](https://github.com/mfittko/dev-loops/issue
 
 Amends [0080](./0080-coordinator-worker-delegation-boundary.md) ceiling 1 ("Bash-driven tracked-file mutations ... remain convention-enforced") for the roles and write forms below. ADR 0080 stays unedited.
 
+Amended by [3744](3744-merge-owner-literal-allowlist-and-redirect-tokens.md): a relative target joins a `cd` only along an `&&` chain, and `pushd`/`popd` make it unresolvable, which closes the `pushd` ceiling.
+
 ## Context
 
 The Write/Edit guards deny a coordinator's tracked-file edit and a fixer's edit outside its pull grant. The Bash gate denied no shell write to a repository file, so agents wrote files with `sed -i`, redirects, heredocs, `cp` and throwaway scripts, and no hook refused it. The issue lists at least 15 retro findings since PR 2675, one landed edit on `main` (PR 3194) and a coordinator that wrote two tracked files with a `tmp/` Node script (issue 3395 lane). `agents/fixer.agent.md` already forbade the writes in prose, and fixers broke it anyway.
