@@ -196,7 +196,7 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
        run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
        swap `comment` for `approve` when the operator picks approve).
        To show the draft on GitHub before the choice, run the poster with `--submit pending --human-opener-file <openerPath>` (no `--interactive-confirm`): it rewrites the own pending draft in place and prints the same `submitCommand`.
-       The first run of `submitCommand` previews: it writes nothing and returns `previewSubmit`, `previewBody` and `previewSha256`.
+       The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
        Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
        `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
        The poster submits the same-head pending draft in place with the opener visible

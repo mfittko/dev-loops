@@ -266,7 +266,7 @@ The line stays because the review parser requires it. A body that already carrie
 `--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
 The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
 A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`).
-It returns `action: "preview"`, `previewSubmit` (the submit mode), `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and `previewBody`.
+It returns `action: "preview"`, `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and `previewBody`.
 The hash binds the mode, so a hash from a `request-changes` or `discard` preview never confirms an `approve` over the same draft body.
 The same call with `--confirmed-preview <previewSha256>` recomputes the mode and the body and writes only when the hash matches.
 A mismatch is refused before any write, and its `recovery` names the re-run without `--confirmed-preview`.

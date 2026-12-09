@@ -528,7 +528,7 @@ Optional:
                                             Alone it only PREVIEWS (ADR 3905), with
                                             every --submit mode: the call writes
                                             nothing and returns action "preview"
-                                            with previewSubmit, previewBody and
+                                            with previewBody and
                                             previewSha256 (the sha256 of
                                             the submit mode, a newline and
                                             previewBody); rerun with
@@ -925,7 +925,7 @@ function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
 // so a discard or request-changes preview hash never confirms an approve over the same draft body.
 function previewOrConfirm(options, submitMode, body, baseResult) {
   const previewSha256 = createHash("sha256").update(`${submitMode}\n${body ?? ""}`).digest("hex");
-  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewSubmit: submitMode, previewBody: body ?? "", previewSha256 };
+  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewBody: body ?? "", previewSha256 };
   if (options.confirmedPreview !== previewSha256) {
     const recovery = "rerun without --confirmed-preview to print the current body and its previewSha256, then confirm that hash";
     throw Object.assign(new Error(`--confirmed-preview refused: the hash does not match the body that would be submitted now. Recovery: ${recovery}.`), { recovery });

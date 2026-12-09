@@ -9785,7 +9785,6 @@ for (const { submit, event, pendingReviews, label } of [
       const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
       assert.equal(previewed.action, "preview");
       assert.match(previewed.previewSha256, /^[0-9a-f]{64}$/u);
-      assert.equal(previewed.previewSubmit, submit);
       assert.equal(previewHash(submit, previewed.previewBody), previewed.previewSha256);
       assert.equal(preview.calls.filter((c) => c.args.includes("POST") || c.args.includes("DELETE") || c.args.includes("PUT")).length, 0);
 
@@ -14034,7 +14033,6 @@ for (const { name, submit, extra } of [
       const { call, calls } = await runHumanStyle(tempDir, { submit, extra });
       const preview = await call();
       assert.equal(preview.action, "preview");
-      assert.equal(preview.previewSubmit, submit);
       assert.equal(preview.previewSha256, previewHash(submit, preview.previewBody));
       assert.equal(writeCalls(calls).length, 0);
       const done = await call({ confirmedPreview: preview.previewSha256 });
@@ -14094,7 +14092,6 @@ test("a preview hash is bound to the submit mode: a request-changes or discard h
     await withTempDir(async (tempDir) => {
       const { call, calls } = await runHumanStyle(tempDir, { submit: mode, extra: { humanOpenerFile: undefined } });
       const preview = await call();
-      assert.equal(preview.previewSubmit, mode);
       let error;
       try { await call({ submit: "approve", confirmedPreview: preview.previewSha256 }); } catch (e) { error = e; }
       assert.ok(error, `expected the ${mode} hash to be refused for approve`);
@@ -14103,7 +14100,6 @@ test("a preview hash is bound to the submit mode: a request-changes or discard h
       // The recovery works: the rerun without the hash previews approve with its own hash.
       const rerun = await call({ submit: "approve" });
       assert.equal(rerun.action, "preview");
-      assert.equal(rerun.previewSubmit, "approve");
       assert.notEqual(rerun.previewSha256, preview.previewSha256);
     }, { prefix: "dev-loops-upsert-preview-mode-bound-" });
   }
@@ -14185,7 +14181,6 @@ for (const { name, submit, opener, expectedAction } of [
       const { call, calls } = await runHumanStyle(tempDir, { submit, extra: opener ? {} : { humanOpenerFile: undefined } });
       const preview = await call();
       assert.equal(preview.action, "preview");
-      assert.equal(preview.previewSubmit, submit);
       assert.equal(preview.previewSha256, previewHash(submit, preview.previewBody));
       assert.equal(writeCalls(calls).length, 0);
       let error;
