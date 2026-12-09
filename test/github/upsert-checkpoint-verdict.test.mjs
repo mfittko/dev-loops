@@ -14291,6 +14291,17 @@ test("review gate: a round whose only finding is gate-evidence posts no finding 
   }, { prefix: "dev-loops-upsert-review-only-tooling-" });
 });
 
+test("review gate: a findings_present verdict over only a gate-evidence --findings-json entry posts as clean", async () => {
+  await withTempDir(async (tempDir) => {
+    const { runChild, calls } = noLedgerReviewHarness();
+    const result = await postNoLedgerReview(tempDir, runChild, [TOOLING_ACT_ANGLE], { verdict: "findings_present", findingsSeverityCounts: undefined, nextAction: "none — informational review, no re-gate required" });
+    const posted = JSON.parse(calls.find((c) => c.args.includes("POST") && c.args.includes("repos/owner/repo/pulls/17/reviews")).stdinText);
+    assert.match(posted.body, /^\*\*Verdict:\*\* clean$/m);
+    assert.doesNotMatch(posted.body, /read the findings, none was judged/);
+    assert.equal(result.operatorOnly.length, 1);
+  }, { prefix: "dev-loops-upsert-review-only-tooling-present-" });
+});
+
 test("review gate: a ledger whose only finding is gate-evidence renders a coherent verdict and Next action line", async () => {
   await withTempDir(async (tempDir) => {
     const ledgerPath = await writeReviewGateLedger(tempDir, [{ severity: "medium", angle: "gate-evidence", summary: "gate base stale note", files: ["src/db.mjs"], line: 3, judgeDisposition: "act" }], { overallVerdict: "findings_present" });

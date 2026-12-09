@@ -3680,7 +3680,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       throw new Error(`--findings-json "${options.findingsJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
     // Only tooling findings were given: nothing is left to render, so the free-text summary stands.
-    if (!structuredFindings && toolingDropped && candidate.length === 0) options.findingsSummary ??= "0 findings.";
+    if (!structuredFindings && toolingDropped && candidate.length === 0) {
+      options.findingsSummary ??= "0 findings.";
+      // Same rule as the ledger path: nothing is left to fix, so findings_present posts as clean.
+      if (!options.findingsLedger && options.verdict === "findings_present") options.verdict = "clean";
+    }
     else if (!structuredFindings) {
       throw new Error(`--findings-json "${options.findingsJson}" did not contain any renderable findings (expected a non-empty per-angle array of { angle, findings } entries, or a flat per-finding array of { severity, summary, angle? } entries)`);
     }
