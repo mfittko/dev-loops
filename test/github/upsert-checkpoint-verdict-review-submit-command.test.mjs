@@ -133,9 +133,10 @@ test("a pending post posts human-lead inline comments for a human author and for
 
 test("a pending post for a bot author and a comment submit keep the header-first inline layout", async () => {
   await withTempDir(async (dir) => {
-    for (const [submit, author] of [["pending", { login: "copilot", is_bot: true }], ["comment", { login: "alice", is_bot: false }]]) {
-      const posted = [];
-      await runMain(reviewArgs(await writeInlineLedger(dir), submit), makeRunChild({ posted, author }));
+    for (const [submit, author, authorReads] of [["pending", { login: "copilot", is_bot: true }, 1], ["comment", { login: "alice", is_bot: false }, 0]]) {
+      const posted = []; const calls = [];
+      await runMain(reviewArgs(await writeInlineLedger(dir), submit), makeRunChild({ posted, calls, author }));
+      assert.equal(calls.filter((c) => c.includes("--json author")).length, authorReads);
       const [body] = inlineBodies(posted);
       assert.match(body, /\n\*\*medium\*\* · correctness · judge: act\n/);
       assert.doesNotMatch(body, /suggestion:/);
