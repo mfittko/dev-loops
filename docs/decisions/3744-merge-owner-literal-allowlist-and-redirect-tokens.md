@@ -97,10 +97,12 @@ Every existing deny form stays denied, and the main agent keeps every run form.
 - A command that names no script and still runs it through state set outside the command text: an exported variable (`export GIT_EXTERNAL_DIFF=node; git diff -- scripts/github/`), the shell profile, git config and `.gitattributes` drivers (`diff.external`, textconv, `core.pager`), and an rg config file.
 - A script written to a file and run later.
 - The write-target shortcuts the code already names: `cp`/`mv -t`, `dd of=`, `install`, `ln`, `touch`, and the commands `OPS-EDITOR-TOOL-WRITES` leaves unclassified.
-- Three gaps in the write-target `cd` join of `shellWriteTargets`. They are ceilings of the existing "last literal `cd`" model, kept by the operator decision of 2026-12-09 (scope freeze). They are not regressions. The model stays frozen. The three gaps are:
+- Five gaps in the write-target `cd` join of `shellWriteTargets`. They are ceilings of the existing "last literal `cd`" model, kept by the operator decision of 2026-12-09 (scope freeze). They are not regressions. The model stays frozen. origin/main's model has all five gaps. The five gaps are:
   - A redirect placed before `cd` in the same segment (`> src/a.mjs cd /tmp`). Bash opens the file before the `cd`, but the join resolves it after.
   - `command` or `builtin` with options before `cd` (`command -p cd /repo`). The join does not read this as a `cd`.
   - A function or trap whose `cd` runs later, after a later absolute `cd` cleared the uncertainty (`f() { cd /repo; }; cd /tmp && f && printf x > src/a.mjs`).
+  - Redefining `cd` itself through a function (`cd() { :; }`) or `alias cd=...`. A later absolute `cd` clears the join's uncertainty, so `cd() { :; }; cd /tmp && echo x > README.md` reads as `/tmp/README.md`.
+  - A quote-split `CDPATH` name (`export CD""PATH=packages`) and the `cdable_vars` shell option. The raw-text `CDPATH` test does not see either.
 - A coordinator `tmp/` script run after `pushd` or `popd` (`popd; node x.mjs`): the target is unresolvable and names no `tmp/` path, so no run target is emitted. This ceiling stays as ADR 0328 records it.
 - Subshell grouping in the tokenizer. While a `cd` is active, a segment that closes a group makes a later relative target unresolvable, which fails closed.
 - A `cd` inside a `case` arm (`case a in a) cd tmp;; esac; echo x > ../src/a.mjs`) is not seen. The resolved head of that segment is `case`.
