@@ -112,7 +112,7 @@ Optional:
   --retry-pending              Only with --pending. Emits the same stdout units as --pending and
                                retries every one of them, exactly as if each unit name were passed
                                to --retry-crashed. Used by the one replacement pass after a refused
-                               fan-in. Combined with --retry-crashed, the named units must still
+                               fan-in, only after the join has ended every dispatched unit. Combined with --retry-crashed, the named units must still
                                be emitted units.
   --carry-forward-plan-file <absolute path>  Resolver output (or its carried array), read from a
                                file (the keyed <gate>-<headSha>.carry-forward-plan.json).
@@ -727,7 +727,8 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       const unitAngles = normalizeUnitAngles(unit);
       const entries = priorEntries.filter((entry) => Array.isArray(entry.angles) && entry.angles.some((angle) => unitAngles.includes(angle)));
       const finished = unitAngles.length > 0 && unitAngles.every((angle) => liveCompleted.has(angle))
-        && entries.length > 0 && (await Promise.all(entries.map(entryDelivered))).every(Boolean);
+        && unitAngles.every((angle) => entries.some((entry) => entry.angles.includes(angle)))
+        && (await Promise.all(entries.map(entryDelivered))).every(Boolean);
       if (!finished) kept.push(unit);
     }
     units = kept;

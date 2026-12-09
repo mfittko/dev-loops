@@ -3223,6 +3223,38 @@ test("issue 3884: --pending --retry-pending emits each pending unit with --same-
   });
 });
 
+test("issue 3884: --pending keeps a unit pending when no prior plan entry covers its angles", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"]);
+    await pullFinished(round, repoRoot, ["srp", "soc"]);
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    plan.units = plan.units.filter((entry) => !entry.angles.includes("srp"));
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp"]]);
+  });
+});
+
+test("issue 3884: --pending keeps a multi-angle unit pending when its prior entry covers only part of it", async () => {
+  await withTmpDir(async (repoRoot) => {
+    const round = await setupThreeAngleRound(repoRoot, ["srp", "soc"], [{ name: "pair", angles: ["srp", "soc"] }, { name: "pr-description", angles: ["pr-description"] }]);
+    await pullFinished(round, repoRoot, ["srp"]);
+    await round.writeArtifact("soc");
+    const planPath = buildGateEmitPlanPath({ ...round.id, tmpRoot: round.tmpRoot });
+    const plan = JSON.parse(await readFile(planPath, "utf8"));
+    const pair = plan.units.find((entry) => entry.angles.includes("soc"));
+    pair.angles = ["srp"];
+    if (pair.workOrder?.outputRefs) pair.workOrder.outputRefs = pair.workOrder.outputRefs.slice(0, 1);
+    if (pair.outputRefs) pair.outputRefs = pair.outputRefs.slice(0, 1);
+    await writeFile(planPath, JSON.stringify(plan), "utf8");
+    const pending = runEmitCli([...round.emitArgs, "--pending"], { cwd: repoRoot });
+    assert.equal(pending.status, 0, pending.stderr || pending.stdout);
+    assert.deepEqual(JSON.parse(pending.stdout).units.map((unit) => unit.angles).sort(), [["pr-description"], ["srp", "soc"]]);
+  });
+});
+
 // Pulls each finished unit's work order, then rewrites its artifact so the result is newer than the pull receipt.
 async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
   for (const unit of wave1.filter((w) => angles.includes(w.angles[0]))) {
@@ -3233,10 +3265,10 @@ async function pullFinished({ wave1, writeArtifact }, repoRoot, angles) {
 }
 
 // Builds the three-angle round, emits wave 1 and writes a clean artifact for each finished angle.
-async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"]) {
+async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-description"], groups = null) {
   const gate = "draft_gate";
   const angles = ["srp", "soc", "pr-description"];
-  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
+  await writeFile(path.join(repoRoot, ".devloops"), JSON.stringify({ version: 1, gates: { fanout: { groups: groups ?? angles.map((angle) => ({ name: angle, angles: [angle] })), maxAnglesPerGroup: 6 } } }), "utf8");
   const { config } = await loadDevLoopConfig({ repoRoot });
   const id = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA };
   const tmpRoot = path.join(repoRoot, "tmp");
@@ -3246,7 +3278,7 @@ async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-desc
   const full = runEmitCli(emitArgs, { cwd: repoRoot });
   assert.equal(full.status, 0, full.stderr || full.stdout);
   const wave1 = JSON.parse(full.stdout).units;
-  assert.equal(wave1.length, 3);
+  assert.equal(wave1.length, groups ? groups.length : 3);
   const findingsDir = buildGateReviewsDir({ ...id, tmpRoot });
   await mkdir(findingsDir, { recursive: true });
   const writeArtifact = (angle) => writeFile(path.join(findingsDir, `${angle}.json`), JSON.stringify({ angle, verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");

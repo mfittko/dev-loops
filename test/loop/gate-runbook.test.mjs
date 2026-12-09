@@ -401,8 +401,9 @@ test("AC6: Pi, Claude Code and Codex read the same runbook through the agent def
 
 test("issue 3884: a refused fan-in runs one --pending --retry-pending replacement pass, and a second refusal stops as units_stalled", () => {
   const step = runbook.split(/^10\. /m)[1].split(/^11\. /m)[0];
-  assert.match(step, /except a refusal for a `blocked` unit artifact, a unit with no result or a unit with no matching pull receipt: run/);
-  assert.match(step, /one replacement pass, at most once per round: step 7 with `--pending --retry-pending`, step 9 for its stdout `units`, then fan-in again with its `count`/);
+  assert.match(step, /The first non-zero exit of a round starts one replacement pass/);
+  assert.match(step, /A non-zero exit of that emission stops with `units_stalled` and the first refusal\./);
+  assert.match(step, /at most once per round: step 7 with `--pending --retry-pending`, step 9 for its stdout `units`, then fan-in again with its `count`/);
   assert.match(step, /The siblings stay `resumed: true`; post no verdict between\. A second refusal stops with `units_stalled`\./);
   assert.doesNotMatch(step, /v1\.2\.0|hand[- ]?back|\bask\b|retire|retirement|--retry-crashed/i);
 });
