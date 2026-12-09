@@ -4,6 +4,8 @@
 
 Accepted, 2026-12-07 ([issue 3878](https://github.com/mfittko/dev-loops/issues/3878)).
 
+Amends [3876](3876-main-session-review-dispatch-via-coordinator.md) for its opener line.
+
 Amends [ADR 0335](./0335-human-style-review-submit.md) for the author-based submit default and the printed submit command only. Every other decision of that record stays in force, and that record changes only inside its `Status` section. [ADR 0054](./0054-provable-interactivity-review-submit-modes.md) stays unchanged: `--interactive-confirm` is still the proof of an interactive choice.
 
 ## Context

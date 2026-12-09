@@ -11,7 +11,7 @@ import {
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mjs";
-import { buildFindingMarker, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
 import { renderGateReviewCommentBody } from "../../scripts/github/upsert-checkpoint-verdict.mjs";
 import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/config";
@@ -971,6 +971,26 @@ test("an unanswered, judge-rejected question thread is reply-closed with the rej
       ...roundEntries({ threads: [thread] }),
       { ...postReplyEntry(6271, { id: 7271 }), assertStdinIncludes: ["Already decided elsewhere"] },
       resolveThreadEntry("THREAD_Q_UNANSWERED"),
+    ],
+    async ({ env, ghCommand, runChild, repoRoot }) => {
+      const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });
+      assert.equal(result.rejectClosed, 1);
+      assert.equal(result.unresolvedGateThreadCount, 0);
+    },
+  ));
+});
+
+test("a judge-rejected human-lead thread is reply-closed with the lead-line summary", async () => {
+  const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
+  const body = renderInlineCommentBody(finding, { round: 1, humanLead: true });
+  assert.match(body, /^question: why this approach\?$/mu);
+  assert.match(buildMeritRationale({ body, judgeRationale: "r" }), /why this approach/);
+  const thread = threadNode({ id: "THREAD_Q_LEAD", commentId: 6272, body });
+  await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
+    [
+      ...roundEntries({ threads: [thread] }),
+      { ...postReplyEntry(6272, { id: 7272 }), assertStdinIncludes: ["the judge rejected this question", "Already decided elsewhere"] },
+      resolveThreadEntry("THREAD_Q_LEAD"),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });

@@ -580,7 +580,10 @@ function fenceCode(text) {
   return [`  ${fence}`, ...text.trim().split(LINE_BREAK_RE).map((line) => `  ${encodeCommentDelimiters(line)}`), `  ${fence}`];
 }
 
-export function renderInlineCommentBody(finding, { round }) {
+const HUMAN_LEADS = { high: "blocking:", medium: "suggestion:", low: "nit:", nit: "nit:", question: "question:" };
+
+// humanLead: the header line moves into a hidden comment block and the Problem line starts with a severity lead.
+export function renderInlineCommentBody(finding, { round, humanLead = false }) {
   // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
   // render its retired spelling here while its own marker parses back as the
   // canonical one.
@@ -614,16 +617,18 @@ export function renderInlineCommentBody(finding, { round }) {
   const judge = typeof finding.judgeDisposition === "string" && finding.judgeDisposition.trim().length > 0
     ? ` · judge: ${sanitizeInline(finding.judgeDisposition)}${renderJudgeDetail(finding)}${renderEvidenceOnlyLabel(finding)}`
     : "";
-  const lines = [...markers, `**${sanitizeInline(severity)}** · ${angles}${judge}`];
-  // File and line references render as inline code right under the header.
+  const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
+  const lines = [...markers, ...(humanLead ? ["<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->"] : [header])];
+  // An unknown severity falls back to the Problem label so the escaped summary never starts at column 0.
+  const problemPrefix = humanLead && Object.hasOwn(HUMAN_LEADS, severity) ? `${HUMAN_LEADS[severity]} ` : "**Problem:** ";
+  // File and line references render as inline code: right under the header in the plain layout, and in the human-lead layout wherever that layout places them.
   // The line ref belongs to the first file, the anchor the comment sits on.
   const refFiles = Array.isArray(finding.files) && finding.files.length > 0
     ? finding.files
     : typeof finding.file === "string" && finding.file.length > 0 ? [finding.file] : [];
-  if (refFiles.length > 0) {
-    const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
-    lines.push(refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", "));
-  }
+  const lineRef = Number.isInteger(finding.line) ? `:${finding.line}` : "";
+  const refLines = refFiles.length > 0 ? [refFiles.map((f, i) => `\`${sanitizeCodeSpan(f)}${i === 0 ? lineRef : ""}\``).join(", ")] : [];
+  if (!humanLead) lines.push(...refLines);
   // The visible part is condensed: one short Problem and one short Fix. A cut
   // field keeps its capped text visible and only the remainder goes under
   // Details; the failing case lives wholly under Details. Nothing visible repeats.
@@ -638,7 +643,8 @@ export function renderInlineCommentBody(finding, { round }) {
     return escapeProse(result.text);
   };
   const fixText = (text, label) => capped(String(text).replace(/\s+/g, " "), RECOMMENDATION_CAP, label);
-  lines.push(`**Problem:** ${capped(finding.summary, PROBLEM_CAP, "Problem")}`);
+  lines.push(`${problemPrefix}${capped(finding.summary, PROBLEM_CAP, "Problem")}`);
+  if (humanLead) lines.push(...refLines);
   if (hasRecommendation(finding)) {
     lines.push(`**Fix:** ${fixText(finding.recommendation, "Fix")}`);
   }

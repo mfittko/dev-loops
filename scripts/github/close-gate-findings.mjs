@@ -201,7 +201,7 @@ function extractFindingSummary(body) {
   // The fixed inline layout carries the summary on its `**Problem:**` line;
   // a body posted before that layout keeps the single-line form.
   const match = typeof body === "string"
-    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu))
+    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:blocking|suggestion|nit|question):\s+(.+)$/mu))
     : null;
   const summary = match?.[1]?.replace(/\s+— judge:.*$/u, "").trim();
   if (!summary) {
