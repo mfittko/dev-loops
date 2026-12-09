@@ -238,7 +238,8 @@ SAME-HEAD PENDING review, a `--submit comment|request-changes|approve` re-run SU
 `POST /pulls/<pr>/reviews/<id>/events` (mapped event, preserving the pending review's inline
 comments) instead of POSTing a second review; `--submit discard` DELETES it; `--submit pending`
 leaves it in place (a noop). A STALE own pending review on a DIFFERENT head is DELETED before the
-round creates a fresh review at the current head. `--submit discard` deletes the caller's own
+round creates a fresh review at the current head; with `--interactive-confirm` that delete runs only
+after the previewed body is confirmed with `--confirmed-preview` (ADR 3905). `--submit discard` deletes the caller's own
 pending review regardless of head. The submit path detects the own pending review directly off
 the raw reviews list, because the same-head marker scan (`summarizeExistingComment`) cannot see an
 author-only review.

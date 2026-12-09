@@ -9759,42 +9759,57 @@ test("upsertCheckpointVerdict runtime: --gate review --submit approve|request-ch
   }, { prefix: "dev-loops-upsert-review-runtime-auto-" });
 });
 
-test("upsertCheckpointVerdict runtime: --gate review --submit approve WITH interactiveConfirm still posts the APPROVE event (interactive path unchanged)", async () => {
-  await withTempDir(async (tempDir) => {
-    const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
-    const entries = [
-      ...reviewGateFindingSurfaceEntries({ files: null }),
-      {
-        assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
-        stdout: '{"id":952,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-952"}\n',
-      },
-    ];
-    const { runChild, calls } = makeGhMock(entries);
-    const result = await upsertCheckpointVerdict({
-      repo: "owner/repo",
-      pr: 17,
-      gate: "review",
-      headSha: SINGLE_SURFACE_HEAD,
-      nextAction: "none — informational review, no re-gate required",
-      findingsLedger: ledgerPath,
-      executionMode: "fanout_fanin",
-      submit: "approve",
-      interactiveConfirm: true,
-    }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
-    assert.equal(result.ok, true);
-    assert.equal(result.action, "created");
-    assert.equal(result.submit, "approve");
-    const postCall = calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST"));
-    const postedPayload = JSON.parse(postCall.stdinText);
-    assert.equal(postedPayload.event, "APPROVE");
-  }, { prefix: "dev-loops-upsert-review-token-approve-" });
-});
+// ADR 3905: a confirmed create previews the final body first and writes nothing; the rerun with the returned hash creates the review with exactly that body.
+for (const { submit, event, pendingReviews, label } of [
+  { submit: "approve", event: "APPROVE", pendingReviews: [], label: "no pending draft" },
+  { submit: "request-changes", event: "REQUEST_CHANGES", pendingReviews: [], label: "no pending draft" },
+  { submit: "approve", event: "APPROVE", label: "a stale pending draft on another head", pendingReviews: [{ id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" }] },
+  { submit: "request-changes", event: "REQUEST_CHANGES", label: "a stale pending draft on another head", pendingReviews: [{ id: 7777, state: "PENDING", commit_id: "def45670000000000000000000000000000000000", user: { login: "gate-bot" }, body: "### Gate review: `review`\n(stale draft)" }] },
+]) {
+  test(`#3905: --gate review --submit ${submit} --interactive-confirm with ${label} previews with zero writes, then creates the previewed body`, async () => {
+    await withTempDir(async (tempDir) => {
+      const ledgerPath = await writeReviewGateLedger(tempDir, [], { verdict: "clean", overallVerdict: "clean" });
+      const args = {
+        repo: "owner/repo",
+        pr: 17,
+        gate: "review",
+        headSha: SINGLE_SURFACE_HEAD,
+        nextAction: "none — informational review, no re-gate required",
+        findingsLedger: ledgerPath,
+        executionMode: "fanout_fanin",
+        submit,
+        interactiveConfirm: true,
+      };
+      const runtime = (runChild) => ({ env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+      const preview = makeGhMock(reviewGateFindingSurfaceEntries({ files: null, pendingReviews }));
+      const previewed = await upsertCheckpointVerdict(args, runtime(preview.runChild));
+      assert.equal(previewed.action, "preview");
+      assert.match(previewed.previewSha256, /^[0-9a-f]{64}$/u);
+      assert.equal(createHash("sha256").update(previewed.previewBody).digest("hex"), previewed.previewSha256);
+      assert.equal(preview.calls.filter((c) => c.args.includes("POST") || c.args.includes("DELETE") || c.args.includes("PUT")).length, 0);
+
+      const confirm = makeGhMock([
+        ...reviewGateFindingSurfaceEntries({ files: null, pendingReviews }),
+        ...(pendingReviews.length > 0 ? [{ assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" }] : []),
+        {
+          assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
+          stdout: '{"id":952,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-952"}\n',
+        },
+      ]);
+      const result = await upsertCheckpointVerdict({ ...args, confirmedPreview: previewed.previewSha256 }, runtime(confirm.runChild));
+      assert.equal(result.action, "created");
+      assert.equal(result.submit, submit);
+      const postedPayload = JSON.parse(confirm.calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST")).stdinText);
+      assert.equal(postedPayload.event, event);
+      assert.equal(postedPayload.body, previewed.previewBody);
+      assert.equal(confirm.calls.some((c) => c.args.includes("DELETE")), pendingReviews.length > 0);
+    }, { prefix: "dev-loops-upsert-review-preview-create-" });
+  });
+}
 
 for (const { submit, expectedEvent, label } of [
   { submit: undefined, expectedEvent: "COMMENT", label: "omitted --submit defaults to comment" },
   { submit: "comment", expectedEvent: "COMMENT", label: "--submit comment" },
-  { submit: "request-changes", expectedEvent: "REQUEST_CHANGES", label: "--submit request-changes" },
-  { submit: "approve", expectedEvent: "APPROVE", label: "--submit approve" },
 ]) {
   test(`upsert-checkpoint-verdict --gate review: ${label} submits the review with GitHub event ${expectedEvent}`, async () => {
     await withTempDir(async (tempDir) => {
@@ -9815,10 +9830,6 @@ for (const { submit, expectedEvent, label } of [
         nextAction: "none — informational review, no re-gate required",
         findingsLedger: ledgerPath,
         executionMode: "fanout_fanin",
-        // #1888: approve/request-changes carry the interactive-confirmation
-        // token exactly as the review skill's interactive submit choice does;
-        // pending/comment need no token.
-        ...((submit === "approve" || submit === "request-changes") ? { interactiveConfirm: true } : {}),
         ...(submit !== undefined ? { submit } : {}),
       }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
 
@@ -10116,9 +10127,7 @@ test("#1912: a STALE own pending review on a DIFFERENT head is DELETEd before fa
     const entries = [
       // findOwnPendingReview scan finds the stale (wrong-head) pending.
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: JSON.stringify([stalePending]) + "\n" },
-      // It is deleted (cleared) so the create below cannot 422.
-      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
-      // Then the create path runs (resolveFindingSurface reads + POST create).
+      // The create path runs (resolveFindingSurface reads), then the stale pending is deleted so the POST cannot 422.
       { assertArgs: ["api", "user"], stdout: '{"login":"gate-bot"}\n' },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[]\n" },
@@ -10130,6 +10139,7 @@ test("#1912: a STALE own pending review on a DIFFERENT head is DELETEd before fa
       // findOwnSubmittedReview scan (post-resolveFindingSurface): no own
       // submitted review, so the create path proceeds.
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/pulls/17/reviews?per_page=100"], stdout: "[]\n" },
+      { assertArgs: ["api", "-X", "DELETE", "repos/owner/repo/pulls/17/reviews/7777"], stdout: "" },
       {
         assertArgs: ["api", "-X", "POST", "repos/owner/repo/pulls/17/reviews", "--input", "-"],
         stdout: '{"id":960,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-960"}\n',

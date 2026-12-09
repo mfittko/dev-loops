@@ -4155,6 +4155,10 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // it directly off the raw reviews list. Resolved BEFORE resolveFindingSurface
   // so the submit/discard paths skip the round/inline-comment reads a create
   // would need.
+  // The create path below previews the final body and only then clears a stale pending draft (ADR 3905), so no GitHub write precedes the confirm.
+  let stalePending = null;
+  let needsPreview = false;
+  let previewBase = null;
   if (isReviewGate) {
     const ownPending = await findOwnPendingReview({ repo: options.repo, pr: options.pr, headSha: canonicalHeadSha }, gh);
     const baseResult = {
@@ -4177,7 +4181,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       );
     }
     // The confirm token previews first (ADR 3905): approve, request-changes, discard and a human-style comment submit only after the previewed hash comes back.
-    const needsPreview = options.interactiveConfirm === true && (["approve", "request-changes", "discard"].includes(reviewSubmitMode) || (reviewSubmitMode === "comment" && humanOpener !== undefined));
+    previewBase = baseResult;
+    needsPreview = options.interactiveConfirm === true && (["approve", "request-changes", "discard"].includes(reviewSubmitMode) || (reviewSubmitMode === "comment" && humanOpener !== undefined));
     if (reviewSubmitMode === "discard") {
       // Discard deletes the caller's own pending review (any head); with none
       // present it is a no-op (nothing to delete) and must NOT fall through to
@@ -4222,11 +4227,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     if (ownPending) {
       // STALE pending on a DIFFERENT head (or a commit_id-less draft): it is not
       // this round's surface, but GitHub's one-pending-per-PR-per-user limit
-      // means it would 422 the create below. Delete it, then fall through to
-      // create a fresh review (or fresh pending) at the current head.
-      // (draft_gate correctness finding: head-scoped detection alone left this
-      // create path still 422-ing.)
-      await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id }, gh);
+      // means it would 422 the create below. It is deleted just before that
+      // create, after the preview check, so a preview writes nothing.
+      stalePending = ownPending;
     }
     // No own pending review (or a stale one just cleared): fall through to the
     // create path below (a fresh review is posted for the round).
@@ -4379,6 +4382,12 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         ...(verificationWarning ? { verificationWarning } : {}),
       };
   }
+  // ADR 3905: a confirmed create previews the final body before any write, including the stale-pending delete.
+  if (needsPreview) {
+    const preview = previewOrConfirm(options, desiredBody, previewBase);
+    if (preview) return preview;
+  }
+  if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   const desiredExecutionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   const compositionResultFields = checkpointComposition
     ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers }
