@@ -1385,11 +1385,23 @@ test("commentDeferredFindings: a fingerprint the target already lists is not app
   assert.doesNotMatch(bodyArg, /1111111111111111/);
   assert.match(bodyArg, /2222222222222222/);
 
-  const retry = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }], listedComments: ["<!-- dev-loops:deferred-summary -->\n- `1111111111111111` x\n- `2222222222222222` y"] });
+  const retry = fakeGh({ closing: [{ number: 77, repository: { name: "r", owner: { login: "o" } } }], listedComments: [`${buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries: deferralEntries() })}`], body: "Closes #77" });
   const second = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run: retry.run });
   assert.equal(second.issueNumber, 77);
   assert.equal(second.appendedFingerprints.size, 0);
   assert.equal(retry.calls.some((args) => args[0] === "issue"), false, "a pure retry posts no comment");
+});
+
+test("commentDeferredFindings: another PR's comment listing every fingerprint still gets a source-only comment naming this PR before the closing reference is released", async () => {
+  const other = buildDeferredFindingsComment({ repo: "o/r", pr: 41, entries: deferralEntries() });
+  const gh = fakeGh({ closing: [sameRepo(77)], listedComments: [other], body: "Closes #77" });
+  const result = await commentDeferredFindings({ repo: "o/r", pr: 42, entries: deferralEntries() }, { run: gh.run });
+  assert.equal(result.appendedFingerprints.size, 0);
+  assert.equal(commentCalls(gh.calls).length, 1);
+  const body = commentCalls(gh.calls)[0][commentCalls(gh.calls)[0].indexOf("--body") + 1];
+  assert.ok(isDeferralCommentFromPr(body, { repo: "o/r", pr: 42 }));
+  assert.doesNotMatch(body, /^- `/m, "no finding bullet is duplicated");
+  assert.equal(result.closingRelationship.released, true);
 });
 
 test("commentDeferredFindings rejects an empty entries array", async () => {
@@ -1529,7 +1541,7 @@ test("commentDeferredFindings release: a link that survives the write reports wh
 });
 
 test("commentDeferredFindings retries: a run interrupted after the comment rewrites the body with no new comment", async () => {
-  const listed = ["<!-- dev-loops:deferred-summary -->\n- `1111111111111111` x\n- `2222222222222222` y"];
+  const listed = [buildDeferredFindingsComment({ repo: "o/r", pr: 42, entries: deferralEntries() })];
   const gh = fakeGh({ closing: [sameRepo(77)], body: "Closes #77", listedComments: listed });
   const result = await runDefer(gh);
   assert.equal(commentCalls(gh.calls).length, 0);

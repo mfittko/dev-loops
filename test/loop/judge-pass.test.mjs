@@ -15,7 +15,7 @@ import {
   validateCliArgs,
 } from "../../scripts/loop/judge-pass.mjs";
 import { trustCommentFixtures } from "../_helpers.mjs";
-import { fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildDeferredFindingsComment, fingerprintFinding } from "../../scripts/github/_gate-finding-surface.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildGateEmitPlanPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { writeGateFindingsLog } from "../../scripts/github/write-gate-findings-log.mjs";
 import { hasReopenLine, rejectClosingRefRemoval, sliceLinkageIssues } from "../../scripts/loop/_slice-linkage.mjs";
@@ -1015,7 +1015,7 @@ test("judgePassCli: a reworded operator defer stays defer in rounds 2 and 3 and 
   assert.equal(roundTwo.commentCalls.length, 1);
   assert.match(roundTwo.commentCalls[0].body, new RegExp(fp), "the deferral entry carries the round 1 fingerprint");
   // Round 3: the target already lists the round 1 fingerprint, so a further rewording adds no comment.
-  const listed = [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
+  const listed = [`${buildDeferredFindingsComment({ repo: "mfittko/dev-loops", pr: 1658, entries: [] })}\n- \`${fp}\` **medium** (\`correctness\`): guard holder pid is never recorded`];
   const roundThree = stubDeferralDeps({ closing: [2425], listed });
   const third = await runDeferRound({ findings: [finding({ severity: "medium", summary: "no pid is stored for whoever holds the guard" })], dispositions: [RESURFACE(fp)], deps: roundThree.deps, focus });
   assert.equal(third.payload.actCount, 0);
@@ -1053,7 +1053,7 @@ test("judgePassCli: a work order without operator lists coerces nothing", async 
 test("judgePassCli: a re-run does not re-append a fingerprint the target already lists", async () => {
   const deferred = finding({ summary: "defer this", severity: "medium" });
   const fp = fingerprintFinding(deferred);
-  const { deps, runCalls, commentCalls } = stubDeferralDeps({ closing: [2425], listed: [`<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- \`${fp}\` **medium** (\`correctness\`): defer this`] });
+  const { deps, runCalls, commentCalls } = stubDeferralDeps({ closing: [2425], listed: [`${buildDeferredFindingsComment({ repo: "mfittko/dev-loops", pr: 1658, entries: [] })}\n- \`${fp}\` **medium** (\`correctness\`): defer this`] });
   const { enriched } = await runDeferRound({ findings: [deferred], dispositions: [{ index: 0, ...DEFER }], deps });
   assert.equal(commentCalls.length, 0, "nothing new to append on a pure retry");
   assert.equal(enriched.findings[0].followUpIssueNumber, 2425, "still records the target");

@@ -422,7 +422,17 @@ export async function fetchListedFingerprints(
   { repo, target },
   { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
 ) {
+  return (await fetchDeferralRecord({ repo, target }, { env, ghCommand, run })).fingerprints;
+}
+
+// The listed fingerprints plus whether a trusted deferral comment on the target names `pr` as its source
+// (merge-pr's closing-ref refusal reads that source line, never another PR's comment).
+async function fetchDeferralRecord(
+  { repo, target, pr },
+  { env = process.env, ghCommand = "gh", run = defaultRunChild } = {},
+) {
   const fingerprints = new Set();
+  let fromPr = false;
   const comments = await listIssueComments({ repo, pr: target }, { env, ghCommand, runChild: run });
   // ADR 0248: a marker comment from an untrusted author must not suppress a deferral
   // recording; dropping it can at worst list a duplicate entry.
@@ -431,9 +441,10 @@ export async function fetchListedFingerprints(
     // Only a deferral comment (marker on its first line) counts; a bullet in any
     // other comment on a shared issue or PR must never suppress an entry.
     if (typeof comment?.body !== "string" || !comment.body.startsWith(DEFERRED_SUMMARY_MARKER)) continue;
+    if (pr !== undefined && isDeferralCommentFromPr(comment.body, { repo, pr })) fromPr = true;
     for (const match of comment.body.matchAll(LISTED_FINGERPRINT_RE)) fingerprints.add(match[1]);
   }
-  return fingerprints;
+  return { fingerprints, fromPr };
 }
 
 /**
@@ -461,9 +472,11 @@ export async function commentDeferredFindings(
   if (target === pr) {
     return { issueNumber: target, appendedFingerprints: new Set(entries.map((entry) => entry.fingerprint)) };
   }
-  const listed = await fetchListedFingerprints({ repo, target }, { env, ghCommand, run });
+  const { fingerprints: listed, fromPr } = await fetchDeferralRecord({ repo, target, pr }, { env, ghCommand, run });
   const fresh = entries.filter((entry) => !listed.has(entry.fingerprint));
-  if (fresh.length > 0) {
+  // A closing target needs a durable record naming THIS PR before its closing reference goes: another PR's comment that
+  // lists the same fingerprints does not satisfy merge-pr's source-line check, so a source-only comment (no bullets) is posted.
+  if (fresh.length > 0 || (fromClosing && !fromPr)) {
     await commentIssue(
       { repo, issue: target, body: buildDeferredFindingsComment({ repo, pr, entries: fresh }) },
       { env, ghCommand, run },
@@ -473,10 +486,11 @@ export async function commentDeferredFindings(
   // A slice-line target holds no closing reference to release.
   if (!fromClosing) return result;
   // The comment precedes the body write: the reread must list every fingerprint before the closing reference goes (ADR 3892).
-  const confirmed = await fetchListedFingerprints({ repo, target }, { env, ghCommand, run });
+  const { fingerprints: confirmed, fromPr: confirmedFromPr } = await fetchDeferralRecord({ repo, target, pr }, { env, ghCommand, run });
   const missing = entries.filter((entry) => !confirmed.has(entry.fingerprint));
-  if (missing.length > 0) {
-    throw new Error(`commentDeferredFindings: the deferral comment on issue ${target} does not list ${missing.map((entry) => entry.fingerprint).join(", ")}, so the PR body keeps its closing reference. Recovery: run the same gate command again.`);
+  if (missing.length > 0 || !confirmedFromPr) {
+    const gap = missing.length > 0 ? `does not list ${missing.map((entry) => entry.fingerprint).join(", ")}` : "does not name this PR as its source";
+    throw new Error(`commentDeferredFindings: the deferral comment on issue ${target} ${gap}, so the PR body keeps its closing reference. Recovery: run the same gate command again.`);
   }
   result.closingRelationship = await releaseDeferralClosingRef({ repo, pr, issue: target }, { env, ghCommand, run });
   return result;

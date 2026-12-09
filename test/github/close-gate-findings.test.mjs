@@ -11,7 +11,7 @@ import {
   closeGateFindings,
   parseCloseGateFindingsCliArgs,
 } from "../../scripts/github/close-gate-findings.mjs";
-import { buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildDeferredFindingsComment, buildFindingMarker, fingerprintFinding, renderInlineCommentBody } from "../../scripts/github/_gate-finding-surface.mjs";
 import { releaseClosingRefs } from "../../scripts/loop/_slice-linkage.mjs";
 import { buildGateArtifactPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { buildGateContextPath, prBodySha256 } from "../../scripts/github/write-gate-context.mjs";
@@ -26,6 +26,8 @@ import { loadDevLoopConfig, resolveTrackerProvider } from "@dev-loops/core/confi
 const SCRIPT_PATH = path.join(process.cwd(), "scripts/github/close-gate-findings.mjs");
 const REPO = "owner/repo";
 const PR = 42;
+// A deferral comment from this PR: marker and source line, then the given bullets.
+const deferralFromPr = (bullets) => `${buildDeferredFindingsComment({ repo: REPO, pr: PR, entries: [] })}\n${bullets}`;
 const HEAD_SHA = "abc123def4560000000000000000000000000000";
 
 // The `gh api user` login closeGateFindings resolves once and uses as the sole
@@ -1447,8 +1449,8 @@ test("stampDeferredDisposition skips the PATCH when the marker's OWN disposition
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [thread] }),
       // The target already lists this fingerprint, so no comment is posted.
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE.fp + "` **medium** (`perf`): stale cache" }]),
-      ...releaseEntries(9500, { listed: [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE.fp + "` **medium** (`perf`): stale cache" }], posted: false }),
+      targetCommentsEntry(9500, [{ body: deferralFromPr("- `" + STALE.fp + "` **medium** (`perf`): stale cache") }]),
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr("- `" + STALE.fp + "` **medium** (`perf`): stale cache") }], posted: false }),
       getReviewCommentEntry(6501, alreadyStamped),
       // No patchReviewCommentEntry: a PATCH here would overflow the stub and
       // fail the test — the already-stamped guard must skip straight to
@@ -1504,8 +1506,8 @@ test("a disposition pass whose every fingerprint the target already lists posts 
     [
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [threadA, threadB] }),
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: "<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B" }]),
-      ...releaseEntries(9500, { listed: [{ body: "<!-- dev-loops:deferred-summary -->\nGate findings deferred:\n\n- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B" }], posted: false }),
+      targetCommentsEntry(9500, [{ body: deferralFromPr("- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B") }]),
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr("- `" + STALE_A.fp + "` **medium** (`perf`): A\n- `" + CASING_B.fp + "` **low** (`naming`): B") }], posted: false }),
       getReviewCommentEntry(6801, first),
       postReplyEntry(6801, { id: 7801 }),
       resolveThreadEntry("THREAD_A"),
@@ -1533,7 +1535,7 @@ test("a mixed disposition pass comments once, for only the not-yet-listed finger
     [
       ...roundEntries({ issueComments: roundHistory("draft_gate", 4), threads: [threadStamped, threadUnstamped] }),
       ...deferralCommentEntries(9500, {
-        listed: [{ body: "<!-- dev-loops:deferred-summary -->\n- `" + STALE_C.fp + "` **medium** (`perf`): stale cache C" }],
+        listed: [{ body: deferralFromPr("- `" + STALE_C.fp + "` **medium** (`perf`): stale cache C") }],
         contains: [WFN.fp],
         notContains: [STALE_C.fp],
       }),
@@ -2328,9 +2330,9 @@ test("#2263: re-running the folded filing does not re-append a fingerprint the t
     [
       ...roundEntries({ threads: [] }),
       prViewEntry([9500]),
-      targetCommentsEntry(9500, [{ body: `<!-- dev-loops:deferred-summary -->\n- \`${fp}\` **low** (\`naming\`): casing nit in a local constant` }]),
+      targetCommentsEntry(9500, [{ body: deferralFromPr(`- \`${fp}\` **low** (\`naming\`): casing nit in a local constant`) }]),
       // No appendFollowUpIssueEntry: the fingerprint is already listed.
-      ...releaseEntries(9500, { listed: [{ body: `<!-- dev-loops:deferred-summary -->\n- \`${fp}\` **low** (\`naming\`): casing nit in a local constant` }], posted: false }),
+      ...releaseEntries(9500, { listed: [{ body: deferralFromPr(`- \`${fp}\` **low** (\`naming\`): casing nit in a local constant`) }], posted: false }),
     ],
     async ({ env, ghCommand, runChild, repoRoot }) => {
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot });

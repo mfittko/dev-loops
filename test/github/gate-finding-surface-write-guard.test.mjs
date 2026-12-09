@@ -4,7 +4,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 
-import { commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mjs";
+import { buildDeferredFindingsComment, commentDeferredFindings } from "../../scripts/github/_gate-finding-surface.mjs";
 import { trustCommentFixtures, writeGhStub } from "../_helpers.mjs";
 
 // AC4 regression for issue #2216: the PR-2215 incident path let an unstubbed
@@ -23,7 +23,7 @@ const entries = [{ fingerprint: "1111111111111111", severity: "low", angle: "sco
 async function withFakeGh(fn) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "deferral-write-guard-"));
   try {
-    const listed = `<!-- dev-loops:deferred-summary -->\n- \`${entries[0].fingerprint}\` **low** (\`scope\`): deferred finding`;
+    const listed = buildDeferredFindingsComment({ repo: "owner/repo", pr: 2215, entries });
     const view = (closing, body = "") => `${JSON.stringify({ body, closingIssuesReferences: closing.map((number) => ({ number, repository: { name: "repo", owner: { login: "owner" } } })) })}\n`;
     const { env, ghPath } = await writeGhStub(tmpDir, [
       { assertArgs: ["pr", "view"], stdout: view([999]) },
