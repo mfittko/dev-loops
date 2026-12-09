@@ -713,15 +713,25 @@ async function readRecordedBodyDigest(options, verdictHead, repoRoot) {
 // The digest of the recorded pr-body read after the deferral release (ADR 3892) rewrote its single same-repository closing
 // reference; null when the recorded body has no single local closing reference. The body comes from the digest-keyed file
 // write-gate-context retains (`<gate>-<head>.pr-body-<digest12>.md`), which a same-head context rebuild never rewrites. A missing
-// or unreadable file throws body_read_unrecorded, so the thread stays open. A live body equal to the result carries only the
+// or unreadable file throws body_read_unrecorded, so the thread stays open. write-gate-context writes the file under the tmp of
+// the checkout it ran in (the reviewed worktree), so each ledger checkout's tmp is probed first, then the configured tmpRoot;
+// the error is thrown only when no root holds the file. A live body equal to the result carries only the
 // tool's own edit, never the judge's PR-body remedy.
 async function readReleasedBodyDigest({ repo, pr, gate, tmpRoot }, verdictHead, digest, repoRoot) {
-  const bodyPath = path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix: `.pr-body-${digest.slice(0, 12)}.md` }));
+  const suffix = `.pr-body-${digest.slice(0, 12)}.md`;
+  const bodyPaths = [...resolveLedgerCheckouts(repoRoot).map((root) => path.resolve(root, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot: "tmp", suffix }))), path.resolve(repoRoot, buildGateArtifactPath({ repo, pr, gate, headSha: verdictHead, tmpRoot, suffix }))];
   let text;
-  try {
-    text = await readFile(bodyPath, "utf8");
-  } catch (err) {
-    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable (${err instanceof Error ? err.message : String(err)}); left open`);
+  let lastError;
+  for (const bodyPath of new Set(bodyPaths)) {
+    try {
+      text = await readFile(bodyPath, "utf8");
+      break;
+    } catch (err) {
+      lastError = err;
+    }
+  }
+  if (text === undefined) {
+    throw new Error(`body_read_unrecorded: the pr-body file for digest ${digest.slice(0, 12)} at ${verdictHead} is not readable in any checkout (${lastError instanceof Error ? lastError.message : String(lastError)}); left open`);
   }
   const local = closingRefs(text, repo).filter((ref) => ref.repo === "");
   return local.length === 1 ? prBodySha256(releaseClosingRefs(text, { ownRepo: repo, issue: local[0].number, pr })) : null;

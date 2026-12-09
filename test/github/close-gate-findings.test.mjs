@@ -3302,8 +3302,8 @@ test("a pr_body act thread closes when run from the reviewed worktree that holds
       const contextFile = path.join(worktree, buildGateContextPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp" }));
       await mkdir(path.dirname(contextFile), { recursive: true });
       await writeFile(contextFile, JSON.stringify({ requiredReads: [{ kind: "pr-body", sha256: prBodySha256(BODY_OLD) }] }), "utf8");
-      // The retained body sits under the main-anchored tmp root, like the ledger.
-      const keyed = path.join(repoRoot, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_OLD).slice(0, 12)}.md` }));
+      // write-gate-context retains the body in the reviewed worktree's tmp, next to the context; the ledger sits under the main checkout.
+      const keyed = path.join(worktree, buildGateArtifactPath({ repo: REPO, pr: PR, gate: "draft_gate", headSha: nthHeadSha(1), tmpRoot: "tmp", suffix: `.pr-body-${prBodySha256(BODY_OLD).slice(0, 12)}.md` }));
       await mkdir(path.dirname(keyed), { recursive: true });
       await writeFile(keyed, `${BODY_OLD}\n`, "utf8");
       const result = await closeGateFindings({ ledgerPath }, { env, ghCommand, runChild, repoRoot: worktree });
