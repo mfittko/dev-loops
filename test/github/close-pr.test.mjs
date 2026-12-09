@@ -25,12 +25,12 @@ const prPayload = (pr = {}, viewer = "me") => JSON.stringify({
     },
   },
 });
-const othersPayload = (head = 0, base = 0) => JSON.stringify({ data: { repository: { asHead: { totalCount: head }, asBase: { totalCount: base } } } });
+const othersPayload = (head = 0, base = 0, upstream = 0) => JSON.stringify({ data: { repository: { asHead: { totalCount: head }, asBase: { totalCount: base }, parent: { upstream: { totalCount: upstream } } } } });
 
-function setup({ pr, viewer, head, base } = {}) {
+function setup({ pr, viewer, head, base, upstream } = {}) {
   return makeGhStub([
     { match: isRead, resp: { stdout: prPayload(pr, viewer) } },
-    { match: isOthers, resp: { stdout: othersPayload(head, base) } },
+    { match: isOthers, resp: { stdout: othersPayload(head, base, upstream) } },
     { match: isComment, resp: { stdout: `${COMMENT_URL}\n` } },
     { match: isClose, resp: {} },
     { match: isReopen, resp: {} },
@@ -168,6 +168,7 @@ test("close --delete-branch: keeps the branch and says why", async () => {
   const cases = [
     [{ head: 1 }, "other_open_pr"],
     [{ base: 1 }, "other_open_pr"],
+    [{ upstream: 1 }, "other_open_pr"],
     [{ pr: { headRef: { name: "main" } } }, "default_branch"],
     [{ pr: { isCrossRepository: true } }, "fork_head"],
   ];
@@ -205,6 +206,15 @@ test("reopen: refuses a merged PR, an open PR, another actor's close and a missi
     assert.equal(refusal.reason, reason);
     assert.ok(refusal.recovery);
   }
+});
+
+test("--delete-branch=false and --reopen=false stay disabled", async () => {
+  const { code, calls, out } = await run([...BASE, "--reason", "superseded", "--delete-branch=false", "--reopen=false"]);
+  assert.equal(code, 0);
+  assert.ok(calls.some(isClose));
+  assert.ok(!calls.some(isDelete));
+  assert.ok(!calls.some(isOthers));
+  assert.equal(JSON.parse(out).action, "closed");
 });
 
 test("reopen: refuses each flag combination with no gh call", async () => {

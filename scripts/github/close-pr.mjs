@@ -2,7 +2,7 @@
 import { readFile } from "node:fs/promises";
 import { parseArgs } from "node:util";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
-import { assertGhSuccess, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
+import { assertGhSuccess, booleanFlagValue, parsePrNumber, requireTokenValue, runChild } from "../_cli-primitives.mjs";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { commentIssue } from "@dev-loops/core/github/issue-ops";
 import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-guard";
@@ -51,7 +51,7 @@ Exit codes:
 const parseError = buildParseError(USAGE);
 
 const PR_QUERY = "query($owner:String!,$name:String!,$number:Int!){viewer{login} repository(owner:$owner,name:$name){defaultBranchRef{name} pullRequest(number:$number){state isCrossRepository headRef{name} timelineItems(last:1,itemTypes:[CLOSED_EVENT]){nodes{... on ClosedEvent{actor{login}}}}}}}";
-const OTHER_PRS_QUERY = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){asHead:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount} asBase:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount}}}";
+const OTHER_PRS_QUERY = "query($owner:String!,$name:String!,$branch:String!){repository(owner:$owner,name:$name){asHead:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount} asBase:pullRequests(states:OPEN,baseRefName:$branch,first:1){totalCount} parent{upstream:pullRequests(states:OPEN,headRefName:$branch,first:1){totalCount}}}}";
 const DEFAULT_RECOVERY = "Read the PR with scripts/github/view-pr.mjs before retrying; an earlier write step may already have landed.";
 
 const refusal = (reason, message, recovery) => Object.assign(new Error(message), { reason, recovery });
@@ -85,8 +85,8 @@ export function parseClosePrCliArgs(argv) {
     else if (token.name === "pr") options.pr = parsePrNumber(requireTokenValue(token, parseError), parseError);
     else if (token.name === "reason") options.reason = requireTokenValue(token, parseError);
     else if (token.name === "comment-file") options.commentFile = requireTokenValue(token, parseError);
-    else if (token.name === "delete-branch") options.deleteBranch = true;
-    else if (token.name === "reopen") options.reopen = true;
+    else if (token.name === "delete-branch") options.deleteBranch = booleanFlagValue(token.value);
+    else if (token.name === "reopen") options.reopen = booleanFlagValue(token.value);
     else if (!matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) throw parseError(`Unknown argument: ${token.rawName}`);
   }
   const fail = (message, recovery) => Object.assign(parseError(message), { recovery });
@@ -121,8 +121,9 @@ async function branchKeepReason(pr, defaultBranch, { owner, name }, ctx) {
   if (pr.isCrossRepository) return "fork_head";
   if (pr.headRef.name === defaultBranch) return "default_branch";
   const data = await graphql(OTHER_PRS_QUERY, { owner, name, branch: pr.headRef.name }, ctx);
-  const { asHead, asBase } = data.repository;
-  return asHead.totalCount + asBase.totalCount > 0 ? "other_open_pr" : null;
+  const { asHead, asBase, parent } = data.repository;
+  // A fork's parent can hold an open PR from this head ref; the name match is conservative (keeps on any same-named head).
+  return asHead.totalCount + asBase.totalCount + (parent?.upstream?.totalCount ?? 0) > 0 ? "other_open_pr" : null;
 }
 
 export async function closePr(options, { env = process.env, ghCommand = "gh", run = runChild } = {}) {
