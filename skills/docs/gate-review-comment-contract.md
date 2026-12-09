@@ -262,10 +262,12 @@ poster rewrites the `Next action` line inside the block to `**Next action:** non
 The line stays because the review parser requires it. A body that already carries the wrapper is unwrapped first, so the block never nests.
 `--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
 The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
-A call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write for `approve`, `request-changes`, `discard` or a human-style `comment`.
-It returns `action: "preview"`, `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of that body.
-The same call with `--confirmed-preview <previewSha256>` recomputes the body and submits only when the hash matches.
+A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`).
+It returns `action: "preview"`, `previewSubmit` (the submit mode), `previewBody` (for `discard`, the body of the draft it would delete) and `previewSha256`, the sha256 of the submit mode, a newline and that body.
+The hash binds the mode, so a hash from a `request-changes` or `discard` preview never confirms an `approve` over the same draft body.
+The same call with `--confirmed-preview <previewSha256>` recomputes the mode and the body and writes only when the hash matches.
 A mismatch is refused before any write, and its `recovery` names the re-run without `--confirmed-preview`.
+A `--submit pending --human-opener-file` call without `--interactive-confirm` still rewrites the draft at once.
 `--confirmed-preview` without `--interactive-confirm`, with `--auto`, on another gate or with a value that is not a sha256 is refused.
 The poster keeps no preview record, and `--interactive-confirm` stays a token that proves only the documented command shape (ADR 0054).
 The mode is refused,

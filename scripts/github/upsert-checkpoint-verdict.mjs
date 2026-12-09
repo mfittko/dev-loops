@@ -525,12 +525,13 @@ Optional:
                                             approve|request-changes|discard
                                             (#1888/#1912). It is also required
                                             with --human-opener-file on comment|approve.
-                                            Alone it only PREVIEWS (ADR 3905): the
-                                            call writes nothing and returns
-                                            action "preview" with previewBody and
+                                            Alone it only PREVIEWS (ADR 3905), with
+                                            every --submit mode: the call writes
+                                            nothing and returns action "preview"
+                                            with previewSubmit, previewBody and
                                             previewSha256; rerun with
                                             --confirmed-preview <previewSha256>
-                                            to submit that body.
+                                            to submit that mode and body.
                                             Pass it ONLY from the review skill's
                                             interactive multiple-choice submit
                                             step after a human made the choice;
@@ -539,9 +540,10 @@ Optional:
   --confirmed-preview <sha256>             SCOPED TO --gate review ONLY. The
                                             previewSha256 of the previewed body.
                                             Needs --interactive-confirm, refused
-                                            with --auto. The body is recomputed and
-                                            submitted only when its sha256 matches;
-                                            a mismatch is refused before any write.
+                                            with --auto. The submit mode and body are
+                                            recomputed and submitted only when their
+                                            sha256 (mode, newline, body) matches; a
+                                            mismatch is refused before any write.
   --human-opener-file <path>               SCOPED TO --gate review ONLY. Human-style
                                             review: the file's content is the visible
                                             opener and the draft body sits in a
@@ -916,10 +918,11 @@ function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
   return `${opener}\n\n${REVIEW_DETAILS_OPEN}${inner}${REVIEW_DETAILS_CLOSE}\n`;
 }
 // ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
-// The same call plus --confirmed-preview <sha256> submits only when the recomputed body still hashes to that value.
-function previewOrConfirm(options, body, baseResult) {
-  const previewSha256 = createHash("sha256").update(body ?? "").digest("hex");
-  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewBody: body ?? "", previewSha256 };
+// The same call plus --confirmed-preview <sha256> submits only when the recomputed submit mode and body still hash to that value,
+// so a discard or request-changes preview hash never confirms an approve over the same draft body.
+function previewOrConfirm(options, submitMode, body, baseResult) {
+  const previewSha256 = createHash("sha256").update(`${submitMode}\n${body ?? ""}`).digest("hex");
+  if (options.confirmedPreview === undefined) return { ...baseResult, action: "preview", previewSubmit: submitMode, previewBody: body ?? "", previewSha256 };
   if (options.confirmedPreview !== previewSha256) {
     const recovery = "rerun without --confirmed-preview to print the current body and its previewSha256, then confirm that hash";
     throw Object.assign(new Error(`--confirmed-preview refused: the hash does not match the body that would be submitted now. Recovery: ${recovery}.`), { recovery });
@@ -930,8 +933,8 @@ function previewOrConfirm(options, body, baseResult) {
 function assertConfirmedPreviewFlags(options, makeError) {
   if (options.confirmedPreview === undefined) return;
   const recovery = "run the interactive submit choice without --confirmed-preview first (--interactive-confirm, never --auto), then rerun with the printed previewSha256";
-  const refuse = (reason) => Object.assign(makeError(`--confirmed-preview refused: ${reason} Recovery: ${recovery}.`), { recovery });
-  if (options.gate !== "review") throw refuse("it is scoped to --gate review.");
+  const refuse = (reason, fix = recovery) => Object.assign(makeError(`--confirmed-preview refused: ${reason} Recovery: ${fix}.`), { recovery: fix });
+  if (options.gate !== "review") throw refuse("it is scoped to --gate review.", "drop --confirmed-preview, which only the review gate's --interactive-confirm preview prints");
   if (options.auto) throw refuse("it is refused with --auto.");
   if (options.interactiveConfirm !== true) throw refuse("it requires --interactive-confirm.");
   if (!/^[0-9a-f]{64}$/u.test(options.confirmedPreview)) throw refuse("the value must be the 64-character sha256 that the preview printed.");
@@ -2527,7 +2530,7 @@ async function loadMatchingFindingsLedger(options, headSha) {
 }
 export const MERGED_THREAD_BODY_MAX = 4000;
 // ADR 0247: once per verdict write, ledger or not. Returns the reads so the ledger path reuses them; a read or post failure only warns.
-async function postSkipNoteForRound({ options, headSha, hasLedger }, gh) {
+async function postSkipNoteForRound({ options, headSha, hasLedger, post = true }, gh) {
   let read = null;
   let skipped = [];
   try {
@@ -2545,6 +2548,7 @@ async function postSkipNoteForRound({ options, headSha, hasLedger }, gh) {
     if (hasLedger) throw error;
     return null;
   }
+  if (!post) return read;
   try {
     await postUntrustedSkipNote({ repo: options.repo, pr: options.pr, headSha, skipped, issueComments: read.issueComments, login: read.login }, gh);
   } catch (error) {
@@ -3525,7 +3529,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     assertJudgeSpecSourceMatchesLedger(options, preloadedFindingsLedger.findings ?? []);
     if (isReviewGate) {
       operatorOnly = (preloadedFindingsLedger.findings ?? []).filter((f) => f?.angle === "gate-evidence");
-      if (operatorOnly.length > 0) preloadedFindingsLedger = { ...preloadedFindingsLedger, findings: preloadedFindingsLedger.findings.filter((f) => !operatorOnly.includes(f)) };
+      if (operatorOnly.length > 0) {
+        const kept = preloadedFindingsLedger.findings.filter((f) => !operatorOnly.includes(f));
+        // A round whose only findings were tooling findings has nothing left to fix, so its verdict is clean, not findings_present over an empty list.
+        preloadedFindingsLedger = { ...preloadedFindingsLedger, findings: kept, ...(kept.length === 0 && preloadedFindingsLedger.overallVerdict === "findings_present" ? { overallVerdict: "clean" } : {}) };
+      }
     }
     // A fan-out draft or pre-approval round ran a judge, so the act list must come from judge-enriched data:
     // a ledger finding without a disposition is pre-judge, and only an enriched --findings-json can stand in.
@@ -3645,16 +3653,30 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     }
     // Accept either a bare array of per-angle entries or an object wrapping it
     // under `angles` / `findings` (defensive against caller shape drift).
-    const candidate = Array.isArray(parsed)
+    let candidate = Array.isArray(parsed)
       ? parsed
       : (Array.isArray(parsed?.angles) ? parsed.angles : (Array.isArray(parsed?.findings) ? parsed.findings : null));
+    // ADR 3905: the review gate leaves the gate's own tooling findings (angle gate-evidence) out of the posted digest, list and act count; the operator gets them.
+    let toolingDropped = false;
+    if (isReviewGate && Array.isArray(candidate)) {
+      const isTooling = (e) => e?.angle === "gate-evidence";
+      for (const e of candidate.filter(isTooling)) {
+        for (const f of looksLikePerAngleEntry(e) ? e.findings.map((x) => ({ angle: e.angle, ...x })) : [e]) {
+          if (!operatorOnly.some((o) => fingerprintFinding(o) === fingerprintFinding(f))) operatorOnly.push(f);
+        }
+        toolingDropped = true;
+      }
+      candidate = candidate.filter((e) => !isTooling(e));
+    }
     rawFindingsInput = candidate;
     try {
       structuredFindings = normalizeStructuredFindings(candidate);
     } catch (err) {
       throw new Error(`--findings-json "${options.findingsJson}": ${err instanceof Error ? err.message : String(err)}`);
     }
-    if (!structuredFindings) {
+    // Only tooling findings were given: nothing is left to render, so the free-text summary stands.
+    if (!structuredFindings && toolingDropped && candidate.length === 0) options.findingsSummary ??= "0 findings.";
+    else if (!structuredFindings) {
       throw new Error(`--findings-json "${options.findingsJson}" did not contain any renderable findings (expected a non-empty per-angle array of { angle, findings } entries, or a flat per-finding array of { severity, summary, angle? } entries)`);
     }
     // ADR 0089: the structured findings carry the judge act list, with or without a ledger; over a ledger they also cover its unjudged findings.
@@ -4180,15 +4202,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         { recovery: "post --submit pending first, then run the interactive submit choice" },
       );
     }
-    // The confirm token previews first (ADR 3905): approve, request-changes, discard and a human-style comment submit only after the previewed hash comes back.
+    // The confirm token previews first (ADR 3905): every review call that carries it writes only after the previewed mode-bound hash comes back.
     previewBase = baseResult;
-    needsPreview = options.interactiveConfirm === true && (["approve", "request-changes", "discard"].includes(reviewSubmitMode) || (reviewSubmitMode === "comment" && humanOpener !== undefined));
+    needsPreview = options.interactiveConfirm === true;
     if (reviewSubmitMode === "discard") {
       // Discard deletes the caller's own pending review (any head); with none
       // present it is a no-op (nothing to delete) and must NOT fall through to
       // create one.
       if (ownPending) {
-        const preview = needsPreview ? previewOrConfirm(options, ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+        const preview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
         if (preview) return preview;
         await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id }, gh);
       }
@@ -4210,13 +4232,15 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       }
       if (reviewSubmitMode === "pending") {
         // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).
+        const pendingPreview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+        if (pendingPreview) return pendingPreview;
         if (wrappedBody === undefined) {
           return markPendingDraftResult({ ...baseResult, action: "noop", commentId: ownPending.id, ...(ownPending.commentUrl ? { commentUrl: ownPending.commentUrl } : {}) }, await readHumanAuthor());
         }
         const updated = await updateGateReview({ repo: options.repo, pr: options.pr, reviewId: ownPending.id, body: wrappedBody, allowedRefs: options.allowedRefs }, gh);
         return markPendingDraftResult({ ...baseResult, action: "updated", commentId: updated.reviewId ?? ownPending.id, ...((updated.reviewUrl ?? ownPending.commentUrl) ? { commentUrl: updated.reviewUrl ?? ownPending.commentUrl } : {}) }, await readHumanAuthor());
       }
-      const preview = needsPreview ? previewOrConfirm(options, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
+      const preview = needsPreview ? previewOrConfirm(options, reviewSubmitMode, wrappedBody ?? ownPending.body, { ...baseResult, commentId: ownPending.id }) : null;
       if (preview) return preview;
       const submitted = await submitPendingReview(
         { repo: options.repo, pr: options.pr, reviewId: ownPending.id, event: resolveReviewSubmitEvent(reviewSubmitMode), body: wrappedBody },
@@ -4238,7 +4262,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rendered, since the body carries the round number, the body-filed findings,
   // and the reduced per-angle digest that depends on them.
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
-  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger) }, gh);
+  // A preview call (--interactive-confirm without --confirmed-preview) writes nothing, so it reads the round but posts no untrusted-comments note.
+  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: !(needsPreview && options.confirmedPreview === undefined) }, gh);
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4282,6 +4307,11 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // gate review) and the legacy issue-comment surface (updateComment below) are
   // covered, in addition to the low-level guards in the write helpers.
   guardCommentBodyNoIssuePrIds(desiredBody, { ref: "gate verdict comment body", allowedRefs: options.allowedRefs });
+  // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
+  if (needsPreview) {
+    const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
+    if (preview) return preview;
+  }
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
   // duplicate submitted review (findOwnPendingReview above only sees the
@@ -4382,11 +4412,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
         ...(verificationWarning ? { verificationWarning } : {}),
       };
   }
-  // ADR 3905: a confirmed create previews the final body before any write, including the stale-pending delete.
-  if (needsPreview) {
-    const preview = previewOrConfirm(options, desiredBody, previewBase);
-    if (preview) return preview;
-  }
+  // The stale pending draft is deleted only after the confirmed preview (ADR 3905), so no preview call writes.
   if (stalePending) await discardPendingReview({ repo: options.repo, pr: options.pr, reviewId: stalePending.id }, gh);
   const desiredExecutionMode = options.executionMode ?? DEFAULT_EXECUTION_MODE;
   const compositionResultFields = checkpointComposition
