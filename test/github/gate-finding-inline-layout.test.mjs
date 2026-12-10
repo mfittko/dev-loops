@@ -817,6 +817,13 @@ test("the vocabulary guard strips fences like CommonMark and keeps a bypass visi
   assert.equal(refused("See [x](https://a/judge)."), null);
 });
 
+test("the vocabulary guard strips code spans by equal backtick runs and names the draft recovery", () => {
+  assert.ok(refused("``a`b`` judge `c`"), "unequal runs do not hide the prose between spans");
+  assert.ok(refused("`a` judge `b`"));
+  for (const text of ["`judge`", "``a`b``", "```npm test``` passes", "the scope of this change"]) assert.equal(refused(text), null, text);
+  assert.match(refused("The judge said.", "draft").recovery, /--submit discard.*--submit pending/);
+});
+
 test("a vocabulary refusal quotes the matched line, not the first line holding the substring", () => {
   const error = refused("The word act appears in react.\nThe round is done.");
   assert.match(error.message, /"act" in "The word act appears in react\."/);

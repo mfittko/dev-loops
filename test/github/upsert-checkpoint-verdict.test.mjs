@@ -13946,6 +13946,7 @@ const HUMAN_REFUSALS = [
   { name: "an opener with a bold gate line", opener: "**Gate:** draft_gate", text: /gate/i, recovery: /edit the opener file/ },
   { name: "an opener with a bulleted gate review line", opener: "- Gate review: pre_approval_gate", text: /gate/i, recovery: /edit the opener file/ },
   { name: "an opener with head SHA and verdict lines", opener: "Head SHA: abcdef1\nVerdict: clean", text: /gate/i, recovery: /edit the opener file/ },
+  { name: "an opener with a gate term in plain prose", opener: "The gate logic reads well.", text: /gate term "gate"/, recovery: /edit the opener file to reword/ },
   { name: "a non-review gate", gate: "draft_gate", text: /--gate review/, recovery: /pass --gate review/ },
 ];
 for (const opener of ["Looks good.", "Looks good.\n```js\nfoo()\n```", "Nit:\n~~~\nbar\n~~~", "Run:\n````\na\n```\nb\n````", "```npm test``` passes", "Use a < b here.", "Thanks, this looks good to me.", "The query logic reads well."]) {
@@ -13992,6 +13993,19 @@ test("human-style pending without --interactive-confirm rewrites the own same-he
     assert.ok(writes[0].args.includes("PUT") && writes[0].args.includes("repos/owner/repo/pulls/17/reviews/8001"));
     assert.equal(JSON.parse(writes[0].stdinText).body, wrapHuman(HUMAN_PENDING_BODY));
   }, { prefix: "dev-loops-upsert-human-pending-" });
+});
+
+test("human-style pending opener over a same-head draft whose kept human part holds a listed term names the discard recovery", async () => {
+  await withTempDir(async (tempDir) => {
+    const body = `old opener\n\n<!-- dev-loops:human-review -->\n\n- **note:** the judge said so\n\n<details>\n<summary>dev-loops review details</summary>\n\n${HUMAN_PENDING_BODY}\n\n</details>\n`;
+    const { run, calls } = await runHumanStyle(tempDir, { submit: "pending", pending: [{ ...HUMAN_PENDING_REVIEW, body }], extra: { interactiveConfirm: false } });
+    let error;
+    try { await run(); } catch (e) { error = e; }
+    assert.ok(error, "expected a refusal");
+    assert.match(error.message, /judge/);
+    assert.match(error.recovery, /--submit discard.*--submit pending/);
+    assert.equal(writeCalls(calls).length, 0);
+  }, { prefix: "dev-loops-upsert-human-draft-vocab-" });
 });
 
 test("human-style pending re-run and the Phase 4 submit over a wrapped draft keep one details block holding the original body", async () => {

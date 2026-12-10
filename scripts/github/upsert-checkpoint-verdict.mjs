@@ -4285,7 +4285,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
           throw Object.assign(new Error(`--human-opener-file refused: ${error.message} Recovery: ${recovery}.`), { recovery });
         }
         // The opener is clean, so a hit here sits in the kept human part of the draft.
-        assertHumanReviewVocabulary(wrappedBody, { angleNames: reviewAngleNames() });
+        assertHumanReviewVocabulary(wrappedBody, { angleNames: reviewAngleNames(), source: "draft" });
       }
       if (reviewSubmitMode === "pending") {
         // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).

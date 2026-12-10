@@ -32,7 +32,7 @@ import {
 } from "../_core-helpers.mjs";
 import { normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { loadKnownRuleIds } from "../lib/known-rule-ids.mjs";
-import { escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
+import { BALANCED_CODE_SPAN_RE, escapeProse, flattenPaginatedSlurp, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { ghJson } from "@dev-loops/core/github/gh";
 import { PROBLEM_CAP, RECOMMENDATION_CAP, cutAtSentence, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { resolveGateArtifactTmpRoot, resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
@@ -1472,7 +1472,7 @@ let knownRuleIds;
  * Fail-closed vocabulary guard of the human-mode review text (inline comment, body, body with opener).
  * It scans the visible part only: the text before the collapsed block, without HTML comments, fenced blocks, code spans and link destinations.
  * It refuses a gate term, a configured angle name in a label form (in parentheses or before a colon) or a registered rule id.
- * `source` picks the recovery: "opener" names the opener file, anything else the finding and its ledger.
+ * `source` picks the recovery: "opener" names the opener file, "draft" discards the kept pending draft first, anything else the finding and its ledger.
  */
 export function assertHumanReviewVocabulary(text, { angleNames = [], source = "finding", where = "" } = {}) {
   // Fenced blocks follow CommonMark: the close is a run of the same character at least as long as the opener, and a backtick opener has no backtick in its info string. An unclosed fence stays visible.
@@ -1491,7 +1491,7 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
     visible.push(lines[i]);
   }
   const prose = visible.join("\n")
-    .replace(/(`+)[^`]+\1/g, "")
+    .replace(BALANCED_CODE_SPAN_RE, "")
     .replace(/(\[[^\]\n]*\])\([^)\s]*\)/g, "$1");
   const labelRe = (name) => {
     const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -1508,7 +1508,9 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
   const [kind, found, index] = hit;
   const recovery = source === "opener"
     ? "edit the opener file to reword or remove the term"
-    : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
+    : source === "draft"
+      ? "run --submit discard to drop the pending draft, reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
+      : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
   const lineEnd = prose.indexOf("\n", index);
   const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
   throw Object.assign(new Error(`human review text refused: it holds the ${kind} "${found}" in "${line}"${where ? ` (${where})` : ""}. Recovery: ${recovery}.`), { recovery });
