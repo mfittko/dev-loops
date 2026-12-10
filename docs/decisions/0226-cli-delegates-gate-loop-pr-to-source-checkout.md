@@ -6,6 +6,8 @@ Accepted — 2026-11-02 ([issue 2662](https://github.com/mfittko/dev-loops/issue
 
 Amends nothing. It extends the intent of [0118](./0118-launcher-resolves-cli-forms.md) from the launcher to the bare `dev-loops` binary.
 
+Amended by [3920](./3920-main-worktree-decides-the-toolchain.md): the delegation target and its trust statement follow the main-worktree trust rule.
+
 ## Context
 
 A bare `dev-loops` binary on PATH can be older than the dev-loops checkout it runs in. The older CLI does not know a newer `.devloops` key, so it drops the `.devloops` layer and fails closed with a config load error (`CONFIG-LOAD-FAIL-CLOSED`) that the flow could not tell apart from a real config defect. The installed CLI also rejects flags it does not know.

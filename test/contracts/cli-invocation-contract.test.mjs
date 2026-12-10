@@ -137,17 +137,27 @@ test("both pi ladders carry the checkout walk-up as candidate #1 with the shared
   }
 });
 
+test("both pi ladders apply the main-worktree trust rule to candidate #1 (#3920)", () => {
+  for (const rel of LADDER_SOURCE_FILES) {
+    const raw = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    assert.ok(raw.includes("rev-parse --path-format=absolute --git-common-dir"), `${rel} must probe the git common dir`);
+    assert.match(raw, /main worktree/, `${rel} must state the main-worktree rule`);
+    assert.doesNotMatch(raw, /unconditionally/i, `${rel} must not say a checkout is used unconditionally`);
+  }
+});
+
 test("the `.claude/bin/dev-loops-run` launcher shares the checkout-wins-no-version-comparison rule (#2145)", () => {
   const launcher = fs.readFileSync(path.join(repoRoot, ".claude/bin/dev-loops-run"), "utf8");
   assert.match(launcher, /NO version\s*\n?\/\/\s*comparison|NO version comparison/i, "dev-loops-run must state no version comparison");
   assert.ok(launcher.includes("function isCheckout") && launcher.includes("function findCheckout"),
     "dev-loops-run must define the isCheckout/findCheckout predicate the pi ladder mirrors");
-  // Lock the predicate PARITY, not just its presence: the launcher's isCheckout must key on the
+  // Lock the predicate PARITY, not just its presence: the launcher's looksLikeCheckout (the shape
+  // test that isCheckout applies before the trust rule) must key on the
   // same two conditions the pi ladder prose states — a sibling `scripts` dir AND
   // package.json name === "dev-loops". If a future launcher change drops either condition, this
   // fails so the pi prose ladder cannot silently diverge (AC: predicate uniform across harnesses).
-  const isCheckoutBody = launcher.slice(launcher.indexOf("function isCheckout"), launcher.indexOf("function findCheckout"));
-  assert.match(isCheckoutBody, /"scripts"/, "dev-loops-run isCheckout must require a sibling scripts/ dir");
-  assert.match(isCheckoutBody, /=== *"dev-loops"/, 'dev-loops-run isCheckout must require package.json name === "dev-loops"');
+  const shapeBody = launcher.slice(launcher.indexOf("function looksLikeCheckout"), launcher.indexOf("function isHonored"));
+  assert.match(shapeBody, /"scripts"/, "dev-loops-run looksLikeCheckout must require a sibling scripts/ dir");
+  assert.match(shapeBody, /=== *"dev-loops"/, 'dev-loops-run looksLikeCheckout must require package.json name === "dev-loops"');
 });
 

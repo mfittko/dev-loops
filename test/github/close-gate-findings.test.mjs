@@ -984,10 +984,17 @@ test("an unanswered, judge-rejected question thread is reply-closed with the rej
   ));
 });
 
+test("a new-label thread summary is the label line, not a column-0 lead inside a suggestion block", () => {
+  const body = "<!-- marker -->\n🟡 **Low:** the real summary\n\n```suggestion\nnit: x\n```";
+  const rationale = buildMeritRationale({ body, judgeRationale: "r" });
+  assert.match(rationale, /the real summary/);
+  assert.doesNotMatch(rationale, /"x"/);
+});
+
 test("a judge-rejected human-lead thread is reply-closed with the lead-line summary", async () => {
   const finding = { severity: "question", angle: "scope", summary: "why this approach?", judgeDisposition: "reject", judgeRationale: "Already decided elsewhere." };
   const body = renderInlineCommentBody(finding, { round: 1, humanLead: true });
-  assert.match(body, /^\*\*question:\*\* why this approach\?$/mu);
+  assert.match(body, /^🔵 \*\*Question:\*\* why this approach\?$/mu);
   assert.match(buildMeritRationale({ body, judgeRationale: "r" }), /why this approach/);
   const thread = threadNode({ id: "THREAD_Q_LEAD", commentId: 6272, body });
   await withLedgerFile(makeLedger({ gate: "draft_gate", findings: [finding] }), (ledgerPath) => withGhStub(
