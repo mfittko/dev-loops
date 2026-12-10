@@ -129,7 +129,7 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   const promptPath = path.join(dir, "order.md");
   const planPath = path.join(dir, "plan.json");
   const identity = { workOrderRef: `coordinator:${repo}#${n}:${entry}:${hex}`, workOrderDigest, executionIdentity };
-  const dispatchPrompt = buildDispatchPointer(identity);
+  const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await mkdir(dir, { recursive: true });
   // Atomic (temp + rename): a concurrent pull never reads a half-written file.
   const writeAtomic = async (target, body) => {

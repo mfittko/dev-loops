@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { cp, mkdir, mkdtemp, readdir, readFile, rm, utimes, writeFile } from "node:fs/promises";
-import { spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
+import { cp, mkdir, mkdtemp, readdir, readFile, realpath, rm, utimes, writeFile } from "node:fs/promises";
+import { initGitFixture, spawnSyncTrusted as spawnSync } from "../_helpers.mjs";
 import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
@@ -22,7 +22,7 @@ import { CHECKPOINT_SENTINEL_PREFIX } from "../../scripts/github/verify-fresh-re
 import { verifyBriefingPrefixesForHead } from "../../scripts/github/verify-briefing-prefixes.mjs";
 import { createHash } from "node:crypto";
 import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
-import { executionIndexPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { executionIndexPath, pullReceiptPath, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 
 const emitCliPath = path.resolve("scripts/github/emit-fanout-dispatch.mjs");
 
@@ -564,7 +564,7 @@ test("fan-in join: consolidateGateFanin consumes per-angle findings artifacts fo
 
     // Reviewers pull first; a result only counts when written after its pull.
     for (const unit of payload.units) {
-      assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+      assert.match(unit.dispatchPrompt, new RegExp(`^Run \`dev-loops-run --repo-root /\\S+ scripts/github/pull-work-order\\.mjs ${unit.executionIdentity}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`));
       const pulled = runPullCli(unit, { cwd: tmpDir });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
     }
@@ -3289,6 +3289,25 @@ async function setupThreeAngleRound(repoRoot, finished = ["srp", "soc", "pr-desc
   for (const angle of finished) await writeArtifact(angle);
   return { id, tmpRoot, emitArgs, wave1, findingsDir, writeArtifact, contextPath: buildGateContextPath({ ...id, tmpRoot }) };
 }
+
+test("each unit's dispatchPrompt names the checkout that holds its index entry, and a pull from another repository works", async () => {
+  await withTmpDir(async (rawB) => withTmpDir(async (rawA) => {
+    const [repoB, repoA] = [await realpath(rawB), await realpath(rawA)];
+    initGitFixture(repoA, { branch: "main" });
+    const { wave1 } = await setupThreeAngleRound(repoB);
+    for (const unit of wave1) {
+      assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${repoB} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+      assert.ok(existsSync(executionIndexPath(path.join(repoB, "tmp"), unit.executionIdentity)));
+    }
+    const unit = wave1[0];
+    const [, ...args] = /`([^`]+)`/.exec(unit.dispatchPrompt)[1].split(" ");
+    const pulled = spawnSync("node", [path.resolve(".claude/bin/dev-loops-run"), ...args], { encoding: "utf8", cwd: repoA });
+    assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+    assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
+    assert.ok(existsSync(pullReceiptPath(path.join(repoB, "tmp"), unit.workOrderRef)));
+    assert.equal(existsSync(path.join(repoA, "tmp", "work-order-receipts")), false);
+  }));
+});
 
 test("fan-in accepts the resumed units and the retried unit of a --pending --retry-crashed round (#3661)", async () => {
   await withTmpDir(async (repoRoot) => {

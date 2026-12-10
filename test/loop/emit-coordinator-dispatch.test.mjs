@@ -89,7 +89,7 @@ test("tracker-local startup survives canonical coordinator emission for every ha
         assert.equal(workOrder.handoff.target.phase, `issue-${issue}`);
         assert.equal(workOrder.handoff.nextAction, bundle.nextAction);
         assert.deepEqual(workOrder.handoff.requiredReads, bundle.requiredReads ?? []);
-        assert.equal(out.dispatchPrompt, buildDispatchPointer(out));
+        assert.equal(out.dispatchPrompt, buildDispatchPointer({ ...out, tmpRoot: ctx.tmp }));
         assert.equal(await readFile(ctx.input, "utf8"), startup);
       }
     }
@@ -104,7 +104,8 @@ for (const harness of ["claude", "pi", "codex"]) {
         const resumed = (await emit(ctx, harness, entry)).out;
         for (const out of [first, resumed]) {
           assert.equal(out.ok, true);
-          assert.equal(out.dispatchPrompt, buildDispatchPointer(out));
+          assert.equal(out.dispatchPrompt, buildDispatchPointer({ ...out, tmpRoot: ctx.tmp }));
+          assert.ok(out.dispatchPrompt.startsWith(`Run \`dev-loops-run --repo-root ${ctx.dir} scripts/github/pull-work-order.mjs ${out.executionIdentity}\``));
           assert.ok(Buffer.byteLength(out.dispatchPrompt) <= DISPATCH_POINTER_MAX_BYTES);
           assert.deepEqual(out.dispatchPayload, harness === "pi"
             ? { agent: "dev-loop", task: out.dispatchPrompt }
@@ -360,7 +361,7 @@ test("C6a the exact Codex alias pointer pulls its order with no --tmp-root added
     const result = await runNode(path.resolve("cli/index.mjs"), ["loop", "coordinator-work-order", "--input", ctx.input, "--repo", "o/r", "--harness", "codex", "--entry", "queue"], { cwd: ctx.dir });
     assert.equal(result.code, 0, result.stderr);
     const out = JSON.parse(result.stdout);
-    const command = /`dev-loops-run (scripts\/github\/pull-work-order\.mjs [^`]+)`/.exec(out.dispatchPrompt)[1].split(" ");
+    const command = /`dev-loops-run --repo-root \S+ (scripts\/github\/pull-work-order\.mjs [^`]+)`/.exec(out.dispatchPrompt)[1].split(" ");
     assert.equal(command.includes("--tmp-root"), false);
     const pull = await runNode(path.resolve(command[0]), command.slice(1), { cwd: ctx.dir });
     assert.equal(pull.code, 0, pull.stderr);

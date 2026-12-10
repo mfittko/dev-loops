@@ -119,11 +119,11 @@ for (const [field, stale] of [["materializationHash", "0".repeat(64)], ["subject
 test("the dispatchPrompt carries a shell-runnable pull command; shell metacharacters refuse", async () => {
   await withDir(async (root) => {
     const unit = await emitRound(root);
-    const args = unit.dispatchPrompt.match(/`dev-loops-run scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
+    const args = unit.dispatchPrompt.match(/`dev-loops-run --repo-root \S+ scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
     ensureTrustConfigCheckout(root, path.join(SCRIPTS, "pull-work-order.mjs"));
     const result = spawnSync("sh", ["-c", `node ${path.join(SCRIPTS, "pull-work-order.mjs")} ${args}`], { cwd: root, encoding: "utf8" });
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"), result.stderr);
-    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+    assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
     for (const bad of [`${unit.executionIdentity};id`, "$(id)", "#x", "a b"]) assert.throws(() => buildDispatchPointer({ ...unit, executionIdentity: bad }), /EXECUTION_IDENTITY_RE/);
     assert.throws(() => buildDispatchPointer({ ...unit, executionIdentity: `r${"1".repeat(500)}-abcdef12` }), /over DISPATCH_POINTER_MAX_BYTES/);
   });

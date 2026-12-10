@@ -42,9 +42,14 @@ export const fixerReportPath = (outputRef) => `${outputRef}.report`;
 // The compact dispatch envelope, the ONLY text relayed to a worker: a self-describing pull instruction
 // (a lagging agent definition still pulls), never task prose. The execution identity is the only interpolated value and must match EXECUTION_IDENTITY_RE.
 // The pointer carries the execution identity alone (ADR 0115); the pull resolves the ref and digest through the execution index.
-export function buildDispatchPointer({ workOrderRef, executionIdentity }) {
+// With the round's tmp root the pointer names its checkout (`--repo-root`), so a pull from another repository finds the index entry.
+// The safe root check must agree with the hook's isRootPullLineWithIndexEntry (packages/core/src/claude/hook-decisions.mjs): an absolute path of ASCII letters, digits and `. _ / -`, no `..`.
+const isSafeRoot = (root) => /^\/[\w./-]+$/.test(root) && !root.includes("..");
+export function buildDispatchPointer({ workOrderRef, executionIdentity, tmpRoot }) {
   if (!EXECUTION_IDENTITY_RE.test(executionIdentity)) throw new Error(`execution identity ${JSON.stringify(executionIdentity)} does not match EXECUTION_IDENTITY_RE`);
-  const text = `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
+  const root = tmpRoot && path.basename(tmpRoot) === "tmp" ? path.dirname(tmpRoot) : null;
+  const launcher = root !== null && isSafeRoot(root) ? `dev-loops-run --repo-root ${root}` : "dev-loops-run";
+  const text = `Run \`${launcher} scripts/github/pull-work-order.mjs ${executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
   const bytes = Buffer.byteLength(text);
   if (bytes > DISPATCH_POINTER_MAX_BYTES) throw new Error(`dispatch envelope for ${workOrderRef} is ${bytes} bytes, over DISPATCH_POINTER_MAX_BYTES ${DISPATCH_POINTER_MAX_BYTES}`);
   return text;
