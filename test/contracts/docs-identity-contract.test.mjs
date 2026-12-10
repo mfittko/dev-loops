@@ -126,9 +126,10 @@ test("README Configuration section opens with a .devloops example that loads cle
   const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-readme-example-"));
   try {
     await writeFile(path.join(dir, ".devloops"), example, "utf8");
-    const { warnings, errors } = await loadDevLoopConfig({ repoRoot: dir });
+    const { config, warnings, errors } = await loadDevLoopConfig({ repoRoot: dir });
     assert.deepEqual(errors, []);
     assert.deepEqual(warnings, []);
+    assert.deepEqual(config.gates.reviewDiff.excludeGlobs, ["vendor/**"]);
   } finally {
     await rm(dir, { recursive: true, force: true });
   }
