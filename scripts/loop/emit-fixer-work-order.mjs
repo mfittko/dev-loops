@@ -14,16 +14,17 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
 import { loadDevLoopConfig, resolveGateConfig, resolveRoleModel } from "@dev-loops/core/config";
-import { BLOCKED_BY_OPERATOR_STEPS, VALID_SEVERITIES, normalizeSeverity, hasSeverityText, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
-import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem, operatorFocusActItems } from "@dev-loops/core/loop/fixer-disposition";
+import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { DELIVERY_WAIT_SECONDS, WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
-import { OperatorFocusRefusal, bindOperatorFocusItems, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
+import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
+import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
+import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
 import { buildLogPath, repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
-import { fingerprintFinding, readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
+import { readGateFindingsLedger } from "../github/_gate-finding-surface.mjs";
 import { closureFromHeadOf, countCapRounds, effectiveRounds, isBaseMergeRound, mapGateToConfigKey, readClosedPriorRoundLogs, renderRequiredReadLine, resolveCapRound, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { isBaseOnlyMergeSince } from "../lib/git-delta.mjs";
 import { fixerEmitCarryAccepts } from "../github/_carried-verdict.mjs";
@@ -102,12 +103,6 @@ export function buildFixerDir({ repo, pr, tmpRoot }) {
 
 // emitFixerWorkOrder renders the message for the target harness before it rethrows.
 const rerunRecovery = (repo, pr, headSha) => `dev-loops-run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}`;
-class Refusal extends Error {
-  constructor(message, refusal, recovery) { super(message); if (refusal) this.refusal = refusal; if (recovery) this.recovery = recovery; }
-}
-
-const CI_ACT_RETRY = "Re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate> with valid inputs (issue 3420).";
-
 async function readSource(kind, filePath, capture, recovery) {
   const bytes = await capture.read(filePath);
   if (bytes === null) throw new Refusal(`required fixer source ${kind} is missing or unreadable: ${filePath}`, undefined, recovery);
@@ -466,13 +461,8 @@ async function emitPlan({
     await capture.write(actListCopy, await capture.read(source.read.path));
     source = { ...source, read: { ...source.read, path: actListCopy } };
   }
-  if (ciFile) {
-    const ci = source.parsed, next = "run scripts/github/wait-pr-checks.mjs on the PR head and pass its JSON";
-    // The act-list retry names inputs only the combined --ci-file plus --act-list-file path has.
-    const recover = (lead = next) => ciActFile ? `${next}, then ${CI_ACT_RETRY}` : `${lead}, then re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <that JSON>`;
-    if (ci?.ok !== true || ci.status !== "failure" || ci.ciStatus !== "failure") throw new Refusal(`ci file ${ciFile} is not a red wait-pr-checks result (status ${JSON.stringify(ci?.status)}, ciStatus ${JSON.stringify(ci?.ciStatus)}); a green, pending or failed read has nothing to fix; ${next}`, undefined, ciActFile || ci?.ciStatus !== "success" ? recover() : "CI is green at this head: re-run gate coordination (detect-pr-gate-coordination-state.mjs); there is nothing to fix.");
-    if (ci.headSha !== headSha) throw new Refusal(`ci file ${ciFile} is for headSha ${JSON.stringify(ci.headSha)}, not --head-sha ${headSha}; ${next}`, undefined, recover());
-    if (!Array.isArray(ci.failedChecks) || ci.failedChecks.length === 0 || !ci.failedChecks.every((check) => typeof check?.name === "string" && check.name.trim() !== "")) throw new Refusal(`ci file ${ciFile} has no non-empty failedChecks[].name; ${next}`, undefined, recover());
+  const { guardFile, guardParsed, actSeverities, lowNitOnly, ciActRead, ciActParsed } = await admitFixerSources({ ciFile, ciActFile, actListFile, gate, headSha, operatorFocusFile, sourceParsed: source?.parsed }, {
+    checkSmokeOnlyRerun: async ({ ci, next }) => {
     // A smoke-only red head is re-run, never fixed, when GitHub's live annotations show every failed job timed out (issue 3251).
     // A run at the re-run cap, or a failed live read, keeps the fixer route so the loop never dead-ends.
     if (isSmokeOnly(ci.failedChecks)) {
@@ -485,31 +475,15 @@ async function emitPlan({
       const run = headRun && isRerunnableAttempt(headRun.attempt) && await isSmokeTimeoutOnlyRun({ repo, runId: headRun.databaseId }, runtime).catch(() => false) ? headRun : null;
       if (run) throw new Refusal(`every failed job of CI run ${run.databaseId} attempt ${run.attempt} is a timed-out smoke job: a hang, not a code defect, so emit no fixer; run scripts/github/rerun-failed-ci.mjs --repo ${repo} --pr ${pr} --head-sha ${headSha}, then wait for CI again`, undefined, rerunRecovery(repo, pr, headSha));
     }
-  }
-  const isActItem = (f) => f?.judgeDisposition === "act" && (gate === "draft_gate" ? hasSeverityText(f) : typeof f.severity === "string" && VALID_SEVERITIES.has(f.severity)) && typeof f.summary === "string" && f.summary.trim() !== "";
-  let ciActRead, ciActParsed;
-  if (ciActFile) {
-    const act = await readSource("act-list", abs(ciActFile), capture, CI_ACT_RETRY);
-    if (!GATE_NAMES.includes(gate) || !(Array.isArray(act.parsed) && act.parsed.length > 0 && act.parsed.every(isActItem))) throw new Refusal(`act list ${ciActFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings for --gate ${GATE_NAMES.join("|")}`, "invalid_act_list", "Pass the round's judge-pass --out file and its --gate.");
+    },
+    readCiActList: () => readSource("act-list", abs(ciActFile), capture, CI_ACT_RETRY),
     // Pin the emitter's own copy, as the plain act-list source does.
-    const copyPath = path.join(dir, executionIdentity, "act-list.json");
-    await capture.write(copyPath, await capture.read(act.read.path));
-    ciActRead = { ...act.read, path: copyPath };
-    ciActParsed = act.parsed;
-  }
-  const guardFile = actListFile ?? ciActFile, guardParsed = actListFile ? source.parsed : ciActParsed;
-  // An empty list is allowed with an operator focus file, whose item must then bind a round-ledger finding below.
-  if (actListFile && !(Array.isArray(source.parsed) && (source.parsed.length > 0 || operatorFocusFile) && source.parsed.every(isActItem))) {
-    throw new Refusal(`act list ${actListFile} is not a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
-  }
-  // ADR 0188: at pre_approval_gate, low and nit findings never reach the fixer (backstop for hand-built or legacy ledgers). At the draft gate a low act is fixed in every round.
-  // A nit-only list is fixable in draft round 1 only; any other round, and any gate without a round count, refuses it (the judge pass would have rejected it).
-  // A deduped cluster carries every member severity in `clusterSeverities`; the guard reads those, not the representative's.
-  const badCluster = guardFile ? guardParsed.find((f) => f.clusterSeverities !== undefined && !(Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 && f.clusterSeverities.every((s) => VALID_SEVERITIES.has(s)))) : undefined;
-  if (badCluster) throw new WorkOrderRefusal("invalid_cluster_severities", `invalid_cluster_severities: act item ${JSON.stringify(badCluster.summary)} has clusterSeverities that is not a non-empty array of known severities; re-run judge-pass to regenerate the act list`);
-  const actSeverities = guardFile ? guardParsed.flatMap((f) => (Array.isArray(f.clusterSeverities) && f.clusterSeverities.length > 0 ? f.clusterSeverities : [f.severity])) : [];
-  const lowNitOnly = actSeverities.every((s) => ["low", "nit"].includes(normalizeSeverity(s)));
-  let capRoundHead = headSha; // the head whose ledger and posted verdict the act list belongs to (ADR 0197)
+    pinCiActList: async (act) => {
+      const copyPath = path.join(dir, executionIdentity, "act-list.json");
+      await capture.write(copyPath, await capture.read(act.read.path));
+      return { ...act.read, path: copyPath };
+    },
+  });
   // Fixer-emit carry seam (issue 2752 slice 4, ADR 0282): the origin head is the head of the latest closed earlier ledger. It is returned only when the gate's
   // verdict is posted there and every PR blob is unchanged at the PR head (tooling rule ignored, nothing recorded). Any failure returns null (fail closed).
   const verdictPosted = (m) => Boolean(m?.[gate]?.visible && m[gate].contractComplete === true);
@@ -557,157 +531,33 @@ async function emitPlan({
   };
   // One read of the operator focus file for the scoped-round decision and the binding below: a shape error refuses here under GATE-EXEC-OPERATOR-FOCUS, never inside the swallowing cap-round catch.
   const operatorFocusRaw = await readOperatorFocusFile(operatorFocusFile ? abs(operatorFocusFile) : undefined);
-  if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
-    const runtime = { env, ghCommand, runChild };
-    // GATE-COMMENT-BLOCKED-BY: a posted blocked verdict whose causes hold no findings entry has no fix round; its next step is the operator's.
-    // A ledger-less head carries the origin head's round and verdict (the carry seam), so both reads follow the origin head.
-    const guardHead = (!existsSync(ledgerPath(headSha)) && (await carryOriginHead() || await baseMergeCapHead())) || headSha;
-    capRoundHead = guardHead; // the posted-verdict probe below reads the cap-round head, not the ledgerless merged head
-    // A failed read fails open only for an --act-list-file source, whose verdict_not_posted check below reads the same markers; a --ci-file source has no such check, so it refuses.
-    const blockedBy = (await fetchVerdictMarkers({ repo, pr, headSha: guardHead, gate, runtime }).catch((error) => {
-      if (ciActFile) throw new Refusal(`verdict_not_posted: could not read the PR's posted ${gate} verdicts at ${guardHead} (${error?.message ?? error}); the blocked_without_findings check needs them, so re-run once the read succeeds`, "verdict_not_posted");
-      return null;
-    }))?.[gate]?.blockedBy;
-    if (blockedBy?.length > 0 && !blockedBy.includes("findings")) {
-      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`);
-    }
-    // GATE-EXEC-CAP-BRAKES: the act list of a round past the cap (the scoped final round's findings) reaches the fixer only when an operator focus decision names each item by fingerprint.
-    const preCap = resolveGateConfig(config, mapGateToConfigKey(gate)).maxReviewRounds;
-    // The PR base (a gh read, and a test-visible fetchPr call) is read only when the raw count reaches the cap, where base-only merges can lower it.
-    const countArgs = [{ repo, pr, gate, headSha: guardHead, tmpRoot }];
-    let preRounds = preCap > 0 ? await countCapRounds(...countArgs, { repoRoot: resolveRepoRoot(cwd) }) : 0;
-    if (preCap > 0 && preRounds >= preCap) preRounds = await countCapRounds(...countArgs, { repoRoot: resolveRepoRoot(cwd), prBase: (await memoFetchBase())?.baseRefName });
-    // One ledger read at guardHead (pre_approval_gate from its cap round on, draft_gate at its scoped round; the draft cap round reads its ledger below): ledger-only blockers (a judge-deferred or judge-rejected high, a failOpen closed finding) never ride the act list, yet the poster composes blocked from them.
-    // A missing ledger skips only the round being posted (as on draft_gate); an unreadable one fails closed.
-    let ledgerFindings = [];
-    if (preCap > 0 && (gate === "pre_approval_gate" ? preRounds >= preCap : preRounds > preCap)) {
-      ledgerFindings = await readCapRoundLedger(ledgerPath(guardHead), { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: guardHead, gate, runtime }) });
-    }
-    // At the pre_approval_gate cap round the cap-round blocker set (GATE-EXEC-SOFT-CAP) stops the fixer; draft_gate checks its cap round below.
-    if (gate === "pre_approval_gate" && preCap > 0 && preRounds === preCap) {
-      const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round: preRounds, cap: preCap });
-      if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} cap round (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
-    }
-    if (preCap > 0 && preRounds > preCap) {
-      // The scoped ledger's findings that are no act item (a judge-rejected high) have no focus decision to clear them: the poster composes blocked from them.
-      const blockers = pastCapBlockers(ledgerFindings.filter((f) => f.judgeDisposition !== "act"), { round: preCap, cap: preCap });
-      if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} scoped ledger past the cap (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
-      const decided = new Set((operatorFocusRaw?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
-      const undecided = guardParsed.filter((f) => !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
-      if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}); every act item goes to the operator. Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);
-    }
-  }
-  if (guardFile && (gate === "draft_gate" || lowNitOnly)) {
-    // The round state comes from the same --tmp-root as the ledger writer, judge-pass and the verdict poster.
-    // A ledger-less head keeps the raw count: the ADR 0197 block below reads a base-only merge of the cap round as round cap+1.
-    const roundBase = existsSync(ledgerPath(headSha)) ? (await memoFetchBase())?.baseRefName : undefined;
-    let { lowFixCapped, round, cap } = await resolveDraftRoundCap({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: roundBase ?? null });
-    // Slice 4: when the seam accepts, the act list belongs to the origin head's round, so the round and cap are counted there, not one round late at the ledger-less head.
-    let seamCounted = false; // the round is already counted at the origin head, so the ADR 0197 rewrite below must not reinterpret it
-    // The raw count of a ledger-less head holds earlier base-merge-forced rounds too: drop those (not the head's own merge, which the ADR 0197 block below decides) so a base-only merge of the cap round still reads as cap+1.
-    if (cap > 0 && round > cap + 1 && roundBase === undefined) {
-      const baseRefName = (await memoFetchBase())?.baseRefName;
-      if (baseRefName) try {
-        const closed = await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd) });
-        round -= closed.length - (await effectiveRounds(closed, { prBase: baseRefName, repoRoot: resolveRepoRoot(cwd) })).length;
-      } catch { /* an unreadable round keeps the raw count */ }
-    }
-    if (gate === "draft_gate" && !existsSync(ledgerPath(headSha)) && await carryOriginHead()) {
-      ({ lowFixCapped, round, cap } = await resolveDraftRoundCap({ repo, pr, gate, headSha: await carryOriginHead(), tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: (await memoFetchBase())?.baseRefName ?? null }));
-      seamCounted = true;
-    }
-    // ADR 0197: a base-only merge after the cap round neither counts as a round nor consumes the closure round. The head with no ledger of its own,
-    // whose changes since the cap-round head are merges of the PR base with an unchanged PR-own patch, is still the cap round: the cap-round ledger and posted verdict are read at the cap-round head.
-    if (!seamCounted && cap > 0 && round === cap + 1 && !existsSync(path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha, tmpRoot })))) {
-      try {
-        let unreadable = 0;
-        const fromHead = closureFromHeadOf(await readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), onUnreadable: () => { unreadable += 1; } }));
-        // An unreadable ledger counts toward the cap but is dropped above, so the cap-round authority could be an earlier round: fail closed.
-        if (unreadable > 0) throw new Error("unreadable prior ledger");
-        const baseRefName = (await memoFetchBase())?.baseRefName;
-        const baseOnly = typeof baseRefName === "string" && Boolean(baseRefName) && Boolean(fromHead) && fromHead !== headSha
-          && await isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd });
-        if (baseOnly) {
-          round = cap;
-          capRoundHead = fromHead;
-        }
-      } catch { /* an unreadable cap-round head or base fails closed: the cap refusal above stands */ }
-    }
-    // At the cap round the current-head round can still compose blocked (a high act item without a judgeFix, a closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
-    if (cap > 0 && round === cap) {
-      // Slice 4: a head with no ledger of its own reads the origin head's ledger (the act list's round) when the carry seam accepts that head.
-      let ledgerFile = ledgerPath(capRoundHead);
-      if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
-      // Issue 3437: a missing ledger skips the refusal only for the round being posted; a posted blocked verdict has its ledger, so ledger-only blockers still apply.
-      const ledgerFindings = await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: capRoundHead, gate, runtime: { env, ghCommand, runChild } }) });
-      const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round, cap });
-      if (blockers.length > 0) {
-        throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
-      }
-    }
-    if (lowNitOnly && actSeverities.length > 0 && (lowFixCapped || (actSeverities.every((s) => normalizeSeverity(s) === "nit") && round !== 1))) {
-      const where = lowFixCapped ? "at pre_approval_gate" : "outside draft_gate round 1";
-      throw new WorkOrderRefusal("low_floor", `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list ${guardFile} holds only low or nit items ${where}; low and nit findings no longer reach the fixer`);
-    }
-  }
-  // A carried act list is bound to this head's round: its findings ledger must exist here (or at the carry origin), so an older-head or foreign list refuses.
-  if (ciActFile) {
-    const staleRecovery = "re-run judge-pass at the PR head, then re-run dev-loops-run scripts/loop/emit-fixer-work-order.mjs --repo <owner/name> --pr <n> --head-sha <sha> --harness <claude|pi|codex> --phase full --ci-file <wait-pr-checks JSON> --act-list-file <judge-pass --out> --gate <gate>";
-    let ledgerFile = ledgerPath(capRoundHead);
-    if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
-    if (!existsSync(ledgerFile)) throw new Refusal(`stale_act_list: no ${gate} findings ledger exists for this head (${ledgerPath(capRoundHead)}); act list ${ciActFile} is not this head's round; ${staleRecovery}`, "stale_act_list", staleRecovery);
-    // Existence alone does not bind the list to the round: every carried act item must be an act finding of that ledger.
-    const { findings: roundFindings } = await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(`stale_act_list: ${m}; ${staleRecovery}`, "stale_act_list", staleRecovery) });
-    const roundRefs = new Set(roundFindings.filter((f) => f.judgeDisposition === "act").map(fingerprintFinding));
-    const foreign = ciActParsed.find((f) => !roundRefs.has(fingerprintFinding(f)));
-    if (foreign) throw new Refusal(`stale_act_list: act item ${JSON.stringify(foreign.summary)} is not an act finding of the ${gate} findings ledger ${ledgerFile}; act list ${ciActFile} is not this head's round; ${staleRecovery}`, "stale_act_list", staleRecovery);
-  }
-  // The verify-time act-thread guard matches open gate threads by fingerprint, so a missing or wrong one would let a matching thread pass as threadless.
-  const badFingerprint = guardFile ? guardParsed.find((f) => f.fingerprint !== fingerprintFinding(f)) : undefined;
-  if (badFingerprint) {
-    throw new Refusal(`act list ${guardFile} has an act item (${JSON.stringify(badFingerprint.summary)}) whose fingerprint is ${badFingerprint.fingerprint === undefined ? "missing" : "not the canonical fingerprintFinding value"}; re-run judge-pass to regenerate it`);
-  }
-  // An operator focus item that names by fingerprint, with a decision, any finding of the act list's round ledger (any round, any judge disposition; at a cap round a cap-round blocker refuses round_cap_reached before this binding runs) binds,
-  // and the emitter adds that finding to the fixer act list (the operator decided to fix it in this PR); a defer or reject: decision closes the item and adds nothing. A fingerprint in no finding of that ledger still refuses at the binding below.
-  if (actListFile && operatorFocusRaw?.items) {
-    const listed = new Set(source.parsed.map((item) => item.fingerprint));
-    const closed = closedFingerprints(operatorFocusRaw);
-    const unlisted = operatorFocusRaw.items.filter((item) => item.fingerprint !== undefined && item.decision !== undefined && !closed.has(item.fingerprint) && !listed.has(item.fingerprint));
-    let roundLedger = [];
-    if (unlisted.length > 0) {
-      let ledgerFile = ledgerPath(capRoundHead);
-      if (!existsSync(ledgerFile)) { const origin = await carryOriginHead(); if (origin) ledgerFile = ledgerPath(origin); }
-      const ledgerRecovery = "restore the round ledger (re-run judge-pass at the PR head), then re-run emit-fixer-work-order.mjs with the same --operator-focus-file";
-      if (existsSync(ledgerFile)) roundLedger = (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new Refusal(`GATE-EXEC-OPERATOR-FOCUS: round ledger ${ledgerFile} is unreadable or malformed: ${m}`, "operator_focus_ledger_unreadable", ledgerRecovery) })).findings;
-    }
-    const extra = unlisted.flatMap((item) => roundLedger.filter((f) => fingerprintFinding(f) === item.fingerprint).slice(0, 1).map((f) => ({ ...f, judgeDisposition: "act", fingerprint: item.fingerprint })));
-    if (extra.length > 0) {
-      const bytes = Buffer.from(`${JSON.stringify([...source.parsed, ...extra], null, 2)}\n`);
-      // The extended list is its own pinned copy: the required read names it.
-      actListCopy = path.join(dir, executionIdentity, "act-list-focus.json");
-      await capture.write(actListCopy, bytes);
-      source = { read: { ...source.read, path: actListCopy, sha256: sha256(bytes), bytes: bytes.length }, parsed: [...source.parsed, ...extra] };
-    }
-  }
-  if (actListFile && source.parsed.length === 0) throw new Refusal(`act list ${actListFile} is empty and no operator focus item bound a round-ledger finding (GATE-EXEC-OPERATOR-FOCUS): pass a non-empty judge-pass --out array of { judgeDisposition: "act", severity, summary } findings`);
-  // An all-body act list has no fixer commit: its exit is the body-only converged post, so refuse before any work order is written.
-  if (actListFile && source.parsed.every(isDeltaBodyItem)) {
-    const refs = source.parsed.map((item, i) => item?.ref ?? item?.fingerprint ?? `act-${i + 1}`).join(", ");
-    throw new WorkOrderRefusal("delta_body_only_act_set", `delta_body_only_act_set: every act item is a PR-body item (no file, or remedyKind pr_body; items: ${refs}), so no fixer commit applies. Edit the PR body through scripts/github/edit-pr.mjs, then post the body-only converged verdict (upsert-checkpoint-verdict.mjs --converged-json with bodyOnly: true) at any draft_gate round (ADR 0332).`);
-  }
-  if (operatorFocusRaw?.items && !actListFile && !threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items need an --act-list-file or --threads-file source");
-  if (operatorFocusRaw?.items?.length > 0 && threadsFile) throw new OperatorFocusRefusal("GATE-EXEC-OPERATOR-FOCUS: operator focus items bind by fingerprint on an --act-list-file source; a --threads-file source takes only a round");
-  // The only threads source is a bound capture-review-threads --unresolved --bodies file; a capture holds trusted unresolved threads only.
-  if (threadsFile) {
-    const { parsed } = source, src = parsed?.source;
-    if (!(parsed?.ok === true && src?.type === "github" && src.repo === repo && Number(src.pr) === Number(pr) && Array.isArray(parsed.threads)
-      && parsed.threads.every((thread) => Array.isArray(thread?.bodies) && thread.bodies.length > 0 && thread.bodies.every((b) => typeof b === "string")))) {
-      throw new Refusal(`threads file ${threadsFile} is not a github-sourced capture-review-threads --unresolved --bodies file for ${repo}#${pr}`, undefined, `dev-loops-run scripts/github/capture-review-threads.mjs --repo ${repo} --pr ${pr} --unresolved --bodies --output <path>`);
-    }
-  }
-  const operatorFocus = bindOperatorFocusItems(operatorFocusRaw, actListFile ? source.parsed : undefined);
-  // A zero-thread emission needs the operator focus round as its work; without one the order has nothing to fix.
-  if (threadsFile && source.parsed.threads.length === 0 && operatorFocusActItems(operatorFocus).length === 0) throw new Refusal(`--threads-file source with no unresolved thread needs an --operator-focus-file with a round: with neither there is nothing to fix; nothing was written`, undefined, "Pass --operator-focus-file with a round naming the work, or re-run gate coordination (detect-pr-gate-coordination-state.mjs) for the live state.");
+  const fixerIo = {
+    ledgerPath, ledgerFileExists: existsSync, carryOriginHead, baseMergeCapHead,
+    readVerdictMarkers: (head) => fetchVerdictMarkers({ repo, pr, headSha: head, gate, runtime: { env, ghCommand, runChild } }),
+    readBaseRefName: async () => (await memoFetchBase())?.baseRefName,
+    maxReviewRounds: () => resolveGateConfig(config, mapGateToConfigKey(gate)).maxReviewRounds,
+    rawLedgerExists: (head) => existsSync(path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot }))),
+    countCapRounds: async ({ head, prBase, readPrBase }) => countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
+    resolveDraftRoundCap: async ({ head, prBase, readPrBase }) => resolveDraftRoundCap({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
+    readClosedPriorRoundLogs: ({ onUnreadable }) => readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
+    effectiveRounds: (closed, prBase) => effectiveRounds(closed, { prBase, repoRoot: resolveRepoRoot(cwd) }),
+    isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
+    // Both cap-round ledger reads go through the one helper above.
+    readScopedRoundLedger: async (ledgerFile, probeHead) => await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
+    readCapRoundHeadLedger: async (ledgerFile, probeHead) => await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
+    readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
+    // The extended list is its own pinned copy: the required read names it.
+    pinExtendedActList: async ({ source: current, parsed }) => {
+      const bytes = Buffer.from(`${JSON.stringify(parsed, null, 2)}\n`);
+      const copyPath = path.join(dir, executionIdentity, "act-list-focus.json");
+      await capture.write(copyPath, bytes);
+      return { read: { ...current.read, path: copyPath, sha256: sha256(bytes), bytes: bytes.length }, parsed };
+    },
+  };
+  const { capRoundHead } = await decideFixerRoundAuthority({ gate, headSha, guardFile, guardParsed, ciActFile, lowNitOnly, actSeverities, operatorFocusRaw }, fixerIo);
+  const admitted = await admitFixerItems({ repo, pr, gate, actListFile, ciActFile, threadsFile, source, ciActParsed, guardFile, guardParsed, capRoundHead, operatorFocusRaw }, fixerIo);
+  source = admitted.source;
+  const { operatorFocus } = admitted;
   // Mutation authority comes from the PR itself, never from the caller.
   const prState = await fetchPr({ repo, pr });
   if (typeof prState?.headRefName !== "string" || !prState.headRefName) throw new Refusal(`PR ${repo}#${pr} reports no headRefName; mutation authority is missing`);

@@ -1,0 +1,112 @@
+/**
+ * Fixer emitter round authority: whether the round of an act list still has a fixer.
+ * It decides blocked_without_findings, the cap-round count (a base-only merge after the cap round is not a round), the cap-round ledger read,
+ * the round_cap_reached brakes and the low_floor refusal. Every fact comes through the injected `io` readers; the module reads no git, GitHub or file.
+ */
+import { BLOCKED_BY_OPERATOR_STEPS, normalizeSeverity, pastCapBlockers } from "@dev-loops/core/loop/gate-fanin";
+import { WorkOrderRefusal } from "../github/_work-order-protocol.mjs";
+import { closureFromHeadOf } from "../github/write-gate-context.mjs";
+import { Refusal } from "./_fixer-admission.mjs";
+
+/**
+ * Readers: `ledgerPath(head)`, `ledgerFileExists(file)`, `rawLedgerExists(head)` (the ledger path built from the raw tmp root), `carryOriginHead()`, `baseMergeCapHead()`, `readVerdictMarkers(head)`, `readBaseRefName()`,
+ * `maxReviewRounds()`, `countCapRounds({ head, prBase, readPrBase })`, `resolveDraftRoundCap({ head, prBase, readPrBase })` (-> { lowFixCapped, round, cap }; `readPrBase` is read after the repo root resolves),
+ * `readClosedPriorRoundLogs({ onUnreadable })`, `effectiveRounds(closed, prBase)`, `isBaseOnlyMergeSince({ fromHead, baseRefName })`,
+ * `readScopedRoundLedger(ledgerFile, probeHead)` and `readCapRoundHeadLedger(ledgerFile, probeHead)` (the cap-round ledger findings; a missing
+ * ledger skips only the round being posted, an unreadable one fails closed with round_cap_reached).
+ * Returns { capRoundHead }: the head whose ledger and posted verdict the act list belongs to.
+ */
+export async function decideFixerRoundAuthority({ gate, headSha, guardFile, guardParsed, ciActFile, lowNitOnly, actSeverities, operatorFocusRaw }, io) {
+  let capRoundHead = headSha;
+  if ((gate === "pre_approval_gate" || gate === "draft_gate") && guardFile) {
+    // A posted blocked verdict whose causes hold no findings entry has no fix round; its next step is the operator's.
+    // A ledger-less head carries the origin head's round and verdict (the carry seam), so both reads follow the origin head.
+    const guardHead = (!io.ledgerFileExists(io.ledgerPath(headSha)) && (await io.carryOriginHead() || await io.baseMergeCapHead())) || headSha;
+    capRoundHead = guardHead; // the posted-verdict probe of the emitter reads the cap-round head, not the ledgerless merged head
+    // A failed read fails open only for an --act-list-file source, whose verdict_not_posted check reads the same markers; a --ci-file source has no such check, so it refuses.
+    const blockedBy = (await io.readVerdictMarkers(guardHead).catch((error) => {
+      if (ciActFile) throw new Refusal(`verdict_not_posted: could not read the PR's posted ${gate} verdicts at ${guardHead} (${error?.message ?? error}); the blocked_without_findings check needs them, so re-run once the read succeeds`, "verdict_not_posted");
+      return null;
+    }))?.[gate]?.blockedBy;
+    if (blockedBy?.length > 0 && !blockedBy.includes("findings")) {
+      throw new WorkOrderRefusal("blocked_without_findings", `blocked_without_findings (GATE-COMMENT-BLOCKED-BY): the posted ${gate} verdict is blocked by ${blockedBy.join(", ")} with no findings; no fixer order follows it. Operator step: ${blockedBy.map((cause) => BLOCKED_BY_OPERATOR_STEPS[cause]).join("; ")}`);
+    }
+    // The act list of a round past the cap (the scoped final round's findings) reaches the fixer only when an operator focus decision names each item by fingerprint.
+    const preCap = io.maxReviewRounds();
+    // The PR base (a gh read) is read only when the raw count reaches the cap, where base-only merges can lower it.
+    let preRounds = preCap > 0 ? await io.countCapRounds({ head: guardHead }) : 0;
+    if (preCap > 0 && preRounds >= preCap) preRounds = await io.countCapRounds({ head: guardHead, readPrBase: io.readBaseRefName });
+    // One ledger read at guardHead (pre_approval_gate from its cap round on, draft_gate at its scoped round; the draft cap round reads its ledger below): ledger-only blockers (a judge-deferred or judge-rejected high, a failOpen closed finding) never ride the act list, yet the poster composes blocked from them.
+    // A missing ledger skips only the round being posted (as on draft_gate); an unreadable one fails closed.
+    let ledgerFindings = [];
+    if (preCap > 0 && (gate === "pre_approval_gate" ? preRounds >= preCap : preRounds > preCap)) {
+      ledgerFindings = await io.readScopedRoundLedger(io.ledgerPath(guardHead), guardHead);
+    }
+    // At the pre_approval_gate cap round the cap-round blocker set stops the fixer; draft_gate checks its cap round below.
+    if (gate === "pre_approval_gate" && preCap > 0 && preRounds === preCap) {
+      const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round: preRounds, cap: preCap });
+      if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} cap round (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
+    }
+    if (preCap > 0 && preRounds > preCap) {
+      // The scoped ledger's findings that are no act item (a judge-rejected high) have no focus decision to clear them: the poster composes blocked from them.
+      const blockers = pastCapBlockers(ledgerFindings.filter((f) => f.judgeDisposition !== "act"), { round: preCap, cap: preCap });
+      if (blockers.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the ${gate} scoped ledger past the cap (cap ${preCap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
+      const decided = new Set((operatorFocusRaw?.items ?? []).filter((item) => item.decision !== undefined).map((item) => item.fingerprint));
+      const undecided = guardParsed.filter((f) => !decided.has(f.fingerprint)).map((f) => `${f.fingerprint} ${JSON.stringify(f.summary)}`);
+      if (undecided.length > 0) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-CAP-BRAKES): act list ${guardFile} belongs to a ${gate} round past the cap (${preCap}); every act item goes to the operator. Pass --operator-focus-file with an item holding a decision for each fingerprint: ${undecided.join("; ")}`);
+    }
+  }
+  if (guardFile && (gate === "draft_gate" || lowNitOnly)) {
+    // A ledger-less head keeps the raw count: the block below reads a base-only merge of the cap round as round cap+1.
+    const roundBase = io.ledgerFileExists(io.ledgerPath(headSha)) ? await io.readBaseRefName() : undefined;
+    let { lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: headSha, prBase: roundBase ?? null });
+    // When the carry seam accepts, the act list belongs to the origin head's round, so the round and cap are counted there, not one round late at the ledger-less head.
+    let seamCounted = false; // the round is already counted at the origin head, so the base-only rewrite below must not reinterpret it
+    // The raw count of a ledger-less head holds earlier base-merge-forced rounds too: drop those (not the head's own merge, which the block below decides) so a base-only merge of the cap round still reads as cap+1.
+    if (cap > 0 && round > cap + 1 && roundBase === undefined) {
+      const baseRefName = await io.readBaseRefName();
+      if (baseRefName) try {
+        const closed = await io.readClosedPriorRoundLogs({});
+        round -= closed.length - (await io.effectiveRounds(closed, baseRefName)).length;
+      } catch { /* an unreadable round keeps the raw count */ }
+    }
+    if (gate === "draft_gate" && !io.ledgerFileExists(io.ledgerPath(headSha)) && await io.carryOriginHead()) {
+      ({ lowFixCapped, round, cap } = await io.resolveDraftRoundCap({ head: await io.carryOriginHead(), readPrBase: async () => await io.readBaseRefName() ?? null }));
+      seamCounted = true;
+    }
+    // A base-only merge after the cap round neither counts as a round nor consumes the closure round. The head with no ledger of its own,
+    // whose changes since the cap-round head are merges of the PR base with an unchanged PR-own patch, is still the cap round: the cap-round ledger and posted verdict are read at the cap-round head.
+    if (!seamCounted && cap > 0 && round === cap + 1 && !io.rawLedgerExists(headSha)) {
+      try {
+        let unreadable = 0;
+        const fromHead = closureFromHeadOf(await io.readClosedPriorRoundLogs({ onUnreadable: () => { unreadable += 1; } }));
+        // An unreadable ledger counts toward the cap but is dropped above, so the cap-round authority could be an earlier round: fail closed.
+        if (unreadable > 0) throw new Error("unreadable prior ledger");
+        const baseRefName = await io.readBaseRefName();
+        const baseOnly = typeof baseRefName === "string" && Boolean(baseRefName) && Boolean(fromHead) && fromHead !== headSha
+          && await io.isBaseOnlyMergeSince({ fromHead, baseRefName });
+        if (baseOnly) {
+          round = cap;
+          capRoundHead = fromHead;
+        }
+      } catch { /* an unreadable cap-round head or base fails closed: the cap refusal above stands */ }
+    }
+    // At the cap round the current-head round can still compose blocked (a high act item without a judgeFix, a closed finding naming a human decision): no fixer order follows a blocked verdict. An unreadable ledger fails closed.
+    if (cap > 0 && round === cap) {
+      // A head with no ledger of its own reads the origin head's ledger (the act list's round) when the carry seam accepts that head.
+      let ledgerFile = io.ledgerPath(capRoundHead);
+      if (!io.ledgerFileExists(ledgerFile)) { const origin = await io.carryOriginHead(); if (origin) ledgerFile = io.ledgerPath(origin); }
+      // A missing ledger skips the refusal only for the round being posted; a posted blocked verdict has its ledger, so ledger-only blockers still apply.
+      const ledgerFindings = await io.readCapRoundHeadLedger(ledgerFile, capRoundHead);
+      const blockers = pastCapBlockers([...ledgerFindings, ...guardParsed], { round, cap });
+      if (blockers.length > 0) {
+        throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-SOFT-CAP): the cap round (cap ${cap}) composes blocked (${blockers.map((b) => b.item).join("; ")}); the verdict is blocked and no fixer order follows it`);
+      }
+    }
+    if (lowNitOnly && actSeverities.length > 0 && (lowFixCapped || (actSeverities.every((s) => normalizeSeverity(s) === "nit") && round !== 1))) {
+      const where = lowFixCapped ? "at pre_approval_gate" : "outside draft_gate round 1";
+      throw new WorkOrderRefusal("low_floor", `low_floor (GATE-EXEC-LOW-ROUND-FLOOR): act list ${guardFile} holds only low or nit items ${where}; low and nit findings no longer reach the fixer`);
+    }
+  }
+  return { capRoundHead };
+}
