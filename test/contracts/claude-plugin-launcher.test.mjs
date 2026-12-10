@@ -4,7 +4,8 @@
 // Claude Code runtime would from a shell PATH entry.
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { execFileSync, spawnSync } from "node:child_process";
+import { spawnSync } from "node:child_process";
+import { runGitFixture } from "../_helpers.mjs";
 import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -467,9 +468,7 @@ test("--repo-root: a symlink, a relative path, or a trailing slash into a checko
 
 // Trust rule: the main worktree decides. These cases build a real repository and a linked worktree.
 function git(cwd, ...args) {
-  const env = { ...process.env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
-  execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd, env, stdio: "ignore" });
+  runGitFixture(cwd, ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args]);
 }
 
 function makeRepoWithWorktree(root, mainFiles) {

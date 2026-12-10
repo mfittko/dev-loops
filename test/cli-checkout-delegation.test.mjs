@@ -1,13 +1,13 @@
 // CLI-CHECKOUT-DELEGATION: an installed CLI runs the source checkout's CLI for gate, loop and pr.
 import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { delegationStdio, findSkewedCheckout, runCli, withSigintGuard } from "../cli/index.mjs";
+import { runGitFixture } from "./_helpers.mjs";
 import { checkoutDelegationRefusal } from "../scripts/lib/checkout-delegation-refusal.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -26,9 +26,7 @@ function makeCheckout(entrySource, version = "9.9.9") {
 }
 
 function git(cwd, ...args) {
-  const env = { ...process.env };
-  for (const key of ["GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"]) delete env[key];
-  execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd, env, stdio: "ignore" });
+  runGitFixture(cwd, ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args]);
 }
 
 // A real repository with one commit. `files` maps relative paths to contents.
