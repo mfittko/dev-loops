@@ -2,6 +2,51 @@
 
 All notable changes to this project will be documented in this file.
 
+## 1.1.0-pre.3
+
+### Added
+
+- `close-pr.mjs` closes or reopens a PR with a guarded comment and a safe branch delete, and `milestone.mjs` creates or edits a milestone (#2698)
+- Gate tiers accept `match.paths`, `gates.size.tiers.t3` honors `softLoc` and `waiverLoc`, and the ADR tripwire watches the tier fields; the grill requires a gate plan for stand-ins (#3210)
+- `pr waive-adr-tripwire --check` runs every waiver precondition without writing the PR body, and its refusals name the tolerated spec edit (#3849)
+
+### Changed
+
+- A coordinator hand-back carries a question only when it has an operator-owned scope; other questions are answered in the lane (#3318)
+- After a head change, the orchestrator asks the merge approval question again only when the patch-id changed or is missing (#3446)
+- The gate review sub-loop contract is split into a core and one doc per gate actor, so each actor reads fewer lines (#3747)
+- Removed `worktree.commitMsgGuard.requireClaudeSession`; a `.devloops` that still sets `worktree.commitMsgGuard` must delete that block, or `loop startup` stops with `config_load_failed` (#3853)
+- A pending `review` post for a human author leads each inline comment with the severity lead and the Problem text, and hides the header line in a comment block (#3878)
+- A gate round with a blocked, result-less or receipt-less review unit replaces that unit in the same round with one `--pending --retry-pending` pass (#3884)
+- Agents receive shared writing guidance before drafting or revising GitHub descriptions, comments, and review replies (#3889)
+- A human-style review shows its opener in the pending draft, previews the submitted body before a confirmed submit, and leaves gate tooling findings out of the review (#3905)
+- A review of a human-authored PR now reads like a person wrote it: labeled inline comments with suggestion blocks, and gate metadata in one collapsed block at the end (#3911)
+- The fixer work order names the run-bun-test launcher and makes the coordinator the owner of PR-body act items, which the emitter prints as `prBodyItems` (#3850)
+
+### Fixed
+
+- `loop spec-lint` reports `adr_amended` only for amenders the body does not cite, so a body that cites an amended ADR and every in-force amender reaches no finding (#2561)
+- `loop startup --claim` refuses the assignee write under test mode when no GitHub stub is attested, like the other GitHub edit paths (#3104)
+- The usage synopsis of each `ui-review` stage script lists `[--out <p>]` (#3603)
+- The simulators show the discounted size formula and drop the planned badges, deleted module names, `commit_only`, `PRE-PUSH-DELTA-EXIT-BOUND`, the `deep` variable and the co-author clause (#3666)
+- A subagent Bash command that names the merge script is denied, `<>` writes and a cd joined by a non-&& separator are denied (#3744)
+- Bash policy hooks no longer deny read-only grep/rg pipelines, data heredocs, or launcher commands after cd (#3786)
+- Subagents can no longer run raw `gh run rerun`; `rerun-failed-ci.mjs` re-runs a named non-smoke flake with `--job` and `--reason` (#3826)
+- `loop gate-coordination` routes a fresh `draft_gate` round when an ADR tripwire blocks and the recorded `draft_gate` spec digest is stale beyond the ADR 0301 tolerance (#3843)
+- A same-head context rebuild retires a posted `draft_gate` round whose recorded spec digest is stale (#3843)
+- `ensure-worktree` fast-forwards a reused local branch that is behind its base and reports the result as `baseSync` (#3847)
+- `loop startup --pr <n> --claim` takes the PR runner claim, also after a handoff, reports it as `runnerClaim`, and refuses with `active_run_exists` when another run holds it (#3848)
+- The fixed-act close of a gate thread accepts an angle that a clean round carried clean from a later head, so a fixed thread no longer needs an operator hand-resolve before the ready flip (#3852)
+- A pre_approval_gate post without `--spec-authority` takes the spec pin from the findings ledger's stamp, so an act item naming a `dod:<n>` row holds only that row, not every DoD row (#3861)
+- The open-gate-thread reason names the close that the next clean gate verdict post runs, and the body_read_unrecorded refusal names a clean gate verdict post rerun (#3866)
+- A same-head clean gate verdict repost closes open defer, reject, evidence-only and pr_body gate threads at both gates, so a PR with only those threads open has an exit (#3868)
+- The review-request deny reason and the copilot-pr-followup skill name `gate offer-human-handoff --request-review <login>` as the sanctioned human reviewer request (#3873)
+- /loop-review in the main session dispatches the dev-loop coordinator, and the Agent hook denies a main-session review or judge dispatch that pulls a gate work order (#3876)
+- A pending `review` post prints the ready-to-run submit command and, for a human author, the opener path (#3878)
+- Pi reviewer denials end with one `REVIEW_READ_BOUNDARY` marker and stay denied; read pinned evidence or return a blocked result. A blocked unit is `units_stalled`; finished reviews stay (#3884)
+- A gate deferral to a PR's closing issue now rewrites the PR body to a `Refs #N [slice: <id>]` line, and merge refuses while that issue still closes (#3892)
+- A coordinator handoff on a PR that links its spec only through a `Refs #N [slice: <id>]` line now binds issue N as the target (#3893)
+
 ## 1.1.0-pre.2
 
 ### Added
