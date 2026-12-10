@@ -221,7 +221,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       if (values["tmp-root"]) {
         tmpRoot = path.resolve(cwd, values["tmp-root"]);
         assertTmpRootOutsideLinkedWorktree(tmpRoot, resolveRepoRoot(cwd));
-        // The pointer carries no root selector and the pull scans only listed checkouts' tmp directories.
+        // The pointer names this root only when the safe root check passes, and the pull scans only listed checkouts' tmp directories.
         const allowed = resolveLedgerCheckouts(cwd).map((root) => realpathNearestExisting(path.join(root, "tmp")));
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new Error(`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`);
       }

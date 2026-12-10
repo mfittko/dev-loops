@@ -27,15 +27,17 @@ test("the pointer is the root form exactly when the hook accepts the root form f
   const base = await realpath(await mkdtemp(path.join(os.tmpdir(), "dispatch-pointer-root-")));
   try {
     await mkdir(path.join(base, "x"));
-    const roots = [`${base}/ok`, `${base}/a b`, `${base}/x/../y`, `${base}/a/b..c`, `${base}/é`, "relative/root"];
-    for (const root of roots) {
-      if (path.isAbsolute(root)) {
+    const roots = [`${base}/ok`, `${base}/a b`, `${base}/x/../y`, `${base}/a/b..c`, `${base}/é`, `${base}/a~b`, `${base}/a+b`, `${base}/a@b`, `${base}/a:b`, "relative/root"];
+    // Each case is [root, tmpRoot]; the index entry is written under the root's tmp directory, never under `/`.
+    const cases = [...roots.map((root) => [root, `${root}/tmp`]), [`${base}/ok2`, `${base}/ok2/tmp/`], ["/", "/tmp"]];
+    for (const [root, tmpRoot] of cases) {
+      if (path.isAbsolute(root) && root !== "/") {
         await mkdir(path.dirname(path.join(root, "tmp")), { recursive: true });
         await mkdir(path.join(base, "y"), { recursive: true });
-        await writeExecutionIndex(`${root}/tmp`, { ...identity, workOrderDigest: "sha256:0" });
+        await writeExecutionIndex(path.join(root, "tmp"), { ...identity, workOrderDigest: "sha256:0" });
       }
       const expected = isRootPullLineWithIndexEntry(`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${ID}`);
-      const pointer = buildDispatchPointer({ ...identity, tmpRoot: `${root}/tmp` });
+      const pointer = buildDispatchPointer({ ...identity, tmpRoot });
       assert.equal(pointer.includes("--repo-root"), expected, root);
       assert.equal(isRootPullLineWithIndexEntry(/`([^`]+)`/.exec(pointer)[1]), expected, root);
     }

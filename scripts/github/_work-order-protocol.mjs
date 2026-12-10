@@ -40,7 +40,7 @@ export const DELIVERY_WAIT_SECONDS = 540;
 export const fixerReportPath = (outputRef) => `${outputRef}.report`;
 
 // The compact dispatch envelope, the ONLY text relayed to a worker: a self-describing pull instruction
-// (a lagging agent definition still pulls), never task prose. The execution identity is the only interpolated value and must match EXECUTION_IDENTITY_RE.
+// (a lagging agent definition still pulls), never task prose. The execution identity and the checkout root are the only interpolated values; the identity must match EXECUTION_IDENTITY_RE and the safe root check keeps the root inert.
 // The pointer carries the execution identity alone (ADR 0115); the pull resolves the ref and digest through the execution index.
 // With the round's tmp root the pointer names its checkout (`--repo-root`), so a pull from another repository finds the index entry.
 // The safe root check must agree with the hook's isRootPullLineWithIndexEntry (packages/core/src/claude/hook-decisions.mjs): an absolute path of ASCII letters, digits and `. _ / -`, no `..`.
