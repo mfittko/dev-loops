@@ -270,6 +270,9 @@ test("the review skill's coordinator rewrites the pending draft with the opener 
   assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
   assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
   assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
+  const mechanical = "For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then reruns the first post's command with `--submit pending` and no `--human-opener-file`, and then runs the mechanical submit.";
+  assert.ok(bullet.includes(mechanical));
+  assert.equal(content.split(mechanical).length, 4);
   const rewrite = "reruns the first post's command with `--human-opener-file <openerPath>` added";
   const summaries = content.slice(0, content.indexOf("Every command of this route runs"));
   assert.equal(summaries.split(rewrite).length, 3);
