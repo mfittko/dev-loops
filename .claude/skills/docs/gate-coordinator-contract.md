@@ -240,7 +240,7 @@ verdict writer refuses the post as absent. The argument-parsing cleanup deletes 
 artifact inside the checkout: a parse failure under a `--tmp-root` that resolves outside
 the checkout leaves that root's prior artifact in place. An exception writes the typed incomplete artifact only when a head
 check at that point confirms the requested head. A reviewer that finds the artifact absent, unreadable, incomplete,
-or stamped with a different head SHA MUST report a gate-evidence finding; it
+or stamped with a different head SHA MUST report a gate-evidence finding, except that on the `review` gate only the `gate-evidence` angle reports it and every other angle raises no finding about it; it
 MUST NOT silently run the suite itself and MUST NOT treat the gap as clean. The verdict writer
 enforces this rule: `upsert-checkpoint-verdict.mjs` refuses a `fanout_fanin` verdict post when
 the head's `<gate>-<headSha>.validation.json` is absent, unreadable, or stamped with a different
