@@ -137,6 +137,15 @@ test("both pi ladders carry the checkout walk-up as candidate #1 with the shared
   }
 });
 
+test("both pi ladders apply the main-worktree trust rule to candidate #1 (#3920)", () => {
+  for (const rel of LADDER_SOURCE_FILES) {
+    const raw = fs.readFileSync(path.join(repoRoot, rel), "utf8");
+    assert.ok(raw.includes("rev-parse --path-format=absolute --git-common-dir"), `${rel} must probe the git common dir`);
+    assert.match(raw, /main worktree/, `${rel} must state the main-worktree rule`);
+    assert.doesNotMatch(raw, /unconditionally/i, `${rel} must not say a checkout is used unconditionally`);
+  }
+});
+
 test("the `.claude/bin/dev-loops-run` launcher shares the checkout-wins-no-version-comparison rule (#2145)", () => {
   const launcher = fs.readFileSync(path.join(repoRoot, ".claude/bin/dev-loops-run"), "utf8");
   assert.match(launcher, /NO version\s*\n?\/\/\s*comparison|NO version comparison/i, "dev-loops-run must state no version comparison");

@@ -792,10 +792,9 @@ export function findSkewedCheckout(cwd, stderr = process.stderr) {
       const version = pkg.version;
       try {
         realpathSync(path.join(dir, "cli/index.mjs"));
-        if (isHonoredCheckout(dir)) {
-          const root = realpathSync(dir);
-          return root === realpathSync(REPO_ROOT) ? null : { root, version };
-        }
+        const root = realpathSync(dir);
+        if (root === realpathSync(REPO_ROOT)) return null;
+        if (isHonoredCheckout(dir)) return { root, version };
         writeLines(stderr, [`[dev-loops] skipping ${dir}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree (CLI-CHECKOUT-DELEGATION).`]);
       } catch { /* no CLI entry: keep walking */ }
     }

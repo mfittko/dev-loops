@@ -219,10 +219,7 @@ test("findSkewedCheckout finds a dev-loops checkout above an inner foreign packa
 
 test("trust rule: a linked worktree of another repository that imitates a checkout is skipped", async () => {
   const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
-  mkdirSync(path.join(wt, "cli"), { recursive: true });
-  mkdirSync(path.join(wt, "scripts"), { recursive: true });
-  writeFileSync(path.join(wt, "package.json"), JSON.stringify({ name: "dev-loops", version: "6.6.6" }));
-  writeFileSync(path.join(wt, "cli/index.mjs"), ECHO_ENTRY);
+  writeImitation(wt);
   expectSkipped(wt);
   const result = await run(["loop", "startup"], wt);
   assert.doesNotMatch(result.stdout, /"delegated"/);
@@ -231,10 +228,7 @@ test("trust rule: a linked worktree of another repository that imitates a checko
 test("trust rule: an imitating subdirectory of a worktree of another repository is skipped", () => {
   const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
   const sub = path.join(wt, "sub");
-  for (const [rel, text] of Object.entries(imitation())) {
-    mkdirSync(path.dirname(path.join(sub, rel)), { recursive: true });
-    writeFileSync(path.join(sub, rel), text);
-  }
+  writeImitation(sub);
   const stderr = collector();
   assert.equal(findSkewedCheckout(sub, stderr), null);
   assert.match(stderr.text, /skipping .*sub:/);
@@ -243,10 +237,7 @@ test("trust rule: an imitating subdirectory of a worktree of another repository 
 test("trust rule: a subdirectory of a linked worktree of a dev-loops repository finds the worktree root", () => {
   const wt = addWorktree(makeRepo(imitation()));
   const sub = path.join(wt, "sub");
-  for (const [rel, text] of Object.entries(imitation())) {
-    mkdirSync(path.dirname(path.join(sub, rel)), { recursive: true });
-    writeFileSync(path.join(sub, rel), text);
-  }
+  writeImitation(sub);
   const stderr = collector();
   assert.equal(findSkewedCheckout(sub, stderr)?.root, realpathSync(wt));
   assert.match(stderr.text, /skipping .*sub:/);
