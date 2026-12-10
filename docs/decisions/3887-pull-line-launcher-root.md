@@ -29,7 +29,7 @@ The session hooks load from the main checkout. A hook that accepts only the plai
 
 Rejected alternatives:
 
-- A free root for the judge, limited by the safe pattern only: a judge that follows injected text could point the launcher at an imitated dev-loops checkout inside PR content.
+- A free root for the judge, limited by the safe pattern only: the root could name a directory where no round ran. The trust rule of ADR 3920 decides which toolchain runs. The index entry adds defense in depth: it keeps the root to a directory with a recorded execution.
 - `--tmp-root` in the dispatch prompt: the pull receipt still lands under the session's repository.
 - An execution registry in a user-level state directory: new persistent state outside the repository with crash and cleanup rules.
 - The root form for the fixer: no route needs it, and it would widen the pull line that the fixer's grant binding depends on.
