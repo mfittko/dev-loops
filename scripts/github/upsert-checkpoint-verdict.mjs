@@ -4398,9 +4398,14 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      // The recovery follows the text that holds the word: the judge's detail and fix first, then the whole comment (which also shows reviewer text).
-      if (hasJudgeWording(finding)) assertHumanReviewVocabulary(`${finding.judgeDetail}\n${finding.judgeFix}`, { angleNames, where, source: "judge" });
-      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: "finding" });
+      // The rendered comment is the only text a reader sees, so it decides the refusal. Only a refusal on a comment that uses the judge's wording
+      // routes the recovery to the judge's detail and fix; a word in judge text the comment never shows refuses nothing.
+      try {
+        assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: "finding" });
+      } catch (findingRefusal) {
+        if (hasJudgeWording(finding)) assertHumanReviewVocabulary(`${finding.judgeDetail}\n${finding.judgeFix}`, { angleNames, where, source: "judge" });
+        throw findingRefusal;
+      }
     }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
