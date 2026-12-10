@@ -42,6 +42,7 @@ test("decideBashGate denies every other root pull form for the judge with JUDGE_
     rootPull(dirEntry), // the index entry path is a directory
     rootPull(spaced), // a character outside the safe pattern
     rootPull(`${root}/../root`), // a `..` segment
+    rootPull(indexedRoot(parent, "round..copy")), // `..` inside a name, which the decision check line denies too
     rootPull("relative/root"), // a relative root
     rootPull(bare), // a safe root with no index entry
     `${rootPull(root)}; id`, // chaining

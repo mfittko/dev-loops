@@ -57,10 +57,10 @@ export const JUDGE_AGENT_TYPE = "judge";
 const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
 // The plain sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
 const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
-// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..` segment.
+// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..`, as in the decision check line.
 const SAFE_ROOT_PATTERN = "\\/[\\w.\\/-]+";
 const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
-const hasDotDotSegment = (root) => root.split("/").includes("..");
+const hasDotDot = (root) => root.includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
 // True only for a regular file; a directory, a missing path or any stat error is absent.
@@ -78,7 +78,7 @@ function isFile(path) {
  */
 export function isRootPullLineWithIndexEntry(command) {
   const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
-  return Boolean(match) && !hasDotDotSegment(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  return Boolean(match) && !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
 }
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
@@ -348,7 +348,7 @@ export function judgeVerdictRoot(targetPath) {
 // A verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path.
 function isEmitterLayoutVerdict(targetPath) {
   const root = judgeVerdictRoot(targetPath);
-  if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDotSegment(root)) return false;
+  if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDot(root)) return false;
   const parts = targetPath.split("/").slice(1);
   const identity = parts.at(-2);
   return !parts.some((s) => s === "" || s === "." || s === "..") && JUDGE_VERDICT_FILES.has(parts.at(-1))
@@ -696,7 +696,7 @@ const IDENTITY_PREFIX = { review: "r", judge: "j" };
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
 const hasPointerShape = (text, role) => {
   const groups = DISPATCH_POINTER_RE.exec(text.trim())?.groups;
-  return Boolean(groups) && groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDotSegment(groups.root ?? "");
+  return Boolean(groups) && groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDot(groups.root ?? "");
 };
 const isDispatchPointer = (prompt, role) =>
   typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES && hasPointerShape(prompt, role);
