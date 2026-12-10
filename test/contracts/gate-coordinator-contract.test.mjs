@@ -245,7 +245,7 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes(
     "When the `review` route runs inside a `dev-loop` agent (`loop startup --pr <n> --review`), that agent dispatches one `gate-coordinator` agent for the round.",
   ));
-  assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in or judge, and no verdict post except the mechanical-mode fresh pending post below."));
+  assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in or judge, and no verdict post except the mechanical-mode post below."));
   assert.ok(content.includes("It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt"));
   assert.ok(!content.includes("In the main session this skill dispatches the `review` agents directly."));
   assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
@@ -270,7 +270,7 @@ test("the review skill's coordinator rewrites the pending draft with the opener 
   assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
   assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
   assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
-  const mechanical = "For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then builds the fresh pending post from `submitCommand`, replacing `--submit comment --human-opener-file <openerPath> --interactive-confirm` with `--submit pending` and dropping `--require-pending`, and then runs the mechanical submit.";
+  const mechanical = "For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.";
   assert.ok(bullet.includes(mechanical));
   assert.equal(content.split(mechanical).length, 4);
   const rewrite = "reruns the first post's command with `--human-opener-file <openerPath>` added";
