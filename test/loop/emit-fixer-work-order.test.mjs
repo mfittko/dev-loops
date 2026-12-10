@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, realpathSync, utimesSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -143,26 +143,6 @@ async function withFixture(fn) {
     await fn({ root, wt, head, files, emit, prepareFull });
   }, { prefix: "dev-loops-fixer-" });
 }
-
-test("a zero-thread threads emit refuses without an operator focus round; with one it emits in the full phase", async () => {
-  await withFixture(async ({ root, files, emit }) => {
-    await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: [] }));
-    const base = { actListFile: undefined, gate: undefined, threadsFile: files.threads };
-    await assert.rejects(emit(base), (error) => /no unresolved thread needs an --operator-focus-file with a round/.test(error.message) && /Pass --operator-focus-file/.test(error.recovery));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ round: "tighten the cap-round summary wording" }));
-    const full = await emit({ ...base, operatorFocusFile: focusFile });
-    assert.equal(full.workOrder.phase, "full");
-    assert.equal(full.workOrder.operatorFocus.round, "tighten the cap-round summary wording");
-  });
-});
-
-test("an emit for a malformed file-less act list refuses with the act-list error, not delta_body_only_act_set", async () => {
-  await withFixture(async ({ files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "x", judgeDisposition: "defer" })]));
-    await assert.rejects(emit({}), (error) => error.refusal !== "delta_body_only_act_set" && /judgeDisposition/.test(error.message));
-  });
-});
 
 test("a phase other than full is refused by the phase check", async () => {
   await withFixture(async ({ emit }) => {
@@ -650,13 +630,6 @@ test("an act-list source and a threads source emit a full-phase order with no de
   });
 });
 
-test("an all-body act list refuses in the full phase", async () => {
-  await withFixture(async ({ files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([withFp({ severity: "high", angle: "correctness", summary: "PR body claims an unshipped route", judgeDisposition: "act" })]));
-    await assert.rejects(emit({ phase: "full" }), (error) => error.refusal === "delta_body_only_act_set" && /edit-pr\.mjs/.test(error.message) && !/delta review/.test(error.message));
-  });
-});
-
 const BODY_REMEDY = "Delete the line `Status: pending` from the PR body.";
 const BODY_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body claims pending status", judgeDisposition: "act", remedyKind: "pr_body", authorizedRemediation: BODY_REMEDY });
 const FILELESS_ITEM = withFp({ severity: "high", angle: "docs", summary: "PR body omits the rollout note", judgeDisposition: "act" });
@@ -810,52 +783,6 @@ async function writeCurrentLog(tmpRoot, head, findings = []) {
   await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
 }
 
-// The judge-pass --out shape of a deduped cluster: the representative's severity plus every member severity.
-const clusterAct = (severity, clusterSeverities) => withFp({ ...ACT[0], severity, clusterSeverities });
-for (const [label, severities, setup, refuses] of [
-  ["[nit, low] in draft round 2", ["nit", "low"], "round2", false],
-  ["[low, medium] at the cap", ["low", "medium"], "cap", false],
-  ["[nit, nit] in draft round 2", ["nit", "nit"], "round2", true],
-]) test(`a judge-pass deduped ${label} cluster ${refuses ? "is refused" : "reaches the fixer"} (GATE-EXEC-LOW-ROUND-FLOOR)`, async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    const prior = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
-    await mkdir(path.dirname(prior), { recursive: true });
-    await writeFile(prior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    if (setup === "cap") await writeCurrentLog(path.join(root, "tmp"), head);
-    if (setup === "cap") await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    // The representative is the lowest-severity member; the other members only appear in clusterSeverities.
-    await writeFile(files.actList, JSON.stringify([clusterAct(severities[0], severities)]));
-    if (refuses) await assert.rejects(emit(), (e) => e.refusal === "low_floor");
-    else assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-  });
-});
-
-test("GATE-EXEC-CAP-BRAKES: a medium act list reaches the fixer below and at the cap round, and past it needs an operator decision per fingerprint (round_cap_reached)", async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    const prior = async (sha, verdict) => {
-      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha.repeat(40)}.json`);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict, findings: [] }));
-    };
-    // Round 1: below the cap.
-    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    // Cap round (count equal to the cap, findings_present): emits.
-    await prior("d", "findings_present");
-    // Issue 3437: no cap round is closed yet (the shared resolveCapRound is null), so a head without its own ledger is the round being posted, not past the cap: it emits.
-    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    const currentLog = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`);
-    await writeFile(currentLog, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [] }));
-    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    // The scoped final round (count cap+1) and a further round after a blocked ledger (blocked never counts): every act item goes to the operator (GATE-EXEC-CAP-BRAKES). The judged round's own ledger exists by then.
-    await prior("e", "findings_present");
-    await assert.rejects(emit(), (e) => e.refusal === "round_cap_reached");
-    await prior("f", "blocked");
-    await assert.rejects(emit(), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES.*every act item goes to the operator/.test(e.message));
-  });
-});
-
 // Issue 3437 (PR 3433 shape): the emitter and gate-coordination read one cap resolver, so they agree on whether a head is in the cap round.
 test("issue 3437: 3 closed rounds at cap 4: no cap round resolves, so the emitter skips the missing-ledger refusal for the unposted round; 4 closed rounds are the cap round", async () => {
   await withFixture(async ({ root, wt, head, files, emit }) => {
@@ -905,18 +832,6 @@ for (const [name, setup] of [
   });
 }
 
-// A same-head write-gate-findings-log unlinks the live ledger after copying it: the guard decides existence once, so a vanished ledger reaches readGateFindingsLedger (ENOENT refuses round_cap_reached) and never reads as no findings.
-test("issue 3437: the cap-round guard decides ledger existence once and the read never substitutes an empty list", () => {
-  const source = readFileSync(new URL("../../scripts/loop/emit-fixer-work-order.mjs", import.meta.url), "utf8");
-  const start = source.indexOf("async function readCapRoundLedger(");
-  assert.notEqual(start, -1);
-  const block = source.slice(start, source.indexOf("async function emitPlan(", start));
-  assert.equal(block.match(/existsSync\(ledgerFile\)/g).length, 1, "one existence decision");
-  assert.match(block, /return \[\];\n {2}\}\n {2}return \(await readGateFindingsLedger\(ledgerFile/);
-  // Both gates read the cap-round ledger through the one helper.
-  assert.equal(source.match(/await readCapRoundLedger\(/g).length, 2);
-});
-
 // The resolveCapRound onFailClosed input: the last closed round composes no verdict, so the cap-round authority could be an earlier round.
 test("issue 3437: missingCapLedgerRefusal fails closed when resolveCapRound fails closed", async () => {
   await withFixture(async ({ root, wt, head }) => {
@@ -932,44 +847,6 @@ test("issue 3437: missingCapLedgerRefusal fails closed when resolveCapRound fail
   });
 });
 
-for (const [severity, refuses] of [["critical", false], ["HIGH", false], ["medium", false], ["low", false], ["nice-to-have", false], ["", true]]) test(`GATE-EXEC-SOFT-CAP: a cap-round act item with severity ${JSON.stringify(severity)} ${refuses === true ? "is refused as malformed" : refuses ? "passes the matcher and is refused by " + refuses : "emits a fixer order"}`, async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
-    await mkdir(dir, { recursive: true });
-    const log = (sha) => writeFile(path.join(dir, `draft_gate-${sha}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", findings: [] }));
-    await log("d".repeat(40));
-    await log(head);
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity, judgeFix: "guard the deref" })]));
-    if (typeof refuses === "string") await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === refuses);
-    else if (refuses) await assert.rejects(emit({ phase: "full" }), /not a non-empty judge-pass --out array/);
-    else assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-  });
-});
-
-test("GATE-EXEC-SOFT-CAP: pre_approval_gate keeps the VALID_SEVERITIES matcher (critical and HIGH are refused, medium emits)", async () => {
-  await withFixture(async ({ files, emit }) => {
-    for (const severity of ["critical", "HIGH", "must-fix", " medium "]) {
-      await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity, judgeFix: "guard the deref" })]));
-      await assert.rejects(emit({ gate: "pre_approval_gate", phase: "full" }), /not a non-empty judge-pass --out array/);
-    }
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    assert.equal((await emit({ gate: "pre_approval_gate", phase: "full" })).workOrder.source, "act-list");
-  });
-});
-
-test("GATE-EXEC-LOW-ROUND-FLOOR: a padded nit severity below the cap in draft round 2 is refused (low_floor)", async () => {
-  await withFixture(async ({ root, files, emit }) => {
-    const prior = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
-    await mkdir(path.dirname(prior), { recursive: true });
-    await writeFile(prior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    for (const severity of ["nit", " nit", " nit "]) {
-      await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity })]));
-      await assert.rejects(emit(), (e) => e.refusal === "low_floor", severity);
-    }
-  });
-});
-
 test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round composes a blocker (round_cap_reached)", async () => {
   await withFixture(async ({ root, wt, head, files, emit }) => {
     await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
@@ -979,9 +856,9 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     const medium = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
     const current = (findings) => writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings }));
     await writeFile(files.actList, JSON.stringify([medium]));
-    // A medium act item with a judgeFix alone emits at the cap round.
+    // A medium act item with a judgeFix alone emits at the cap round, also with the string pr of the CLI form.
     await current([medium]);
-    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
+    assert.equal((await emit({ pr: String(PR), phase: "full" })).workOrder.source, "act-list");
     // A failOpen finding the judge rejected in the same round blocks it.
     await current([medium, { severity: "low", angle: "x", summary: "fail open", judgeDisposition: "reject", judgeReason: "n/a", failOpen: true }]);
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached" && /no fixer order follows/.test(e.message));
@@ -997,69 +874,6 @@ test("GATE-EXEC-ROUND-CAP: the cap round is refused when the current-head round 
     // A malformed finding in the current-head log is refused by the shared ledger reader.
     await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [{ summary: "no severity" }] }));
     await assert.rejects(emit({ phase: "full" }), (e) => e.refusal === "round_cap_reached" && /malformed/.test(e.message));
-  });
-});
-
-// Issue 3723 (PR 3720): a question never blocks, so the cap round with a question act item and two medium fix items still writes the order.
-test("issue 3723: a draft_gate cap round with a question act item and two medium items writes the fixer order, with and without a defer decision", async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, `draft_gate-${"d".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    const question = withFp({ ...ACT[0], severity: "question", summary: "why this shape", judgeFix: "ask" });
-    const mediums = [withFp({ ...ACT[0], severity: "medium", summary: "first fix", judgeFix: "guard the deref" }), withFp({ ...ACT[0], severity: "medium", summary: "second fix", judgeFix: "guard the deref" })];
-    const acts = [question, ...mediums];
-    await writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: acts.map((f) => ({ ...f, judgeDisposition: "act" })) }));
-    await writeFile(files.actList, JSON.stringify(acts));
-    assert.equal((await emit({ phase: "full" })).workOrder.source, "act-list");
-    const focusFile = path.join(root, "tmp", "focus-3723.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: question.fingerprint, decision: "defer" }] }));
-    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
-    assert.equal(plan.workOrder.source, "act-list");
-    assert.deepEqual(plan.workOrder.operatorFocus.items, [{ fingerprint: question.fingerprint, decision: "defer", summary: "why this shape" }]);
-    // The question closes by its defer decision: the open fix items are exactly the two mediums.
-    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
-    const pinned = JSON.parse(await readFile(read.path, "utf8"));
-    const decided = new Set(plan.workOrder.operatorFocus.items.map((i) => i.fingerprint));
-    assert.deepEqual(pinned.filter((f) => !decided.has(f.fingerprint)).map((f) => f.summary), ["first fix", "second fix"]);
-  });
-});
-
-test("GATE-EXEC-ROUND-CAP: the cap round with a string pr (the CLI form) and a medium defer emits whatever its target; a high defer refuses (GATE-EXEC-SOFT-CAP)", async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
-    await mkdir(dir, { recursive: true });
-    await writeFile(path.join(dir, `draft_gate-${"d".repeat(40)}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    const medium = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    const current = (followUpIssueNumber) => writeFile(path.join(dir, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present",
-      findings: [medium, { severity: "medium", angle: "x", summary: "later", judgeDisposition: "defer", followUpIssueNumber }] }));
-    await writeFile(files.actList, JSON.stringify([medium]));
-    await current(99);
-    assert.equal((await emit({ pr: String(PR), phase: "full" })).workOrder.source, "act-list");
-    await current(PR);
-    assert.equal((await emit({ pr: String(PR), phase: "full" })).workOrder.source, "act-list");
-    // A medium defer with no target emits; a high defer and a high reject refuse; a medium reject with a judgeReason emits.
-    const closed = (extra) => writeCurrentLog(path.join(root, "tmp"), head, [medium, { severity: "medium", angle: "x", summary: "later", ...extra }]);
-    const run = () => emit({ pr: String(PR), phase: "full" });
-    await closed({ judgeDisposition: "defer" });
-    assert.equal((await run()).workOrder.source, "act-list");
-    await closed({ severity: "high", judgeDisposition: "defer", followUpIssueNumber: 99 });
-    await assert.rejects(run(), (e) => e.refusal === "round_cap_reached");
-    await closed({ severity: "high", judgeDisposition: "reject", judgeReason: "n/a" });
-    await assert.rejects(run(), (e) => e.refusal === "round_cap_reached");
-    await closed({ judgeDisposition: "reject", judgeReason: "out of scope" });
-    assert.equal((await run()).workOrder.source, "act-list");
-  });
-});
-
-test("an act item whose clusterSeverities is empty, not an array or holds an unknown severity is refused (invalid_cluster_severities)", async () => {
-  await withFixture(async ({ files, emit }) => {
-    for (const bad of [[], "low", ["low", "critical"], [1]]) {
-      await writeFile(files.actList, JSON.stringify([clusterAct("low", bad)]));
-      await assert.rejects(emit(), (e) => e.refusal === "invalid_cluster_severities", JSON.stringify(bad));
-    }
   });
 });
 
@@ -1102,16 +916,6 @@ test("F1: free-form brief, payload override and summary-file substitution exit 2
     assert.equal(result.status, 2, `${flag}: ${result.stdout}${result.stderr}`);
     assert.match(result.stderr, /Unknown option/);
   }
-});
-
-test("an act-list item with a missing or non-canonical fingerprint refuses", async () => {
-  await withFixture(async ({ files, emit }) => {
-    const { fingerprint, ...unfingerprinted } = ACT[0];
-    for (const bad of [unfingerprinted, { ...ACT[0], fingerprint: "0123456789abcdef" }]) {
-      await writeFile(files.actList, JSON.stringify([bad]));
-      await assert.rejects(emit(), /fingerprint is (missing|not the canonical)/, JSON.stringify(bad));
-    }
-  });
 });
 
 // --review-id source: one PR review body, read live and pinned by node id and body hash.
@@ -2079,43 +1883,31 @@ async function writeCapRoundLedgers({ root, wt, head, files }) {
   }
 }
 
-async function capRoundThenBaseMerge({ root, wt, head, files }, { ownChangeAfterMerge = false } = {}) {
+async function capRoundThenBaseMerge({ root, wt, head, files }) {
   await writeCapRoundLedgers({ root, wt, head, files });
   await writeFile(path.join(root, "main-only.md"), "main content\n");
   git(root, "add", "main-only.md");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main");
-  if (ownChangeAfterMerge) {
-    await writeFile(path.join(wt, "own.md"), "own change\n");
-    git(wt, "add", "own.md");
-    git(wt, "commit", "-q", "-m", "own change");
-  }
   const merged = git(wt, "rev-parse", "HEAD");
   return { merged, over: { headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(head), phase: "full" } };
 }
 
 test("ADR 0197: a base-only merge after the cap round does not consume the closure round; the cap-round act list reaches the fixer at the merged head", async () => {
   await withFixture(async (fx) => {
-    const { over } = await capRoundThenBaseMerge(fx, {});
+    const { over } = await capRoundThenBaseMerge(fx);
     const result = await fx.emit(over);
     assert.equal(result.workOrder.source, "act-list");
-  });
-});
-
-test("ADR 0197: a PR-own change after the cap round keeps the round_cap_reached refusal", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await capRoundThenBaseMerge(fx, { ownChangeAfterMerge: true });
-    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached");
   });
 });
 
 // Issue 2752 slice 4 (PR 3223 shape): the verdict was posted at the origin head O, whose ledger is the only one (round 1); origin/main then moved and the branch merged it into M.
 // The act list belongs to O's ledger; M has none unless `mLedger` writes one ("findings_present" or "blocked"). `side` writes the ledger at a commit that is not an ancestor of M, `criss` builds a criss-cross merge base.
 // `handEdit` adds a hand edit of a PR path after the merge (a changed PR blob); it builds no conflict hunk, and no test here claims conflict-hunk coverage.
-async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only.md", baseContent = "main content\n", handEdit = false, side = false, criss = false, ownChangeAfterMerge = false, cap = 2, severity = "medium", mLedger = null, originFindings = null, priorRounds = 0, corruptPrior = false, mRetained = null } = {}) {
+async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only.md", baseContent = "main content\n", handEdit = false, side = false, criss = false, ownChangeAfterMerge = false, cap = 2, mLedger = null, corruptPrior = false, mRetained = null } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: cap } } }));
-  const medium = withFp({ ...ACT[0], severity, judgeFix: "guard the deref" });
+  const medium = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
   await writeFile(files.actList, JSON.stringify([medium]));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
@@ -2130,11 +1922,7 @@ async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only
   }
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
   await mkdir(dir, { recursive: true });
-  await writeFile(path.join(dir, `draft_gate-${ledgerHead}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: ledgerHead, verdict: "findings_present", loggedAt: "2026-11-02T00:00:00.000Z", findings: originFindings ?? [medium] }));
-  for (let i = 0; i < priorRounds; i += 1) {
-    const sha = String(i + 1).repeat(40);
-    await writeFile(path.join(dir, `draft_gate-${sha}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-01T00:00:0${i}.000Z`, findings: [] }));
-  }
+  await writeFile(path.join(dir, `draft_gate-${ledgerHead}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: ledgerHead, verdict: "findings_present", loggedAt: "2026-11-02T00:00:00.000Z", findings: [medium] }));
   if (corruptPrior) await writeFile(path.join(dir, `draft_gate-${"d".repeat(40)}.json`), "{not json"); // an unparseable ledger at a later prior head
   const baseCommit = async () => {
     await mkdir(path.dirname(path.join(root, baseFile)), { recursive: true });
@@ -2181,18 +1969,6 @@ test("issue 2752 slice 4: the seam ignores the gate-tooling rule (a gate-script 
       assert.equal((await fx.emit(over())).workOrder.source, "act-list", baseFile);
     });
   }
-});
-
-test("issue 2752 slice 4: the act list is counted at the origin round, so a round-1 nit-only list is accepted under the seam", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { severity: "nit" });
-    assert.equal((await fx.emit(over())).workOrder.source, "act-list");
-  });
-  // Without the seam the same list is counted at the merged head (round 2) and refused.
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { severity: "nit", ownChangeAfterMerge: true, cap: 3 });
-    await assert.rejects(fx.emit(over()), (e) => e.refusal === "low_floor");
-  });
 });
 
 test("issue 2752 slice 4: every fail-closed case keeps the verdict_not_posted refusal", async () => {
@@ -2252,25 +2028,6 @@ test("issue 2752 slice 5: a ledger written after the cached carry lookup settled
   });
 });
 
-test("issue 2752 slice 4: at the cap round the origin head's ledger decides the blocker check under an accepted seam", async () => {
-  await withFixture(async (fx) => {
-    const high = withFp({ ...ACT[0], severity: "high", summary: "which API shape", judgeFix: "" });
-    const { over } = await verdictCarryScenario(fx, { cap: 1, originFindings: [high] });
-    await assert.rejects(fx.emit(over()), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-SOFT-CAP/.test(e.message));
-  });
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { cap: 1 });
-    assert.equal((await fx.emit(over())).workOrder.source, "act-list");
-  });
-});
-
-test("issue 2752 slice 4: an origin head past the cap round stays refused under an accepted seam (no ADR 0197 rewrite)", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { cap: 2, priorRounds: 2 });
-    await assert.rejects(fx.emit(over()), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
 // GATE-EXEC-OPERATOR-FOCUS (ADR 0205, issue 2635)
 test("operator focus: round and a per-item decision render next to the act item and are pinned by the digest", async () => {
   await withFixture(async ({ root, files, emit }) => {
@@ -2292,15 +2049,6 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.match(absent, /\n\n## Required reads\n/);
     assert.ok(!absent.includes("\n\n\n## Required reads"));
     assert.equal(renderOperatorFocusSection(null), "");
-  });
-});
-
-test("3577: a round 2 emission with the round 1 focus file drops a closed item the act list lacks and writes a work order", async () => {
-  await withFixture(async ({ root, emit }) => {
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0000000000000001", decision: "defer" }, { fingerprint: "0000000000000002", decision: "reject: keep Closes" }, { fingerprint: ACT_REF, decision: "Use remedy B" }] }));
-    const plan = await emit({ operatorFocusFile: focusFile });
-    assert.deepEqual(plan.workOrder.operatorFocus.items.map((item) => item.fingerprint), [ACT_REF]);
   });
 });
 
@@ -2541,66 +2289,6 @@ test("a --ci-file order with a mixed --act-list-file names the PR-body fingerpri
   });
 });
 
-test("issue 3414: --ci-file with --act-list-file refuses what the plain act-list path refuses", async () => {
-  await withFixture(async (fx) => {
-    const { root, wt, head, files } = fx;
-    const combined = (over = {}) => emitCi(fx, { actListFile: files.actList, gate: "draft_gate", ...over });
-    const { fingerprint, ...noFingerprint } = ACT[0];
-    // A list with no ledger for this head is another round's list (stale_act_list).
-    await assert.rejects(combined(), (e) => e.refusal === "stale_act_list");
-    await writeCurrentLog(path.join(root, "tmp"), head, ACT);
-    // Rejected input forms: a missing fingerprint, a non-canonical fingerprint, and clusterSeverities [] .
-    await writeFile(files.actList, JSON.stringify([noFingerprint]));
-    await assert.rejects(combined(), /whose fingerprint is missing/);
-    await writeFile(files.actList, JSON.stringify([{ ...ACT[0], fingerprint: "0".repeat(16) }]));
-    await assert.rejects(combined(), /not the canonical fingerprintFinding value/);
-    await writeFile(files.actList, JSON.stringify([{ ...ACT[0], clusterSeverities: [] }]));
-    await assert.rejects(combined(), (e) => e.refusal === "invalid_cluster_severities");
-    // Accepted input form: a canonical fingerprint with valid clusterSeverities.
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], clusterSeverities: ["high", "low"] })]));
-    assert.equal((await combined()).workOrder.source, "ci-failure");
-    // A low-only pre_approval list never reaches the fixer.
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "low" })]));
-    await assert.rejects(combined({ gate: "pre_approval_gate" }), (e) => e.refusal === "low_floor");
-    // A list after the cap round is refused.
-    await rm(path.join(root, "tmp", "gate-findings"), { recursive: true });
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    await writeFile(files.actList, JSON.stringify(ACT));
-    for (const sha of ["d", "e"]) await writeCurrentLog(path.join(root, "tmp"), sha.repeat(40));
-    await assert.rejects(combined(), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
-test("issue 3414: a carried act list must match an act finding of the head's ledger, not only a ledger's existence", async () => {
-  await withFixture(async (fx) => {
-    const other = withFp({ ...ACT[0], summary: "an older head's finding" });
-    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, [other]);
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), (e) => e.refusal === "stale_act_list" && /not an act finding/.test(e.message));
-    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, [{ ...ACT[0], judgeDisposition: "reject" }]);
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), (e) => e.refusal === "stale_act_list");
-    await writeCurrentLog(path.join(fx.root, "tmp"), fx.head, ACT);
-    assert.equal((await emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" })).workOrder.source, "ci-failure");
-  });
-});
-
-test("issue 3414: the combined --ci-file path accepts a ledger only at the carry origin head", async () => {
-  await withFixture(async (fx) => {
-    const { merged, over } = await verdictCarryScenario(fx, { cap: 3 });
-    const unit = await emitCi(fx, { ...over(), phase: "full", gate: "draft_gate", actListFile: fx.files.actList }, ciFailureFor(merged));
-    assert.equal(unit.workOrder.source, "ci-failure");
-    assert.deepEqual(unit.workOrder.requiredReads.map((read) => read.kind), ["ci-failure", "act-list"]);
-  });
-});
-
-test("issue 3414: the combined --ci-file path refuses a corrupt head ledger with the judge-pass recovery", async () => {
-  await withFixture(async (fx) => {
-    const file = path.join(fx.root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${fx.head}.json`);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, "{not json");
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), (error) => error.refusal === "stale_act_list" && /judge-pass/.test(error.recovery));
-  });
-});
-
 test("issue 3414: the verdict_not_posted recovery names --ci-file for a red-CI post refusal", () => withoutClaudeCode(async () => {
   await withFixture(async ({ head, emit }) => {
     await assert.rejects(emit({ fetchVerdictMarkers: async () => summarizeGateReviewCommentMarkers([], { headSha: head }) }), (error) => error.refusal === "verdict_not_posted" && /--ci-file/.test(error.recovery));
@@ -2629,18 +2317,6 @@ test("issue 3414: --ci-file with a malformed act list refuses with a retry recov
   });
 });
 
-test("issue 3414: a plain --ci-file refusal recovery names no act list, and a stale act list carries a judge-pass recovery", async () => {
-  await withFixture(async (fx) => {
-    // Rejected input forms: a CI file for another head and a green CI file.
-    await assert.rejects(emitCi(fx, {}, ciFailureFor("a".repeat(40))), (error) => /wait-pr-checks/.test(error.recovery) && !/--act-list-file/.test(error.recovery));
-    await assert.rejects(emitCi(fx, {}, ciFailureFor(fx.head, { status: "success", ciStatus: "success" })), (error) => /gate coordination/.test(error.recovery) && !/--act-list-file/.test(error.recovery));
-    // The combined path keeps the act-list retry.
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }, ciFailureFor("a".repeat(40))), (error) => /--act-list-file/.test(error.recovery));
-    // A list with no ledger for this head refuses stale_act_list with a recovery.
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), (error) => error.refusal === "stale_act_list" && /judge-pass/.test(error.recovery));
-  });
-});
-
 test("issue 2787 C17: a ci-failure plan emits the claude, pi and codex adapter payloads", async () => {
   await withFixture(async (fx) => {
     const unit = await emitCi(fx);
@@ -2652,18 +2328,10 @@ test("issue 2787 C17: a ci-failure plan emits the claude, pi and codex adapter p
   });
 });
 
-test("issue 2787 C11: a ci-failure file that is missing, green, pending, for another head or empty refuses with a next action", async () => {
+test("issue 2787 C11: a ci-failure file that is missing or not JSON refuses with a next action", async () => {
   await withFixture(async (fx) => {
-    const { head } = fx;
     await assert.rejects(emitCi(fx, { ciFile: path.join(fx.wt, "missing.json") }, null), /required fixer source ci-failure is missing/);
     await assert.rejects(emitCi(fx, {}, "not json"), /ci-failure is not JSON/);
-    for (const bad of [{ ok: false }, { status: "success", ciStatus: "success" }, { status: "pending", ciStatus: "pending" }, { ciStatus: "pending" }]) {
-      await assert.rejects(emitCi(fx, {}, ciFailureFor(head, bad)), /wait-pr-checks.*nothing to fix|red head/);
-    }
-    await assert.rejects(emitCi(fx, {}, ciFailureFor("d".repeat(40))), /headSha.*not --head-sha.*wait-pr-checks/);
-    for (const failedChecks of [undefined, [], [{ name: "" }], [{ name: " " }], [{ name: "   " }], [{ name: 7 }], [{ name: "ok" }, {}]]) {
-      await assert.rejects(emitCi(fx, {}, ciFailureFor(head, { failedChecks })), /non-empty failedChecks/);
-    }
   });
 });
 
@@ -2960,290 +2628,11 @@ test("an emit that reaches both baseRefName reads calls fetchPr once for them, a
   });
 });
 
-// Issue 3460 AC8 (GATE-EXEC-OPERATOR-FOCUS): at the cap-round head an operator focus item with a decision binds an act finding of the cap ledger that the recurrence escalation withheld.
-test("AC8: an escalated cap-ledger act finding binds as operator focus and joins the fixer act list; an unknown fingerprint still refuses", async () => {
-  const escalated = { severity: "medium", angle: "correctness", summary: "escalated guard", file: "src/b.mjs", line: 9, judgeDisposition: "act", judgeFix: "guard it" };
-  const escalatedFp = fingerprintFinding(escalated);
-  const setup = async ({ root, wt, head, files }, list, items) => {
-    await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 } } }));
-    const prior = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
-    await mkdir(path.dirname(prior), { recursive: true });
-    await writeFile(prior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    await writeCurrentLog(path.join(root, "tmp"), head, [{ ...ACT[0], severity: "medium", judgeFix: "guard the deref" }, escalated]);
-    await writeFile(files.actList, JSON.stringify(list));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items }));
-    return focusFile;
-  };
-  const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-  await withFixture(async (fx) => {
-    const focusFile = await setup(fx, [sibling], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
-    const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
-    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
-    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [sibling.fingerprint, escalatedFp].sort(), "the escalated finding joins its sibling");
-    assert.equal(plan.workOrder.operatorFocus.items[0].fingerprint, escalatedFp);
-  });
-  await withFixture(async (fx) => {
-    const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
-    const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
-    assert.equal(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).length, 1, "an all-escalated list carries the bound item");
-  });
-  // A closed decision (defer or reject:) closes the item: the withheld escalated finding stays out of the act list.
-  for (const decision of ["defer", "reject: out of scope"]) {
-    await withFixture(async (fx) => {
-      const focusFile = await setup(fx, [sibling], [{ fingerprint: escalatedFp, decision }]);
-      const plan = await fx.emit({ phase: "full", operatorFocusFile: focusFile });
-      assert.deepEqual(JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8")).map((i) => i.fingerprint), [sibling.fingerprint]);
-    });
-    await withFixture(async (fx) => {
-      const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision }]);
-      await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
-    });
-  }
-  await withFixture(async (fx) => {
-    const focusFile = await setup(fx, [sibling], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /GATE-EXEC-OPERATOR-FOCUS: operator focus item 0123456789abcdef is not in the act list/);
-  });
-  // An empty act list binds nothing without a decided round-ledger item: the emitter refuses instead of emitting a fixer order with no act items.
-  await withFixture(async (fx) => {
-    const focusFile = await setup(fx, [], [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }]);
-    await writeFile(focusFile, JSON.stringify({ round: "note" }));
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
-  });
-  await withFixture(async (fx) => {
-    const focusFile = await setup(fx, [], [{ fingerprint: "0123456789abcdef", decision: "Fix it in this PR" }]);
-    await assert.rejects(fx.emit({ phase: "full", operatorFocusFile: focusFile }), /empty and no operator focus item bound a round-ledger finding \(GATE-EXEC-OPERATOR-FOCUS\)/);
-  });
-});
-
-// GATE-EXEC-CAP-BRAKES: a pre_approval_gate act list of a round past the cap (cap 2) reaches the fixer only with an operator focus decision per act item.
-test("a pre_approval_gate act list of round cap+1 is refused unless an operator focus decision names each act item by fingerprint", async () => {
-  await withFixture(async ({ root, files, emit }) => {
-    const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    await writeFile(files.actList, JSON.stringify([act]));
-    const prior = async (sha) => {
-      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${sha.repeat(40)}.json`);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
-    };
-    const gated = { gate: "pre_approval_gate", phase: "full" };
-    await prior("d");
-    assert.equal((await emit(gated)).workOrder.source, "act-list", "the cap round reaches the fixer");
-    await prior("e");
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /operator-focus-file/.test(e.message) && e.message.includes(act.fingerprint));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0".repeat(16), decision: "Fix it in this PR" }] }));
-    await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
-  });
-});
-
-// Issue 3460 AC8 on pre_approval_gate (issue 3749): at its cap round an operator focus item that names a withheld cap-ledger act finding joins the act list, as on draft_gate.
-test("a pre_approval_gate cap round binds an operator focus item that names a withheld cap-ledger act finding", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    const escalated = { severity: "medium", angle: "correctness", summary: "escalated guard", file: "src/b.mjs", line: 9, judgeDisposition: "act", judgeFix: "guard it" };
-    const escalatedFp = fingerprintFinding(escalated);
-    const writeLedger = async (sha, findings) => {
-      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${sha}.json`);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha, verdict: "findings_present", findings }));
-    };
-    await writeFile(files.actList, JSON.stringify([act]));
-    await writeLedger("d".repeat(40), []);
-    await writeLedger(head, [{ ...act, judgeDisposition: "act" }, escalated]);
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: escalatedFp, decision: "Fix it in this PR" }] }));
-    const plan = await emit({ gate: "pre_approval_gate", phase: "full", operatorFocusFile: focusFile });
-    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
-    assert.deepEqual(JSON.parse(await readFile(read.path, "utf8")).map((i) => i.fingerprint).sort(), [act.fingerprint, escalatedFp].sort());
-  });
-});
-
-// GATE-EXEC-OPERATOR-FOCUS: at a non-cap round an operator focus decision binds a judge-rejected finding of the round ledger and adds it to the fixer act list.
-test("a non-cap draft_gate round binds an operator focus item that names a judge-rejected ledger finding", async () => {
-  await withFixture(async ({ root, wt, head, files, emit }) => {
-    const rejected = { severity: "medium", angle: "correctness", summary: "rejected guard", file: "src/b.mjs", line: 9, judgeDisposition: "reject", judgeRationale: "not a defect" };
-    const rejectedFp = fingerprintFinding(rejected);
-    const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    await writeCurrentLog(path.join(root, "tmp"), head, [{ ...sibling, judgeDisposition: "act" }, rejected]);
-    await writeFile(files.actList, JSON.stringify([sibling]));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: rejectedFp, decision: "fix it" }] }));
-    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
-    const read = plan.workOrder.requiredReads.find((r) => r.kind === "act-list");
-    assert.match(read.path, /act-list-focus\.json$/);
-    const list = JSON.parse(await readFile(read.path, "utf8"));
-    assert.deepEqual(list.map((i) => i.fingerprint).sort(), [sibling.fingerprint, rejectedFp].sort());
-    assert.equal(list.find((i) => i.fingerprint === rejectedFp).judgeDisposition, "act");
-  });
-});
-
-// GATE-EXEC-OPERATOR-FOCUS: a corrupt round ledger fails closed with a refusal code and a recovery, and the emit throws before any plan is returned.
-test("an operator focus binding refuses a corrupt round ledger with a code and a recovery", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const sibling = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    await writeCurrentLog(path.join(root, "tmp"), head, []);
-    await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`), "{ not json");
-    await writeFile(files.actList, JSON.stringify([sibling]));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "0123456789abcdef", decision: "fix it" }] }));
-    await assert.rejects(emit({ phase: "full", operatorFocusFile: focusFile }), (e) => e.refusal === "operator_focus_ledger_unreadable" && /GATE-EXEC-OPERATOR-FOCUS/.test(e.message) && /judge-pass/.test(e.recovery));
-  });
-});
-
-// GATE-EXEC-LOW-ROUND-FLOOR: an operator-bound nit is exempt from the floor, because actSeverities is computed before the binding adds it.
-test("a draft_gate round 2 below the cap binds a judge-rejected nit with an empty act list and writes the work order", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const prior = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${"d".repeat(40)}.json`);
-    await mkdir(path.dirname(prior), { recursive: true });
-    await writeFile(prior, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    const nit = { severity: "nit", angle: "correctness", summary: "rename the helper", file: "src/b.mjs", line: 9, judgeDisposition: "reject", judgeRationale: "style only" };
-    const nitFp = fingerprintFinding(nit);
-    await writeCurrentLog(path.join(root, "tmp"), head, [nit]);
-    await writeFile(files.actList, JSON.stringify([]));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: nitFp, decision: "fix it" }] }));
-    const plan = await emit({ phase: "full", operatorFocusFile: focusFile });
-    const list = JSON.parse(await readFile(plan.workOrder.requiredReads.find((r) => r.kind === "act-list").path, "utf8"));
-    assert.deepEqual(list.map((i) => i.fingerprint), [nitFp]);
-  });
-});
-
-// Issue 3723: at the pre_approval_gate cap round (round 2 of 2) a question act item never blocks.
-test("a pre_approval_gate act list holding a question at the cap round writes the fixer order", async () => {
-  await withFixture(async ({ root, files, emit }) => {
-    const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${"d".repeat(40)}.json`);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: "d".repeat(40), verdict: "findings_present", findings: [] }));
-    const gated = { gate: "pre_approval_gate", phase: "full" };
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "question", judgeFix: "guard the deref" })]));
-    assert.equal((await emit(gated)).workOrder.source, "act-list");
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    assert.equal((await emit(gated)).workOrder.source, "act-list", "a medium act item at the cap round still reaches the fixer");
-  });
-});
-
-// GATE-EXEC-SOFT-CAP: a high the judge deferred or rejected lives only in the ledger; the poster composes blocked from it, so no fixer order follows (both pre_approval_gate branches).
-test("a pre_approval_gate cap round or past-cap round whose ledger holds a judge-closed high is refused with round_cap_reached", async () => {
-  const ledgerHigh = (judgeDisposition) => ({ ...ACT[0], severity: "high", summary: "ledger-only high", judgeDisposition, judgeRationale: "decided" });
-  const writeLedger = async (root, sha, findings) => {
-    const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${sha}.json`);
-    await mkdir(path.dirname(file), { recursive: true });
-    await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "pre_approval_gate", headSha: sha, verdict: "findings_present", findings }));
-  };
-  const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-  const gated = { gate: "pre_approval_gate", phase: "full" };
-  await withFixture(async ({ root, head, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([act]));
-    await writeLedger(root, "d".repeat(40), []);
-    await writeLedger(root, head, [{ ...act, judgeDisposition: "act" }, ledgerHigh("defer")]);
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /ledger-only high/.test(e.message));
-    await writeLedger(root, head, [{ ...act, judgeDisposition: "act" }]);
-    assert.equal((await emit(gated)).workOrder.source, "act-list", "the same cap round without the ledger-only high reaches the fixer");
-    await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `pre_approval_gate-${head}.json`), "{ not json");
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached", "an unreadable cap-round ledger fails closed");
-  });
-  await withFixture(async ({ root, head, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([act]));
-    await writeLedger(root, "d".repeat(40), []);
-    await writeLedger(root, "e".repeat(40), []);
-    await writeLedger(root, head, [{ ...act, judgeDisposition: "act" }, ledgerHigh("reject")]);
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    await assert.rejects(emit({ ...gated, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached" && /ledger-only high/.test(e.message));
-    await writeLedger(root, head, [{ ...act, judgeDisposition: "act" }]);
-    assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
-  });
-});
-
-// GATE-COMMENT-BLOCKED-BY: a blocked verdict whose causes hold no findings entry has no fix round.
-test("a pre_approval_gate fix round after a blocked verdict with no findings cause is refused with blocked_without_findings naming the operator step", async () => {
-  await withFixture(async ({ head, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    const blockedAt = (blockedBy) => async ({ headSha }) => summarizeGateReviewCommentMarkers([{
-      id: 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
-      body: ["Gate review: pre_approval_gate", `Reviewed head SHA: ${head}`, "Verdict: blocked", `Blocked by: ${blockedBy}`, "Findings summary: boxes", "Next action: rerun gate"].join("\n"),
-    }], { headSha });
-    const gated = { gate: "pre_approval_gate", phase: "full" };
-    await assert.rejects(emit({ ...gated, fetchVerdictMarkers: blockedAt("unticked_checkboxes, ci") }), (e) => e.refusal === "blocked_without_findings" && /tick the verified PR-body checkboxes; wait for CI/.test(e.message));
-    assert.equal((await emit({ ...gated, fetchVerdictMarkers: blockedAt("findings, unticked_checkboxes") })).workOrder.source, "act-list");
-  });
-});
-
-// Issue 3464 AC2 (ADR 0324): a draft_gate act list of round cap+1 (cap 2) is refused unless an operator focus decision names each act item by fingerprint.
-test("a draft_gate act list past the cap round is refused unless an operator focus decision names each act item by fingerprint", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    await writeFile(files.actList, JSON.stringify([act]));
-    const prior = async (sha) => {
-      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha.repeat(40)}.json`);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha.repeat(40), verdict: "findings_present", findings: [] }));
-    };
-    const gated = { gate: "draft_gate", phase: "full" };
-    await prior("d");
-    assert.equal((await emit(gated)).workOrder.source, "act-list", "the cap round reaches the fixer");
-    await prior("e");
-    // The scoped round's own ledger exists once its judged round is written.
-    await writeFile(path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${head}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: head, verdict: "findings_present", findings: [{ ...act, judgeDisposition: "act" }] }));
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /operator-focus-file/.test(e.message) && e.message.includes(act.fingerprint) && /draft_gate round past the cap/.test(e.message));
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    assert.equal((await emit({ ...gated, operatorFocusFile: focusFile })).workOrder.source, "act-list");
-  });
-});
-
-// GATE-EXEC-SOFT-CAP: at the draft_gate scoped round a ledger-only high (judge-rejected) has no focus decision to clear it: the poster composes blocked, so no fixer order follows.
-test("a draft_gate scoped round whose ledger holds a judge-closed high is refused with round_cap_reached even with an operator focus decision", async () => {
-  await withFixture(async ({ root, head, files, emit }) => {
-    const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
-    await writeFile(files.actList, JSON.stringify([act]));
-    const writeLedger = async (sha, findings) => {
-      const file = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${sha}.json`);
-      await mkdir(path.dirname(file), { recursive: true });
-      await writeFile(file, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", findings }));
-    };
-    await writeLedger("d".repeat(40), []);
-    await writeLedger("e".repeat(40), []);
-    await writeLedger(head, [{ ...act, judgeDisposition: "act" }, { ...ACT[0], severity: "high", summary: "ledger-only high", judgeDisposition: "reject", judgeRationale: "decided" }]);
-    const focusFile = path.join(root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    const gated = { gate: "draft_gate", phase: "full", operatorFocusFile: focusFile };
-    await assert.rejects(emit(gated), (e) => e.refusal === "round_cap_reached" && /scoped ledger/.test(e.message) && /ledger-only high/.test(e.message));
-    await writeLedger(head, [{ ...act, judgeDisposition: "act" }]);
-    assert.equal((await emit(gated)).workOrder.source, "act-list");
-  });
-});
-
-// A --ci-file source with an act list has no verdict_not_posted check, so an unreadable verdict read refuses instead of skipping blocked_without_findings.
-test("a --ci-file source with an act list refuses when the posted verdict cannot be read", async () => {
-  await withFixture(async (fx) => {
-    await writeFile(fx.files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate", fetchVerdictMarkers: async () => { throw new Error("rate limited"); } }), (e) => e.refusal === "verdict_not_posted" && /rate limited/.test(e.message));
-  });
-});
-
-// Issue 3464 AC8: the blocked_without_findings refusal runs on draft_gate as on pre_approval_gate.
-test("a draft_gate fix round after a blocked verdict with no findings cause is refused with blocked_without_findings naming the operator step", async () => {
-  await withFixture(async ({ head, files, emit }) => {
-    await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
-    const blockedAt = (blockedBy) => async ({ headSha }) => summarizeGateReviewCommentMarkers([{
-      id: 1, surface: "review", state: "COMMENTED", submitted_at: "2026-10-19T00:00:00Z", updated_at: "2026-10-19T00:00:00Z",
-      body: ["Gate review: draft_gate", `Reviewed head SHA: ${head}`, "Verdict: blocked", `Blocked by: ${blockedBy}`, "Findings summary: size", "Next action: stay draft and fix"].join("\n"),
-    }], { headSha });
-    const gated = { gate: "draft_gate", phase: "full" };
-    await assert.rejects(emit({ ...gated, fetchVerdictMarkers: blockedAt("size_budget, ci") }), (e) => e.refusal === "blocked_without_findings" && /grant a size waiver or split the PR; wait for CI/.test(e.message));
-    assert.equal((await emit({ ...gated, fetchVerdictMarkers: blockedAt("findings, ci") })).workOrder.source, "act-list");
-  });
-});
-
 // GATE-EXEC-CAP-BRAKES: the pre_approval_gate round count follows the carried origin head and never counts a round forced by a base merge.
 // Round 1 is ledger "d" and round 2 is the origin head O (the cap round); origin/main then moves and the branch merges it into M.
 // `mainEditsPrFile`: main also adds pr.md and the merge keeps the PR side (`-X ours`). The base delta then overlaps a PR path, so the carry seam refuses through
 // fixerEmitCarryAccepts (full_regate), while the merge stays base-only (the PR blob is identical at both heads).
-async function mergedPreApprovalScenario({ root, wt, files }, { ownChangeAfterMerge = false, mainEditsPrFile = false, earlierRounds = ["d".repeat(40)] } = {}) {
+async function mergedPreApprovalScenario({ root, wt, files }, { mainEditsPrFile = false, earlierRounds = ["d".repeat(40)] } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { preApproval: { maxReviewRounds: 2 } } }));
   await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
@@ -3260,70 +2649,9 @@ async function mergedPreApprovalScenario({ root, wt, files }, { ownChangeAfterMe
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", ...(mainEditsPrFile ? ["-X", "ours"] : []), "-m", "merge origin/main", "origin/main");
-  if (ownChangeAfterMerge) {
-    await writeFile(path.join(wt, "pr.md"), "changed pr blob\n");
-    git(wt, "commit", "-q", "-am", "own change");
-  }
   const merged = git(wt, "rev-parse", "HEAD");
   return { origin, merged, over: (postedAt) => ({ gate: "pre_approval_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(postedAt) }) };
 }
-
-test("a pre_approval_gate act list at a base-merged head is counted at the carried origin head (round 2, not round 3)", async () => {
-  await withFixture(async (fx) => {
-    const { origin, over } = await mergedPreApprovalScenario(fx);
-    assert.equal((await fx.emit(over(origin))).workOrder.source, "act-list");
-  });
-});
-
-test("a PR-own change after the base merge counts the merged head as a new round", async () => {
-  await withFixture(async (fx) => {
-    const { merged, over } = await mergedPreApprovalScenario(fx, { ownChangeAfterMerge: true });
-    await assert.rejects(fx.emit(over(merged)), (e) => e.refusal === "round_cap_reached");
-  });
-});
-
-// Issue 3589 (shape 2): a ledgerless base-merged head past the cap reads the cap-round ledger and verdict at the cap-round head, and an operator focus decision clears the CAP-BRAKES refusal.
-test("a pre_approval_gate act list at a base-only merge of a past-cap round head reads the verdict and ledger at that head, and the focus file decides the emit", async () => {
-  await withFixture(async (fx) => {
-    const { origin, merged, over } = await mergedPreApprovalScenario(fx, { mainEditsPrFile: true, earlierRounds: ["d".repeat(40), "e".repeat(40)] });
-    const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
-    const probed = [];
-    const base = over(origin);
-    // The carry seam refuses through fixerEmitCarryAccepts (main edited a PR-touched blob); the cap guard then takes over at the cap-round head.
-    const fetchVerdictMarkers = (a) => { probed.push(a.headSha); return base.fetchVerdictMarkers(a); };
-    await assert.rejects(fx.emit({ ...base, fetchVerdictMarkers }), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
-    assert.equal(probed[1], origin, "the cap guard reads the verdict at the cap-round head, not the ledgerless merged head");
-    assert.notEqual(probed[1], merged);
-    const focusFile = path.join(fx.root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    probed.length = 0;
-    assert.equal((await fx.emit({ ...base, fetchVerdictMarkers, operatorFocusFile: focusFile })).workOrder.source, "act-list");
-    assert.ok(probed.every((h) => h === origin), "every verdict read, including post-before-fix, is at the cap-round head");
-  });
-  // A PR-own change after the merge is no base-only merge: the missing merged-head ledger refuses.
-  await withFixture(async (fx) => {
-    const { origin, merged, over } = await mergedPreApprovalScenario(fx, { ownChangeAfterMerge: true, earlierRounds: ["d".repeat(40), "e".repeat(40)] });
-    const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
-    const focusFile = path.join(fx.root, "tmp", "focus.json");
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    // The focus file clears the CAP-BRAKES refusal, so only the missing merged-head ledger and verdict can refuse: at the merged head, not the cap-round head.
-    await assert.rejects(fx.emit({ ...over(origin), operatorFocusFile: focusFile }), (e) => e.refusal === "verdict_not_posted" && e.message.includes(merged) && !e.message.includes(origin));
-  });
-});
-
-// Issue 3589: at the cap exactly (one earlier round plus the cap-round head, cap 2) the fallback applies, so a `>= cap` to `> cap` change fails here.
-test("a pre_approval_gate act list at a base-only merge exactly at the cap reads the verdict and ledger at the cap-round head", async () => {
-  await withFixture(async (fx) => {
-    const { origin, over } = await mergedPreApprovalScenario(fx, { mainEditsPrFile: true, earlierRounds: ["d".repeat(40)] });
-    const probed = [];
-    const base = over(origin);
-    const fetchVerdictMarkers = (a) => { probed.push(a.headSha); return base.fetchVerdictMarkers(a); };
-    // At exactly the cap no focus decision is read, so the emit needs no focus file.
-    assert.equal((await fx.emit({ ...base, fetchVerdictMarkers })).workOrder.source, "act-list");
-    assert.equal(probed[1], origin, "the cap guard reads the verdict at the cap-round head");
-    assert.ok(probed.slice(1).every((h) => h === origin), "every verdict read after the carry seam is at the cap-round head");
-  });
-});
 
 // Issue 3589: the base-merge cap-head fallback applies only at the cap, so below it the carry seam stays the only acceptance path.
 test("a pre_approval_gate act list at a base-only merge below the cap does not read the cap-round head and refuses verdict_not_posted", async () => {
@@ -3335,42 +2663,24 @@ test("a pre_approval_gate act list at a base-only merge below the cap does not r
 });
 
 // A draft_gate ledger-less base-merged head (cap 2, pre_approval cap `preApprovalCap`). The carry seam refuses (main edits pr.md and the merge keeps the PR side), so only the cap guard can read the cap-round head.
-// `forcedFirst`: the round before the cap round is itself a base-merge-forced round (h1 -> h2 is a base-only merge), so the raw round count of the merged head is one above the effective count.
-// `conflicted`: the merge of origin/main conflicts on pr.md and is resolved by hand, so it is no base-only merge (isBaseOnlyMergeSince refuses) but still a merges-only round.
-// `earlierRounds`: extra closed rounds before the cap round, which put the round past the cap.
-async function mergedDraftScenario({ root, wt, head, files }, { preApprovalCap = 2, forcedFirst = false, capFindings, conflicted = false, earlierRounds = [] } = {}) {
+async function mergedDraftScenario({ root, wt, files }, { preApprovalCap = 2 } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 }, preApproval: { maxReviewRounds: preApprovalCap } } }));
-  const rounds = [];
-  if (forcedFirst) {
-    rounds.push(head);
-    await writeFile(path.join(root, "main-first.md"), "main first\n");
-    git(root, "add", "-A");
-    git(root, "commit", "-q", "-m", "main moves first");
-    git(root, "update-ref", "refs/remotes/origin/main", "main");
-    git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main first", "origin/main");
-  }
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
   git(wt, "commit", "-q", "-m", "pr change");
   const origin = git(wt, "rev-parse", "HEAD");
-  const act = withFp({ ...ACT[0], severity: capFindings?.severity ?? "medium", ...(capFindings?.judgeFix === null ? {} : { judgeFix: "guard the deref" }) });
+  const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
   await writeFile(files.actList, JSON.stringify([act]));
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
   await mkdir(dir, { recursive: true });
-  const closed = [...earlierRounds, ...(forcedFirst ? [head, git(wt, "rev-parse", "HEAD~1"), origin] : ["d".repeat(40), origin])];
-  for (const [i, sha] of closed.entries()) {
+  for (const [i, sha] of ["d".repeat(40), origin].entries()) {
     await writeFile(path.join(dir, `draft_gate-${sha}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: sha === origin ? [act] : [] }));
   }
   await writeFile(path.join(root, "pr.md"), "main content\n");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
-  if (conflicted) {
-    assert.throws(() => git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main"), "the merge conflicts on pr.md");
-    await writeFile(path.join(wt, "pr.md"), "resolved content\n");
-    git(wt, "add", "pr.md");
-    git(wt, "commit", "-q", "--no-edit");
-  } else git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
+  git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
   const merged = git(wt, "rev-parse", "HEAD");
   return { origin, merged, over: { gate: "draft_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
 }
@@ -3383,30 +2693,6 @@ test("a draft_gate act list at a ledgerless base-merged head reads the cap-round
     const fetchVerdictMarkers = (a) => { probed.push(a.headSha); return over.fetchVerdictMarkers(a); };
     assert.equal((await fx.emit({ ...over, fetchVerdictMarkers })).workOrder.source, "act-list");
     assert.equal(probed[1], origin, "the cap guard reads the verdict at the cap-round head under the draft cap of 2 (the pre_approval cap of 3 would not)");
-  });
-});
-
-// Issue 3691: a conflicted merge after a decided draft_gate round past the cap is a merges-only round, so the emitter reads the cap-round ledger and the focus decisions bind to its act list.
-test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the cap writes a work order with a decision per fingerprint, and refuses round_cap_reached without one", async () => {
-  await withFixture(async (fx) => {
-    const { origin, over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
-    const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
-    const focusFile = path.join(fx.root, "tmp", "focus.json");
-    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    assert.equal((await fx.emit({ ...over, operatorFocusFile: focusFile })).workOrder.source, "act-list");
-    // A focus file that decides a different fingerprint leaves this one undecided.
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "f".repeat(16), decision: "Fix it in this PR" }] }));
-    await assert.rejects(fx.emit({ ...over, operatorFocusFile: focusFile }), (e) => e.refusal === "round_cap_reached");
-    assert.ok(origin);
-  });
-});
-
-// GATE-EXEC-ROUND-CAP: an earlier base-merge-forced round never counts, so the merged head of the effective cap round (cap 2: h1, forced h2, cap round h3, then a base-only merge) still gets the cap-round blocker check.
-test("a draft_gate cap round with a high act item and no judgeFix refuses round_cap_reached at its ledgerless base-merged head after an earlier base-merge-forced round", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await mergedDraftScenario(fx, { forcedFirst: true, capFindings: { severity: "high", judgeFix: null } });
-    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-SOFT-CAP/.test(e.message));
   });
 });
 

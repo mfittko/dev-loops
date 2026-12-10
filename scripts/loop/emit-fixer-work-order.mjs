@@ -399,16 +399,6 @@ export async function missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot
   return capClosed || blockedPosted ? "" : undefined;
 }
 
-/** The cap-round ledger findings at ledgerFile: a missing ledger skips only the round being posted (missingCapLedgerRefusal decides), an unreadable one fails closed. */
-async function readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot, probeVerdict }) {
-  if (!existsSync(ledgerFile)) {
-    const refusal = await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot, probeVerdict });
-    if (refusal !== undefined) throw new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-ROUND-CAP): the ${gate} findings log ${ledgerFile} does not exist${refusal}; failing closed at the cap round`);
-    return [];
-  }
-  return (await readGateFindingsLedger(ledgerFile, { errorFactory: (m) => new WorkOrderRefusal("round_cap_reached", `round_cap_reached (GATE-EXEC-ROUND-CAP): ${m}; failing closed at the cap round`) })).findings;
-}
-
 async function emitPlan({
   repo, pr, headSha, phase, actListFile, gate, threadsFile, reviewId, ciFile, completionOnly = false, operatorFocusFile, cwd = process.cwd(), tmpRoot,
   fetchPr = defaultFetchPr, fetchVerdictMarkers = defaultFetchVerdictMarkers, fetchReview = defaultFetchReview, executionIdentity = `f${Date.now()}-${randomBytes(4).toString("hex")}`,
@@ -542,9 +532,7 @@ async function emitPlan({
     readClosedPriorRoundLogs: ({ onUnreadable }) => readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
     effectiveRounds: (closed, prBase) => effectiveRounds(closed, { prBase, repoRoot: resolveRepoRoot(cwd) }),
     isBaseOnlyMergeSince: ({ fromHead, baseRefName }) => isBaseOnlyMergeSince({ fromHead, head: headSha, mainRef: `origin/${baseRefName}`, repoRoot: cwd }),
-    // Both cap-round ledger reads go through the one helper above.
-    readScopedRoundLedger: async (ledgerFile, probeHead) => await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
-    readCapRoundHeadLedger: async (ledgerFile, probeHead) => await readCapRoundLedger(ledgerFile, { repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
+    missingCapLedgerRefusal: async (probeHead) => await missingCapLedgerRefusal({ repo, pr, gate, headSha, tmpRoot, repoRoot: resolveRepoRoot(cwd), probeVerdict: () => fetchVerdictMarkers({ repo, pr, headSha: probeHead, gate, runtime: { env, ghCommand, runChild } }) }),
     readFindingsLedger: (ledgerFile, errorFactory) => readGateFindingsLedger(ledgerFile, { errorFactory }),
     // The extended list is its own pinned copy: the required read names it.
     pinExtendedActList: async ({ source: current, parsed }) => {
