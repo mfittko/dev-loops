@@ -635,7 +635,7 @@ function parseSuggestionBlock(recommendation) {
   // One inline body must stay under GitHub's comment limit, so an oversized block falls back to the capped plain sentence.
   if (code.length > DETAILS_FIELD_MAX_CHARS) return null;
   // The author commits this text as written: encoding or wrapping would change it, and a column-0 line must not read as a judge header.
-  if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => RENDERED_HEADER_JUDGE_DISPOSITION_RE.test(line))) return null;
+  if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => parseRenderedJudgeDisposition(line) !== null)) return null;
   const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
   return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
 }

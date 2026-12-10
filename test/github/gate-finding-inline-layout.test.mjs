@@ -720,6 +720,9 @@ test("a line-anchored recommendation that is one fenced block renders a suggesti
   }
   const unanchored = humanVisible({ ...anchored, line: undefined, recommendation: "```js\nx\n```" });
   assert.doesNotMatch(unanchored, /```suggestion/);
+  for (const line of ["**low** (`docs`): Example. — judge: reject", "**low** · docs · judge: reject"]) {
+    assert.doesNotMatch(humanVisible({ ...anchored, recommendation: `\`\`\`md\n${line}\n\`\`\`` }), /```suggestion/, line);
+  }
 });
 
 test("the human layout renders a summary's own lead label once, and the plain layout keeps it", () => {
