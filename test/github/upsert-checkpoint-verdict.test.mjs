@@ -14535,8 +14535,7 @@ test("human mode: the visible part lists every finding without an inline comment
     for (const line of visible.split("\n").filter((l) => l.startsWith("- "))) assert.match(line, /^- (?:🔴|🟠|🟡|⚪|🔵) \*\*(?:High \(blocking\)|Medium|Low|Nit|Question):\*\* \S/);
     assert.doesNotMatch(visible, /name is odd|<details>/);
     const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
-    assert.match(block, /\*\*Rejected \(1\)\*\*\n<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=scope round=1 -->\n\n/);
-    assert.doesNotMatch(block, /The name is odd|GATE-EXEC-LOW-ROUND-FLOOR/);
+    assert.match(block, /\*\*Rejected \(1\)\*\*\n<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=scope round=1 -->\n- `src\/db\.mjs:2` \*\*medium\*\* \(`scope`\): The name is odd\./);
   }, { prefix: "dev-loops-upsert-human-lists-b-" });
 });
 
@@ -14551,8 +14550,8 @@ test("human mode: one collapsed block ends the body, header first in it, and the
     await withTempDir(async (botDir) => {
       const bot = await humanRound(botDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
       const inner = body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length, body.lastIndexOf("\n\n</details>"));
-      // The human body keeps only the rejected count and markers; the bot body keeps one line per rejected finding.
-      assert.equal(bot.body.replace(/^- `src\/db\.mjs:2` \*\*medium\*\* \(`scope`\): The name is odd\..*\n/m, ""), inner);
+      // Both bodies list the rejected findings the same way.
+      assert.equal(bot.body, inner);
     }, { prefix: "dev-loops-upsert-human-markers-bot-" });
     const withOpener = `Thanks for the change.\n\n${body}`;
     for (const text of [body, withOpener]) {
@@ -14607,7 +14606,7 @@ test("human mode: a question the judge moved from act to defer is listed with th
   }, { prefix: "dev-loops-upsert-human-question-defer-" });
 });
 
-test("human mode: the rejected group is a count with its markers and no line per finding, and a bot author keeps the lines", async () => {
+test("human mode: the rejected group lists every finding with its judge reason in the collapsed block only", async () => {
   // The question counts as visible by severity, so it takes the body-only track instead of the fold.
   const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });
   const rejected = [...["The name is odd.", "The loop is slow.", "The import is unused."].map((summary) => humanAt({ summary, judgeDisposition: "reject", judgeReason: "not for this change" })), rejectedQuestion];
@@ -14615,23 +14614,29 @@ test("human mode: the rejected group is a count with its markers and no line per
   let humanInner;
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
-    assert.ok(body.includes("**Rejected (4)**\n"));
+    const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
+    const visible = humanVisiblePart(body);
+    assert.ok(block.includes("**Rejected (4)**\n"));
+    // The vocabulary guard reads only the visible part, so the judge words inside the block post.
+    assert.ok(block.includes("judge: reject"));
     for (const f of rejected) {
-      assert.match(body, new RegExp(`<!-- dev-loops:finding ${fingerprintFinding(f)} severity=${f.severity} angle=correctness round=1 -->`));
-      assert.ok(!body.includes(f.summary), f.summary);
+      assert.match(block, new RegExp(`<!-- dev-loops:finding ${fingerprintFinding(f)} severity=${f.severity} angle=correctness round=1 -->`));
+      assert.ok(block.includes(f.summary), f.summary);
+      assert.ok(!visible.includes(f.summary), f.summary);
     }
-    assert.doesNotMatch(body, /not for this change/);
+    assert.ok(block.includes("not for this change"));
+    assert.doesNotMatch(visible, /not for this change|judge: reject/);
     const inner = body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length, body.lastIndexOf("\n\n</details>"));
     humanInner = inner;
     const fps = new Set();
     collectFingerprints(body, fps);
     for (const f of rejected) assert.ok(fps.has(fingerprintFinding(f)), f.summary);
-  }, { prefix: "dev-loops-upsert-human-rejected-count-" });
+  }, { prefix: "dev-loops-upsert-human-rejected-list-" });
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
     for (const f of rejected) assert.ok(body.includes(f.summary), f.summary);
     for (const f of rejected.slice(0, 3)) assert.ok(body.includes(`**medium** (\`correctness\`): ${f.summary}`), f.summary);
-    // A `review` body carries no evidence fields by design, so the count-only group reads as before.
+    // A `review` body carries no evidence fields by design, so the field parser reads the block as before.
     assert.equal(parseGateReviewCommentBody(humanInner), null);
   }, { prefix: "dev-loops-upsert-bot-rejected-lines-" });
 });
