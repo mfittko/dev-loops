@@ -117,7 +117,7 @@ test("CLI --help text carries no stale pi-dev-loops identity reference", () => {
   assert.doesNotMatch(res.stdout, STALE_IDENTITY_RE, "CLI --help must reference dev-loops, not pi-dev-loops");
 });
 
-test("README Configuration section opens with a .devloops example that loads cleanly", async () => {
+test("README Configuration section's first yaml example loads as a .devloops file without errors or warnings", async () => {
   const readme = await readRepo("README.md");
   const section = readme.split(/^## Configuration$/m)[1]?.split(/^## /m)[0] ?? "";
   const example = section.match(/```yaml\n([\s\S]*?)```/)?.[1];
