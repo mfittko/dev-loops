@@ -8,6 +8,8 @@ Amends [ADR 0335](./0335-human-style-review-submit.md) for the pending opener an
 
 Amends [ADR 0138](./0138-gate-verdict-body-visibility-by-judge-disposition.md) for the `review` gate only: a finding with the angle `gate-evidence` is not part of the visible set there. The visible-set rule of every other gate stays in force, and that record changes only inside its `Status` section.
 
+Amended by [ADR 3911](./3911-human-review-render.md): the human mode renders the inline comments and the body like a person wrote them, which replaces the rejected `--audience human` render mode for a human author. The Consequences claim that the confirm token proves the exact previewed body was shown is corrected: `--confirmed-preview` binds the write to the previewed submit mode and body, and `--interactive-confirm` still proves only the documented command shape (ADR 0054).
+
 [ADR 0054](./0054-provable-interactivity-review-submit-modes.md) stays unchanged: `--interactive-confirm` is still a token that proves only the documented command shape, and no TTY probe is added. [ADR 0326](./0326-draft-gate-runs-at-a-stale-base.md) stays unchanged: the stale-base record of the `review` gate is still recorded and the run continues.
 
 ## Context

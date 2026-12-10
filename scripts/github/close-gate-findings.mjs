@@ -202,10 +202,10 @@ function dispositionMessage({ fp, severity, angle, round, repo, pr, issueNumber,
 // per-finding reason to close, so every resolve-without-fix reply must record
 // the rendered finding summary rather than a bare severity label (GATE-EXEC-THREAD-DISPOSITION).
 function extractFindingSummary(body) {
-  // The fixed inline layout carries the summary on its `**Problem:**` line;
+  // The fixed inline layout carries the summary on its `**Problem:**` line, the human layout on its bold lead line;
   // a body posted before that layout keeps the single-line form.
   const match = typeof body === "string"
-    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:blocking|suggestion|nit|question):\s+(.+)$/mu))
+    ? (body.match(/^\*\*Problem:\*\*\s+(.+)$/mu) ?? body.match(/^\*\*[^*\n]+\*\*\s+\(`[^`\n]+`\):\s+(.+)$/mu) ?? body.match(/^(?:\*\*)?(?:blocking|suggestion|nit|question):(?:\*\*)?\s+(.+)$/mu))
     : null;
   const summary = match?.[1]?.replace(/\s+— judge:.*$/u, "").trim();
   if (!summary) {

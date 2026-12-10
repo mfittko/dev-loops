@@ -56,6 +56,12 @@ function sentenceEnds(text) {
   return ends;
 }
 
+// The first sentence of `text`, or all of it when no sentence end exists. Skips code spans and abbreviations.
+export function firstSentence(text) {
+  const [end] = sentenceEnds(text);
+  return end === undefined ? text : text.slice(0, end);
+}
+
 // Cuts `text` to at most `cap` characters at the last sentence boundary that
 // fits. Never splits a code span or fence. With no sentence boundary inside the
 // cap, cuts at the last whitespace outside code and appends an ellipsis.

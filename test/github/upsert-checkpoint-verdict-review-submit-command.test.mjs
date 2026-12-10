@@ -128,7 +128,7 @@ test("a pending post posts human-lead inline comments for a human author and for
       const result = JSON.parse(await runMain(reviewArgs(await writeInlineLedger(dir), "pending"), makeRunChild({ posted, calls, author })));
       const bodies = inlineBodies(posted);
       assert.equal(bodies.length, 1);
-      assert.match(bodies[0], /-->\nsuggestion: an inline finding\n`src\/db\.mjs:2`/);
+      assert.match(bodies[0], /-->\n\*\*suggestion:\*\* an inline finding\.$/);
       assert.equal(calls.filter((c) => c.includes("--json author")).length, 1);
       assert.ok(result.submitCommand.endsWith(humanTail(result.openerPath)));
     }, { prefix: "dev-loops-submit-cmd-lead-" });
@@ -183,13 +183,16 @@ test("a pending re-run over an already-submitted same-head review adds no submit
   await withTempDir(async (dir) => {
     const ledgerPath = await writeLedger(dir);
     const posted = [];
-    await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author: { login: "alice", is_bot: false } }));
+    // A bot-author review keeps the header-first body that the same-head lookup matches.
+    await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author: { login: "copilot", is_bot: true } }));
     const calls = [];
     const result = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ calls, author: { is_bot: false }, reviews: [{ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "COMMENTED", body: JSON.parse(posted[0]).body }] })));
     assert.equal(result.submit, "pending");
+    // The own submitted review keeps its mechanical body: the re-run renders no human body and writes nothing.
+    assert.equal(result.action, "noop");
     assert.equal("submitCommand" in result, false);
     assert.equal("openerPath" in result, false);
-    assert.equal(calls.some((c) => c.includes("--json author")), false);
+    assert.equal(calls.filter((c) => c.includes("--json author")).length, 0);
   }, { prefix: "dev-loops-submit-cmd-submitted-" });
 });
 
@@ -228,10 +231,58 @@ test("a pending post with --human-opener-file rewrites the draft in place and pr
     assert.equal(updated.action, "updated");
     assert.equal(updated.commentId, 101);
     assert.equal(puts.length, 1);
-    assert.equal(JSON.parse(puts[0]).body, `Thanks for the change.\n\n<details>\n<summary>dev-loops review details</summary>\n\n${draft.body}\n\n</details>\n`);
+    // The draft is a human-mode body, so only its opener is added in front of the boundary line.
+    assert.equal(JSON.parse(puts[0]).body, `Thanks for the change.\n\n${draft.body}`);
     assert.equal(updated.submitCommand.split("--human-opener-file").length - 1, 1);
     assert.ok(updated.submitCommand.endsWith(humanTail(created.openerPath)));
   }, { prefix: "dev-loops-submit-cmd-pending-opener-" });
+});
+
+test("a pending opener, a changed opener and an approve submit keep both visible lists and one collapsed block, with one opener", async () => {
+  await withTempDir(async (dir) => {
+    const ledgerPath = path.join(dir, "two-ledger.json");
+    await writeFile(ledgerPath, JSON.stringify({
+      repo: "owner/repo", pr: 7, gate: "review", headSha: HEAD, verdict: "findings_present", overallVerdict: "findings_present",
+      loggedAt: "2026-09-23T00:00:00.000Z",
+      findings: [
+        { severity: "medium", angle: "correctness", summary: "Fix the cache key. More detail follows.", judgeDisposition: "act", judgeRationale: "r" },
+        { severity: "low", angle: "correctness", summary: "Rename the helper.", judgeDisposition: "defer", judgeRationale: "r" },
+      ],
+    }), "utf8");
+    const posted = [];
+    const author = { login: "alice", is_bot: false };
+    const created = JSON.parse(await runMain(reviewArgs(ledgerPath, "pending"), makeRunChild({ posted, author })));
+    await mkdir(path.dirname(created.openerPath), { recursive: true });
+    const draftOf = (body) => ({ id: 101, user: { login: "gate-bot" }, commit_id: HEAD, state: "PENDING", body });
+    const assertShape = (body, opener) => {
+      assert.ok(body.startsWith(`${opener}\n\n<!-- dev-loops:human-review -->\n`), body);
+      assert.equal(body.split(opener).length - 1, 1, "one opener");
+      const visible = body.slice(0, body.indexOf("<details>"));
+      assert.match(visible, /\*\*A few more things\*\*\n\n- \*\*suggestion:\*\* Fix the cache key\.\n/);
+      assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- \*\*nit:\*\* Rename the helper\.\n/);
+      assert.equal(body.split("<summary>dev-loops review details</summary>").length - 1, 1);
+      assert.ok(body.endsWith("\n\n</details>\n"));
+    };
+    let draft = draftOf(JSON.parse(posted[0]).body);
+    for (const opener of ["First opener.", "Second opener."]) {
+      await writeFile(created.openerPath, `${opener}\n`, "utf8");
+      const puts = [];
+      const updated = JSON.parse(await runMain([...reviewArgs(ledgerPath, "pending"), "--human-opener-file", created.openerPath], makeRunChild({ puts, author, reviews: [draft] })));
+      assert.equal(updated.action, "updated");
+      const body = JSON.parse(puts[0]).body;
+      assertShape(body, opener);
+      draft = draftOf(body);
+    }
+    const approveArgs = [...reviewArgs(ledgerPath, "approve"), "--human-opener-file", created.openerPath, "--interactive-confirm"];
+    const preview = JSON.parse(await runMain(approveArgs, makeRunChild({ author, reviews: [draft] })));
+    assert.equal(preview.action, "preview");
+    assertShape(preview.previewBody, "Second opener.");
+    const submits = [];
+    await runMain([...approveArgs, "--confirmed-preview", preview.previewSha256], makeRunChild({ posted: submits, author, reviews: [draft] }));
+    const submitted = JSON.parse(submits[0]).body;
+    assertShape(submitted, "Second opener.");
+    assert.match(submitted, /\*\*Next action:\*\* none; the reviewer approved this PR\.\n\n<\/details>\n$/);
+  }, { prefix: "dev-loops-submit-cmd-lists-" });
 });
 
 test("the command drops an incoming --human-opener-file and --confirmed-preview before the human tail", () => {

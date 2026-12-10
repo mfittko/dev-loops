@@ -287,7 +287,7 @@ export function sanitizeInline(value) {
 // sanitizeInline, which deletes backticks.
 // A run of N backticks opens a span that the next run of exactly N closes. A
 // backslash-escaped opener is literal text in CommonMark, so it never opens one.
-const BALANCED_CODE_SPAN_RE = /(?<![`\\])(`+)(?!`)(?!\s)([\s\S]*?[^`])\1(?!`)/g;
+export const BALANCED_CODE_SPAN_RE =/(?<![`\\])(`+)(?!`)(?!\s)([\s\S]*?[^`])\1(?!`)/g;
 
 function neutralizeMarkerDelimiters(text) {
   return text.replace(/\s+/g, " ").replace(/<!--/g, "&lt;!--").replace(/-->/g, "--&gt;");

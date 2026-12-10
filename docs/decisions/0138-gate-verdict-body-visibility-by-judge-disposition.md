@@ -6,6 +6,8 @@ Accepted — 2026-10-11 ([PR 2737](https://github.com/mfittko/dev-loops/pull/273
 
 Amended by [ADR 3905](./3905-human-review-pending-opener.md): on the `review` gate, a `gate-evidence` finding is not part of the visible set.
 
+Amended by [ADR 3911](./3911-human-review-render.md): in the human mode, an `act` or unjudged folded finding also renders in the visible list and the inline `Details` block is dropped.
+
 ## Context
 
 Amends [0075](./0075-fold-sub-floor-findings-out-of-inline-threads.md): the verdict body folded findings by severity alone. A `low` the judge disposed `act` folded out of sight, and a `medium` the judge rejected stayed visible. Amends [0100](./0100-reviewer-verified-items-drive-the-pre-approval-tick.md): it recorded the remaining gate blocker items in a collapsed `<details>` block. Amends [0128](./0128-finding-comments-reference-no-local-artifacts.md): it put the full text of any cut field into the inline comment's collapsed `<details>` block. That block now holds only the remainder of a cut field, labeled as a continuation, plus the failing case, and no longer the field's full text. Records 0075, 0100 and 0128 stay unedited. [Issue 2722](https://github.com/mfittko/dev-loops/issues/2722) asked for a verdict body that shows only what the reader must act on.

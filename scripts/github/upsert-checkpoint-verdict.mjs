@@ -37,7 +37,9 @@ import { FULL_HEAD_SHA_ERROR, normalizeFullHeadSha } from "../lib/head-sha.mjs";
 import { convertPrToDraft, markPrReady } from "./_draft-transition.mjs";
 import { escapeProse, listIssueComments, renderEvidenceOnlyLabel, resolveAuthenticatedLogin, sanitizeCodeSpan, sanitizeInline } from "./post-gate-findings.mjs";
 import { VALID_DISPOSITIONS } from "./write-gate-findings-log.mjs";
+import { resolveOperationAnglePool } from "@dev-loops/core/loop/review-operation";
 import {
+  assertHumanReviewVocabulary,
   buildCommentableLineSet,
   buildNonLocatableFindingMarker,
   buildReviewHeaderMarker,
@@ -51,6 +53,8 @@ import {
   findOwnSubmittedReview,
   fingerprintFinding,
   filterTrustedRoundInputs,
+  humanLeadLabel,
+  HUMAN_REVIEW_BOUNDARY,
   isBelowInlineFloor,
   isDeferredGateThread,
   isVisibleFinding,
@@ -63,6 +67,7 @@ import {
   resolveGateRound,
   REVIEW_DETAILS_CLOSE,
   REVIEW_DETAILS_OPEN,
+  stripHumanLead,
   submitPendingReview,
   unwrapReviewDetails,
   updateGateReview,
@@ -71,7 +76,7 @@ import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
-import { mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
@@ -911,14 +916,32 @@ function assertHumanOpenerFlags(options, submit, makeError) {
 // Human-style body (ADR 0335, ADR 3905): the opener, then the mechanical body in a collapsed block.
 // A body that already carries the wrapper is unwrapped first, so a pending re-run and the later submit never nest the block.
 // On approve the block's Next action line says the PR is approved; the line stays because parseGateReviewCommentBody requires it.
+// A human-mode body (ADR 3911) already holds its visible part and its one collapsed block, so it is kept from the boundary line on and only the opener is replaced.
 function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
-  let inner = unwrapReviewDetails(body);
+  const boundary = body.indexOf(HUMAN_REVIEW_BOUNDARY);
+  let inner = boundary >= 0 ? body.slice(boundary).trimEnd() : unwrapReviewDetails(body);
   const at = inner.lastIndexOf("**Next action:**");
   if (approve && at >= 0) {
     const eol = inner.indexOf("\n", at);
     inner = `${inner.slice(0, at)}**Next action:** none; the reviewer approved this PR.${eol < 0 ? "" : inner.slice(eol)}`;
   }
-  return `${opener}\n\n${REVIEW_DETAILS_OPEN}${inner}${REVIEW_DETAILS_CLOSE}\n`;
+  return boundary >= 0 ? `${opener}\n\n${inner}\n` : `${opener}\n\n${REVIEW_DETAILS_OPEN}${inner}${REVIEW_DETAILS_CLOSE}\n`;
+}
+// The visible part of a human-mode review body (ADR 3911): the boundary line, then "A few more things" (every finding without an inline comment that the judge disposed act or left unjudged) and "Later, not for this PR" (judge defer).
+// A judge-rejected finding renders nothing here; it stays in the collapsed block.
+function renderHumanReviewPart(findings, { repo, headSha }) {
+  const item = (finding) => {
+    const text = stripHumanLead(finding?.summary ?? "").replace(/\s+/g, " ").trim();
+    const sentence = firstSentence(text);
+    const location = renderBodyOnlyFindingLocation({ file: resolveFindingFile(finding), line: finding?.line }, { repo, headSha });
+    return `- ${humanLeadLabel(normalizeSeverity(finding?.severity)) ?? "**note:**"} ${escapeProse(sentence) || "no summary recorded"}${location}`;
+  };
+  const list = (title, members) => (members.length === 0 ? [] : ["", `**${title}**`, "", ...members.map(item)]);
+  return [
+    HUMAN_REVIEW_BOUNDARY,
+    ...list("A few more things", findings.filter((f) => !f?.judgeDisposition || f.judgeDisposition === "act")),
+    ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer")),
+  ].join("\n");
 }
 // ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
 // The same call plus --confirmed-preview <sha256> submits only when the recomputed submit mode and body still hash to that value,
@@ -3120,6 +3143,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   let humanAuthorRead;
   const readHumanAuthor = () => humanAuthorRead ??= runGhJson(["pr", "view", String(options.pr), "--repo", options.repo, "--json", "author"], { env, ghCommand, runChild })
     .then(({ author }) => author?.is_bot !== true, () => true);
+  // The angle names of the review operation: the vocabulary guard refuses one that stands as a label in human-mode text.
+  const reviewAngleNames = () => resolveOperationAnglePool(config, "review");
   // Human-style review: fail closed before any GitHub call, each refusal naming its recovery.
   assertConfirmedPreviewFlags(options, (message) => new Error(message));
   let humanOpener;
@@ -3151,6 +3176,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       } else if (run[0] === openFence[0] && run.length >= openFence.length && info.trim() === "") openFence = null;
     }
     if (openFence !== null) throw refuse("the opener holds an unclosed code fence that would swallow the wrapper.", editRecovery);
+    assertHumanReviewVocabulary(humanOpener, { angleNames: reviewAngleNames(), source: "opener" });
   }
   if (isReviewGate && reviewSubmitMode !== undefined && !HEADLESS_ALLOWED_REVIEW_SUBMIT_MODES.has(reviewSubmitMode)) {
     if (options.auto) {
@@ -4257,6 +4283,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
             : "edit the opener file to remove the issue or PR reference, or repeat the original --allowed-refs";
           throw Object.assign(new Error(`--human-opener-file refused: ${error.message} Recovery: ${recovery}.`), { recovery });
         }
+        // The opener is clean, so a hit here sits in the kept human part of the draft.
+        assertHumanReviewVocabulary(wrappedBody, { angleNames: reviewAngleNames(), source: "draft" });
       }
       if (reviewSubmitMode === "pending") {
         // Pending with an opener rewrites the author-only draft body in place; without one the draft stays as it is (noop).
@@ -4290,8 +4318,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   // rendered, since the body carries the round number, the body-filed findings,
   // and the reduced per-angle digest that depends on them.
   const roundLedger = preloadedFindingsLedger !== undefined ? preloadedFindingsLedger : await loadMatchingFindingsLedger(options, canonicalHeadSha);
-  // A --interactive-confirm call reads the round but posts the untrusted-comments note only after previewOrConfirm accepts the hash, so a refusal writes nothing.
-  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: !needsPreview }, gh);
+  // The round is read here and its untrusted-comments note posts after the vocabulary guard and the preview, so a refusal writes nothing.
+  const roundRead = await postSkipNoteForRound({ options, headSha: canonicalHeadSha, hasLedger: Boolean(roundLedger), post: false }, gh);
   const findingSurface = await resolveFindingSurface(
     {
       options,
@@ -4316,7 +4344,16 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     && !(checkpointComposition?.blockers?.length > 0)) {
     options.nextAction = "rerun gate";
   }
-  const desiredBody = renderGateReviewCommentBody({
+  // Human mode (ADR 3911): a pending review of a human author's PR reads like one a person wrote. The one author read serves the body, the inline layout and the result.
+  // A same-head own submitted review keeps its mechanical body, so a pending re-run over it renders no human body (the next run would not find it again and would duplicate the review).
+  const ownSubmitted = isReviewGate && !options.newRound
+    ? await findOwnSubmittedReview(
+      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
+      gh,
+    )
+    : null;
+  const humanMode = isReviewGate && reviewSubmitMode === "pending" && !ownSubmitted && await readHumanAuthor();
+  const mechanicalBody = renderGateReviewCommentBody({
     ...options,
     headSha: canonicalHeadSha,
     converged: convergedMarker,
@@ -4329,32 +4366,40 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     ...(checkpointComposition ? { reviewVerdict: checkpointComposition.reviewVerdict, gateBlockers: checkpointComposition.blockers, blockedBy: checkpointComposition.blockedBy } : {}),
     ...(findingSurface ? { round: findingSurface.round, nonLocatableFindings: findingSurface.nonLocatable, locatableFindings: findingSurface.locatable, foldedFindings: findingSurface.folded } : {}),
   });
+  const desiredBody = humanMode
+    ? `${renderHumanReviewPart(findingSurface ? [...findingSurface.nonLocatable, ...findingSurface.folded] : flattenAnglesForBodyList(structuredFindings ?? []).filter((f) => !f.unparseable), { repo: options.repo, headSha: canonicalHeadSha })}\n\n${REVIEW_DETAILS_OPEN}${mechanicalBody}${REVIEW_DETAILS_CLOSE}\n`
+    : mechanicalBody;
   // ISSUE/PR-ID GUARD: the rendered gate verdict body must never emit a
   // raw issue/PR id (fail-closed unless explicitly allowlisted). Guarded here at
   // the single desiredBody choke point so BOTH the review surface (create/update
   // gate review) and the legacy issue-comment surface (updateComment below) are
   // covered, in addition to the low-level guards in the write helpers.
   guardCommentBodyNoIssuePrIds(desiredBody, { ref: "gate verdict comment body", allowedRefs: options.allowedRefs });
+  // The inline comments render here so every human-mode vocabulary refusal precedes the preview and every write.
+  const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
+  if (humanMode) {
+    const angleNames = reviewAngleNames();
+    assertHumanReviewVocabulary(desiredBody, { angleNames });
+    for (const finding of inlineFindings) {
+      const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
+      assertHumanReviewVocabulary(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: true }), { angleNames, where });
+    }
+  }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
   if (needsPreview) {
     const preview = previewOrConfirm(options, reviewSubmitMode, desiredBody, { ...previewBase, ...(operatorOnly.length > 0 ? { operatorOnly } : {}) });
     if (preview) return preview;
-    if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   }
+  // The untrusted-comments note posts after every refusal and preview above, so a refused or previewed round writes nothing.
+  if (roundRead) await postSkipNoteFromRead({ options, headSha: canonicalHeadSha, read: roundRead }, gh);
   // SUBMITTED-REVIEW RESOLUTION (review gate): a same-head own SUBMITTED review
   // is this round's existing surface. Without this, a same-head rerun POSTs a
   // duplicate submitted review (findOwnPendingReview above only sees the
   // author-only PENDING draft, never a submitted one). --new-round is the
   // deliberate escape hatch that bypasses this dedup to force a fresh review.
-  // Runs AFTER resolveFindingSurface so findingSurface.locatable already tells
-  // us whether a correction needs a new inline comment GitHub cannot add to an
-  // already-submitted review. The lookup and its refusal run before the queued ticks.
-  const ownSubmitted = isReviewGate && !options.newRound
-    ? await findOwnSubmittedReview(
-      { repo: options.repo, pr: options.pr, headSha: canonicalHeadSha },
-      gh,
-    )
-    : null;
+  // The lookup is read-only and runs before the render (see humanMode); its refusal below
+  // runs before the queued ticks, once findingSurface.locatable tells whether a correction
+  // needs a new inline comment GitHub cannot add to an already-submitted review.
   // A still-unposted locatable finding would need an inline comment, and
   // GitHub exposes no endpoint to add one to an already-submitted review.
   // Fail closed rather than silently drop it to body text; --new-round
@@ -4367,10 +4412,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     );
   }
   // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the ticks.
-  const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
-  const humanLead = reviewSubmitMode === "pending" && inlineFindings.length > 0 && await readHumanAuthor();
   for (const finding of inlineFindings) {
-    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
+    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: humanMode }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
@@ -4615,7 +4658,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       path: resolveFindingFile(finding),
       line: finding.line,
       side: "RIGHT",
-      body: renderInlineCommentBody(finding, { round: findingSurface.round, humanLead }),
+      body: renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: humanMode }),
     })),
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),
