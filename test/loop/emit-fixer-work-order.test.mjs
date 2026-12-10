@@ -105,7 +105,26 @@ afterAll(async () => {
 });
 
 async function withFixture(fn) {
-  await withTempDir(async (dir) => {
+  await withTempDir(async (dir) => fn(await buildFixture(dir)), { prefix: "dev-loops-fixer-" });
+}
+
+// Cases that only emit from one built scenario and never change its repository share it per key.
+// Each emit writes a new plan over the last one, as repeated emits inside a single case do.
+const sharedFixtures = new Map();
+afterAll(async () => {
+  for (const { dir } of sharedFixtures.values()) await rm(dir, { recursive: true, force: true });
+});
+async function withSharedFixture(key, build, fn) {
+  if (!sharedFixtures.has(key)) {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-fixer-shared-"));
+    sharedFixtures.set(key, { dir, ready: buildFixture(dir).then(async (fx) => ({ fx, scenario: await build(fx) })) });
+  }
+  const { fx, scenario } = await sharedFixtures.get(key).ready;
+  await fn(fx, scenario);
+}
+
+async function buildFixture(dir) {
+  {
     const root = path.join(await realpath(dir), "repo");
     await mkdir(root);
     initialHistory.ready ??= (async () => {
@@ -156,8 +175,8 @@ async function withFixture(fn) {
     });
     // The commit `issue-1` points to: what `git rev-parse HEAD` prints in the worktree while it stays on that branch.
     const tip = () => readFileSync(path.join(root, ".git", "refs", "heads", "issue-1"), "utf8").trim();
-    await fn({ root, wt, head, files, emit, prepareFull, tip });
-  }, { prefix: "dev-loops-fixer-" });
+    return { root, wt, head, files, emit, prepareFull, tip };
+  }
 }
 
 test("a phase other than full is refused by the phase check", async () => {
@@ -1971,8 +1990,7 @@ async function verdictCarryScenario({ root, wt, files, tip }, { baseFile = "main
 }
 
 test("issue 2752 slice 4: an act-list emit at a base-merged head carries the verdict posted at the origin head (PR 3223 shape)", async () => {
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx);
+  await withSharedFixture("carry-default", verdictCarryScenario, async (fx, { over }) => {
     const result = await fx.emit(over());
     assert.equal(result.workOrder.source, "act-list");
   });
@@ -2003,15 +2021,14 @@ test("issue 2752 slice 4: every fail-closed case keeps the verdict_not_posted re
     "no base ref name": { scenario: {}, baseRefName: null },
   };
   for (const [name, { scenario, posted, baseRefName = "main" }] of Object.entries(cases)) {
-    await withFixture(async (fx) => {
-      // Cap 3 keeps round 2 below the cap, so the verdict check (not the cap-round ledger read) decides.
-      const { over } = await verdictCarryScenario(fx, { cap: 3, ...scenario });
-      await assert.rejects(fx.emit(over(posted, baseRefName)), notPosted, name);
-    });
+    // Cap 3 keeps round 2 below the cap, so the verdict check (not the cap-round ledger read) decides.
+    // The three cases with no scenario option differ only in the posted verdict or the base ref name the emit is given, so they share one built repository.
+    const run = async (fx, { over }) => assert.rejects(fx.emit(over(posted, baseRefName)), notPosted, name);
+    if (Object.keys(scenario).length === 0) await withSharedFixture("carry-cap3", (fx) => verdictCarryScenario(fx, { cap: 3 }), run);
+    else await withFixture(async (fx) => run(fx, await verdictCarryScenario(fx, { cap: 3, ...scenario })));
   }
   // At the cap round the unaccepted seam still refuses (fail closed): no cap round is closed (resolveCapRound null, issue 3437), so the unposted round refuses on its verdict.
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { ownChangeAfterMerge: true });
+  await withSharedFixture("carry-own-change", (fx) => verdictCarryScenario(fx, { ownChangeAfterMerge: true }), async (fx, { over }) => {
     await assert.rejects(fx.emit(over()), notPosted);
   });
 });
@@ -2627,8 +2644,7 @@ test("full-phase step 3 hands back ci_pending or ci_unknown, never ci_failed, wh
 
 test("an emit that reaches both baseRefName reads calls fetchPr once for them, and the mutation-authority read stays live", async () => {
   // Cap round, seam unaccepted: the carry lookup and the cap-round walk both need baseRefName, then the emit refuses before the live read.
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx, { ownChangeAfterMerge: true });
+  await withSharedFixture("carry-own-change", (fx) => verdictCarryScenario(fx, { ownChangeAfterMerge: true }), async (fx, { over }) => {
     const base = over();
     let calls = 0;
     await assert.rejects(fx.emit({ ...base, fetchPr: async (args) => { calls += 1; return base.fetchPr(args); } }), (e) => e.refusal === "verdict_not_posted");
@@ -2636,8 +2652,7 @@ test("an emit that reaches both baseRefName reads calls fetchPr once for them, a
     assert.equal(calls, 2);
   });
   // Pins unchanged behavior (also passes without the memo): accepted seam makes one baseRefName read plus the live read.
-  await withFixture(async (fx) => {
-    const { over } = await verdictCarryScenario(fx);
+  await withSharedFixture("carry-default", verdictCarryScenario, async (fx, { over }) => {
     const base = over();
     let calls = 0;
     await fx.emit({ ...base, fetchPr: async (args) => { calls += 1; return base.fetchPr(args); } });
