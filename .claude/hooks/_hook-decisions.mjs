@@ -7,12 +7,13 @@
  * decisions here makes the deny/allow boundary fully unit-testable without spawning hooks, and
  * keeps the Claude-specific stdin/stdout IO at the edge.
  *
- * Pure and side-effect free.
+ * The deciders are side-effect free; they read the file system only to check that a work-order execution index entry is a regular file.
  */
 
+import { statSync } from "node:fs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE } from "./_work-order-digest.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath } from "./_work-order-digest.mjs";
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
@@ -55,9 +56,31 @@ const isWorkerAgentType = (agentType) =>
  */
 export const JUDGE_AGENT_TYPE = "judge";
 const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
-// The one sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
-const PULL_LINE = `dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})`;
-const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^${PULL_LINE}$`);
+// The plain sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
+const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
+// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..`, as in the decision check line.
+const SAFE_ROOT_PATTERN = "\\/[\\w.\\/-]+";
+const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
+const hasDotDot = (root) => root.includes("..");
+const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
+
+// True only for a regular file; a directory, a missing path or any stat error is absent.
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * True when the exact trimmed `command` is the root form of the pull line, its root is safe and the execution
+ * index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` exists. The plain line is not matched here.
+ */
+export function isRootPullLineWithIndexEntry(command) {
+  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
+  return Boolean(match) && !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+}
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 export const isJudgeDecisionCheckLine = (command) => typeof command === "string" && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes("..");
@@ -112,7 +135,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
 /**
  * Decide whether a PreToolUse Bash command must be blocked by a dev-loop gate boundary.
  *
- * The `judge` agent (plugin-namespaced or bare) may run ONLY the sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
+ * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
  * every other command, including test/build entrypoints, is denied fail-closed.
  *
  * The gated-command inventory — each command with its rationale inline at its check — lives in
@@ -173,11 +196,12 @@ export function decideBashGate({
     return { decision: "deny", reason: unresolve.reason };
   }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
-        "dispatched `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line, " +
+        "dispatched pull line, either `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` or " +
+        "`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>` (an absolute safe root that holds the execution index entry), run exactly as dispatched, " +
         "alone, with no chaining, redirection or substitution, or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`. Read " +
         "files with `Read` (it accepts offset and limit), or search with read-only `grep -n`, `rg -n`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
     };
@@ -310,8 +334,32 @@ export function decideCoordinatorWriteGuard({ filePath, isRepoMutation, enforce 
 const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdict.json"]);
 
 /**
+ * The round's root of a judge verdict target in the emitter layout
+ * `<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/<verdict file>`: the path seven
+ * segments above the file, when the two segments after it are `tmp` and `gate-judge`. Null for any other shape.
+ * A pure path read; the caller checks the root and the index entry.
+ */
+export function judgeVerdictRoot(targetPath) {
+  if (typeof targetPath !== "string" || !targetPath.startsWith("/")) return null;
+  const parts = targetPath.split("/");
+  const n = parts.length;
+  return n > 8 && parts[n - 7] === "tmp" && parts[n - 6] === "gate-judge" ? parts.slice(0, n - 7).join("/") : null;
+}
+
+// A verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path.
+function isEmitterLayoutVerdict(targetPath) {
+  const root = judgeVerdictRoot(targetPath);
+  if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDot(root)) return false;
+  const parts = targetPath.split("/").slice(1);
+  const identity = parts.at(-2);
+  return !parts.some((s) => s === "" || s === "." || s === "..") && JUDGE_VERDICT_FILES.has(parts.at(-1))
+    && EXECUTION_IDENTITY_RE.test(identity) && identity[0] === IDENTITY_PREFIX.judge
+    && isFile(executionIndexPath(`${root}/tmp`, identity));
+}
+
+/**
  * Decide whether a PreToolUse Write/Edit/NotebookEdit by the read-only `judge` agent must be
- * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write only its two
+ * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write its two
  * verdict files in a round directory under one of `gateJudgeRoots`. Any other target could
  * plant code that the sanctioned `dev-loops-run` pull line then executes, or overwrite a
  * verdict outside the checkouts the pull scans.
@@ -320,8 +368,10 @@ const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdi
  * paths and trailing slashes already resolved). `gateJudgeRoots` are the realpath-normalized
  * `<checkout>/tmp/gate-judge` roots of the repo's listed checkouts (the emitter's and pull's
  * tmp roots). `symlinked` is true when the literal target or an existing path between it and
- * its root is a symlink (a dangling one survives realpath). A missing, relative or unnormalized
- * path, an empty root list, or a symlinked target denies fail-closed. Every non-judge agent is
+ * its root is a symlink (a dangling one survives realpath). The judge may also write a verdict file in the
+ * emitter layout (see `judgeVerdictRoot`) when its root is safe and holds the identity's execution index entry. A missing, relative or unnormalized
+ * path or a symlinked target denies fail-closed, and an empty root list denies every target
+ * outside the emitter layout. Every non-judge agent is
  * allowed here (the other boundaries apply).
  *
  * @param {Object} params
@@ -338,12 +388,13 @@ export function decideJudgeWriteGuard({ agentType = null, targetPath = null, gat
   const segments = root ? targetPath.slice(root.length + 1).split("/") : [];
   const allowed = !symlinked && segments.length >= 2 && !segments.some((s) => s === "" || s === "." || s === "..")
     && JUDGE_VERDICT_FILES.has(segments.at(-1));
-  return allowed ? ALLOW : {
+  return allowed || (!symlinked && isEmitterLayoutVerdict(targetPath)) ? ALLOW : {
     decision: "deny",
     reason: withHookMarker("JUDGE_WRITE_BOUNDARY",
       `Judge write boundary (agents/judge.agent.md, ADR 0106): refusing to write ${JSON.stringify(targetPath)}. ` +
       "The judge writes only its judge-verdict.json and spec-authority-verdict.json at the outputRefs its " +
-      "pulled work order names under a checkout's tmp/gate-judge/, never through a symlink."),
+      "pulled work order names under a checkout's tmp/gate-judge/, or in the emitter layout " +
+      "<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/ when the safe root <root> holds that identity's execution index entry, never through a symlink."),
   };
 }
 
@@ -639,15 +690,17 @@ const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
 // shell variables at runtime evades it, and the digest-verified pull stays the integrity boundary.
 const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w.-]+#\\d+:|\\b${IDENTITY_PATTERN}\\b`);
-// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line;
-// the identity prefix names the role.
-const DISPATCH_POINTER_RE = new RegExp(`^Run \`${PULL_LINE}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
+// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line,
+// with an optional `--repo-root <root>`; the identity prefix names the role.
+const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
 const IDENTITY_PREFIX = { review: "r", judge: "j" };
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
-const isDispatchPointer = (prompt, role) => {
-  const match = typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES ? DISPATCH_POINTER_RE.exec(prompt.trim()) : null;
-  return Boolean(match) && match[1][0] === IDENTITY_PREFIX[role];
+const hasPointerShape = (text, role) => {
+  const groups = DISPATCH_POINTER_RE.exec(text.trim())?.groups;
+  return Boolean(groups) && groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDot(groups.root ?? "");
 };
+const isDispatchPointer = (prompt, role) =>
+  typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES && hasPointerShape(prompt, role);
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
 // gate's judge (skills/review/SKILL.md Phase 3.5). Only an exact emitted judge pointer whose work-order ref names gate `review`
@@ -660,8 +713,7 @@ const isStandaloneReviewJudgePointer = (prompt, judgeWorkOrderRef) =>
 const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
   const text = typeof prompt === "string" ? prompt : "";
   const bytes = Buffer.byteLength(text);
-  const shape = DISPATCH_POINTER_RE.exec(text.trim());
-  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${shape && shape[1][0] === IDENTITY_PREFIX[role] ? "match" : "no match"}`];
+  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${hasPointerShape(text, role) ? "match" : "no match"}`];
   if (role === "judge") {
     const gate = typeof judgeWorkOrderRef === "string" ? /^judge:[^ ]+#\d+:([a-z_]+):/.exec(judgeWorkOrderRef)?.[1] : null;
     parts.push(gate ? `execution index resolved to gate ${gate}` : "execution identity not resolved through the execution index");

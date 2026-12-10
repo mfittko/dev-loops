@@ -13,14 +13,16 @@ import { readHookInput, emitDeny, emitAllow } from "./_hook-io.mjs";
 
 const input = readHookInput();
 const prompt = input?.tool_input?.prompt ?? null;
-// The short judge pointer carries no ref: resolve its identity through the execution index of every checkout (ADR 0267).
+// The short judge pointer carries no ref: resolve its identity through the execution index of every checkout (ADR 0267),
+// or, for a pointer with a launcher root, through the index under that root.
 // A loose shape match: decideAgentDispatch validates the exact pointer.
-const judgeIdentity = typeof prompt === "string" ? /pull-work-order\.mjs (j[\w-]+)`/.exec(prompt)?.[1] ?? null : null;
+const judgeMatch = typeof prompt === "string" ? /(?:--repo-root (\/[\w.\/-]+) )?scripts\/github\/pull-work-order\.mjs (j[\w-]+)`/.exec(prompt) : null;
+const judgeIdentity = judgeMatch?.[2] ?? null;
 const decision = decideAgentDispatch({
   callerAgentType: typeof input?.agent_type === "string" ? input.agent_type : null,
   targetAgentType: input?.tool_input?.subagent_type ?? null,
   prompt,
-  judgeWorkOrderRef: judgeIdentity ? resolveIndexedWorkOrderRef(judgeIdentity, typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd()) : null,
+  judgeWorkOrderRef: judgeIdentity ? resolveIndexedWorkOrderRef(judgeIdentity, typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd(), judgeMatch[1] ?? null) : null,
   agentOverrides: process.env.DEVLOOPS_AGENT_OVERRIDES ?? null,
 });
 if (decision.decision === "deny") emitDeny(decision.reason);

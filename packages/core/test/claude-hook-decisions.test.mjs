@@ -1,13 +1,60 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
 const TARGET = "mfittko/dev-loops";
+
+// The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
+const ROOT_ID = "j1-0123abcd";
+const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
+const indexedRoot = (parent, name = "root") => {
+  const root = path.join(parent, name);
+  mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
+  writeFileSync(path.join(root, "tmp", "work-order-executions", `${ROOT_ID}.json`), "{}");
+  return root;
+};
+
+test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
+  const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
+  assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
+  const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
+  assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
+});
+
+test("decideBashGate denies every other root pull form for the judge with JUDGE_READ_BOUNDARY", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "root-pull-"));
+  const root = indexedRoot(parent);
+  const spaced = indexedRoot(parent, "a b");
+  const bare = path.join(parent, "bare");
+  mkdirSync(bare);
+  const dirEntry = path.join(parent, "dirEntry");
+  mkdirSync(path.join(dirEntry, "tmp", "work-order-executions", `${ROOT_ID}.json`), { recursive: true });
+  const commands = [
+    rootPull(dirEntry), // the index entry path is a directory
+    rootPull(spaced), // a character outside the safe pattern
+    rootPull(`${root}/../root`), // a `..` segment
+    rootPull(indexedRoot(parent, "round..copy")), // `..` inside a name, which the decision check line denies too
+    rootPull("relative/root"), // a relative root
+    rootPull(bare), // a safe root with no index entry
+    `${rootPull(root)}; id`, // chaining
+    `${rootPull(root)} > out.txt`, // redirection
+  ];
+  for (const command of commands) {
+    const d = decideBashGate({ command, agentType: "judge" });
+    assert.equal(d.decision, "deny", command);
+    assert.match(d.reason, /JUDGE_READ_BOUNDARY/);
+    assert.match(d.reason, /--repo-root <root>/);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // decideBashGate
@@ -1739,6 +1786,40 @@ test("decideJudgeWriteGuard lets the judge write only its verdict files under an
   assert.equal(decideJudgeWriteGuard({ agentType: null, targetPath: null }).decision, "allow");
 });
 
+test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an indexed safe root and denies every other shape", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "judge-write-"));
+  const root = indexedRoot(parent);
+  const bare = path.join(parent, "bare");
+  const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  assert.equal(judgeVerdictRoot(layout(root)), root);
+  assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
+  assert.equal(decide(layout(root)).decision, "allow");
+  assert.equal(decide(layout(root, ROOT_ID, "spec-authority-verdict.json")).decision, "allow");
+  assert.equal(judgeVerdictRoot("rel/tmp/gate-judge/a/b/c/d/e.json"), null);
+  assert.equal(judgeVerdictRoot(null), null);
+  assert.equal(isRootPullLineWithIndexEntry(undefined), false);
+  writeFileSync(path.join(root, "tmp", "work-order-executions", "r1-0123abcd.json"), "{}");
+  const denied = [
+    layout(root, "r1-0123abcd"), // an indexed reviewer identity, not a judge identity
+    layout(root, "notanid"), // not an execution identity
+    layout(bare), // a root with no index entry for the identity
+    layout(root, ROOT_ID, "notes.json"), // not a verdict file
+    layout(root, "j9-0123abcd"), // another identity under the same root
+    layout(root, ROOT_ID, "judge-verdict.json", "/extra"), // one directory level more
+    `${root}/tmp/gate-judge/o-r/draft_gate-abc/${ROOT_ID}/judge-verdict.json`, // one directory level less
+    layout(`${parent}/a b`), // a root outside the safe pattern
+  ];
+  for (const targetPath of denied) {
+    const d = decide(targetPath);
+    assert.equal(d.decision, "deny", targetPath);
+    assert.match(d.reason, /JUDGE_WRITE_BOUNDARY/);
+  }
+  const symlinked = decide(layout(root), true);
+  assert.equal(symlinked.decision, "deny");
+  assert.match(symlinked.reason, /JUDGE_WRITE_BOUNDARY/);
+});
+
 // ---------------------------------------------------------------------------
 // decideAgentDispatch: only the gate coordinator dispatches the round's
 // review and judge agents, and only with the emitted dispatchPrompt verbatim.
@@ -2090,6 +2171,8 @@ test("decideAgentDispatch (#3199): deny reasons carry a bounded diagnostic", () 
   assert.match(d.reason, /received 500 bytes \(cap \d+\); pointer shape after trim: no match/);
   assert.ok(d.reason.includes(JSON.stringify("x".repeat(120))));
   assert.ok(!d.reason.includes("x".repeat(121)));
+  const dotDot = dispatch("gate-coordinator", "review", shortPointer("review").replace("dev-loops-run ", "dev-loops-run --repo-root /x/../y "));
+  assert.match(dotDot.reason, /pointer shape after trim: no match/);
 });
 
 test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separately from the trimmed shape", () => {

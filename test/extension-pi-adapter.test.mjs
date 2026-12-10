@@ -108,6 +108,8 @@ test("pi adapter registerCommand forwards name/description and wraps the handler
 // path. Asserted by SOURCE INSPECTION (not "did not throw"): none of the extension/*.ts files that
 // make up the Pi harness surface import from ../loop/hook-decisions.mjs or reference the
 // coordinator-guard exports, so a Pi-side `bun test:extension` run can never invoke them.
+// One exception (ADR 3887): readonly-role-gate.ts may import isRootPullLineWithIndexEntry from
+// @dev-loops/core/claude/hook-decisions. That exact line is removed before the patterns run.
 // ---------------------------------------------------------------------------
 test("Pi extension surface (extension/*.ts) does not import or reference the Claude-only coordinator delegation guard seam (#2082, #1086)", () => {
   const extensionDir = path.resolve(fileURLToPath(new URL("../extension", import.meta.url)));
@@ -121,9 +123,11 @@ test("Pi extension surface (extension/*.ts) does not import or reference the Cla
     /commandContainsCodeVerificationEntrypoint/,
   ];
 
+  const allowedGateImport = "import { isRootPullLineWithIndexEntry } from '@dev-loops/core/claude/hook-decisions';";
   const offenders = [];
   for (const file of files) {
-    const source = fs.readFileSync(path.join(extensionDir, file), "utf8");
+    let source = fs.readFileSync(path.join(extensionDir, file), "utf8");
+    if (file === "readonly-role-gate.ts") source = source.replace(allowedGateImport, "");
     for (const pattern of forbiddenPatterns) {
       if (pattern.test(source)) offenders.push(`${file} matches ${pattern}`);
     }
