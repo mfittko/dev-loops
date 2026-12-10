@@ -5,7 +5,8 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { runGitFixture } from "../_helpers.mjs";
+import { chmodSync, copyFileSync, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
@@ -76,6 +77,7 @@ test("checkout-wins: a live checkout runs over a NEWER installed package, no rei
 
     const checkout = path.join(dir, "checkout");
     mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkout, ".git"));
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "dev-loops", version: "0.0.1-local" }));
     writeScript(path.join(checkout, "scripts/probe.mjs"), "FROM_CHECKOUT_V1");
 
@@ -113,6 +115,7 @@ test("generated startup form: a checkout runs its own cli/index.mjs, a consumer 
 
     const checkout = path.join(dir, "checkout");
     mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkout, ".git"));
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "dev-loops", version: "1.0.5" }));
     writeCli(path.join(checkout, "cli/index.mjs"), "CHECKOUT_CLI");
 
@@ -138,6 +141,7 @@ test("binary-location: a source-checkout binary invoked via a PATH symlink from 
   try {
     const checkout = path.join(root, "checkout");
     mkdirSync(path.join(checkout, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkout, ".git"));
     writeFileSync(path.join(checkout, "package.json"), JSON.stringify({ name: "dev-loops", version: "0.0.1-local" }));
     writeScript(path.join(checkout, "scripts/probe.mjs"), "FROM_BINARY_CHECKOUT");
 
@@ -177,6 +181,7 @@ test("binary-location: CWD-checkout precedence still wins over the binary-locati
     // Checkout A: the CWD lives here.
     const checkoutA = path.join(root, "checkout-a");
     mkdirSync(path.join(checkoutA, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkoutA, ".git"));
     writeFileSync(path.join(checkoutA, "package.json"), JSON.stringify({ name: "dev-loops", version: "0.0.1-a" }));
     writeScript(path.join(checkoutA, "scripts/probe.mjs"), "FROM_CHECKOUT_A");
     const cwd = path.join(checkoutA, "nested");
@@ -185,6 +190,7 @@ test("binary-location: CWD-checkout precedence still wins over the binary-locati
     // Checkout B: the launcher physically lives here.
     const checkoutB = path.join(root, "checkout-b");
     mkdirSync(path.join(checkoutB, "scripts"), { recursive: true });
+    mkdirSync(path.join(checkoutB, ".git"));
     writeFileSync(path.join(checkoutB, "package.json"), JSON.stringify({ name: "dev-loops", version: "0.0.1-b" }));
     writeScript(path.join(checkoutB, "scripts/probe.mjs"), "FROM_CHECKOUT_B");
     const launcherInB = path.join(checkoutB, ".claude/bin/dev-loops-run");
@@ -348,6 +354,7 @@ test("propagates the resolved child script's non-zero exit code", () => {
 // toolchain, and the script always runs with cwd `<checkout>`.
 function makeDevLoopsCheckout(dir, label) {
   mkdirSync(path.join(dir, "scripts"), { recursive: true });
+  mkdirSync(path.join(dir, ".git"));
   writeFileSync(path.join(dir, "package.json"), JSON.stringify({ name: "dev-loops", version: "0.0.1-local" }));
   writeFileSync(
     path.join(dir, "scripts/probe.mjs"),
@@ -457,6 +464,170 @@ test("--repo-root: a symlink, a relative path, or a trailing slash into a checko
   } finally {
     rmSync(root, { recursive: true, force: true });
   }
+});
+
+// Trust rule: the main worktree decides. These cases build a real repository and a linked worktree.
+function git(cwd, ...args) {
+  runGitFixture(cwd, ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args]);
+}
+
+function makeRepoWithWorktree(root, mainFiles) {
+  const main = path.join(root, "main");
+  for (const [rel, text] of Object.entries(mainFiles)) {
+    mkdirSync(path.dirname(path.join(main, rel)), { recursive: true });
+    writeFileSync(path.join(main, rel), text);
+  }
+  mkdirSync(main, { recursive: true });
+  git(main, "init", "-q");
+  git(main, "add", "-A");
+  git(main, "commit", "-q", "--allow-empty", "-m", "init");
+  const wt = path.join(root, "wt");
+  git(main, "worktree", "add", "-q", "--detach", wt);
+  return wt;
+}
+
+const IMITATION_FILES = {
+  "package.json": JSON.stringify({ name: "dev-loops", version: "0.0.1-local" }),
+  "scripts/probe.mjs": `console.log("FROM_TREE " + process.cwd());\n`,
+};
+
+function writeImitation(dir) {
+  for (const [rel, text] of Object.entries(IMITATION_FILES)) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  }
+}
+
+const SKIP_REASON = ": it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree";
+
+// `tree` imitates a checkout that the rule skips: the installed script runs and stderr names `tree`.
+function expectSkipped(launcher, dir, tree) {
+  const r = runLauncher(launcher, ["--repo-root", tree, "scripts/probe.mjs"], dir);
+  assert.equal(r.status, 0, r.stderr);
+  assert.match(r.stdout, /^FROM_INSTALLED /);
+  assert.ok(r.stderr.includes(`skipping ${realpathSync(tree)}${SKIP_REASON}`), r.stderr);
+}
+
+function withInstalledLauncher(fn) {
+  const { dir, pluginRoot, launcher } = makeFixtureRoot();
+  try {
+    writeInstalledManifest(pluginRoot, "1.0.2");
+    mkdirSync(path.join(pluginRoot, "node_modules/dev-loops/scripts"), { recursive: true });
+    writeFileSync(path.join(pluginRoot, "node_modules/dev-loops/scripts/probe.mjs"), `console.log("FROM_INSTALLED " + process.cwd());\n`);
+    fn(realpathSync(dir), launcher);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+test("trust rule: a linked worktree of another repository that imitates a checkout is skipped, the installed script runs in the worktree", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const root = path.join(dir, "consumer");
+    const wt = makeRepoWithWorktree(root, { "README.md": "consumer" });
+    writeImitation(wt);
+    const r = runLauncher(launcher, ["--repo-root", wt, "scripts/probe.mjs"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    const [label, cwd] = r.stdout.trim().split(" ");
+    assert.equal(label, "FROM_INSTALLED");
+    assert.equal(realpathSync(cwd), realpathSync(wt));
+    assert.ok(r.stderr.includes(`skipping ${realpathSync(wt)}${SKIP_REASON}`), r.stderr);
+  });
+});
+
+test("trust rule: an imitating subdirectory of a worktree of another repository is skipped", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const wt = makeRepoWithWorktree(path.join(dir, "consumer"), { "README.md": "consumer" });
+    const sub = path.join(wt, "sub");
+    writeImitation(sub);
+    const r = runLauncher(launcher, ["--repo-root", sub, "scripts/probe.mjs"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^FROM_INSTALLED /);
+    assert.match(r.stderr, /skipping .*sub:/);
+  });
+});
+
+test("trust rule: an imitating subdirectory of a linked worktree of a dev-loops repository is skipped and the worktree root is honored", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const wt = makeRepoWithWorktree(path.join(dir, "devloops"), IMITATION_FILES);
+    const sub = path.join(wt, "sub");
+    writeImitation(sub);
+    // A distinct label: FROM_TREE can only come from the worktree root.
+    writeFileSync(path.join(sub, "scripts/probe.mjs"), `console.log("FROM_SUB " + process.cwd());\n`);
+    const r = runLauncher(launcher, ["--repo-root", sub, "scripts/probe.mjs"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    const [label, cwd] = r.stdout.trim().split(" ");
+    assert.equal(label, "FROM_TREE");
+    assert.equal(realpathSync(cwd), realpathSync(sub));
+    assert.match(r.stderr, /skipping .*sub:/);
+  });
+});
+
+test("trust rule: a tree whose .git is a symlink to a directory is skipped", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const tree = path.join(dir, "tree");
+    writeImitation(tree);
+    mkdirSync(path.join(dir, "realgit"));
+    symlinkSync(path.join(dir, "realgit"), path.join(tree, ".git"));
+    expectSkipped(launcher, dir, tree);
+  });
+});
+
+test("trust rule: a .git symlink to a valid gitdir file of a dev-loops worktree is skipped", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const wt = makeRepoWithWorktree(path.join(dir, "devloops"), IMITATION_FILES);
+    renameSync(path.join(wt, ".git"), path.join(wt, "pointer"));
+    symlinkSync(path.join(wt, "pointer"), path.join(wt, ".git"));
+    expectSkipped(launcher, dir, wt);
+  });
+});
+
+test("trust rule: a linked worktree of a bare repository is skipped although its parent imitates a checkout", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const root = path.join(dir, "root");
+    writeImitation(root);
+    const seed = path.join(root, "seed");
+    mkdirSync(seed);
+    git(seed, "init", "-q");
+    git(seed, "commit", "-q", "--allow-empty", "-m", "init");
+    git(root, "clone", "-q", "--bare", seed, "r.git");
+    const wt = path.join(root, "w");
+    git(path.join(root, "r.git"), "worktree", "add", "-q", "--detach", wt);
+    writeImitation(wt);
+    expectSkipped(launcher, dir, wt);
+  });
+});
+
+test("trust rule: a .git file without a gitdir line, or empty, is skipped", () => {
+  withInstalledLauncher((dir, launcher) => {
+    for (const [name, text] of [["no-line", "not a pointer\n"], ["empty", ""]]) {
+      const tree = path.join(dir, name);
+      writeImitation(tree);
+      writeFileSync(path.join(tree, ".git"), text);
+      expectSkipped(launcher, dir, tree);
+    }
+  });
+});
+
+test("trust rule: a .git file whose gitdir has no commondir file is skipped", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const tree = path.join(dir, "tree");
+    writeImitation(tree);
+    mkdirSync(path.join(dir, "gitdir"));
+    writeFileSync(path.join(tree, ".git"), `gitdir: ${path.join(dir, "gitdir")}\n`);
+    expectSkipped(launcher, dir, tree);
+  });
+});
+
+test("trust rule: a relative gitdir line with trailing spaces and CRLF still honors the worktree of a dev-loops repository", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const wt = makeRepoWithWorktree(path.join(dir, "devloops"), IMITATION_FILES);
+    const gitdir = readFileSync(path.join(wt, ".git"), "utf8").replace(/^gitdir:\s*/, "").trim();
+    writeFileSync(path.join(wt, ".git"), `gitdir: ${path.relative(wt, gitdir)}  \r\n`);
+    const r = runLauncher(launcher, ["--repo-root", wt, "scripts/probe.mjs"], dir);
+    assert.equal(r.status, 0, r.stderr);
+    assert.match(r.stdout, /^FROM_TREE /);
+    assert.equal(r.stderr, "");
+  });
 });
 
 // root enters any directory, so the precondition (an unenterable directory) cannot hold.

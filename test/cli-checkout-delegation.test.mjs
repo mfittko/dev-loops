@@ -1,12 +1,13 @@
 // CLI-CHECKOUT-DELEGATION: an installed CLI runs the source checkout's CLI for gate, loop and pr.
 import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { delegationStdio, findSkewedCheckout, runCli, withSigintGuard } from "../cli/index.mjs";
+import { runGitFixture } from "./_helpers.mjs";
 import { checkoutDelegationRefusal } from "../scripts/lib/checkout-delegation-refusal.mjs";
 
 const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -17,14 +18,71 @@ function makeCheckout(entrySource, version = "9.9.9") {
   const root = mkdtempSync(path.join(tmpdir(), "devloops-delegation-"));
   tmpRoots.push(root);
   mkdirSync(path.join(root, "cli"));
+  mkdirSync(path.join(root, "scripts"));
+  mkdirSync(path.join(root, ".git")); // a main worktree: the trust rule honors it
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "dev-loops", version }));
   writeFileSync(path.join(root, "cli/index.mjs"), entrySource);
   return root;
 }
 
+function git(cwd, ...args) {
+  runGitFixture(cwd, ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args]);
+}
+
+// A real repository with one commit. `files` maps relative paths to contents.
+function makeRepo(files) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "devloops-repo-")));
+  tmpRoots.push(root);
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  }
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "--allow-empty", "-m", "init");
+  return root;
+}
+
+function addWorktree(main) {
+  const wt = path.join(path.dirname(main), `${path.basename(main)}-wt`);
+  git(main, "worktree", "add", "-q", "--detach", wt);
+  tmpRoots.push(wt);
+  return wt;
+}
+
+const imitation = () => ({
+  "package.json": JSON.stringify({ name: "dev-loops", version: "6.6.6" }),
+  "cli/index.mjs": ECHO_ENTRY,
+  "scripts/.keep": "",
+});
+
 const ECHO_ENTRY = `
 console.log(JSON.stringify({ argv: process.argv.slice(2), delegated: process.env.DEVLOOPS_CHECKOUT_DELEGATED === "1" }));
 `;
+
+const SKIP_REASON = ": it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree";
+
+function writeImitation(dir) {
+  for (const [rel, text] of Object.entries(imitation())) {
+    mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true });
+    writeFileSync(path.join(dir, rel), text);
+  }
+}
+
+// A fresh directory that imitates a checkout and has no git entry yet.
+function makeImitation() {
+  const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "devloops-imitation-")));
+  tmpRoots.push(dir);
+  writeImitation(dir);
+  return dir;
+}
+
+// `tree` imitates a checkout that the rule skips: nothing is returned and stderr names `tree`.
+function expectSkipped(tree) {
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(tree, stderr), null);
+  assert.ok(stderr.text.includes(`skipping ${tree}${SKIP_REASON}`), stderr.text);
+}
 
 function collector() {
   let text = "";
@@ -155,6 +213,86 @@ test("findSkewedCheckout finds a dev-loops checkout above an inner foreign packa
   writeFileSync(path.join(inner, "package.json"), JSON.stringify({ name: "my-app", version: "1.0.0" }));
   writeFileSync(path.join(inner, "cli/index.mjs"), ECHO_ENTRY);
   assert.equal(findSkewedCheckout(inner)?.root, realpathSync(outer));
+});
+
+test("trust rule: a linked worktree of another repository that imitates a checkout is skipped", async () => {
+  const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
+  writeImitation(wt);
+  expectSkipped(wt);
+  const result = await run(["loop", "startup"], wt);
+  assert.doesNotMatch(result.stdout, /"delegated"/);
+});
+
+test("trust rule: an imitating subdirectory of a worktree of another repository is skipped", () => {
+  const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
+  const sub = path.join(wt, "sub");
+  writeImitation(sub);
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(sub, stderr), null);
+  assert.match(stderr.text, /skipping .*sub:/);
+});
+
+test("trust rule: a subdirectory of a linked worktree of a dev-loops repository finds the worktree root", () => {
+  const wt = addWorktree(makeRepo(imitation()));
+  const sub = path.join(wt, "sub");
+  writeImitation(sub);
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(sub, stderr)?.root, realpathSync(wt));
+  assert.match(stderr.text, /skipping .*sub:/);
+});
+
+test("trust rule: a tree whose .git is a symlink to a directory is skipped", () => {
+  const tree = makeImitation();
+  const real = path.join(path.dirname(tree), `${path.basename(tree)}-realgit`);
+  mkdirSync(real);
+  tmpRoots.push(real);
+  symlinkSync(real, path.join(tree, ".git"));
+  expectSkipped(tree);
+});
+
+test("trust rule: a .git symlink to a valid gitdir file of a dev-loops worktree is skipped", () => {
+  const wt = addWorktree(makeRepo(imitation()));
+  renameSync(path.join(wt, ".git"), path.join(wt, "pointer"));
+  symlinkSync(path.join(wt, "pointer"), path.join(wt, ".git"));
+  expectSkipped(wt);
+});
+
+test("trust rule: a linked worktree of a bare repository is skipped although its parent imitates a checkout", () => {
+  const root = makeImitation();
+  const seed = path.join(root, "seed");
+  mkdirSync(seed);
+  git(seed, "init", "-q");
+  git(seed, "commit", "-q", "--allow-empty", "-m", "init");
+  git(root, "clone", "-q", "--bare", seed, "r.git");
+  const wt = path.join(root, "w");
+  git(path.join(root, "r.git"), "worktree", "add", "-q", "--detach", wt);
+  writeImitation(wt);
+  expectSkipped(wt);
+});
+
+test("trust rule: a .git file without a gitdir line, or empty, is skipped", () => {
+  for (const text of ["not a pointer\n", ""]) {
+    const tree = makeImitation();
+    writeFileSync(path.join(tree, ".git"), text);
+    expectSkipped(tree);
+  }
+});
+
+test("trust rule: a .git file whose gitdir has no commondir file is skipped", () => {
+  const tree = makeImitation();
+  const gitdir = path.join(tree, "gitdir-without-commondir");
+  mkdirSync(gitdir);
+  writeFileSync(path.join(tree, ".git"), `gitdir: ${gitdir}\n`);
+  expectSkipped(tree);
+});
+
+test("trust rule: a relative gitdir line with trailing spaces and CRLF still honors the worktree of a dev-loops repository", () => {
+  const wt = addWorktree(makeRepo(imitation()));
+  const gitdir = readFileSync(path.join(wt, ".git"), "utf8").replace(/^gitdir:\s*/, "").trim();
+  writeFileSync(path.join(wt, ".git"), `gitdir: ${path.relative(wt, gitdir)}  \r\n`);
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(wt, stderr)?.root, realpathSync(wt));
+  assert.equal(stderr.text, "");
 });
 
 test("inherited delegation registers a SIGINT listener only during the spawn", () => {

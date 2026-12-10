@@ -6,9 +6,13 @@
 // `dev-loops <ns> …`. It resolves the dev-loops toolchain root in this order, NO version
 // comparison:
 //   1. a live source checkout, detected by walking up from `process.cwd()` for a dir whose
-//      `package.json` has `name === "dev-loops"` and a sibling `scripts/` dir — wins
-//      UNCONDITIONALLY, even over a newer auto-installed package, so a dogfooder's live edits
-//      always run without a reinstall or release.
+//      `package.json` has `name === "dev-loops"` and a sibling `scripts/` dir — wins over a newer
+//      auto-installed package without a version comparison, so a dogfooder's live edits run
+//      without a reinstall or release. This holds for a candidate that the trust rule honors.
+//      Both walk-ups apply the trust rule to each candidate: the main worktree decides. A candidate whose `.git` is a directory is honored. A
+//      candidate whose `.git` is a file (a linked worktree) is honored only when the main worktree
+//      of its repository is itself a checkout. Any other candidate (a subdirectory of a worktree,
+//      a tree outside git) is skipped with a stderr line and the walk continues upward.
 //   2. a live source checkout, detected by walking up from this launcher's own real (symlink-
 //      resolved) binary path — covers a source-checkout copy of this binary invoked via a
 //      PATH-style symlink from an unrelated CWD that has no checkout ancestor of its own.
@@ -25,7 +29,7 @@
 //   dev-loops-run --repo-root <worktree> scripts/loop/consolidate-fanin.mjs …
 // `--repo-root <checkout>` (ADR 0117) names the review-target root. It acts as `cd <checkout> &&`:
 // the walk-up in step 1 starts at <checkout>, and the script runs with cwd <checkout>.
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { spawnSync } from "node:child_process";
@@ -33,10 +37,29 @@ import { spawnSync } from "node:child_process";
 const here = path.dirname(fileURLToPath(import.meta.url)); // <pluginRoot>/bin
 const pluginRoot = path.dirname(here);                     // <pluginRoot>
 
+function looksLikeCheckout(dir) {
+  try { return JSON.parse(readFileSync(path.join(dir, "package.json"), "utf8")).name === "dev-loops" && statSync(path.join(dir, "scripts")).isDirectory(); } catch { return false; }
+}
+// Trust rule: a main worktree (`.git` is a directory) is honored. A linked worktree (`.git` is a
+// file) is honored only when the main worktree of its repository is itself a checkout. PR content
+// cannot add or change a `.git` entry, so it cannot forge this input. Reads files only.
+function isHonored(dir) {
+  try {
+    const git = path.join(dir, ".git");
+    const st = lstatSync(git);
+    if (st.isDirectory()) return true;
+    if (!st.isFile()) return false;
+    const gitdir = path.resolve(dir, /^gitdir:\s*(.+)$/m.exec(readFileSync(git, "utf8"))[1].trim());
+    const common = realpathSync(path.resolve(gitdir, readFileSync(path.join(gitdir, "commondir"), "utf8").trim()));
+    const main = path.dirname(common);
+    return realpathSync(path.join(main, ".git")) === common && looksLikeCheckout(main);
+  } catch { return false; }
+}
 function isCheckout(dir) {
-  const pj = path.join(dir, "package.json");
-  if (!existsSync(pj) || !existsSync(path.join(dir, "scripts"))) return false;
-  try { return JSON.parse(readFileSync(pj, "utf8")).name === "dev-loops"; } catch { return false; }
+  if (!looksLikeCheckout(dir)) return false;
+  if (isHonored(dir)) return true;
+  console.error(`dev-loops-run: skipping ${dir}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree`);
+  return false;
 }
 function findCheckout(start) {
   let dir = start;
