@@ -721,9 +721,10 @@ describe("matchesGlob / classifyDiffFileExclusion — diff-inline exclude patter
   });
 
   test("classifyDiffFileExclusion: DEFAULT_DIFF_EXCLUDE_GLOBS covers common lockfiles + generated trees", () => {
-    for (const p of ["bun.lock", "packages/app/bun.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "packages/core/package-lock.json"]) {
+    for (const p of ["bun.lock", "packages/app/bun.lock", "package-lock.json", "yarn.lock", "pnpm-lock.yaml", "npm-shrinkwrap.json", "packages/core/package-lock.json", "uv.lock", "poetry.lock", "sub/uv.lock", "sub/poetry.lock"]) {
       assert.equal(classifyDiffFileExclusion(p), "default", p);
     }
+    assert.equal(classifyDiffFileExclusion("pyproject.toml"), null);
     for (const p of ["dist/index.js", "node_modules/x/index.js", "coverage/x.json"]) {
       assert.equal(classifyDiffFileExclusion(p), "default", p);
     }
