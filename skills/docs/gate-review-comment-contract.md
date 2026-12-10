@@ -155,7 +155,7 @@ inline surface.
    sentence.
 7. Apply the deslop style at write time, per the
    [A/B contrast removal step](./ab-contrast-deslop-step.md).
-8. On the `review` gate, no reviewer reports a finding about the review run itself: its validation evidence, a stale base or a suite that did not run. The standalone review does not dispatch the `gate-evidence` angle, so no reviewer on this gate reports a gap in the validation record. The `gate-evidence` filter (ADR 3905) stays for a finding that arrives anyway.
+8. On the `review` gate, a reviewer on an angle other than `gate-evidence` reports no finding about the review run itself: its validation evidence, a stale base or a suite that did not run. The standalone review does not dispatch the `gate-evidence` angle, so no reviewer on this gate reports a gap in the validation record. The `gate-evidence` filter (ADR 3905) stays for a finding that arrives anyway.
 9. On the `review` gate, give a fix that replaces only the anchored line as exactly one fenced code block that holds the replacement. For a bot author the mechanical layout shows that block as one code span on the `**Fix:**` line.
 
 The renderer bounds each field (`GATE-COMMENT-INLINE-LAYOUT`). A filler-phrase lint flags reviewer
