@@ -127,8 +127,18 @@ async function withFixture(fn) {
     await initialHistory.ready;
     await cp(path.join(initialHistory.root, ".git"), path.join(root, ".git"), { recursive: true });
     await writeFile(path.join(root, ".gitignore"), "tmp/\n");
+    // The linked worktree of `git worktree add wt issue-1`, written as its files: the worktree's .git pointer and
+    // gitdir back-pointer, its HEAD, commondir and index. No case proves `worktree add`, and each case spawns one `git` less.
     const wt = path.join(root, "tmp", "worktrees", "wt");
-    git(root, "worktree", "add", "-q", wt, "issue-1");
+    const meta = path.join(root, ".git", "worktrees", "wt");
+    await mkdir(meta, { recursive: true });
+    await mkdir(wt, { recursive: true });
+    await writeFile(path.join(wt, ".git"), `gitdir: ${meta}\n`);
+    await writeFile(path.join(wt, ".gitignore"), "tmp/\n");
+    await writeFile(path.join(meta, "gitdir"), `${path.join(wt, ".git")}\n`);
+    await writeFile(path.join(meta, "commondir"), "../..\n");
+    await writeFile(path.join(meta, "HEAD"), "ref: refs/heads/issue-1\n");
+    await cp(path.join(root, ".git", "index"), path.join(meta, "index"));
     const head = initialHistory.head;
     const src = path.join(root, "tmp", "src");
     await mkdir(src, { recursive: true });
