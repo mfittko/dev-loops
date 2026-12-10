@@ -76,7 +76,7 @@ import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
-import { mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
@@ -932,8 +932,7 @@ function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
 function renderHumanReviewPart(findings, { repo, headSha }) {
   const item = (finding) => {
     const text = stripHumanLead(finding?.summary ?? "").replace(/\s+/g, " ").trim();
-    // shortcut: the first sentence ends at the first ". ", "! " or "? "; an abbreviation splits early, extend when one does.
-    const sentence = /^.*?[.!?](?=\s|$)/u.exec(text)?.[0] ?? text;
+    const sentence = firstSentence(text);
     const location = renderBodyOnlyFindingLocation({ file: resolveFindingFile(finding), line: finding?.line }, { repo, headSha });
     return `- ${humanLeadLabel(normalizeSeverity(finding?.severity)) ?? "**note:**"} ${escapeProse(sentence) || "no summary recorded"}${location}`;
   };

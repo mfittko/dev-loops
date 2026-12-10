@@ -18,6 +18,7 @@ import {
   PROBLEM_CAP,
   RECOMMENDATION_CAP,
   cutAtSentence,
+  firstSentence,
   lintFillerPhrases,
   MAX_MERGED_MEMBERS,
   mergeSameDefectFindings,
@@ -821,7 +822,13 @@ test("the vocabulary guard strips code spans by equal backtick runs and names th
   assert.ok(refused("``a`b`` judge `c`"), "unequal runs do not hide the prose between spans");
   assert.ok(refused("`a` judge `b`"));
   for (const text of ["`judge`", "``a`b``", "```npm test``` passes", "the scope of this change"]) assert.equal(refused(text), null, text);
-  assert.match(refused("The judge said.", "draft").recovery, /--submit discard.*--submit pending/);
+  assert.match(refused("The judge said.", "draft").recovery, /--submit discard --interactive-confirm.*--confirmed-preview.*--submit pending/);
+});
+
+test("firstSentence skips abbreviations and code spans", () => {
+  assert.equal(firstSentence("Prefer a guard, e.g. an early return. More."), "Prefer a guard, e.g. an early return.");
+  assert.equal(firstSentence("Call `x. y` first. More."), "Call `x. y` first.");
+  assert.equal(firstSentence("No end"), "No end");
 });
 
 test("a vocabulary refusal quotes the matched line, not the first line holding the substring", () => {
@@ -839,6 +846,9 @@ test("a suggestion block is skipped when it would change the code or read as a h
   assert.doesNotMatch(plain("```js\nx = \"<!-- y -->\";\n```"), /```suggestion/, "comment delimiters would be encoded");
   assert.doesNotMatch(plain("```md\n**high** · a · judge: act\n```"), /```suggestion/, "a column-0 judge header line");
   assert.match(plain("```md\n**high** · a · judge: act\n```"), /\n\n\*\*Suggested fix:\*\* \S/u);
+  const oversized = plain(`\`\`\`js\n${"x".repeat(9000)}\n\`\`\``);
+  assert.doesNotMatch(oversized, /```suggestion/, "an oversized block");
+  assert.match(oversized, /\*\*Suggested fix:\*\* \S/u);
   const merged = { ...anchored, recommendation: "```js\nx\n```", mergedFindings: [{ ...anchored, summary: "Other.", recommendation: "Also fix y." }] };
   const visible = humanVisible(merged);
   assert.doesNotMatch(visible, /```suggestion/);

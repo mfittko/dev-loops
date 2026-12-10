@@ -626,6 +626,8 @@ function parseSuggestionBlock(recommendation) {
   const match = /^(([`~])\2{2,})[^\n]*\n([\s\S]*?)\n?\1\2*[ \t]*$/.exec(String(recommendation).trim());
   if (!match || match[3].trim() === "" || match[3].split(LINE_BREAK_RE).some((line) => line.trimStart().startsWith(match[1]))) return null;
   const code = match[3];
+  // One inline body must stay under GitHub's comment limit, so an oversized block falls back to the capped plain sentence.
+  if (code.length > DETAILS_FIELD_MAX_CHARS) return null;
   // The author commits this text as written: encoding or wrapping would change it, and a column-0 line must not read as a judge header.
   if (wrapOperatorOwnedPhrases(encodeCommentDelimiters(code)) !== code || code.split(LINE_BREAK_RE).some((line) => RENDERED_HEADER_JUDGE_DISPOSITION_RE.test(line))) return null;
   const fence = "`".repeat(Math.max(3, ...(code.match(/`+/g) ?? []).map((run) => run.length + 1)));
@@ -1509,7 +1511,7 @@ export function assertHumanReviewVocabulary(text, { angleNames = [], source = "f
   const recovery = source === "opener"
     ? "edit the opener file to reword or remove the term"
     : source === "draft"
-      ? "run --submit discard to drop the pending draft, reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
+      ? "run --submit discard --interactive-confirm to drop the pending draft (then the same call with --confirmed-preview and the returned preview sha256), reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs, rerun --submit pending and then rerun the opener"
       : "reword the named finding, rewrite the findings ledger through scripts/github/write-gate-findings-log.mjs and rerun --submit pending";
   const lineEnd = prose.indexOf("\n", index);
   const line = prose.slice(prose.lastIndexOf("\n", index - 1) + 1, lineEnd < 0 ? undefined : lineEnd).trim().slice(0, 100);
