@@ -1307,11 +1307,11 @@ function renderSiblingSweepSection() {
  * @returns {string[]} lines to push (the caller pushes its own leading blank line)
  */
 function renderValidationResultsSection(validationResultsPath, headSha, gate) {
-  // On the review gate only the gate-evidence angle reports the record; the other angles stay silent.
+  // The review gate never dispatches gate-evidence, so no reviewer there reports the record.
   const closing = gate === "review"
     ? [
-      `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, the gate-evidence angle`,
-      "reports it as a gate-evidence finding instead of substituting its own run. Every other angle raises no finding about it.",
+      `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, raise no finding`,
+      "about it and do not substitute your own run.",
     ]
     : [
       `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, say so`,

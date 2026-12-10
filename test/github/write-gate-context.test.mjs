@@ -4280,15 +4280,15 @@ test("renderBriefingEvidence: validationResultsPath present appends the section 
   assert.ok(changedFilesIndex !== -1 && validationIndex > changedFilesIndex);
 });
 
-test("renderBriefingEvidence: review gate validation section limits the finding to the gate-evidence angle", () => {
+test("renderBriefingEvidence: review gate validation section raises no record finding", () => {
   const input = {
     repo: "owner/repo", pr: 1, gate: "review", headSha: "abc1234",
     validationResultsPath: "/abs/tmp/v.json",
   };
   const { text } = renderBriefingEvidence(input);
   assert.ok(text.endsWith([
-    "is absent, unreadable, incomplete, or stamped with a head SHA other than abc1234, the gate-evidence angle",
-    "reports it as a gate-evidence finding instead of substituting its own run. Every other angle raises no finding about it.",
+    "is absent, unreadable, incomplete, or stamped with a head SHA other than abc1234, raise no finding",
+    "about it and do not substitute your own run.",
   ].join("\n") + "\n"));
 });
 
