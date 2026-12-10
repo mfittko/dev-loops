@@ -111,6 +111,7 @@ test("the work order states the judge's allowed search commands and the Read off
     assert.ok(text.includes("`git show <headSha>:<path>`"));
     assert.match(text, /absolute paths under the `worktree:` line of the evidence read/);
     assert.ok(!text.includes("the work order's worktree root"));
+    assert.match(text, /`git show` and `git diff` work only when your session's working directory is in this round's repository; otherwise read and search by absolute path\./);
     assert.match(text, /On Claude Code and Pi, Bash otherwise runs only the work-order pull and `check-judge-decision\.mjs`\. The Codex after-pull setup governs Codex\./);
     assert.doesNotMatch(text, /Grep|Glob/);
   });
@@ -192,7 +193,7 @@ test("J1: the producer derives the work order from the round's sources, pins the
     for (const flag of ["--brief", "--payload", "--summary-file"]) assert.equal(cli([flag, "x"]).status, 2, `${flag} is not an input`);
     assert.equal(JSON.parse(cli(["--tmp-root", "tmp"]).stdout).ok, true, "the checkout's own tmp root is accepted");
     for (const tmpRoot of ["scripts/tmp", path.join(root, "..", "elsewhere")]) {
-      assert.match(JSON.parse(cli(["--tmp-root", tmpRoot]).stdout).error, /is not a checkout's tmp root/, tmpRoot);
+      assert.match(JSON.parse(cli(["--tmp-root", tmpRoot]).stdout).error, /is not a checkout's tmp root.*the pull scans only those checkouts/, tmpRoot);
     }
     const ok = JSON.parse(cli([]).stdout);
     assert.equal(ok.ok, true);
@@ -256,8 +257,8 @@ test("J2: every dispatch is the fixed compact pointer under the shared cap, reus
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder(await seed(root));
     const { workOrderRef, workOrderDigest: digest, executionIdentity } = plan;
-    assert.equal(plan.dispatchPrompt, buildDispatchPointer({ workOrderRef, workOrderDigest: digest, executionIdentity }));
-    assert.equal(plan.dispatchPrompt, `Run \`dev-loops-run scripts/github/pull-work-order.mjs ${plan.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
+    assert.equal(plan.dispatchPrompt, buildDispatchPointer({ workOrderRef, workOrderDigest: digest, executionIdentity, tmpRoot: path.join(root, "tmp") }));
+    assert.equal(plan.dispatchPrompt, `Run \`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${plan.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);
     const worst = { workOrderRef: `judge:${"o".repeat(39)}/${"r".repeat(40)}#99999:pre_approval_gate:${"f".repeat(64)}:j1790000000000-abcdef12`, workOrderDigest: "f".repeat(64), executionIdentity: "j1790000000000-abcdef12" };
     assert.ok(Buffer.byteLength(buildDispatchPointer(worst)) <= DISPATCH_POINTER_MAX_BYTES);
     assert.throws(() => buildDispatchPointer({ ...worst, executionIdentity: `${executionIdentity} and also check X` }), /EXECUTION_IDENTITY_RE/);
@@ -265,7 +266,7 @@ test("J2: every dispatch is the fixed compact pointer under the shared cap, reus
     const saved = JSON.parse(await readFile(plan.planPath, "utf8"));
     assert.equal(saved.dispatchPrompt, plan.dispatchPrompt);
     // Initial, resumed and replacement dispatches pull the same unit through the same path.
-    const args = plan.dispatchPrompt.match(/`dev-loops-run scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
+    const args = plan.dispatchPrompt.match(/`dev-loops-run --repo-root \S+ scripts\/github\/pull-work-order\.mjs ([^`]+)`/)[1];
     for (let attempt = 0; attempt < 2; attempt += 1) {
       ensureTrustConfigCheckout(root, path.resolve("scripts/github/pull-work-order.mjs"));
       const result = spawnSync("sh", ["-c", `node ${path.resolve("scripts/github/pull-work-order.mjs")} ${args}`], { cwd: root, encoding: "utf8" });

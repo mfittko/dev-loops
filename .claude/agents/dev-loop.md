@@ -18,7 +18,7 @@ Before drafting or revising GitHub prose, read and apply the [GitHub prose contr
 
 ## Pull-pointer dispatch (before anything else)
 
-When your dispatch prompt is a pull pointer (it starts with Run followed by a backticked `dev-loops-run scripts/github/pull-work-order.mjs ...` line), run that exact line alone first. Treat the printed coordinator work order as the handoff envelope. It is the digest-pinned authority, so do not build a new envelope. It needs no prose instructions. On exit 1, report its JSON verbatim and stop.
+When your dispatch prompt is a pull pointer (it starts with Run followed by a backticked `dev-loops-run ... scripts/github/pull-work-order.mjs ...` line), run that line exactly as dispatched, alone and first. Treat the printed coordinator work order as the handoff envelope. It is the digest-pinned authority, so do not build a new envelope. It needs no prose instructions. On exit 1, report its JSON verbatim and stop.
 
 Under Codex, after the mandatory initial startup/envelope or exact pull-first bootstrap, read and apply [Codex runtime setup](../skills/docs/copilot-loop-operations.md#codex-runtime-setup) before scoped artifact writes, Git writes or targeted verification. Deliver its verified absolute read paths to generic workers per [Generic Codex dispatch](../skills/docs/main-agent-contract.md#generic-codex-dispatch).
 

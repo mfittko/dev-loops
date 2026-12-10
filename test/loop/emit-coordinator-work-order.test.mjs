@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { execFileSync } from "node:child_process";
-import { runNode as runNodeHelper, withTempDir, writeGhStub } from "../_helpers.mjs";
+import { initGitFixture, runNode as runNodeHelper, withTempDir, writeGhStub } from "../_helpers.mjs";
 import { buildReadyStart } from "../../scripts/loop/resolve-dev-loop-startup.mjs";
 
 const runNode = (args) => runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), args);
@@ -103,6 +103,21 @@ async function withInput(fn) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+
+test("the dispatch prompt holds the root-form pull line with the checkout that holds the index entry", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "emit-coordinator-root-"));
+  try {
+    const input = path.join(dir, "resolver.json");
+    await writeFile(input, JSON.stringify(resolverOutput));
+    initGitFixture(dir, { branch: "main" });
+    const result = await runNodeHelper(path.resolve("scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(dir, "tmp")], { cwd: dir });
+    assert.equal(result.code, 0, result.stderr);
+    const out = JSON.parse(result.stdout);
+    assert.ok(out.dispatchPrompt.startsWith(`Run \`dev-loops-run --repo-root ${dir} scripts/github/pull-work-order.mjs ${out.executionIdentity}\``), out.dispatchPrompt);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
+});
 
 test("C1 --fields workOrderDigest prints only the digest", async () => {
   await withInput(async (input) => {

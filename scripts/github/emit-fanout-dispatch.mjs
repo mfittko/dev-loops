@@ -1036,7 +1036,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       executionIdentity: `${roundId}-u${emitted.length}`,
     };
     // An over-cap envelope or unreadable record throws to the CLI wrapper (exit 2).
-    const dispatchPrompt = buildDispatchPointer(identity);
+    const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot: path.resolve(tmpRoot) });
     try {
       await writeExecutionIndex(tmpRoot, identity);
     } catch (err) {

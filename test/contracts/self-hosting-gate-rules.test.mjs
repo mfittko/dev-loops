@@ -63,11 +63,11 @@ test("GRILL-SELF-HOST-PATH asks both self-gate questions and records a hard cut"
   assert.match(rule, /A hard-cut decision records both answers in the grill results/);
 });
 
-test("WORKTREE-SCRIPT-LAUNCHER-CWD names the --repo-root form and the bare pull line", async () => {
+test("WORKTREE-SCRIPT-LAUNCHER-CWD names the --repo-root form and exempts the dispatched pull line in its plain and root forms", async () => {
   const doc = await readRepo("skills/docs/worktree-guidance.md");
   const start = doc.indexOf("<!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->");
   const rule = collapse(doc.slice(start, doc.indexOf("\n## ", start)));
-  // The MUST headline names only the --repo-root form and the bare pull line exemption.
-  assert.ok(rule.includes("MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt and runs bare."));
-  assert.match(rule, /A dispatched pull line runs bare, exactly as dispatched, and is never prefixed with `cd`\./);
+  // The MUST headline names the --repo-root form; a dispatched pull line is exempt in its plain and root forms and runs as dispatched.
+  assert.ok(rule.includes("MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched."));
+  assert.match(rule, /A dispatched pull line runs exactly as dispatched and is never prefixed with `cd`\./);
 });
