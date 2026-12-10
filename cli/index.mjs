@@ -796,7 +796,7 @@ export function findSkewedCheckout(cwd, stderr = process.stderr) {
           const root = realpathSync(dir);
           return root === realpathSync(REPO_ROOT) ? null : { root, version };
         }
-        writeLines(stderr, [`[dev-loops] skipping ${dir}: it looks like a dev-loops checkout, but its main worktree is not one (CLI-CHECKOUT-DELEGATION).`]);
+        writeLines(stderr, [`[dev-loops] skipping ${dir}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree (CLI-CHECKOUT-DELEGATION).`]);
       } catch { /* no CLI entry: keep walking */ }
     }
     if (path.dirname(dir) === dir) return null;
