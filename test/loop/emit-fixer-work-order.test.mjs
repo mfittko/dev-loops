@@ -3,7 +3,7 @@
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, realpathSync, utimesSync } from "node:fs";
+import { chmodSync, existsSync, readFileSync, realpathSync, utimesSync } from "node:fs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { cp, link, mkdir, mkdtemp, readFile, readdir, realpath, rename, rm, symlink, writeFile } from "node:fs/promises";
 import os from "node:os";
@@ -154,7 +154,9 @@ async function withFixture(fn) {
       candidate: head,
       full: (over = {}) => emitter({ phase: "full", ...over }),
     });
-    await fn({ root, wt, head, files, emit, prepareFull });
+    // The commit `issue-1` points to: what `git rev-parse HEAD` prints in the worktree while it stays on that branch.
+    const tip = () => readFileSync(path.join(root, ".git", "refs", "heads", "issue-1"), "utf8").trim();
+    await fn({ root, wt, head, files, emit, prepareFull, tip });
   }, { prefix: "dev-loops-fixer-" });
 }
 
@@ -1897,14 +1899,14 @@ async function writeCapRoundLedgers({ root, wt, head, files }) {
   }
 }
 
-async function capRoundThenBaseMerge({ root, wt, head, files }) {
+async function capRoundThenBaseMerge({ root, wt, head, files, tip }) {
   await writeCapRoundLedgers({ root, wt, head, files });
   await writeFile(path.join(root, "main-only.md"), "main content\n");
   git(root, "add", "main-only.md");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main");
-  const merged = git(wt, "rev-parse", "HEAD");
+  const merged = tip();
   return { merged, over: { headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(head), phase: "full" } };
 }
 
@@ -1919,14 +1921,14 @@ test("ADR 0197: a base-only merge after the cap round does not consume the closu
 // Issue 2752 slice 4 (PR 3223 shape): the verdict was posted at the origin head O, whose ledger is the only one (round 1); origin/main then moved and the branch merged it into M.
 // The act list belongs to O's ledger; M has none unless `mLedger` writes one ("findings_present" or "blocked"). `side` writes the ledger at a commit that is not an ancestor of M, `criss` builds a criss-cross merge base.
 // `handEdit` adds a hand edit of a PR path after the merge (a changed PR blob); it builds no conflict hunk, and no test here claims conflict-hunk coverage.
-async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only.md", baseContent = "main content\n", handEdit = false, side = false, criss = false, ownChangeAfterMerge = false, cap = 2, mLedger = null, corruptPrior = false, mRetained = null } = {}) {
+async function verdictCarryScenario({ root, wt, files, tip }, { baseFile = "main-only.md", baseContent = "main content\n", handEdit = false, side = false, criss = false, ownChangeAfterMerge = false, cap = 2, mLedger = null, corruptPrior = false, mRetained = null } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: cap } } }));
   const medium = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
   await writeFile(files.actList, JSON.stringify([medium]));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
   git(wt, "commit", "-q", "-m", "pr change");
-  const origin = git(wt, "rev-parse", "HEAD");
+  const origin = tip();
   let ledgerHead = origin;
   if (side) {
     git(wt, "checkout", "-q", "-b", "side", "main");
@@ -1953,8 +1955,8 @@ async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only
     git(wt, "add", "-A");
     git(wt, "commit", "-q", "-m", "hand edit");
   } else git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main");
-  if (mLedger) await writeFile(path.join(dir, `draft_gate-${git(wt, "rev-parse", "HEAD")}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: git(wt, "rev-parse", "HEAD"), verdict: mLedger, loggedAt: "2026-11-03T00:00:00.000Z", findings: [medium] }));
-  if (mRetained) await writeFile(path.join(dir, `draft_gate-${git(wt, "rev-parse", "HEAD")}.round-1.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: git(wt, "rev-parse", "HEAD"), verdict: mRetained, loggedAt: "2026-11-03T00:00:00.000Z", findings: [medium] }));
+  if (mLedger) await writeFile(path.join(dir, `draft_gate-${tip()}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: tip(), verdict: mLedger, loggedAt: "2026-11-03T00:00:00.000Z", findings: [medium] }));
+  if (mRetained) await writeFile(path.join(dir, `draft_gate-${tip()}.round-1.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: tip(), verdict: mRetained, loggedAt: "2026-11-03T00:00:00.000Z", findings: [medium] }));
   if (criss) {
     git(root, "merge", "-q", "--no-ff", "--no-edit", origin);
     git(root, "update-ref", "refs/remotes/origin/main", "main");
@@ -1963,7 +1965,7 @@ async function verdictCarryScenario({ root, wt, files }, { baseFile = "main-only
     await writeFile(path.join(wt, "pr.md"), "changed pr blob\n");
     git(wt, "commit", "-q", "-am", "own change");
   }
-  const merged = git(wt, "rev-parse", "HEAD");
+  const merged = tip();
   const over = (postedAt = ledgerHead, baseRefName = "main") => ({ headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName }), fetchVerdictMarkers: verdictPostedAt(postedAt), phase: "full" });
   return { origin, merged, over };
 }
@@ -2378,7 +2380,7 @@ const pulledFull = async (fx, route) => {
 };
 // The fixer pushed its fix commit, so the live PR head is the worktree HEAD.
 const reenter = (fx, route, over = {}) => {
-  const live = git(fx.wt, "rev-parse", "HEAD");
+  const live = fx.tip();
   return fx.emit({ phase: "full", completionOnly: true, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }),
     ...(route === "THREAD" ? { actListFile: undefined, gate: undefined, threadsFile: fx.files.threads } : {}), ...over });
 };
@@ -2468,7 +2470,7 @@ test("issue 2787 C14: a descendant live head re-enters; a diverged head refuses 
     const old = await pulledFull(fx, "ACT");
     const candidate = old.workOrder.headSha;
     git(fx.wt, "commit", "-q", "--allow-empty", "-m", "ci fix");
-    const live = git(fx.wt, "rev-parse", "HEAD");
+    const live = fx.tip();
     const unit = await reenter(fx, "ACT", { headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) });
     assert.equal(unit.workOrder.headSha, live);
     assert.equal(unit.workOrder.operation, "complete");
@@ -2476,7 +2478,7 @@ test("issue 2787 C14: a descendant live head re-enters; a diverged head refuses 
     assert.equal((await pullLocal(unit, fx.wt)).status, 0);
     git(fx.wt, "reset", "-q", "--hard", `${candidate}~1`);
     git(fx.wt, "commit", "-q", "--allow-empty", "-m", "diverged");
-    const diverged = git(fx.wt, "rev-parse", "HEAD");
+    const diverged = fx.tip();
     const plan = await readFile(unit.planPath);
     await assert.rejects(reenter(fx, "ACT", { headSha: diverged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: diverged }) }), /not a descendant of the plan head/);
     assert.deepEqual(await readFile(unit.planPath), plan);
@@ -2486,7 +2488,7 @@ test("issue 2787 C14: a descendant live head re-enters; a diverged head refuses 
 test("AC1b: --completion-only after a crash before the push emits at the plan head and pins the local commit for step 1", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
-    const planHead = old.workOrder.headSha, candidate = git(fx.wt, "rev-parse", "HEAD");
+    const planHead = old.workOrder.headSha, candidate = fx.tip();
     assert.notEqual(candidate, planHead);
     const unit = await reenter(fx, "ACT", { headSha: planHead, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: planHead }) });
     assert.equal(unit.workOrder.operation, "complete");
@@ -2531,7 +2533,7 @@ test("C1: --completion-only refuses a PR head that is neither the plan head nor 
 test("AC1b: --completion-only from a checkout on another branch refuses with the worktree refusal, not the local HEAD refusal", async () => {
   await withFixture(async (fx) => {
     await pulledFull(fx, "ACT");
-    const live = git(fx.wt, "rev-parse", "HEAD");
+    const live = fx.tip();
     await assert.rejects(reenter(fx, "ACT", { cwd: fx.root, headSha: live, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: live }) }), /candidate branch, HEAD or clean committed authority changed/);
   });
 });
@@ -2539,9 +2541,9 @@ test("AC1b: --completion-only from a checkout on another branch refuses with the
 test("T8-SHELL: the complete order quotes a branch name that holds a backtick and a semicolon in the push command", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
-    const candidate = git(fx.wt, "rev-parse", "HEAD");
+    const candidate = fx.tip();
     const unit = await reenter(fx, "ACT");
-    const branch = "a`;touch${IFS}x;`";
+    const branch ="a`;touch${IFS}x;`";
     const text = renderWorkOrder({ ...unit.workOrder, candidateHead: candidate, mutationAuthority: { ...unit.workOrder.mutationAuthority, branch } });
     assert.ok(text.includes(`git push origin '${candidate}:refs/heads/${branch}'`));
     assert.equal(text.includes(`\`git push origin`), false, "the command sits in a fenced block, never in a backtick span");
@@ -2647,13 +2649,13 @@ test("an emit that reaches both baseRefName reads calls fetchPr once for them, a
 // Round 1 is ledger "d" and round 2 is the origin head O (the cap round); origin/main then moves and the branch merges it into M.
 // `mainEditsPrFile`: main also adds pr.md and the merge keeps the PR side (`-X ours`). The base delta then overlaps a PR path, so the carry seam refuses through
 // fixerEmitCarryAccepts (full_regate), while the merge stays base-only (the PR blob is identical at both heads).
-async function mergedPreApprovalScenario({ root, wt, files }, { mainEditsPrFile = false, earlierRounds = ["d".repeat(40)] } = {}) {
+async function mergedPreApprovalScenario({ root, wt, files, tip }, { mainEditsPrFile = false, earlierRounds = ["d".repeat(40)] } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { preApproval: { maxReviewRounds: 2 } } }));
   await writeFile(files.actList, JSON.stringify([withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" })]));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
   git(wt, "commit", "-q", "-m", "pr change");
-  const origin = git(wt, "rev-parse", "HEAD");
+  const origin = tip();
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
   await mkdir(dir, { recursive: true });
   for (const [i, sha] of [...earlierRounds, origin].entries()) {
@@ -2664,7 +2666,7 @@ async function mergedPreApprovalScenario({ root, wt, files }, { mainEditsPrFile 
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", ...(mainEditsPrFile ? ["-X", "ours"] : []), "-m", "merge origin/main", "origin/main");
-  const merged = git(wt, "rev-parse", "HEAD");
+  const merged = tip();
   return { origin, merged, over: (postedAt) => ({ gate: "pre_approval_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(postedAt) }) };
 }
 
@@ -2678,12 +2680,12 @@ test("a pre_approval_gate act list at a base-only merge below the cap does not r
 });
 
 // A draft_gate ledger-less base-merged head (cap 2, pre_approval cap `preApprovalCap`). The carry seam refuses (main edits pr.md and the merge keeps the PR side), so only the cap guard can read the cap-round head.
-async function mergedDraftScenario({ root, wt, files }, { preApprovalCap = 2 } = {}) {
+async function mergedDraftScenario({ root, wt, files, tip }, { preApprovalCap = 2 } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 }, preApproval: { maxReviewRounds: preApprovalCap } } }));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
   git(wt, "commit", "-q", "-m", "pr change");
-  const origin = git(wt, "rev-parse", "HEAD");
+  const origin = tip();
   const act = withFp({ ...ACT[0], severity: "medium", judgeFix: "guard the deref" });
   await writeFile(files.actList, JSON.stringify([act]));
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
@@ -2696,7 +2698,7 @@ async function mergedDraftScenario({ root, wt, files }, { preApprovalCap = 2 } =
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
-  const merged = git(wt, "rev-parse", "HEAD");
+  const merged = tip();
   return { origin, merged, over: { gate: "draft_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
 }
 
