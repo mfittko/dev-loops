@@ -642,7 +642,7 @@ function parseSuggestionBlock(recommendation) {
 
 // The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
 function renderHumanInlineText(finding, members, severity) {
-  let suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
+  const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
   const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
   // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
   const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
@@ -659,12 +659,6 @@ function renderHumanInlineText(finding, members, severity) {
     if (hasRecommendation(member)) fixes.push(humanFixSentence(member.recommendation));
   }
   for (let i = fixes.length - 1; i >= 0; i -= 1) if (fixes[i] === null) fixes.splice(i, 1);
-  // Merged members that add fixes make the primary's fix a plain sentence too, so the fixes read as one list.
-  if (suggestion !== null && fixes.length > 0) {
-    const primary = humanFixSentence(finding.recommendation);
-    if (primary !== null) fixes.unshift(primary);
-    suggestion = null;
-  }
   // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.
   const lines = [`${humanLeadLabel(severity) ?? "**Problem:**"} ${problems.join(" ")}`];
   if (codeLike) lines.push("", ...fenceCode(boundDetailsText(wrapOperatorOwnedPhrases(encodeCommentDelimiters(failingCase)), 1)));

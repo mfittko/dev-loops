@@ -852,8 +852,14 @@ test("a suggestion block is skipped when it would change the code or read as a h
   assert.doesNotMatch(oversized, /…/u, "no bare ellipsis");
   const merged = { ...anchored, recommendation: "```js\nx\n```", mergedFindings: [{ ...anchored, summary: "Other.", recommendation: "Also fix y." }] };
   const visible = humanVisible(merged);
-  assert.doesNotMatch(visible, /```suggestion/);
-  assert.match(visible, /\*\*Suggested fix:\*\* .*Also fix y\./u);
+  assert.match(visible, /\*\*Suggested fix:\*\* Also fix y\.\n```suggestion\nx\n```/u, "member sentence, then the primary block");
+  const bigCode = Array.from({ length: 30 }, (_, i) => `const value${i} = ${i} + 1000;`).join("\n");
+  assert.ok(bigCode.length > 500);
+  const big = humanVisible({ ...merged, recommendation: `\`\`\`js\n${bigCode}\n\`\`\`` });
+  assert.match(big, /\*\*Suggested fix:\*\* Also fix y\./u);
+  assert.ok(big.includes(`\`\`\`suggestion\n${bigCode}\n\`\`\``), "the primary block renders in full");
+  const ellipsisOnly = humanVisible({ ...anchored, recommendation: undefined, mergedFindings: [{ ...anchored, summary: "Other.", recommendation: `\`\`\`js\n${"x".repeat(9000)}\n\`\`\`` }] });
+  assert.doesNotMatch(ellipsisOnly, /Suggested fix/u, "an ellipsis-only member fix renders no paragraph");
 });
 
 test("a vocabulary refusal names the term and a recovery for the opener or the finding", () => {
