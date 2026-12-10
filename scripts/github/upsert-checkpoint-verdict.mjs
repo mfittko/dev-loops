@@ -65,6 +65,7 @@ import {
   renderJudgeDetail,
   renderVerdictDetailsBlock,
   renderInlineCommentBody,
+  rendersJudgeFix,
   resolveGateRound,
   REVIEW_DETAILS_CLOSE,
   REVIEW_DETAILS_OPEN,
@@ -4403,7 +4404,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       try {
         assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: "finding" });
       } catch (findingRefusal) {
-        if (hasJudgeWording(finding)) assertHumanReviewVocabulary(`${finding.judgeDetail}\n${finding.judgeFix}`, { angleNames, where, source: "judge" });
+        // A suggestion block hides the judge's fix, so only the rendered judge text is rechecked.
+        if (hasJudgeWording(finding)) assertHumanReviewVocabulary(rendersJudgeFix(finding) ? `${finding.judgeDetail}\n${finding.judgeFix}` : finding.judgeDetail, { angleNames, where, source: "judge" });
         throw findingRefusal;
       }
     }

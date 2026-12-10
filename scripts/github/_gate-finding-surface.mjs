@@ -649,6 +649,9 @@ function parseSuggestionBlock(recommendation) {
   return [`${fence}suggestion`, ...code.split(LINE_BREAK_RE), fence];
 }
 
+// True when the comment shows the judge's fix sentence; a suggestion block (built from the reviewer's recommendation) replaces it.
+export const rendersJudgeFix = (finding) => !(hasRecommendation(finding) && Number.isInteger(finding.line) && parseSuggestionBlock(finding.recommendation) !== null);
+
 // The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
 function renderHumanInlineText(finding, members, severity, judgeWording) {
   const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
