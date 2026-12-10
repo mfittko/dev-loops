@@ -51,6 +51,8 @@ then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and
 
 In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, writes the human-style opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
 
+Every command of this route runs with the round's checkout as the launcher root (`WORKTREE-SCRIPT-LAUNCHER-CWD`), also in a session of another repository.
+
 1. **Phase 1 — context-builder.** `dev-loops-run scripts/github/write-gate-context.mjs
    --repo <owner/repo> --pr <n> --gate review --head-sha <sha> --base <ref>
    [...]` — the SAME build-once neutral bundle (diff + adjacent code) draft/
@@ -75,9 +77,9 @@ In the main session this skill runs no context build, fan-out, fan-in, judge or 
    spawned via the plain Agent tool, NOT a general-purpose agent — per
    resolved dispatch unit (`resolveFanoutGroups`), each given only its
    compact `dispatchPrompt`: the one-line instruction to run
-   the pull CLI with concrete values (the line
-   `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`,
-   ADR 0115). The reviewer runs it
+   the pull CLI with concrete values (the pull line for
+   `scripts/github/pull-work-order.mjs` and the `<executionIdentity>`,
+   ADR 0115). The reviewer runs the line exactly as dispatched
    and follows the pulled work order, which references the identical neutral
    evidence and carries its angle prompts — unchanged from draft/
    pre-approval fan-out; no new reviewer angles, no bespoke review agent.
