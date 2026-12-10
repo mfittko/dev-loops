@@ -14608,14 +14608,16 @@ test("human mode: a question the judge moved from act to defer is listed with th
 });
 
 test("human mode: the rejected group is a count with its markers and no line per finding, and a bot author keeps the lines", async () => {
-  const rejected = ["The name is odd.", "The loop is slow.", "The import is unused."].map((summary) => humanAt({ summary, judgeDisposition: "reject", judgeReason: "not for this change" }));
+  // The question counts as visible by severity, so it takes the body-only track instead of the fold.
+  const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });
+  const rejected = [...["The name is odd.", "The loop is slow.", "The import is unused."].map((summary) => humanAt({ summary, judgeDisposition: "reject", judgeReason: "not for this change" })), rejectedQuestion];
   const findings = [humanAt({ severity: "high", summary: "The query skips the limit.", judgeDisposition: "act" }), ...rejected];
   let humanInner;
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
-    assert.ok(body.includes("**Rejected (3)**\n"));
+    assert.ok(body.includes("**Rejected (4)**\n"));
     for (const f of rejected) {
-      assert.match(body, new RegExp(`<!-- dev-loops:finding ${fingerprintFinding(f)} severity=medium angle=correctness round=1 -->`));
+      assert.match(body, new RegExp(`<!-- dev-loops:finding ${fingerprintFinding(f)} severity=${f.severity} angle=correctness round=1 -->`));
       assert.ok(!body.includes(f.summary), f.summary);
     }
     assert.doesNotMatch(body, /not for this change/);
@@ -14627,9 +14629,10 @@ test("human mode: the rejected group is a count with its markers and no line per
   }, { prefix: "dev-loops-upsert-human-rejected-count-" });
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
-    for (const f of rejected) assert.ok(body.includes(`**medium** (\`correctness\`): ${f.summary}`), f.summary);
-    // The field parser reads the count-only block like the mechanical body: the rejected lines are the only difference.
-    assert.deepEqual(parseGateReviewCommentBody(humanInner), parseGateReviewCommentBody(body.replace(/^- `src\/db\.mjs:2` \*\*medium\*\*.*\n/gm, "")));
+    for (const f of rejected) assert.ok(body.includes(f.summary), f.summary);
+    for (const f of rejected.slice(0, 3)) assert.ok(body.includes(`**medium** (\`correctness\`): ${f.summary}`), f.summary);
+    // A `review` body carries no evidence fields by design, so the count-only group reads as before.
+    assert.equal(parseGateReviewCommentBody(humanInner), null);
   }, { prefix: "dev-loops-upsert-bot-rejected-lines-" });
 });
 
@@ -14647,6 +14650,16 @@ test("human mode: the judge's wording shows only on the sole inline comment of i
     for (const [line, summary] of [[3, "beta"], [4, "gamma"]]) {
       assert.ok(bodyAt(line).includes(`${summary}.`) && bodyAt(line).includes("Reviewer fix text."), summary);
       assert.doesNotMatch(bodyAt(line), /Better wording/);
+    }
+  }, { prefix: "dev-loops-upsert-human-judge-wording-" });
+  // A finding without a disposition, or without a cluster id, keeps the reviewer's text.
+  await withTempDir(async (tempDir) => {
+    const noDisposition = await humanRound(tempDir, [judged({ summary: "delta", line: 2, clusterId: 0, judgeDisposition: undefined })], { judgeSpecSource: "none" });
+    const noCluster = await humanRound(tempDir, [judged({ summary: "epsilon", line: 3, clusterId: undefined })], { judgeSpecSource: "issue" });
+    for (const [{ comments }, line, summary] of [[noDisposition, 2, "delta"], [noCluster, 3, "epsilon"]]) {
+      const text = comments.find((c) => c.line === line).body;
+      assert.ok(text.includes(`${summary}.`) && text.includes("Reviewer fix text."), summary);
+      assert.doesNotMatch(text, /Better wording/);
     }
   }, { prefix: "dev-loops-upsert-human-judge-wording-" });
 });

@@ -2049,6 +2049,11 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // The clean-angle roster (`**Clean (N):**`) is sourced from `structuredFindings`
   // in BOTH paths — the ledger's own flat findings carry no angle-clean
   // concept of their own.
+  // Human mode counts every rejected finding in the Rejected group, also one that is visible by severity.
+  if (rejectedCountOnly && Array.isArray(nonLocatableFindings)) {
+    foldedFindings = [...(foldedFindings ?? []), ...nonLocatableFindings.filter((f) => f?.judgeDisposition === "reject")];
+    nonLocatableFindings = nonLocatableFindings.filter((f) => f?.judgeDisposition !== "reject");
+  }
   const hasFindingSurface = Array.isArray(nonLocatableFindings);
   if (hasFindingSurface) {
     if (Array.isArray(locatableFindings) && locatableFindings.length > 0) {
