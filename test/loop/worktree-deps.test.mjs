@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import { test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
-import { ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
+import { defaultInstallDeps, ensureDeps, refreshDepsIfChanged } from "../../scripts/loop/_worktree-deps.mjs";
 
 function setup() {
   const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-"));
@@ -14,6 +14,24 @@ function setup() {
   writeFileSync(path.join(dir, "packages", "a", "package.json"), '{"v":1}');
   return dir;
 }
+
+test("defaultInstallDeps: runs bun install --frozen-lockfile --ignore-scripts", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "worktree-deps-bin-"));
+  const record = path.join(dir, "args.txt");
+  const stub = path.join(dir, "stub-bun.sh");
+  writeFileSync(stub, `#!/bin/sh\nprintf '%s ' "$@" > "${record}"\n`);
+  chmodSync(stub, 0o755);
+  const realBin = process.env.BUN_BIN;
+  process.env.BUN_BIN = stub;
+  try {
+    assert.deepEqual(defaultInstallDeps(dir), { ok: true });
+    assert.equal(readFileSync(record, "utf8").trim(), "install --frozen-lockfile --ignore-scripts");
+  } finally {
+    if (realBin === undefined) delete process.env.BUN_BIN;
+    else process.env.BUN_BIN = realBin;
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test("refreshDepsIfChanged: editing only a workspace package.json triggers an install", () => {
   const dir = setup();

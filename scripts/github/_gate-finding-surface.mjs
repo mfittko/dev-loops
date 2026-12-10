@@ -1412,7 +1412,7 @@ export async function createGateReview({ repo, pr, headSha, body, comments, allo
     `${JSON.stringify(payload)}\n`,
   );
   try {
-    assertGhSuccess(result);
+    assertGhSuccess(result, `gh api POST repos/${repo}/pulls/${pr}/reviews`);
   } catch (error) {
     // gh prints only the top-level message to stderr; the 422 detail is in the stdout body.
     throw Object.assign(error, { stdout: result.stdout ?? "" });
@@ -1435,7 +1435,7 @@ export async function updateGateReview({ repo, pr, reviewId, body, allowedRefs }
     env,
     `${JSON.stringify({ body })}\n`,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api PUT repos/${repo}/pulls/${pr}/reviews/${reviewId}`);
   return parseReviewMutationResponse(parseJsonText(result.stdout, { label: "gh api pulls reviews (PUT)" }));
 }
 
@@ -1623,7 +1623,7 @@ export async function submitPendingReview({ repo, pr, reviewId, event, body }, {
     env,
     `${JSON.stringify(payload)}\n`,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api POST repos/${repo}/pulls/${pr}/reviews/${reviewId}/events`);
   return parseReviewMutationResponse(parseJsonText(result.stdout, { label: "gh api pulls reviews events (POST)" }));
 }
 
@@ -1640,7 +1640,7 @@ export async function discardPendingReview({ repo, pr, reviewId }, { env, ghComm
     ["api", "-X", "DELETE", `repos/${repo}/pulls/${pr}/reviews/${reviewId}`],
     env,
   );
-  assertGhSuccess(result);
+  assertGhSuccess(result, `gh api DELETE repos/${repo}/pulls/${pr}/reviews/${reviewId}`);
   return { reviewId };
 }
 

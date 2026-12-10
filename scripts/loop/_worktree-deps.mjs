@@ -4,10 +4,10 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import path from "node:path";
 
-// Fail-soft `bun install --frozen-lockfile` in a worktree without its own node_modules so it never
+// Fail-soft `bun install --frozen-lockfile --ignore-scripts` in a worktree without its own node_modules so it never
 // resolves packages from the main checkout's stale node_modules.
 export function defaultInstallDeps(cwd) {
-  const r = spawnSync(process.env.BUN_BIN || "bun", ["install", "--frozen-lockfile"], { cwd, timeout: 300000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
+  const r = spawnSync(process.env.BUN_BIN || "bun", ["install", "--frozen-lockfile", "--ignore-scripts"], { cwd, timeout: 300000, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] });
   if (r.error) return { ok: false, reason: r.error.message };
   if (r.status === null && r.signal) return { ok: false, reason: `bun install terminated by ${r.signal}` };
   return r.status === 0 ? { ok: true } : { ok: false, exitCode: r.status, reason: (r.stderr ?? "").trim().split("\n").slice(-3).join(" | ") };
@@ -65,7 +65,7 @@ export function ensureDeps(worktreePath, installDeps = defaultInstallDeps) {
       result = { ok: false, reason: err?.message ?? String(err) };
     }
     if (!result.ok) {
-      warn(`bun install --frozen-lockfile failed (continuing): ${result.reason ?? ""}`);
+      warn(`bun install --frozen-lockfile --ignore-scripts failed (continuing): ${result.reason ?? ""}`);
       return { ran: true, ...result };
     }
     if (result.ran === false) return { ran: true, ...result }; // a no-op installer leaves node_modules unchanged, so it earns no stamp

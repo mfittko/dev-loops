@@ -572,7 +572,7 @@ test("reconcile-draft-gate does not mark ready when upsert throws and the PR was
 
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
-    assert.match(JSON.parse(result.stderr).error, /gh command failed: boom/i);
+    assert.match(JSON.parse(result.stderr).error, /gh api POST repos\/owner\/repo\/pulls\/17\/reviews failed: boom/);
     assert.equal(await readGhCallCount(tempDir), 16);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
@@ -659,7 +659,7 @@ test("reconcile-draft-gate marks the PR ready again if gate-comment upsert throw
 
     assert.equal(result.code, 1);
     assert.equal(result.stdout, "");
-    assert.match(JSON.parse(result.stderr).error, /gh command failed: boom/i);
+    assert.match(JSON.parse(result.stderr).error, /gh api POST repos\/owner\/repo\/pulls\/17\/reviews failed: boom/);
     assert.equal(await readGhCallCount(tempDir), 18);
   } finally {
     await rm(tempDir, { recursive: true, force: true });
