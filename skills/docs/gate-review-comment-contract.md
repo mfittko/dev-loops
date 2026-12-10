@@ -105,7 +105,7 @@ carries both values and the reader does not see them.
 Every clean (zero-finding) angle is collapsed into one comma-joined `**Clean (N):**`
 line inside the `Details` block, never a list/table row. A finding's full text always lives in EXACTLY ONE reader-reachable
 carrier — its own inline review comment (locatable) or its own body-list bullet (non-locatable, or folded under `Details`) —
-never both, never neither, and never only the on-disk disposition ledger. The two exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
+never both, never neither, and never only the on-disk disposition ledger. The human mode (`GATE-REVIEW-SUBMIT-MODES`) adds a third exception: its visible list repeats the first sentence of a body-only finding whose full text sits in the collapsed block, and the cut remainder of a capped inline field lives only in the ledger. The two other exceptions are in `GATE-COMMENT-INLINE-LAYOUT`: a capped field keeps its text in a collapsed details block up to the per-field bound (a further cut is marked, and text past the bound lives in the ledger), and a same-defect merged comment or bullet carries its members together and renders each distinct summary once, so a non-primary member's Failing case and any repeated text live in the ledger. Budget pressure on an
 over-long round SHORTENS a body-only finding's rendered text rather than degrading it to an
 omitted-count/ledger pointer. Both tracks render at TOP LEVEL, never through the
 `--findings-summary`/`--findings-file` blockquoted continuation-line path. Verdict evidence
@@ -256,13 +256,13 @@ the review id (the CLI prints no `reason` field) and a `recovery` that names the
 
 Human-style review (part of `GATE-REVIEW-SUBMIT-MODES`): `--gate review --submit <comment|approve>
 --human-opener-file <path> --interactive-confirm` submits the own same-head pending draft in place
-(same review id, no create or discard call) with a body of two parts. The visible part is the opener
+(same review id, no create or discard call) with a body of two parts. This paragraph covers a draft without the `<!-- dev-loops:human-review -->` boundary line; a draft with that line keeps the body from the line on and takes the opener only in front of it (see the human-mode paragraph below). The visible part is the opener
 file content with trailing whitespace removed and leading indentation kept. The draft's existing body follows unchanged inside a collapsed
 `<details>` block with the summary `dev-loops review details` and a blank line after `</summary>`,
 so the gate header, head SHA, verdict, `Next action` line and every marker sit inside the block.
 A `review` verdict is never lifecycle evidence, so the kept markers stay safe. On `approve` the
 poster rewrites the `Next action` line inside the block to `**Next action:** none; the reviewer approved this PR.`
-The line stays because the review parser requires it. A body that already carries the wrapper is unwrapped first, so the block never nests.
+The line stays because the review parser requires it. For a draft without the boundary line, a body that already carries the wrapper is unwrapped first, so the block never nests.
 `--submit pending --human-opener-file <path>` (no `--interactive-confirm`) rewrites the own same-head pending draft the same way, so the operator reads the human-facing draft on GitHub before the submit.
 The pending-draft lookup reads the gate header inside the wrapper, so the rewritten draft stays the round's draft.
 A `--gate review` call with `--interactive-confirm` and no `--confirmed-preview` makes no GitHub write, whatever the `--submit` mode (`pending`, `comment`, `approve`, `request-changes` or `discard`), except that `--submit discard` with no own pending draft returns `action: "noop"` and writes nothing.
