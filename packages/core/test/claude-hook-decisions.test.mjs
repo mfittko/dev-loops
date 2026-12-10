@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine, isRootPullLineWithIndexEntry } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
@@ -1795,7 +1795,13 @@ test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an
   assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
   assert.equal(decide(layout(root)).decision, "allow");
   assert.equal(decide(layout(root, ROOT_ID, "spec-authority-verdict.json")).decision, "allow");
+  assert.equal(judgeVerdictRoot("rel/tmp/gate-judge/a/b/c/d/e.json"), null);
+  assert.equal(judgeVerdictRoot(null), null);
+  assert.equal(isRootPullLineWithIndexEntry(undefined), false);
+  writeFileSync(path.join(root, "tmp", "work-order-executions", "r1-0123abcd.json"), "{}");
   const denied = [
+    layout(root, "r1-0123abcd"), // an indexed reviewer identity, not a judge identity
+    layout(root, "notanid"), // not an execution identity
     layout(bare), // a root with no index entry for the identity
     layout(root, ROOT_ID, "notes.json"), // not a verdict file
     layout(root, "j9-0123abcd"), // another identity under the same root
