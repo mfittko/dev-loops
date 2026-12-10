@@ -1,4 +1,7 @@
 import assert from "node:assert/strict";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
 import { test } from "bun:test";
 
 import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
@@ -8,6 +11,44 @@ import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from ".
 import { DISPATCH_POINTER_MAX_BYTES, buildDispatchPointer } from "../../../scripts/github/_work-order-protocol.mjs";
 
 const TARGET = "mfittko/dev-loops";
+
+// The judge's root form of the pull line: allowed only for a safe root that holds the execution index entry.
+const ROOT_ID = "j1-0123abcd";
+const rootPull = (root, id = ROOT_ID) => `dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}`;
+const indexedRoot = (parent, name = "root") => {
+  const root = path.join(parent, name);
+  mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
+  writeFileSync(path.join(root, "tmp", "work-order-executions", `${ROOT_ID}.json`), "{}");
+  return root;
+};
+
+test("decideBashGate lets the judge run the root pull form with an index entry, and the plain line", () => {
+  const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
+  assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
+  assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
+});
+
+test("decideBashGate denies every other root pull form for the judge with JUDGE_READ_BOUNDARY", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "root-pull-"));
+  const root = indexedRoot(parent);
+  const spaced = indexedRoot(parent, "a b");
+  const bare = path.join(parent, "bare");
+  mkdirSync(bare);
+  const commands = [
+    rootPull(spaced), // a character outside the safe pattern
+    rootPull(`${root}/../root`), // a `..` segment
+    rootPull("relative/root"), // a relative root
+    rootPull(bare), // a safe root with no index entry
+    `${rootPull(root)}; id`, // chaining
+    `${rootPull(root)} > out.txt`, // redirection
+  ];
+  for (const command of commands) {
+    const d = decideBashGate({ command, agentType: "judge" });
+    assert.equal(d.decision, "deny", command);
+    assert.match(d.reason, /JUDGE_READ_BOUNDARY/);
+    assert.match(d.reason, /--repo-root <root>/);
+  }
+});
 
 // ---------------------------------------------------------------------------
 // decideBashGate

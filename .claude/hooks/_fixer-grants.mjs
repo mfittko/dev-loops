@@ -48,11 +48,12 @@ export function listCheckouts(dir) {
  * The `workOrderRef` the execution index of any checkout of `dir`'s repository holds for `executionIdentity`
  * (ADR 0267), or null for an unknown identity. Mirrors the pull's resolveExecutionIndex: null as well for an
  * identity failing EXECUTION_IDENTITY_RE and for any unreadable, malformed or conflicting entry.
+ * A `pointerRoot` replaces the checkout list with that one root (the launcher root of a dispatch pointer).
  */
-export function resolveIndexedWorkOrderRef(executionIdentity, dir) {
+export function resolveIndexedWorkOrderRef(executionIdentity, dir, pointerRoot = null) {
   if (!EXECUTION_IDENTITY_RE.test(String(executionIdentity))) return null;
   let found = null;
-  for (const { root } of listCheckouts(dir)) {
+  for (const { root } of pointerRoot ? [{ root: pointerRoot }] : listCheckouts(dir)) {
     let text;
     try {
       text = readFileSync(executionIndexPath(path.join(root, "tmp"), executionIdentity), "utf8");

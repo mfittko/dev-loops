@@ -1,0 +1,38 @@
+# 3887. The pull line may name the round's checkout as the launcher root
+
+## Status
+
+Accepted — 2026-12-10 ([issue 3887](https://github.com/mfittko/dev-loops/issues/3887))
+
+Amends [0115](./0115-dispatch-pointer-carries-the-execution-identity-alone.md) for the dispatch pointer: the pointer carries the execution identity alone, plus an optional launcher root.
+
+Amends [0267](./0267-short-dispatch-pointer-and-launcher-fixer-agent-type.md) for the hook rule that accepts only the plain pull line: the judge rule and the dispatch pointer rule also accept the root form. The fixer rule stays plain-only.
+
+Amends [0106](./0106-workers-pull-deterministic-work-orders.md) for the judge's pinned pull line: the judge may also run the root form.
+
+## Context
+
+A `dev-loop --review` round on a pull request in repository B, started from a session whose working directory is repository A, cannot run any reviewer. `pull-work-order.mjs` searches only the `tmp/` folders of the repository it runs in, and the emitter wrote the execution index under the checkout of repository B. Every pull refuses with `dispatch_reference_mismatch`.
+
+The launcher already treats `--repo-root <checkout>` as a change of the working directory, so a pull run with that option searches the round's repository and writes its receipt there. `pull-work-order.mjs` does not change.
+
+The session hooks load from the main checkout. A hook that accepts only the plain line denies the root form, so the hook must accept it before an emitter sends it (`GATE-SELF-HOST-EXPAND-CONTRACT`).
+
+## Decision
+
+- The root form of the pull line is `dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>`. The safe pattern for `<root>` is an absolute path of letters, digits and the characters `. _ / @ + -` with no `..` segment.
+- One exported function in `packages/core/src/claude/hook-decisions.mjs`, `isRootPullLineWithIndexEntry`, matches the exact line, checks the safe pattern and checks that `<root>/tmp/work-order-executions/<executionIdentity>.json` exists. The identity holds the emit time and random hex, so PR content cannot hold that file in advance. The judge rule of the Claude hook and the Pi read-only role gate both call it. Every other root form is denied with `JUDGE_READ_BOUNDARY`.
+- The agent dispatch decision accepts the pointer text with the root form when `<root>` matches the safe pattern. For a judge pointer with a root, the agent guard resolves the identity through the execution index under that root.
+- The plain pull-line pattern, `parseSanctionedPullLine` and the fixer rule stay plain-only. A root form with a fixer identity is denied with `FIXER_PULL_LINE`. The fixer's grant binding does not change.
+- Both forms stay valid after slice `emit-root`. The emitter sends the root form only when the tmp root has the base name `tmp` and the root matches the safe pattern, and sends the plain line in every other case. The plain line is the fallback of the emitter, so it is never removed. This is the answer of this record to the step of `GATE-SELF-HOST-EXPAND-CONTRACT` that drops the old shape: nothing is dropped.
+
+Rejected alternatives:
+
+- A free root for the judge, limited by the safe pattern only: a judge that follows injected text could point the launcher at an imitated dev-loops checkout inside PR content.
+- `--tmp-root` in the dispatch prompt: the pull receipt still lands under the session's repository.
+- An execution registry in a user-level state directory: new persistent state outside the repository with crash and cleanup rules.
+- The root form for the fixer: no route needs it, and it would widen the pull line that the fixer's grant binding depends on.
+
+## Consequences
+
+A review round for another repository runs from one session once slice `emit-root` lands. A checkout path outside the safe pattern keeps the plain line and keeps today's failure in a cross-repo session. The hooks carry one more accepted line shape, guarded by a file that only the emitter can create.

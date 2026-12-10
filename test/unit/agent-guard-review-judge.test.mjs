@@ -42,6 +42,30 @@ test("#3199: dev-loop judge dispatch resolving to a lifecycle gate stays denied 
   });
 });
 
+const rooted = (root, id) => `Run \`dev-loops-run --repo-root ${root} scripts/github/pull-work-order.mjs ${id}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
+const REVIEW_ID = "r1790000000000-abcdef12-u3";
+
+test("a rooted pointer: a gate-coordinator review dispatch is allowed for a safe root and denied for an unsafe one", async () => {
+  await withTempDir(async (dir) => {
+    const review = (root) => spawnGuard(dir, { agent_type: "gate-coordinator", cwd: dir, tool_input: { subagent_type: "review", prompt: rooted(root, REVIEW_ID) } });
+    assert.equal(review(dir).permissionDecision, "allow");
+    const d = review(`${dir}/a b`);
+    assert.equal(d.permissionDecision, "deny");
+    assert.match(d.permissionDecisionReason, /^GATE_DISPATCH_NOT_VERBATIM/);
+  });
+});
+
+test("a rooted judge pointer resolves its ref through the index under the root, never the session's checkouts", async () => {
+  await withTempDir(async (sessionDir) => {
+    await withTempDir(async (rootDir) => {
+      await checkout(sessionDir, "review");
+      assert.equal(runGuard(sessionDir, "dev-loops:dev-loop", rooted(rootDir, ID)).permissionDecision, "deny", "the root holds no entry");
+      await checkout(rootDir, "review");
+      assert.equal(runGuard(sessionDir, "dev-loops:dev-loop", rooted(rootDir, ID)).permissionDecision, "allow");
+    });
+  });
+});
+
 test("the main session may not dispatch a review short pointer through the Agent|Task matcher", async () => {
   // The hook never reads `tool_name`, so the Task path is real only through the matcher registration.
   for (const file of [".claude/hooks/hooks.json", ".claude/settings.json"]) {

@@ -6,6 +6,8 @@ Accepted — 2026-09-27 ([issue #2282](https://github.com/mfittko/dev-loops/issu
 
 Amends [ADR 0086](./0086-gate-fanout-reference-seeded-work-orders.md): the conductor no longer relays the emitted work order bytes to the reviewer. It keeps the rest of that decision unchanged: reference seeding, the `requiredReads` manifest, the 30 KB work-order bound and the inline invariant prefix at the head of the emitted work order. It also amends section 4 of [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md): the rule that a path-only reviewer request is non-compliant no longer holds for a compact reference that the worker verifies and pulls through the sanctioned pull CLI.
 
+Amended by [3887](./3887-pull-line-launcher-root.md): the judge's read-only boundary also allows the root form of the pull line.
+
 ## Context
 
 ADR 0086 bounded each reviewer work order, but the coordinator still copied every work order into an agent-authored tool argument. On Claude Code that relay is the coordinator's own output, so it grows with the number of units per round and with the number of rounds. The relay is also unobservable: the layout check proves that the recorded prompt matches the emitted file, never that the delivered task matches it. Judge, fixer and refiner dispatches have the same shape and the same gap.

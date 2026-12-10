@@ -1,6 +1,7 @@
 import { test } from "bun:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -57,6 +58,23 @@ test("Pi judge runs the sanctioned pull and nothing else (J7)", async () => {
   assert.deepEqual(await callAs("dev-loops:judge", PULL), { block: false });
   for (const cmd of ["rm -rf /", "bun run test", `${PULL} && ls`, `${PULL}; id`, "git diff", "cat README.md"]) {
     assert.equal((await callAs("judge", cmd)).block, true, cmd);
+  }
+});
+
+test("Pi judge and reviewer run the root pull form only when the root holds the execution index entry", async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "pi-root-pull-"));
+  try {
+    fs.mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
+    fs.writeFileSync(path.join(root, "tmp", "work-order-executions", "j1-0123abcd.json"), "{}");
+    fs.writeFileSync(path.join(root, "tmp", "work-order-executions", "r1-0123abcd.json"), "{}");
+    const line = (r, id = "j1-0123abcd") => `dev-loops-run --repo-root ${r} scripts/github/pull-work-order.mjs ${id}`;
+    assert.deepEqual(await callAs("judge", line(root)), { block: false });
+    assert.equal((await callAs("judge", line(`${root}/missing`))).block, true);
+    assert.deepEqual(await callAs("review", line(root, "r1-0123abcd")), { block: false });
+    assert.equal((await callAs("review", line(`${root}/missing`, "r1-0123abcd"))).block, true);
+    assert.equal(decideBashGate({ command: line(root), agentType: "judge" }).decision, "allow");
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true });
   }
 });
 

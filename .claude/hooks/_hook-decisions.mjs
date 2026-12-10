@@ -10,9 +10,10 @@
  * Pure and side-effect free.
  */
 
+import { existsSync } from "node:fs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE } from "./_work-order-digest.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath } from "./_work-order-digest.mjs";
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
@@ -58,6 +59,19 @@ const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
 // The one sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
 const PULL_LINE = `dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})`;
 const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^${PULL_LINE}$`);
+// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of letters, digits and `. _ / @ + -` with no `..` segment.
+const SAFE_ROOT_PATTERN = "\\/[\\w.@+\\/-]+";
+const hasDotDotSegment = (root) => root.split("/").includes("..");
+const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
+
+/**
+ * True when the exact trimmed `command` is the root form of the pull line, its root is safe and the execution
+ * index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` exists. The plain line is not matched here.
+ */
+export function isRootPullLineWithIndexEntry(command) {
+  const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
+  return Boolean(match) && !hasDotDotSegment(match[1]) && existsSync(executionIndexPath(`${match[1]}/tmp`, match[2]));
+}
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 export const isJudgeDecisionCheckLine = (command) => typeof command === "string" && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes("..");
@@ -173,11 +187,12 @@ export function decideBashGate({
     return { decision: "deny", reason: unresolve.reason };
   }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
-        "dispatched `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line, " +
+        "dispatched pull line, either `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` or " +
+        "`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>` (an absolute safe root that holds the execution index entry), run exactly as dispatched, " +
         "alone, with no chaining, redirection or substitution, or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`. Read " +
         "files with `Read` (it accepts offset and limit), or search with read-only `grep -n`, `rg -n`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
     };
@@ -641,12 +656,12 @@ const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop
 const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w.-]+#\\d+:|\\b${IDENTITY_PATTERN}\\b`);
 // The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line;
 // the identity prefix names the role.
-const DISPATCH_POINTER_RE = new RegExp(`^Run \`${PULL_LINE}\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
+const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
 const IDENTITY_PREFIX = { review: "r", judge: "j" };
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
 const isDispatchPointer = (prompt, role) => {
   const match = typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES ? DISPATCH_POINTER_RE.exec(prompt.trim()) : null;
-  return Boolean(match) && match[1][0] === IDENTITY_PREFIX[role];
+  return Boolean(match) && match.groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDotSegment(match.groups.root ?? "");
 };
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
@@ -661,7 +676,7 @@ const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
   const text = typeof prompt === "string" ? prompt : "";
   const bytes = Buffer.byteLength(text);
   const shape = DISPATCH_POINTER_RE.exec(text.trim());
-  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${shape && shape[1][0] === IDENTITY_PREFIX[role] ? "match" : "no match"}`];
+  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${shape && shape.groups.id[0] === IDENTITY_PREFIX[role] ? "match" : "no match"}`];
   if (role === "judge") {
     const gate = typeof judgeWorkOrderRef === "string" ? /^judge:[^ ]+#\d+:([a-z_]+):/.exec(judgeWorkOrderRef)?.[1] : null;
     parts.push(gate ? `execution index resolved to gate ${gate}` : "execution identity not resolved through the execution index");
