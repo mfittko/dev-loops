@@ -621,6 +621,12 @@ const humanSentence = (text, cap) => {
   return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
 };
 
+// A fix sentence, or null when the cap leaves only the ellipsis (an oversized fenced block collapses to one code span with no cut point).
+const humanFixSentence = (text) => {
+  const sentence = humanSentence(text, RECOMMENDATION_CAP);
+  return sentence === "…" ? null : sentence;
+};
+
 // A recommendation that is exactly one fenced code block replaces the anchored line: its content as a suggestion block, else null.
 function parseSuggestionBlock(recommendation) {
   const match = /^(([`~])\2{2,})[^\n]*\n([\s\S]*?)\n?\1\2*[ \t]*$/.exec(String(recommendation).trim());
@@ -642,7 +648,7 @@ function renderHumanInlineText(finding, members, severity) {
   const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
   const problems = [humanSentence(stripHumanLead(finding.summary), PROBLEM_CAP)];
   if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
-  const fixes = hasRecommendation(finding) && suggestion === null ? [humanSentence(finding.recommendation, RECOMMENDATION_CAP)] : [];
+  const fixes = hasRecommendation(finding) && suggestion === null ? [humanFixSentence(finding.recommendation)] : [];
   // A defectKey merge can join different summaries: each further member adds its own problem and fix.
   const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
   for (const member of members) {
@@ -650,11 +656,13 @@ function renderHumanInlineText(finding, members, severity) {
     if (renderedSummaries.has(normalized)) continue;
     renderedSummaries.add(normalized);
     problems.push(humanSentence(stripHumanLead(member.summary), PROBLEM_CAP));
-    if (hasRecommendation(member)) fixes.push(humanSentence(member.recommendation, RECOMMENDATION_CAP));
+    if (hasRecommendation(member)) fixes.push(humanFixSentence(member.recommendation));
   }
+  for (let i = fixes.length - 1; i >= 0; i -= 1) if (fixes[i] === null) fixes.splice(i, 1);
   // Merged members that add fixes make the primary's fix a plain sentence too, so the fixes read as one list.
   if (suggestion !== null && fixes.length > 0) {
-    fixes.unshift(humanSentence(finding.recommendation, RECOMMENDATION_CAP));
+    const primary = humanFixSentence(finding.recommendation);
+    if (primary !== null) fixes.unshift(primary);
     suggestion = null;
   }
   // An unknown severity keeps the Problem label so the escaped summary never starts at column 0.

@@ -848,7 +848,8 @@ test("a suggestion block is skipped when it would change the code or read as a h
   assert.match(plain("```md\n**high** · a · judge: act\n```"), /\n\n\*\*Suggested fix:\*\* \S/u);
   const oversized = plain(`\`\`\`js\n${"x".repeat(9000)}\n\`\`\``);
   assert.doesNotMatch(oversized, /```suggestion/, "an oversized block");
-  assert.match(oversized, /\*\*Suggested fix:\*\* \S/u);
+  assert.doesNotMatch(oversized, /Suggested fix/u, "no empty Suggested fix paragraph");
+  assert.doesNotMatch(oversized, /…/u, "no bare ellipsis");
   const merged = { ...anchored, recommendation: "```js\nx\n```", mergedFindings: [{ ...anchored, summary: "Other.", recommendation: "Also fix y." }] };
   const visible = humanVisible(merged);
   assert.doesNotMatch(visible, /```suggestion/);
