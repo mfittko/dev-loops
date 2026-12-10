@@ -14674,6 +14674,25 @@ test("human mode: the judge's wording shows only on the sole inline comment of i
   }, { prefix: "dev-loops-upsert-human-judge-wording-" });
 });
 
+test("human mode: a refused word gets the recovery for the text that holds it", async () => {
+  const judged = (extra) => humanAt({ judgeDisposition: "act", judgeDetail: "Better wording.", judgeFix: "Better fix text.", summary: "alpha", line: 2, clusterId: 0, ...extra });
+  const recoveryOf = async (finding) => {
+    let error;
+    await withTempDir(async (tempDir) => {
+      const round = await postHumanRound(tempDir, [finding], { judgeSpecSource: "issue", post: false });
+      try { await round.run(); } catch (e) { error = e; }
+    }, { prefix: "dev-loops-upsert-human-judge-recovery-" });
+    assert.ok(error, "expected a refusal");
+    return error.recovery;
+  };
+  // A word in the reviewer's failing case, shown beside the judge's wording, needs the finding recovery.
+  assert.match(await recoveryOf(judged({ failingCase: "the retry round never ends" })), /^reword the named finding, rewrite/);
+  // A word in the judge's detail needs the verdict-text recovery.
+  assert.match(await recoveryOf(judged({ judgeDetail: "The retry round never ends." })), /^reword the detail and fix text of the named finding in the judge verdict artifact/);
+  // Blank judge text renders the reviewer's text, so a word there needs the finding recovery.
+  assert.match(await recoveryOf(judged({ judgeDetail: " ", summary: "the retry round never ends" })), /^reword the named finding, rewrite/);
+});
+
 test("a bot-author pending round keeps the mechanical body and the header-first inline layout", async () => {
   await withTempDir(async (tempDir) => {
     const { body, comments } = await humanRound(tempDir, HUMAN_ROUND_UNJUDGED, { judgeSpecSource: "none", author: { login: "copilot", is_bot: true } });

@@ -4386,7 +4386,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   const hasJudgeWording = (finding) => Boolean(humanMode) && Number.isInteger(finding.clusterId)
     && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
-    && inlineClusterComments.get(finding.clusterId) === 1;
+    && inlineClusterComments.get(finding.clusterId) === 1
+    && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
   const renderInline = (finding) => renderInlineCommentBody(finding, {
     round: findingSurface.round,
     humanLead: Boolean(humanMode),
@@ -4397,7 +4398,9 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: hasJudgeWording(finding) ? "judge" : "finding" });
+      // The recovery follows the text that holds the word: the judge's detail and fix first, then the whole comment (which also shows reviewer text).
+      if (hasJudgeWording(finding)) assertHumanReviewVocabulary(`${finding.judgeDetail}\n${finding.judgeFix}`, { angleNames, where, source: "judge" });
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: "finding" });
     }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
