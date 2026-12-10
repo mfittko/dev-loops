@@ -7,10 +7,10 @@
  * decisions here makes the deny/allow boundary fully unit-testable without spawning hooks, and
  * keeps the Claude-specific stdin/stdout IO at the edge.
  *
- * Pure and side-effect free.
+ * The deciders are side-effect free; they read the file system only to check that a work-order execution index entry is a regular file.
  */
 
-import { existsSync } from "node:fs";
+import { statSync } from "node:fs";
 import { resolveRunId } from "./_run-context.mjs";
 import { isUnderWorktreePath } from "./_worktree-guard.mjs";
 import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath } from "./_work-order-digest.mjs";
@@ -65,13 +65,22 @@ const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
 const hasDotDotSegment = (root) => root.split("/").includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
+// True only for a regular file; a directory, a missing path or any stat error is absent.
+function isFile(path) {
+  try {
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
 /**
  * True when the exact trimmed `command` is the root form of the pull line, its root is safe and the execution
  * index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` exists. The plain line is not matched here.
  */
 export function isRootPullLineWithIndexEntry(command) {
   const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
-  return Boolean(match) && !hasDotDotSegment(match[1]) && existsSync(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  return Boolean(match) && !hasDotDotSegment(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
 }
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
@@ -346,7 +355,7 @@ function isEmitterLayoutVerdict(targetPath) {
   const identity = parts.at(-2);
   return !parts.some((s) => s === "" || s === "." || s === "..") && JUDGE_VERDICT_FILES.has(parts.at(-1))
     && EXECUTION_IDENTITY_RE.test(identity) && identity[0] === IDENTITY_PREFIX.judge
-    && existsSync(executionIndexPath(`${root}/tmp`, identity));
+    && isFile(executionIndexPath(`${root}/tmp`, identity));
 }
 
 /**

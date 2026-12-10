@@ -36,7 +36,10 @@ test("decideBashGate denies every other root pull form for the judge with JUDGE_
   const spaced = indexedRoot(parent, "a b");
   const bare = path.join(parent, "bare");
   mkdirSync(bare);
+  const dirEntry = path.join(parent, "dirEntry");
+  mkdirSync(path.join(dirEntry, "tmp", "work-order-executions", `${ROOT_ID}.json`), { recursive: true });
   const commands = [
+    rootPull(dirEntry), // the index entry path is a directory
     rootPull(spaced), // a character outside the safe pattern
     rootPull(`${root}/../root`), // a `..` segment
     rootPull("relative/root"), // a relative root

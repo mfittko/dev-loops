@@ -55,6 +55,17 @@ test("a rooted pointer: a gate-coordinator review dispatch is allowed for a safe
   });
 });
 
+test("a pointer with a relative root or a root with a .. segment is not a sanctioned pointer", async () => {
+  await withTempDir(async (dir) => {
+    const review = (root) => spawnGuard(dir, { agent_type: "gate-coordinator", cwd: dir, tool_input: { subagent_type: "review", prompt: rooted(root, REVIEW_ID) } });
+    for (const root of ["tmp/x", `${dir}/../x`]) {
+      const d = review(root);
+      assert.equal(d.permissionDecision, "deny", root);
+      assert.match(d.permissionDecisionReason, /^GATE_DISPATCH_NOT_VERBATIM/);
+    }
+  });
+});
+
 test("a rooted judge pointer resolves its ref through the index under the root, never the session's checkouts", async () => {
   await withTempDir(async (sessionDir) => {
     await withTempDir(async (rootDir) => {
