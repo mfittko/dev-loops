@@ -496,7 +496,7 @@
     {
       "id": "GATE-EXEC-OPERATOR-FOCUS",
       "enforcement": "runtime",
-      "enforcementNote": "Enforced by _fixer-admission.mjs (called by emit-fixer-work-order.mjs: item validation, the fingerprint and thread binding, and the round-ledger bind of an unlisted focus fingerprint that refuses an empty act list with no bound finding), check-operator-focus.mjs (the pre-dispatch reader check), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-coordinator-contract.md owns the clauses"
+      "enforcementNote": "Enforced by emit-fixer-work-order.mjs (item validation through readOperatorFocusFile in _operator-focus.mjs) and by _fixer-admission.mjs (called by emit-fixer-work-order.mjs: the source checks, the fingerprint and thread binding, and the round-ledger bind of an unlisted focus fingerprint that refuses an empty act list with no bound finding), check-operator-focus.mjs (the pre-dispatch reader check), emit-fanout-dispatch.mjs and emit-judge-work-order.mjs; the rule body in gate-coordinator-contract.md owns the clauses"
     },
     {
       "id": "GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE",

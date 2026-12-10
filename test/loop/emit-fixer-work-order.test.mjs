@@ -130,7 +130,8 @@ async function buildFixture(dir) {
     initialHistory.ready ??= (async () => {
       initialHistory.root = await mkdtemp(path.join(path.dirname(dir), "emitter-initial-history-"));
       const seed = initialHistory.root;
-      git(seed, "init", "-q", "-b", "main");
+      // tip() and the hand-written worktree below assume the files ref layout.
+      execFileSync("git", ["init", "-q", "-b", "main"], { cwd: seed, env: { ...gitFreeEnv(), GIT_DEFAULT_REF_FORMAT: "files" } });
       git(seed, "config", "user.email", "t@example.com");
       git(seed, "config", "user.name", "T");
       await writeFile(path.join(seed, ".gitignore"), "tmp/\n");
@@ -1918,13 +1919,18 @@ async function writeCapRoundLedgers({ root, wt, head, files }) {
   }
 }
 
-async function capRoundThenBaseMerge({ root, wt, head, files, tip }) {
+async function capRoundThenBaseMerge({ root, wt, head, files, tip }, { ownChangeAfterMerge = false } = {}) {
   await writeCapRoundLedgers({ root, wt, head, files });
   await writeFile(path.join(root, "main-only.md"), "main content\n");
   git(root, "add", "main-only.md");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
   git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main");
+  if (ownChangeAfterMerge) {
+    await writeFile(path.join(wt, "own.md"), "own change\n");
+    git(wt, "add", "own.md");
+    git(wt, "commit", "-q", "-m", "own change");
+  }
   const merged = tip();
   return { merged, over: { headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(head), phase: "full" } };
 }
@@ -1934,6 +1940,13 @@ test("ADR 0197: a base-only merge after the cap round does not consume the closu
     const { over } = await capRoundThenBaseMerge(fx);
     const result = await fx.emit(over);
     assert.equal(result.workOrder.source, "act-list");
+  });
+});
+
+test("ADR 0197: a PR-own change after the cap round keeps the round_cap_reached refusal", async () => {
+  await withFixture(async (fx) => {
+    const { over } = await capRoundThenBaseMerge(fx, { ownChangeAfterMerge: true });
+    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached");
   });
 });
 
@@ -2560,7 +2573,7 @@ test("T8-SHELL: the complete order quotes a branch name that holds a backtick an
     const old = await pulledFull(fx, "ACT");
     const candidate = fx.tip();
     const unit = await reenter(fx, "ACT");
-    const branch ="a`;touch${IFS}x;`";
+    const branch = "a`;touch${IFS}x;`";
     const text = renderWorkOrder({ ...unit.workOrder, candidateHead: candidate, mutationAuthority: { ...unit.workOrder.mutationAuthority, branch } });
     assert.ok(text.includes(`git push origin '${candidate}:refs/heads/${branch}'`));
     assert.equal(text.includes(`\`git push origin`), false, "the command sits in a fenced block, never in a backtick span");
@@ -2695,7 +2708,9 @@ test("a pre_approval_gate act list at a base-only merge below the cap does not r
 });
 
 // A draft_gate ledger-less base-merged head (cap 2, pre_approval cap `preApprovalCap`). The carry seam refuses (main edits pr.md and the merge keeps the PR side), so only the cap guard can read the cap-round head.
-async function mergedDraftScenario({ root, wt, files, tip }, { preApprovalCap = 2 } = {}) {
+// `conflicted`: the merge of origin/main conflicts on pr.md and is resolved by hand, so it is no base-only merge (isBaseOnlyMergeSince refuses) but still a merges-only round.
+// `earlierRounds`: extra closed rounds before the cap round, which put the round past the cap.
+async function mergedDraftScenario({ root, wt, files, tip }, { preApprovalCap = 2, conflicted = false, earlierRounds = [] } = {}) {
   await writeFile(path.join(wt, ".devloops.json"), JSON.stringify({ version: 1, gates: { draft: { maxReviewRounds: 2 }, preApproval: { maxReviewRounds: preApprovalCap } } }));
   await writeFile(path.join(wt, "pr.md"), "pr content\n");
   git(wt, "add", "pr.md");
@@ -2705,14 +2720,19 @@ async function mergedDraftScenario({ root, wt, files, tip }, { preApprovalCap = 
   await writeFile(files.actList, JSON.stringify([act]));
   const dir = path.join(root, "tmp", "gate-findings", "o-r", `pr-${PR}`);
   await mkdir(dir, { recursive: true });
-  for (const [i, sha] of ["d".repeat(40), origin].entries()) {
+  for (const [i, sha] of [...earlierRounds, "d".repeat(40), origin].entries()) {
     await writeFile(path.join(dir, `draft_gate-${sha}.json`), JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: sha, verdict: "findings_present", loggedAt: `2026-11-0${i + 1}T00:00:00.000Z`, findings: sha === origin ? [act] : [] }));
   }
   await writeFile(path.join(root, "pr.md"), "main content\n");
   git(root, "add", "-A");
   git(root, "commit", "-q", "-m", "main moves");
   git(root, "update-ref", "refs/remotes/origin/main", "main");
-  git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
+  if (conflicted) {
+    assert.throws(() => git(wt, "merge", "-q", "--no-ff", "-m", "merge origin/main", "origin/main"), "the merge conflicts on pr.md");
+    await writeFile(path.join(wt, "pr.md"), "resolved content\n");
+    git(wt, "add", "pr.md");
+    git(wt, "commit", "-q", "--no-edit");
+  } else git(wt, "merge", "-q", "--no-ff", "-X", "ours", "-m", "merge origin/main", "origin/main");
   const merged = tip();
   return { origin, merged, over: { gate: "draft_gate", phase: "full", headSha: merged, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: merged, baseRefName: "main" }), fetchVerdictMarkers: verdictPostedAt(origin) } };
 }
@@ -2725,6 +2745,18 @@ test("a draft_gate act list at a ledgerless base-merged head reads the cap-round
     const fetchVerdictMarkers = (a) => { probed.push(a.headSha); return over.fetchVerdictMarkers(a); };
     assert.equal((await fx.emit({ ...over, fetchVerdictMarkers })).workOrder.source, "act-list");
     assert.equal(probed[1], origin, "the cap guard reads the verdict at the cap-round head under the draft cap of 2 (the pre_approval cap of 3 would not)");
+  });
+});
+
+// Issue 3691: a conflicted merge after a decided draft_gate round past the cap is a merges-only round, so the emitter reads the cap-round ledger and the focus decisions bind to its act list.
+test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the cap writes a work order with a decision per fingerprint, and refuses round_cap_reached without one", async () => {
+  await withFixture(async (fx) => {
+    const { over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
+    const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
+    const focusFile = path.join(fx.root, "tmp", "focus.json");
+    await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
+    assert.equal((await fx.emit({ ...over, operatorFocusFile: focusFile })).workOrder.source, "act-list");
   });
 });
 

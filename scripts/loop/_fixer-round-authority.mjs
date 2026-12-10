@@ -20,7 +20,7 @@ async function readCapRoundLedger(ledgerFile, probeHead, gate, io) {
 
 /**
  * Readers: `ledgerPath(head)`,`ledgerFileExists(file)`, `rawLedgerExists(head)` (the ledger path built from the raw tmp root), `carryOriginHead()`, `baseMergeCapHead()`, `readVerdictMarkers(head)`, `readBaseRefName()`,
- * `maxReviewRounds()`, `countCapRounds({ head, prBase, readPrBase })`, `resolveDraftRoundCap({ head, prBase, readPrBase })` (-> { lowFixCapped, round, cap }; `readPrBase` is read after the repo root resolves),
+ * `maxReviewRounds()`, `countCapRounds({ head, readPrBase })`, `resolveDraftRoundCap({ head, prBase, readPrBase })` (-> { lowFixCapped, round, cap }; `readPrBase` is read after the repo root resolves),
  * `readClosedPriorRoundLogs({ onUnreadable })`, `effectiveRounds(closed, prBase)`, `isBaseOnlyMergeSince({ fromHead, baseRefName })`,
  * `readFindingsLedger(file, errorFactory)` (the ledger's { findings }) and `missingCapLedgerRefusal(probeHead)` (undefined when the head is the round being posted, else the refusal suffix).
  * The cap-round ledger findings come from one read: a missing ledger skips only the round being posted, an unreadable one fails closed with round_cap_reached.

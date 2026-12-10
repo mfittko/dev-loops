@@ -138,6 +138,12 @@ test("a ledger-less head follows the carry origin first and the base-merge cap h
   assert.deepEqual(await decideFixerRoundAuthority(args({ gate: "pre_approval_gate" }), neither), { capRoundHead: HEAD });
 });
 
+test("a ledger-less pre_approval_gate head under an accepted carry seam is counted at the carry origin head, under a cap above 0", async () => {
+  const io = makeIo({ files: [], carry: ORIGIN, rounds: 1, cap: 2 });
+  assert.deepEqual(await decideFixerRoundAuthority(args(PRE), io), { capRoundHead: ORIGIN });
+  assert.ok(io.ev.includes(`count ${ORIGIN}`) && !io.ev.includes(`count ${HEAD}`));
+});
+
 test("a blocked verdict is read at the carry origin head of a ledger-less head", async () => {
   const io = makeIo({ files: [], carry: ORIGIN, markers: { draft_gate: { blockedBy: ["ci"] } } });
   const error = await catches(decideFixerRoundAuthority(args(), io));
@@ -465,6 +471,10 @@ test("the base-only merge check never runs when the head has a raw ledger or the
   const raw = MERGED({ raw: [HEAD] });
   await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), raw);
   assert.ok(!raw.ev.some((e) => e.startsWith("closed onUnreadable")) && !raw.ev.some((e) => e.startsWith("baseOnly")));
+  // The carry half: the seam counts the round at ORIGIN (cap+1), so the base-only rewrite must not reinterpret it.
+  const carried = makeIo({ files: [], carry: ORIGIN, rounds: 3, cap: 2, resolve: () => ({ lowFixCapped: false, round: 3, cap: 2 }), baseOnly: true });
+  assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), carried), { capRoundHead: ORIGIN });
+  assert.ok(!carried.ev.some((e) => e.startsWith("baseOnly")), "the carry seam counted the round: no base-only read");
 });
 
 test("an earlier base-merge-forced round is dropped from the raw count of a ledger-less head before the cap+1 test", async () => {

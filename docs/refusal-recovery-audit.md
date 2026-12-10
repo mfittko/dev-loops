@@ -173,7 +173,7 @@ One row per refusal site (line numbers drift; the baseline counts per file). The
 | `scripts/loop/detect-tracker-first-loop-state.mjs:95` | MISSING |
 | `scripts/loop/docs-grill-contract.mjs:46` | MISSING |
 | `scripts/loop/emit-coordinator-work-order.mjs:192` | MISSING |
-| `scripts/loop/emit-fixer-work-order.mjs:830` | MISSING |
+| `scripts/loop/emit-fixer-work-order.mjs:836` | MISSING |
 | `scripts/loop/emit-judge-work-order.mjs:437` | MISSING |
 | `scripts/loop/emit-judge-work-order.mjs:451` | MISSING |
 | `scripts/loop/ensure-worktree.mjs:547` | MISSING |

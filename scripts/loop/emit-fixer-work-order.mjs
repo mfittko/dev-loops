@@ -533,7 +533,7 @@ async function emitPlan({
     readBaseRefName: async () => (await memoFetchBase())?.baseRefName,
     maxReviewRounds: () => resolveGateConfig(config, mapGateToConfigKey(gate)).maxReviewRounds,
     rawLedgerExists: (head) => existsSync(path.resolve(resolveRepoRoot(cwd), buildLogPath({ repo, pr, gate, headSha: head, tmpRoot }))),
-    countCapRounds: async ({ head, prBase, readPrBase }) => countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
+    countCapRounds: async ({ head, readPrBase }) => countCapRounds({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : undefined }),
     resolveDraftRoundCap: async ({ head, prBase, readPrBase }) => resolveDraftRoundCap({ repo, pr, gate, headSha: head, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), prBase: readPrBase ? await readPrBase() : prBase }),
     readClosedPriorRoundLogs: ({ onUnreadable }) => readClosedPriorRoundLogs({ repo, pr, gate, headSha, tmpRoot }, { repoRoot: resolveRepoRoot(cwd), ...(onUnreadable ? { onUnreadable } : {}) }),
     effectiveRounds: (closed, prBase) => effectiveRounds(closed, { prBase, repoRoot: resolveRepoRoot(cwd) }),
