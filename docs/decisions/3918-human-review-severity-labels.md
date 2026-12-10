@@ -6,7 +6,7 @@ Accepted, 2026-12-10 ([issue 3918](https://github.com/mfittko/dev-loops/issues/3
 
 Amends [ADR 3911](./3911-human-review-render.md) for decision 2 (the inline labels, the severity emoji and the source of the problem and fix text) and decision 3 (the list item text, the place of a question and the rejected group of the collapsed block). Every other decision of that record stays in force, and that record changes only inside its `Status` section.
 
-Amended by [ADR 3936](./3936-human-review-rejected-list.md) for decision 6: the `Rejected` group of the collapsed block lists every rejected finding again.
+Amended by [ADR 3936](./3936-human-review-rejected-list.md) for decision 6 (the `Rejected` group of the collapsed block lists every rejected finding) and decision 7 (a rejected review-run finding shows no text in the visible part only). Every other decision of this record stays in force.
 
 The author read of [ADR 3878](./3878-review-submit-command-and-author-default.md), the confirm and preview rules of [ADR 0054](./0054-provable-interactivity-review-submit-modes.md) and the `gate-evidence` filter of [ADR 3905](./3905-human-review-pending-opener.md) stay unchanged.
 

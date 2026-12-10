@@ -2050,7 +2050,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // in BOTH paths — the ledger's own flat findings carry no angle-clean
   // concept of their own.
   // Human mode folds every rejected finding into the collapsed block, also one that is visible by severity.
-  if (foldRejected &&Array.isArray(nonLocatableFindings)) {
+  if (foldRejected && Array.isArray(nonLocatableFindings)) {
     foldedFindings = [...(foldedFindings ?? []), ...nonLocatableFindings.filter((f) => f?.judgeDisposition === "reject")];
     nonLocatableFindings = nonLocatableFindings.filter((f) => f?.judgeDisposition !== "reject");
   }

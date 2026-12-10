@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-10 ([issue 3936](https://github.com/mfittko/dev-loops/issues/3936)).
 
-Amends [ADR 3918](./3918-human-review-severity-labels.md) for decision 6 (the `Rejected` group of the collapsed block). Every other decision of that record stays in force, and that record changes only inside its `Status` section.
+Amends [ADR 3918](./3918-human-review-severity-labels.md) for decision 6 (the `Rejected` group of the collapsed block) and for the rejected-text sentence of decision 7 ("A review-run finding that arrives anyway and is rejected shows no text", repeated in its Consequences): that sentence now holds for the visible part only, and the collapsed block lists the rejected finding with its text. Every other decision of that record stays in force, and that record changes only inside its `Status` section.
 
 ## Context
 
