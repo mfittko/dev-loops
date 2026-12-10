@@ -1983,7 +1983,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, rejectedCountOnly = false }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, foldRejected = false }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2049,8 +2049,8 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
   // The clean-angle roster (`**Clean (N):**`) is sourced from `structuredFindings`
   // in BOTH paths — the ledger's own flat findings carry no angle-clean
   // concept of their own.
-  // Human mode counts every rejected finding in the Rejected group, also one that is visible by severity.
-  if (rejectedCountOnly && Array.isArray(nonLocatableFindings)) {
+  // Human mode folds every rejected finding into the collapsed block, also one that is visible by severity.
+  if (foldRejected &&Array.isArray(nonLocatableFindings)) {
     foldedFindings = [...(foldedFindings ?? []), ...nonLocatableFindings.filter((f) => f?.judgeDisposition === "reject")];
     nonLocatableFindings = nonLocatableFindings.filter((f) => f?.judgeDisposition !== "reject");
   }
@@ -2083,7 +2083,6 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
       cleanRosterLine: angles ? renderCleanRosterLine(angles) : null,
       round,
       pr,
-      rejectedCountOnly,
     });
     if (detailsBlock) lines.push("", detailsBlock);
   } else if (angles) {
@@ -4359,7 +4358,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     converged: convergedMarker,
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
-    rejectedCountOnly: Boolean(humanMode),
+    foldRejected: Boolean(humanMode),
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
