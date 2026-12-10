@@ -33,6 +33,14 @@ test("reviewer style rule states the seven output rules and references the deslo
   assert.ok(fs.existsSync(path.join(repoRoot, "skills/docs/ab-contrast-deslop-step.md")));
 });
 
+test("reviewer style rule holds the two review gate items", () => {
+  const block = ruleBlock(read("skills/docs/gate-review-comment-contract.md"), "GATE-COMMENT-REVIEWER-STYLE");
+  assertClaims(block, [
+    ["`review` gate", "an angle other than `gate-evidence`", "reports no finding about the review run itself"],
+    ["`review` gate", "exactly one fenced code block", "replaces only the anchored line"],
+  ], "review gate reviewer items");
+});
+
 test("the reviewer agent points at the style rule", () => {
   assert.match(read("agents/review.agent.md"), /GATE-COMMENT-REVIEWER-STYLE/);
 });

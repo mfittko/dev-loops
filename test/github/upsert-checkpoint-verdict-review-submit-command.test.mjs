@@ -128,7 +128,7 @@ test("a pending post posts human-lead inline comments for a human author and for
       const result = JSON.parse(await runMain(reviewArgs(await writeInlineLedger(dir), "pending"), makeRunChild({ posted, calls, author })));
       const bodies = inlineBodies(posted);
       assert.equal(bodies.length, 1);
-      assert.match(bodies[0], /-->\n\*\*suggestion:\*\* an inline finding\.$/);
+      assert.match(bodies[0], /-->\n🟠 \*\*Medium:\*\* an inline finding\.$/);
       assert.equal(calls.filter((c) => c.includes("--json author")).length, 1);
       assert.ok(result.submitCommand.endsWith(humanTail(result.openerPath)));
     }, { prefix: "dev-loops-submit-cmd-lead-" });
@@ -258,8 +258,8 @@ test("a pending opener, a changed opener and an approve submit keep both visible
       assert.ok(body.startsWith(`${opener}\n\n<!-- dev-loops:human-review -->\n`), body);
       assert.equal(body.split(opener).length - 1, 1, "one opener");
       const visible = body.slice(0, body.indexOf("<details>"));
-      assert.match(visible, /\*\*A few more things\*\*\n\n- \*\*suggestion:\*\* Fix the cache key\.\n/);
-      assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- \*\*nit:\*\* Rename the helper\.\n/);
+      assert.match(visible, /\*\*A few more things\*\*\n\n- 🟠 \*\*Medium:\*\* Fix the cache key\.\n/);
+      assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- 🟡 \*\*Low:\*\* Rename the helper\.\n/);
       assert.equal(body.split("<summary>dev-loops review details</summary>").length - 1, 1);
       assert.ok(body.endsWith("\n\n</details>\n"));
     };

@@ -1306,7 +1306,17 @@ function renderSiblingSweepSection() {
  * @param {string} headSha
  * @returns {string[]} lines to push (the caller pushes its own leading blank line)
  */
-function renderValidationResultsSection(validationResultsPath, headSha) {
+function renderValidationResultsSection(validationResultsPath, headSha, gate) {
+  // The review gate never dispatches gate-evidence, so no reviewer there reports the record.
+  const closing = gate === "review"
+    ? [
+      `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, raise no finding`,
+      "about it and do not substitute your own run.",
+    ]
+    : [
+      `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, say so`,
+      "as a gate-evidence finding instead of substituting your own run.",
+    ];
   return [
     "## Validation results at this head",
     "",
@@ -1322,8 +1332,7 @@ function renderValidationResultsSection(validationResultsPath, headSha) {
     "is its evidence, so it satisfies gate evidence. A record with `status: \"not_configured\"` means validation",
     "not performed: the repo configures no validation and the head has no CI checks. It is nonblocking and never a",
     "pass. Report its `warning` once as a note and raise no gate-evidence finding for it. If the record",
-    `is absent, unreadable, incomplete, or stamped with a head SHA other than ${headSha}, say so`,
-    "as a gate-evidence finding instead of substituting your own run.",
+    ...closing,
   ];
 }
 
@@ -1605,7 +1614,7 @@ export function renderBriefingEvidence({
     : "";
   if (trimmedValidationResultsPath.length > 0) {
     lines.push("");
-    for (const line of renderValidationResultsSection(trimmedValidationResultsPath, headSha)) lines.push(line);
+    for (const line of renderValidationResultsSection(trimmedValidationResultsPath, headSha, gate)) lines.push(line);
   }
 
   return { text: lines.join("\n") + "\n", prefixMode, diffBytes };
@@ -1720,7 +1729,7 @@ export function renderScopedBriefingVariant(scope, {
     : "";
   if (trimmedValidationResultsPath.length > 0) {
     lines.push("");
-    for (const line of renderValidationResultsSection(trimmedValidationResultsPath, headSha)) lines.push(line);
+    for (const line of renderValidationResultsSection(trimmedValidationResultsPath, headSha, gate)) lines.push(line);
   }
 
   return { text: lines.join("\n") + "\n" };
