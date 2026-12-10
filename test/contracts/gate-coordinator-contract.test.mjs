@@ -251,6 +251,22 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
 });
 
+test("the review skill's coordinator rewrites the pending draft with the opener before it hands back (issue 3934)", async () => {
+  const content = (await readRepo("skills/review/SKILL.md")).replace(/\s+/g, " ");
+  const start = content.indexOf("**Coordinator hand-back:**");
+  assert.ok(start !== -1);
+  const bullet = content.slice(start, content.indexOf("- **`--auto`/headless:**", start));
+  assert.ok(bullet.includes("reruns the first post's command with `--human-opener-file <openerPath>` added"));
+  assert.ok(bullet.includes("hands back only after that call succeeds"));
+  assert.ok(bullet.includes("The pending draft carries the opener."));
+  assert.ok(bullet.includes("follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word"));
+  assert.ok(bullet.includes("A result without `openerPath` gets no opener and no rewrite."));
+  assert.ok(!content.includes("To show the draft on GitHub before the choice"));
+  assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
+  const summaries = content.slice(0, content.indexOf("Every command of this route runs"));
+  assert.equal(summaries.split("then reruns the first post's command with `--human-opener-file <openerPath>` added").length, 3);
+});
+
 test("the dev-loop agent reads only the gate coordinator's typed round result", async () => {
   const content = await readRepo("agents/dev-loop.agent.md");
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);

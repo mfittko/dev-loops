@@ -47,9 +47,9 @@ steps 1 to 3 and step 4 up to the ledger write, dispatches the `review` agents, 
 typed round result without the act-list path, the spec-authority identity path and the judge
 summary, since the coordinator runs no judge phase (`GATE-EXEC-GATE-COORDINATOR`). The `dev-loop` agent
 then runs Phase 3.5 below, rewrites the durable ledger with the judge flags, and runs the
-`upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its dispatch prompt states `--auto`. Otherwise it posts `--submit pending`, writes the opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states, with the exact submit command as its open question, an `openQuestions` entry with scope `operator_owned_line`. The main session makes the interactive submit choice.
+`upsert-checkpoint-verdict.mjs` post, then hands back. The `dev-loop` agent posts `--submit comment --auto` when its dispatch prompt states `--auto`. Otherwise it posts `--submit pending`, writes the opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states, with the exact submit command as its open question, an `openQuestions` entry with scope `operator_owned_line`. After it writes the opener, it then reruns the first post's command with `--human-opener-file <openerPath>` added and hands back only after that call succeeds. The main session makes the interactive submit choice.
 
-In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, writes the human-style opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
+In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post. It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt when the operator gave it, and waits for its hand-back. The Claude Agent hook denies a main-session `review` or `judge` dispatch that pulls a gate work order (ADR 3876). The coordinator posts `--submit comment --auto` on an `--auto` run. Otherwise it posts `--submit pending`, writes the human-style opener at the result's `openerPath` only when the result carries it, and hands back `commentUrl`, `openerPath` and `submitCommand` as the Phase 4 Coordinator hand-back bullet states. After it writes the opener, it then reruns the first post's command with `--human-opener-file <openerPath>` added and hands back only after that call succeeds. On an interactive run the main session keeps only Phase 4: it asks the submit choice and runs the one re-run the hand-back names, with `--interactive-confirm` where Phase 4 requires it.
 
 Every command of this route runs with the round's checkout as the launcher root (`WORKTREE-SCRIPT-LAUNCHER-CWD`), also in a session of another repository.
 
@@ -191,7 +191,7 @@ Every command of this route runs with the round's checkout as the launcher root 
        The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
        run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
        swap `comment` for `approve` when the operator picks approve).
-       To show the draft on GitHub before the choice, run the poster with `--submit pending --human-opener-file <openerPath>` (no `--interactive-confirm`): it rewrites the own pending draft in place and prints the same `submitCommand`.
+       The coordinator has already rewritten the pending draft with the opener, so the main session names `commentUrl` in the submit question as the draft that will be posted.
        The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
        Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
        `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
@@ -231,7 +231,12 @@ Every command of this route runs with the round's checkout as the launcher root 
      `commentUrl`, `openerPath` and `submitCommand` word for word with the line
      "Pending draft staged. Run Phase 4 in the interactive session: <submitCommand>."
      When the post result carries `operatorOnly` (findings with the angle `gate-evidence`, left out of the posted review), the hand-back also lists them for the operator.
-     The coordinator writes the opener at `openerPath` (human author only), never proposes pasting the text by hand,
+     The coordinator writes the opener at `openerPath` (human author only), then reruns the first post's command with `--human-opener-file <openerPath>` added
+     (the same repo, PR, gate, head SHA, ledger and Phase 3.5 judge flags, no `--interactive-confirm`), and hands back only after that call succeeds.
+     The call keeps the same `submitCommand`. The hand-back states: "The pending draft carries the opener."
+     When the poster refuses the opener, the coordinator follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word.
+     A result without `openerPath` gets no opener and no rewrite.
+     The coordinator never proposes pasting the text by hand,
      and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
      or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
      (add it to the bot command); only a mechanical comment drops it.
