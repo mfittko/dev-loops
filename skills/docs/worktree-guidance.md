@@ -80,7 +80,7 @@ and `baseSync: { base, behind, ahead, fastForwarded: true }` reports it. A branc
 commits of its own, a branch whose same-named remote branch has commits the base lacks,
 or a refused fast-forward stays unchanged and reports `fastForwarded: false`. `baseSync`
 is absent when the branch is not behind the base, or when the base cannot be compared (one WARN line). Provisioning is fail-soft; a `git worktree add` failure is
-a hard error. A newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it, so lifecycle scripts of PR content never run on the operator's machine, when a `bun.lock` exists and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; a failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
+a hard error. When a `bun.lock` exists, a newly created worktree first runs `bun install --frozen-lockfile --ignore-scripts` inside it and reports `deps: { ok, ran, reason?, exitCode?, stampWritten? }`; this install runs no lifecycle script of PR content on the operator's machine. A failed install never fails the worktree (`WORKTREE-DEPS-ISOLATED`). A reused worktree reruns the install when the fingerprint of `bun.lock`, the root `package.json` and `packages/*/package.json` differs from `node_modules/.dev-loops-deps-stamp`, and reports `deps` only when the install ran. `resolve-pr-conflicts` applies the same check after a base merge and reports `deps` on its result when the install ran. `stampWritten: false` means the stamp could not be written. `warning: { code: "dirty_after_provision", paths }` appears when `git status --porcelain` is non-empty after provisioning, which on reuse includes pre-existing uncommitted changes; list those paths before starting work.
 
 `guard` is the default-branch guard's install result for the primary checkout
 (`{ ok, installed, refreshed, skipped, defaultBranches?, droppedExplicitBranches?, reason? }`),
@@ -334,13 +334,13 @@ branch's commits.
 `WORKTREE-DEPS-ISOLATED`: A worktree's dependencies MUST NOT be assumed present
 or valid from the main checkout's `node_modules`; run the repository-pinned
 Bun 1.4.1 command `bun install --frozen-lockfile --ignore-scripts` inside the worktree whenever
-it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). The install passes `--ignore-scripts`, so lifecycle scripts of PR content never run on the operator's machine. If the frozen install reports manifest/`bun.lock` drift,
+it needs dependencies (`ensure-worktree` does this for a newly created worktree and for a reused worktree whose dependency fingerprint changed, and `resolve-pr-conflicts` does it after a base merge, all fail-soft and reported as `deps`). The install passes `--ignore-scripts`, so this install runs no lifecycle script of PR content on the operator's machine. If the frozen install reports manifest/`bun.lock` drift,
 fix and commit the lockfile deliberately rather than weakening the frozen mode.
 `scripts/run-bun-test.mjs` refuses to start a test run when `@dev-loops/core` does not
 resolve to that checkout's own `packages/core` (walking up from the checkout root like
 node): `worktree_core_unresolved` when nothing resolves and `worktree_core_escapes` when it
 resolves elsewhere, typically the main checkout's copy. Fix with
-`bun install --frozen-lockfile` in the worktree.
+`bun install --frozen-lockfile --ignore-scripts` in the worktree.
 
 Consumer note: in a consumer repository, run package-manager commands from the worktree root with the worktree's own binary, for example `./bin/yarn` or `corepack yarn`. Check that PATH does not put the main checkout's `bin/`, or another checkout's binaries, ahead of the worktree's. A command found there writes to that checkout instead of the worktree. Pin the package-manager version, for example with the `packageManager` field in `package.json` and corepack enabled. Without a pin, a system binary of another version can rewrite the lockfile.
 

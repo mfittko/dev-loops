@@ -24,7 +24,7 @@ test("defaultInstallDeps: runs bun install --frozen-lockfile --ignore-scripts", 
   const realBin = process.env.BUN_BIN;
   process.env.BUN_BIN = stub;
   try {
-    assert.equal(defaultInstallDeps(dir).ok, true);
+    assert.deepEqual(defaultInstallDeps(dir), { ok: true });
     assert.equal(readFileSync(record, "utf8").trim(), "install --frozen-lockfile --ignore-scripts");
   } finally {
     if (realBin === undefined) delete process.env.BUN_BIN;
