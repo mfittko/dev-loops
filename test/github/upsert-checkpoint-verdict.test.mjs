@@ -14674,7 +14674,7 @@ test("human mode: the judge's wording shows only on the sole inline comment of i
   }, { prefix: "dev-loops-upsert-human-judge-wording-" });
 });
 
-test("human mode: a refused word gets the recovery for the text that holds it", async () => {
+test("human mode: one refusal recovery per rendered comment, with no source detection", async () => {
   const judged = (extra) => humanAt({ judgeDisposition: "act", judgeDetail: "Better wording.", judgeFix: "Better fix text.", summary: "alpha", line: 2, clusterId: 0, ...extra });
   const recoveryOf = async (finding) => {
     let error;
@@ -14685,14 +14685,20 @@ test("human mode: a refused word gets the recovery for the text that holds it", 
     assert.ok(error, "expected a refusal");
     return error.recovery;
   };
-  // A word in the reviewer's failing case, shown beside the judge's wording, needs the finding recovery.
-  assert.match(await recoveryOf(judged({ failingCase: "the retry round never ends" })), /^reword the named finding, rewrite/);
-  // A word in the judge's detail needs the verdict-text recovery.
-  assert.match(await recoveryOf(judged({ judgeDetail: "The retry round never ends." })), /^reword the detail and fix text of the named finding in the judge verdict artifact/);
-  // Blank judge text renders the reviewer's text, so a word there needs the finding recovery.
+  const COMBINED = /^reword the named finding, or reword the judge's detail and fix text of that finding in the judge verdict artifact, whichever holds the matched text, rewrite/;
+  // A comment that shows the judge's wording gets the one combined recovery, whichever shown text holds the word.
+  assert.match(await recoveryOf(judged({ failingCase: "the retry round never ends" })), COMBINED);
+  assert.match(await recoveryOf(judged({ judgeDetail: "The retry round never ends." })), COMBINED);
+  // Blank judge text renders the reviewer's text only, so the finding recovery stays.
   assert.match(await recoveryOf(judged({ judgeDetail: " ", summary: "the retry round never ends" })), /^reword the named finding, rewrite/);
-  // A word in the failing case plus one in the hidden judgeFix needs the finding recovery: editing the verdict artifact would not clear the shown word.
-  assert.match(await recoveryOf(judged({ recommendation: "```\nconst x = 1;\n```", failingCase: "the retry round never ends", judgeFix: "The retry round never ends." })), /^reword the named finding, rewrite/);
+  // A word past the cut of judgeDetail is never shown and refuses nothing.
+  await withTempDir(async (tempDir) => {
+    const long = `${"Better wording that stays clean. ".repeat(14)}The retry round never ends.`;
+    assert.ok(long.length > 400);
+    const { comments } = await humanRound(tempDir, [judged({ judgeDetail: long })], { judgeSpecSource: "issue" });
+    assert.equal(comments.length, 1);
+    assert.doesNotMatch(comments[0].body, /retry round/);
+  }, { prefix: "dev-loops-upsert-human-judge-cut-" });
   // A fenced one-block recommendation renders as a suggestion block and drops judgeFix, so a word only in judgeFix is never shown and refuses nothing.
   await withTempDir(async (tempDir) => {
     const { comments } = await humanRound(tempDir, [judged({ recommendation: "```\nconst x = 1;\n```", judgeFix: "The retry round never ends." })], { judgeSpecSource: "issue" });

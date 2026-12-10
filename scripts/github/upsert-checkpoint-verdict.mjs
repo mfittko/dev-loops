@@ -65,7 +65,6 @@ import {
   renderJudgeDetail,
   renderVerdictDetailsBlock,
   renderInlineCommentBody,
-  rendersJudgeFix,
   resolveGateRound,
   REVIEW_DETAILS_CLOSE,
   REVIEW_DETAILS_OPEN,
@@ -4399,15 +4398,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      // The rendered comment is the only text a reader sees, so it decides the refusal. Only a refusal on a comment that uses the judge's wording
-      // routes the recovery to the judge's detail and fix; a word in judge text the comment never shows refuses nothing.
-      try {
-        assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: "finding" });
-      } catch (findingRefusal) {
-        // A suggestion block hides the judge's fix, so only the rendered judge text is rechecked.
-        if (hasJudgeWording(finding)) assertHumanReviewVocabulary(rendersJudgeFix(finding) ? `${finding.judgeDetail}\n${finding.judgeFix}` : finding.judgeDetail, { angleNames, where, source: "judge" });
-        throw findingRefusal;
-      }
+      // The rendered comment is the only text scanned. A comment that shows the judge's wording gets the one recovery that names both texts; a word in judge text the comment never shows refuses nothing.
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: hasJudgeWording(finding) ? "judge" : "finding" });
     }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
