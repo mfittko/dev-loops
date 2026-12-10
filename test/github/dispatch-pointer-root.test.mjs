@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { buildDispatchPointer, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
-import { isRootPullLineWithIndexEntry } from "../../packages/core/src/claude/hook-decisions.mjs";
+import { decideAgentDispatch, isRootPullLineWithIndexEntry } from "../../packages/core/src/claude/hook-decisions.mjs";
 
 const ID = "j1790000000000-abcdef12";
 const identity = { workOrderRef: "judge:o/r#7:draft_gate:abc123:j1", executionIdentity: ID };
@@ -40,6 +40,9 @@ test("the pointer is the root form exactly when the hook accepts the root form f
       const pointer = buildDispatchPointer({ ...identity, tmpRoot });
       assert.equal(pointer.includes("--repo-root"), expected, root);
       assert.equal(isRootPullLineWithIndexEntry(/`([^`]+)`/.exec(pointer)[1]), expected, root);
+      // The coordinator's relay is decided by a distinct matcher; it accepts both the root form and the plain fallback.
+      const relay = decideAgentDispatch({ callerAgentType: "gate-coordinator", targetAgentType: "judge", prompt: pointer });
+      assert.equal(relay.decision, "allow", `relay ${root}`);
     }
   } finally {
     await rm(base, { recursive: true, force: true });

@@ -2929,6 +2929,16 @@ async function writeAngleArtifact(tmpDir, tmpRoot) {
   await writeFile(path.join(dir, "contradiction-lens.json"), JSON.stringify({ angle: "contradiction-lens", verdict: "clean", headSha: HEAD_SHA, findings: [] }), "utf8");
 }
 
+test("a relative --tmp-root still yields the root form of the dispatch pointer", async () => {
+  await withTmpDir(async (raw) => {
+    const tmpDir = await realpath(raw);
+    await seedBundle(tmpDir);
+    const result = runEmitCli(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--tmp-root", "tmp"], { cwd: tmpDir });
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    for (const unit of JSON.parse(result.stdout).units) assert.match(unit.dispatchPrompt, new RegExp(`--repo-root ${tmpDir} scripts/github/pull-work-order.mjs`));
+  });
+});
+
 test("issue 3416: with a distinct --tmp-root the sentinels under cwd/tmp still retire and the findings follow --tmp-root", async () => {
   await withTmpDir(async (tmpDir) => {
     await seedBundle(tmpDir);
@@ -3294,6 +3304,7 @@ test("each unit's dispatchPrompt names the checkout that holds its index entry, 
   await withTmpDir(async (rawB) => withTmpDir(async (rawA) => {
     const [repoB, repoA] = [await realpath(rawB), await realpath(rawA)];
     initGitFixture(repoA, { branch: "main" });
+    initGitFixture(repoB, { branch: "main" });
     const { wave1 } = await setupThreeAngleRound(repoB);
     for (const unit of wave1) {
       assert.equal(unit.dispatchPrompt, `Run \`dev-loops-run --repo-root ${repoB} scripts/github/pull-work-order.mjs ${unit.executionIdentity}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`);

@@ -63,7 +63,7 @@ test("GRILL-SELF-HOST-PATH asks both self-gate questions and records a hard cut"
   assert.match(rule, /A hard-cut decision records both answers in the grill results/);
 });
 
-test("WORKTREE-SCRIPT-LAUNCHER-CWD names the --repo-root form and the bare pull line", async () => {
+test("WORKTREE-SCRIPT-LAUNCHER-CWD names the --repo-root form and exempts the dispatched pull line in its plain and root forms", async () => {
   const doc = await readRepo("skills/docs/worktree-guidance.md");
   const start = doc.indexOf("<!-- rule: WORKTREE-SCRIPT-LAUNCHER-CWD -->");
   const rule = collapse(doc.slice(start, doc.indexOf("\n## ", start)));
