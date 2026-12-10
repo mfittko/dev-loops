@@ -1,7 +1,9 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { readdir as fsReaddir, readFile, stat } from "node:fs/promises";
+import { mkdtemp, readdir as fsReaddir, readFile, rm, stat, writeFile } from "node:fs/promises";
+import os from "node:os";
+import { loadDevLoopConfig } from "../../packages/core/src/config/config.mjs";
 
 const MARKDOWN_EXTENSIONS = new Set([".md"]);
 // `.github/` carries identity-bearing config (workflow YAML), not just docs. Scan it for the
@@ -113,6 +115,23 @@ test("CLI --help text carries no stale pi-dev-loops identity reference", () => {
   });
   assert.equal(res.status, 0, res.stderr);
   assert.doesNotMatch(res.stdout, STALE_IDENTITY_RE, "CLI --help must reference dev-loops, not pi-dev-loops");
+});
+
+test("README Configuration section opens with a .devloops example that loads cleanly", async () => {
+  const readme = await readRepo("README.md");
+  const section = readme.split(/^## Configuration$/m)[1]?.split(/^## /m)[0] ?? "";
+  const example = section.match(/```yaml\n([\s\S]*?)```/)?.[1];
+  assert.ok(example, "README Configuration section must carry a yaml example block");
+
+  const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-readme-example-"));
+  try {
+    await writeFile(path.join(dir, ".devloops"), example, "utf8");
+    const { warnings, errors } = await loadDevLoopConfig({ repoRoot: dir });
+    assert.deepEqual(errors, []);
+    assert.deepEqual(warnings, []);
+  } finally {
+    await rm(dir, { recursive: true, force: true });
+  }
 });
 
 test("README dev-loops version pins stay consistent with the published major", async () => {
