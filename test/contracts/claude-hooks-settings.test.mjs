@@ -1162,3 +1162,20 @@ test("write-guard hook denies a submodule git-dir hook write (rev-parse succeeds
     fs.rmSync(base, { recursive: true, force: true });
   }
 });
+
+test("write-guard hook lets the judge write a verdict in the emitter layout under a round root below a symlinked directory", () => {
+  const base = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), "write-guard-judge-")));
+  const id = "j1790000000000-abcdef12";
+  try {
+    fs.mkdirSync(path.join(base, "real", "round", "tmp", "work-order-executions"), { recursive: true });
+    fs.mkdirSync(path.join(base, "session"));
+    fs.symlinkSync(path.join(base, "real"), path.join(base, "link"));
+    const verdict = path.join(base, "link", "round", "tmp", "gate-judge", "o-r", "pr-7", "draft_gate-abc", id, "judge-verdict.json");
+    const cwd = path.join(base, "session");
+    assert.equal(decisionOf(cwd, verdict, "judge"), "deny", "no index entry for the identity");
+    fs.writeFileSync(path.join(base, "real", "round", "tmp", "work-order-executions", `${id}.json`), "{}");
+    assert.equal(decisionOf(cwd, verdict, "judge"), "allow");
+  } finally {
+    fs.rmSync(base, { recursive: true, force: true });
+  }
+});

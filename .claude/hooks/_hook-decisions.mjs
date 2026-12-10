@@ -59,8 +59,9 @@ const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
 // The one sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
 const PULL_LINE = `dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})`;
 const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^${PULL_LINE}$`);
-// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of letters, digits and `. _ / @ + -` with no `..` segment.
-const SAFE_ROOT_PATTERN = "\\/[\\w.@+\\/-]+";
+// The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..` segment.
+const SAFE_ROOT_PATTERN = "\\/[\\w.\\/-]+";
+const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
 const hasDotDotSegment = (root) => root.split("/").includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
@@ -325,6 +326,30 @@ export function decideCoordinatorWriteGuard({ filePath, isRepoMutation, enforce 
 const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdict.json"]);
 
 /**
+ * The round's root of a judge verdict target in the emitter layout
+ * `<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/<verdict file>`: the path seven
+ * segments above the file, when the two segments after it are `tmp` and `gate-judge`. Null for any other shape.
+ * A pure path read; the caller checks the root and the index entry.
+ */
+export function judgeVerdictRoot(targetPath) {
+  if (typeof targetPath !== "string" || !targetPath.startsWith("/")) return null;
+  const parts = targetPath.split("/");
+  const n = parts.length;
+  return n > 8 && parts[n - 7] === "tmp" && parts[n - 6] === "gate-judge" ? parts.slice(0, n - 7).join("/") : null;
+}
+
+// A verdict file in the emitter layout whose root is safe and holds the execution index entry of the judge identity in the path.
+function isEmitterLayoutVerdict(targetPath) {
+  const root = judgeVerdictRoot(targetPath);
+  if (root === null || !SAFE_ROOT_RE.test(root) || hasDotDotSegment(root)) return false;
+  const parts = targetPath.split("/").slice(1);
+  const identity = parts.at(-2);
+  return !parts.some((s) => s === "" || s === "." || s === "..") && JUDGE_VERDICT_FILES.has(parts.at(-1))
+    && EXECUTION_IDENTITY_RE.test(identity) && identity[0] === IDENTITY_PREFIX.judge
+    && existsSync(executionIndexPath(`${root}/tmp`, identity));
+}
+
+/**
  * Decide whether a PreToolUse Write/Edit/NotebookEdit by the read-only `judge` agent must be
  * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write only its two
  * verdict files in a round directory under one of `gateJudgeRoots`. Any other target could
@@ -335,7 +360,8 @@ const JUDGE_VERDICT_FILES = new Set(["judge-verdict.json", "spec-authority-verdi
  * paths and trailing slashes already resolved). `gateJudgeRoots` are the realpath-normalized
  * `<checkout>/tmp/gate-judge` roots of the repo's listed checkouts (the emitter's and pull's
  * tmp roots). `symlinked` is true when the literal target or an existing path between it and
- * its root is a symlink (a dangling one survives realpath). A missing, relative or unnormalized
+ * its root is a symlink (a dangling one survives realpath). The judge may also write a verdict file in the
+ * emitter layout (see `judgeVerdictRoot`) when its root is safe and holds the identity's execution index entry. A missing, relative or unnormalized
  * path, an empty root list, or a symlinked target denies fail-closed. Every non-judge agent is
  * allowed here (the other boundaries apply).
  *
@@ -353,12 +379,13 @@ export function decideJudgeWriteGuard({ agentType = null, targetPath = null, gat
   const segments = root ? targetPath.slice(root.length + 1).split("/") : [];
   const allowed = !symlinked && segments.length >= 2 && !segments.some((s) => s === "" || s === "." || s === "..")
     && JUDGE_VERDICT_FILES.has(segments.at(-1));
-  return allowed ? ALLOW : {
+  return allowed || (!symlinked && isEmitterLayoutVerdict(targetPath)) ? ALLOW : {
     decision: "deny",
     reason: withHookMarker("JUDGE_WRITE_BOUNDARY",
       `Judge write boundary (agents/judge.agent.md, ADR 0106): refusing to write ${JSON.stringify(targetPath)}. ` +
       "The judge writes only its judge-verdict.json and spec-authority-verdict.json at the outputRefs its " +
-      "pulled work order names under a checkout's tmp/gate-judge/, never through a symlink."),
+      "pulled work order names under a checkout's tmp/gate-judge/, or in the emitter layout " +
+      "<root>/tmp/gate-judge/<repo slug>/pr-<n>/<gate>-<head sha>/<executionIdentity>/ when the safe root <root> holds that identity's execution index entry, never through a symlink."),
   };
 }
 

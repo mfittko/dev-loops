@@ -6,7 +6,7 @@ Accepted — 2026-09-27 ([issue #2282](https://github.com/mfittko/dev-loops/issu
 
 Amends [ADR 0086](./0086-gate-fanout-reference-seeded-work-orders.md): the conductor no longer relays the emitted work order bytes to the reviewer. It keeps the rest of that decision unchanged: reference seeding, the `requiredReads` manifest, the 30 KB work-order bound and the inline invariant prefix at the head of the emitted work order. It also amends section 4 of [ADR 0081](./0081-harness-mediated-agent-io-context-contained.md): the rule that a path-only reviewer request is non-compliant no longer holds for a compact reference that the worker verifies and pulls through the sanctioned pull CLI.
 
-Amended by [3887](./3887-pull-line-launcher-root.md): the judge's read-only boundary also allows the root form of the pull line.
+Amended by [3887](./3887-pull-line-launcher-root.md): the judge's read-only boundary also allows the root form of the pull line, and the judge's write boundary also allows a verdict file in the emitter layout under a round root.
 
 ## Context
 

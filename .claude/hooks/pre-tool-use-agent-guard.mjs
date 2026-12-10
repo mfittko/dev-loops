@@ -16,7 +16,7 @@ const prompt = input?.tool_input?.prompt ?? null;
 // The short judge pointer carries no ref: resolve its identity through the execution index of every checkout (ADR 0267),
 // or, for a pointer with a launcher root, through the index under that root.
 // A loose shape match: decideAgentDispatch validates the exact pointer.
-const judgeMatch = typeof prompt === "string" ? /(?:--repo-root (\/[\w.@+\/-]+) )?scripts\/github\/pull-work-order\.mjs (j[\w-]+)`/.exec(prompt) : null;
+const judgeMatch = typeof prompt === "string" ? /(?:--repo-root (\/[\w.\/-]+) )?scripts\/github\/pull-work-order\.mjs (j[\w-]+)`/.exec(prompt) : null;
 const judgeIdentity = judgeMatch?.[2] ?? null;
 const decision = decideAgentDispatch({
   callerAgentType: typeof input?.agent_type === "string" ? input.agent_type : null,

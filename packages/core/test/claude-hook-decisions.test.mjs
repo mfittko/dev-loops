@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 
-import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
+import { decideBashGate, decideJudgeWriteGuard, decideWriteGuard, decideCoordinatorWriteGuard, decideSubagentStopGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV, normalizeAgentType, decideFixerWriteGuard, decideAgentDispatch, isFixerPullAttempt, judgeVerdictRoot, parseSanctionedPullLine } from "../src/claude/hook-decisions.mjs";
 import { shellWriteTargets } from "../src/loop/bash-command-classify.mjs";
 import { withHookMarker } from "../src/loop/bash-gate-decisions.mjs";
 import { DISPATCH_POINTER_MAX_BYTES as CORE_DISPATCH_POINTER_MAX_BYTES } from "../src/loop/work-order-digest.mjs";
@@ -26,6 +26,8 @@ test("decideBashGate lets the judge run the root pull form with an index entry, 
   const root = indexedRoot(mkdtempSync(path.join(tmpdir(), "root-pull-")));
   assert.equal(decideBashGate({ command: rootPull(root), agentType: "judge" }).decision, "allow");
   assert.equal(decideBashGate({ command: `dev-loops-run scripts/github/pull-work-order.mjs ${ROOT_ID}`, agentType: "judge" }).decision, "allow");
+  const check = `dev-loops-run scripts/loop/check-judge-decision.mjs --file ${root}/tmp/gate-judge/o-r/pr-1/draft_gate-abc/${ROOT_ID}/judge-verdict.json`;
+  assert.equal(decideBashGate({ command: check, agentType: "judge" }).decision, "allow");
 });
 
 test("decideBashGate denies every other root pull form for the judge with JUDGE_READ_BOUNDARY", () => {
@@ -1778,6 +1780,34 @@ test("decideJudgeWriteGuard lets the judge write only its verdict files under an
   assert.equal(decideJudgeWriteGuard({ agentType: "judge", targetPath: `${dir}/judge-verdict.json`, gateJudgeRoots, symlinked: true }).decision, "deny", "symlink denies");
   assert.equal(decideJudgeWriteGuard({ agentType: "developer", targetPath: "/r/package.json" }).decision, "allow");
   assert.equal(decideJudgeWriteGuard({ agentType: null, targetPath: null }).decision, "allow");
+});
+
+test("decideJudgeWriteGuard allows a verdict file in the emitter layout under an indexed safe root and denies every other shape", () => {
+  const parent = mkdtempSync(path.join(tmpdir(), "judge-write-"));
+  const root = indexedRoot(parent);
+  const bare = path.join(parent, "bare");
+  const layout = (r, identity = ROOT_ID, file = "judge-verdict.json", extra = "") => `${r}/tmp/gate-judge/o-r/pr-7/draft_gate-abc${extra}/${identity}/${file}`;
+  const decide = (targetPath, symlinked = false) => decideJudgeWriteGuard({ agentType: "judge", targetPath, gateJudgeRoots: [], symlinked });
+  assert.equal(judgeVerdictRoot(layout(root)), root);
+  assert.equal(judgeVerdictRoot(`${root}/tmp/gate-judge/o-r/pr-7/judge-verdict.json`), null);
+  assert.equal(decide(layout(root)).decision, "allow");
+  assert.equal(decide(layout(root, ROOT_ID, "spec-authority-verdict.json")).decision, "allow");
+  const denied = [
+    layout(bare), // a root with no index entry for the identity
+    layout(root, ROOT_ID, "notes.json"), // not a verdict file
+    layout(root, "j9-0123abcd"), // another identity under the same root
+    layout(root, ROOT_ID, "judge-verdict.json", "/extra"), // one directory level more
+    `${root}/tmp/gate-judge/o-r/draft_gate-abc/${ROOT_ID}/judge-verdict.json`, // one directory level less
+    layout(`${parent}/a b`), // a root outside the safe pattern
+  ];
+  for (const targetPath of denied) {
+    const d = decide(targetPath);
+    assert.equal(d.decision, "deny", targetPath);
+    assert.match(d.reason, /JUDGE_WRITE_BOUNDARY/);
+  }
+  const symlinked = decide(layout(root), true);
+  assert.equal(symlinked.decision, "deny");
+  assert.match(symlinked.reason, /JUDGE_WRITE_BOUNDARY/);
 });
 
 // ---------------------------------------------------------------------------

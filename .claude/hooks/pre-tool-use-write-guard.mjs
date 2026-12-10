@@ -9,8 +9,10 @@
  *
  * 0. JUDGE write boundary (always on, ADR 0106): the read-only `judge` agent may
  *    write only judge-verdict.json / spec-authority-verdict.json under a listed
- *    checkout's tmp/gate-judge/ (realpath-resolved, no symlink on the way); every
- *    other target, and a missing or unparseable path, is denied.
+ *    checkout's tmp/gate-judge/ (realpath-resolved, no symlink on the way), or in the
+ *    emitter layout under a safe round root that holds the judge identity's execution
+ *    index entry; the symlink walk ends at that root's tmp/gate-judge. Every other
+ *    target, and a missing or unparseable path, is denied.
  *
  * 1. WRONG-CHECKOUT guard (always on): when the call context is operating
  *    inside a linked worktree (the active cycle worktree) but the target resolves
@@ -37,7 +39,7 @@ import { execFileSync } from "node:child_process";
 import { lstatSync, realpathSync } from "node:fs";
 import path from "node:path";
 
-import { decideFixerWriteGuard, FIXER_AGENT_TYPE, decideJudgeWriteGuard, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
+import { decideFixerWriteGuard, FIXER_AGENT_TYPE, decideJudgeWriteGuard, judgeVerdictRoot, JUDGE_AGENT_TYPE, normalizeAgentType, decideWriteGuard, decideCoordinatorWriteGuard, decideWorktreeCheckoutGuard, WORKTREE_CHECKOUT_GUARD_OVERRIDE_ENV } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { isMainCheckout, isUnderWorktreePath, parseMainWorktreePath, parseAllWorktreePaths, resolveContainingWorktreeRoot, realpathNearestExisting, resolveTrackedFromCheckIgnore, classifyRepoMutation } from "./_worktree-guard.mjs";
 
@@ -85,7 +87,8 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
 
 // --- Boundary 0: judge write boundary (ADR 0106) ------------------------------
 // The read-only judge writes only its two verdict files under a listed checkout's
-// tmp/gate-judge/ (the roots the emitter writes and the pull scans). A missing or
+// tmp/gate-judge/ (the roots the emitter writes and the pull scans), or a verdict file in the
+// emitter layout of a round root outside that list. A missing or
 // unparseable path, an unresolvable checkout list, or a symlink on the way denies
 // fail-closed.
 if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type) === JUDGE_AGENT_TYPE) {
@@ -95,18 +98,24 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
     gateJudgeRoots = parseAllWorktreePaths(execFileSync("git", ["worktree", "list"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
       .map((root) => `${realpathNearestExisting(root)}/tmp/gate-judge`);
   } catch { /* no git context: no allowed root, so the decider denies */ }
+  const judgeReal = judgeAbs ? realpathNearestExisting(judgeAbs) : null;
+  // The round's own root, read from the emitter layout of the target. It only ends the symlink walk;
+  // decideJudgeWriteGuard checks that root and its index entry itself, so it never joins gateJudgeRoots.
+  const layoutRoot = judgeVerdictRoot(judgeReal);
+  const layoutGateJudge = layoutRoot ? `${layoutRoot}/tmp/gate-judge` : null;
   // realpathNearestExisting walks past a dangling symlink and re-appends its literal name, so
   // lstat every literal component from the target up to its gate-judge root.
   const crossesSymlink = (p) => {
     for (;;) {
       if (lstatSync(p, { throwIfNoEntry: false })?.isSymbolicLink()) return true;
-      if (gateJudgeRoots.includes(realpathNearestExisting(p)) || path.dirname(p) === p) return false;
+      const real = realpathNearestExisting(p);
+      if (gateJudgeRoots.includes(real) || real === layoutGateJudge || path.dirname(p) === p) return false;
       p = path.dirname(p);
     }
   };
   const judgeDecision = decideJudgeWriteGuard({
     agentType: input.agent_type,
-    targetPath: judgeAbs ? realpathNearestExisting(judgeAbs) : null,
+    targetPath: judgeReal,
     gateJudgeRoots,
     symlinked: judgeAbs ? crossesSymlink(judgeAbs) : false,
   });
