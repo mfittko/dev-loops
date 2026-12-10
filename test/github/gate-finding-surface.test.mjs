@@ -17,6 +17,8 @@ import {
   collectSuppressedFingerprints,
   collectVerdictHeadShas,
   createGateReview,
+  discardPendingReview,
+  submitPendingReview,
   fetchDraftGateEvidence,
   buildDeferredFindingsComment,
   commentDeferredFindings,
@@ -1237,6 +1239,20 @@ test("#1731: updateGateReview refuses a verdict body containing a raw issue/PR i
     ),
     /comment-id-guard refused to emit gate verdict comment body.*#1731/,
   );
+});
+
+test("a failed review write names its gh call and keeps the gh text", async () => {
+  const repoPr = { repo: "o/r", pr: 9 };
+  const rows = [
+    ["create", (gh) => createGateReview({ ...repoPr, headSha: HEAD_SHA, body: "b", comments: [] }, gh), "gh api POST repos/o/r/pulls/9/reviews", "gh: Unprocessable Entity (HTTP 422)"],
+    ["update", (gh) => updateGateReview({ ...repoPr, reviewId: 5, body: "b" }, gh), "gh api PUT repos/o/r/pulls/9/reviews/5", "unexpected end of JSON input"],
+    ["submit", (gh) => submitPendingReview({ ...repoPr, reviewId: 5, event: "COMMENT" }, gh), "gh api POST repos/o/r/pulls/9/reviews/5/events", "unexpected end of JSON input"],
+    ["discard", (gh) => discardPendingReview({ ...repoPr, reviewId: 5 }, gh), "gh api DELETE repos/o/r/pulls/9/reviews/5", "unexpected end of JSON input"],
+  ];
+  for (const [name, call, label, stderr] of rows) {
+    const runChild = async () => ({ code: 1, stdout: "", stderr: `${stderr}\n` });
+    await assert.rejects(() => call({ env: {}, ghCommand: "gh", runChild }), { message: `${label} failed: ${stderr}` }, name);
+  }
 });
 
 // ---------------------------------------------------------------------------
