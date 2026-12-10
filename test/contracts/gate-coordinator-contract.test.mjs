@@ -245,7 +245,7 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes(
     "When the `review` route runs inside a `dev-loop` agent (`loop startup --pr <n> --review`), that agent dispatches one `gate-coordinator` agent for the round.",
   ));
-  assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in or judge, and no verdict post except the mechanical-mode post below."));
+  assert.ok(content.includes("In the main session this skill runs no context build, fan-out, fan-in, judge or verdict post."));
   assert.ok(content.includes("It dispatches the `dev-loop` coordinator for `loop startup --pr <n> --review`, and states `--auto` in the dispatch prompt"));
   assert.ok(!content.includes("In the main session this skill dispatches the `review` agents directly."));
   assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
@@ -267,6 +267,7 @@ test("the review skill's coordinator rewrites the pending draft with the opener 
   assert.ok(bullet.includes("follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word"));
   assert.ok(bullet.includes("A result without `openerPath` gets no opener and no rewrite."));
   assert.ok(!content.includes("To show the draft on GitHub before the choice"));
+  assert.ok(!content.includes("it also runs the Discard and the direct post described next"));
   assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
   assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
   assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
