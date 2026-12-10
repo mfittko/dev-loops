@@ -2751,12 +2751,25 @@ test("a draft_gate act list at a ledgerless base-merged head reads the cap-round
 // Issue 3691: a conflicted merge after a decided draft_gate round past the cap is a merges-only round, so the emitter reads the cap-round ledger and the focus decisions bind to its act list.
 test("3691: a draft_gate act list at a ledgerless conflicted-merge head past the cap writes a work order with a decision per fingerprint, and refuses round_cap_reached without one", async () => {
   await withFixture(async (fx) => {
-    const { over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
+    const { origin, over } = await mergedDraftScenario(fx, { conflicted: true, earlierRounds: ["c".repeat(40)] });
     const act = JSON.parse(await readFile(fx.files.actList, "utf8"))[0];
+    // The cap-round ledger also holds a judge-rejected finding, which the operator decides alongside the act item.
+    const rejected = { severity: "low", angle: "x", summary: "judge-rejected nit", judgeDisposition: "reject", judgeReason: "out of scope" };
+    const rejectedFp = fingerprintFinding(rejected);
+    const ledgerFile = path.join(fx.root, "tmp", "gate-findings", "o-r", `pr-${PR}`, `draft_gate-${origin}.json`);
+    await writeFile(ledgerFile, JSON.stringify({ repo: REPO, pr: PR, gate: "draft_gate", headSha: origin, verdict: "findings_present", loggedAt: "2026-11-03T00:00:00.000Z", findings: [act, rejected] }));
     const focusFile = path.join(fx.root, "tmp", "focus.json");
     await assert.rejects(fx.emit(over), (e) => e.refusal === "round_cap_reached" && /GATE-EXEC-CAP-BRAKES/.test(e.message) && e.message.includes(act.fingerprint));
-    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }] }));
-    assert.equal((await fx.emit({ ...over, operatorFocusFile: focusFile })).workOrder.source, "act-list");
+    await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: act.fingerprint, decision: "Fix it in this PR" }, { fingerprint: rejectedFp, decision: "Fix it in this PR" }] }));
+    const unit = await fx.emit({ ...over, operatorFocusFile: focusFile });
+    assert.equal(unit.workOrder.source, "act-list");
+    // The real pinExtendedActList reader: the read names act-list-focus.json, whose bytes and hash match the read and hold both fingerprints.
+    const read = unit.workOrder.requiredReads.find((r) => r.kind === "act-list");
+    assert.equal(path.basename(read.path), "act-list-focus.json");
+    const pinned = await readFile(read.path);
+    assert.equal(read.sha256, createHash("sha256").update(pinned).digest("hex"));
+    assert.equal(read.bytes, pinned.length);
+    assert.deepEqual(JSON.parse(pinned).map((f) => f.fingerprint), [act.fingerprint, rejectedFp]);
   });
 });
 

@@ -248,6 +248,8 @@ test("draft_gate past the cap round reads the scoped ledger in the first block a
   const error = await catches(decideFixerRoundAuthority(args(), io));
   assert.equal(error.message, BRAKES("draft_gate", 2, undecidedOf(MEDIUM)));
   inOrder(io.ev, [`count ${HEAD} withBase`, `read ${lp(HEAD)}`]);
+  const wrong = await catches(decideFixerRoundAuthority(args({ operatorFocusRaw: decisions("0".repeat(16)) }), makeIo({ rounds: 3, ...DRAFT_ROUND(3) })));
+  assert.equal(wrong.message, error.message, "a decision on another fingerprint keeps the cap refusal");
   const decided = makeIo({ rounds: 3, ...DRAFT_ROUND(3) });
   assert.deepEqual(await decideFixerRoundAuthority(args({ operatorFocusRaw: decisions(MEDIUM.fingerprint) }), decided), { capRoundHead: HEAD });
 });
