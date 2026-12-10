@@ -838,8 +838,7 @@ function foldGroupOf(finding) {
 // renders a folded finding exactly once across rounds. Markers stay at
 // column 0 (FINDING_MARKER_RE/collectFingerprints are line-start anchored).
 // Returns "" when there is nothing to fold and no roster.
-// rejectedCountOnly (human mode): the Rejected group keeps its heading count and the markers, with no line per finding.
-export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine = null, round, pr, rejectedCountOnly = false }) {
+export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine = null, round, pr }) {
   const lines = [];
   for (const group of FOLD_GROUPS) {
     const members = foldedFindings.filter((f) => foldGroupOf(f) === group);
@@ -851,7 +850,6 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
       const target = Number.isInteger(finding.followUpIssueNumber) && finding.followUpIssueNumber > 0 ? finding.followUpIssueNumber : pr;
       const issue = group === "Deferred" && severity !== "nit" && Number.isInteger(target) && target > 0 ? target : undefined;
       lines.push(buildNonLocatableFindingMarker(finding, { round, issue }));
-      if (rejectedCountOnly && group === "Rejected") continue;
       // Location prefix: files[0] gets the :line ref, absent files renders no prefix.
       const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
       const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";
