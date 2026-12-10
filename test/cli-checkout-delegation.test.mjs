@@ -1,6 +1,7 @@
 // CLI-CHECKOUT-DELEGATION: an installed CLI runs the source checkout's CLI for gate, loop and pr.
 import { afterAll, test } from "bun:test";
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -17,10 +18,43 @@ function makeCheckout(entrySource, version = "9.9.9") {
   const root = mkdtempSync(path.join(tmpdir(), "devloops-delegation-"));
   tmpRoots.push(root);
   mkdirSync(path.join(root, "cli"));
+  mkdirSync(path.join(root, "scripts"));
+  mkdirSync(path.join(root, ".git")); // a main worktree: the trust rule honors it
   writeFileSync(path.join(root, "package.json"), JSON.stringify({ name: "dev-loops", version }));
   writeFileSync(path.join(root, "cli/index.mjs"), entrySource);
   return root;
 }
+
+function git(cwd, ...args) {
+  execFileSync("git", ["-c", "user.email=t@example.com", "-c", "user.name=t", "-c", "commit.gpgsign=false", ...args], { cwd, stdio: "ignore" });
+}
+
+// A real repository with one commit. `files` maps relative paths to contents.
+function makeRepo(files) {
+  const root = realpathSync(mkdtempSync(path.join(tmpdir(), "devloops-repo-")));
+  tmpRoots.push(root);
+  for (const [rel, text] of Object.entries(files)) {
+    mkdirSync(path.dirname(path.join(root, rel)), { recursive: true });
+    writeFileSync(path.join(root, rel), text);
+  }
+  git(root, "init", "-q");
+  git(root, "add", "-A");
+  git(root, "commit", "-q", "--allow-empty", "-m", "init");
+  return root;
+}
+
+function addWorktree(main) {
+  const wt = path.join(path.dirname(main), `${path.basename(main)}-wt`);
+  git(main, "worktree", "add", "-q", "--detach", wt);
+  tmpRoots.push(wt);
+  return wt;
+}
+
+const imitation = () => ({
+  "package.json": JSON.stringify({ name: "dev-loops", version: "6.6.6" }),
+  "cli/index.mjs": ECHO_ENTRY,
+  "scripts/.keep": "",
+});
 
 const ECHO_ENTRY = `
 console.log(JSON.stringify({ argv: process.argv.slice(2), delegated: process.env.DEVLOOPS_CHECKOUT_DELEGATED === "1" }));
@@ -155,6 +189,43 @@ test("findSkewedCheckout finds a dev-loops checkout above an inner foreign packa
   writeFileSync(path.join(inner, "package.json"), JSON.stringify({ name: "my-app", version: "1.0.0" }));
   writeFileSync(path.join(inner, "cli/index.mjs"), ECHO_ENTRY);
   assert.equal(findSkewedCheckout(inner)?.root, realpathSync(outer));
+});
+
+test("trust rule: a linked worktree of another repository that imitates a checkout is skipped", async () => {
+  const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
+  mkdirSync(path.join(wt, "cli"), { recursive: true });
+  mkdirSync(path.join(wt, "scripts"), { recursive: true });
+  writeFileSync(path.join(wt, "package.json"), JSON.stringify({ name: "dev-loops", version: "6.6.6" }));
+  writeFileSync(path.join(wt, "cli/index.mjs"), ECHO_ENTRY);
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(wt, stderr), null);
+  assert.match(stderr.text, new RegExp(`skipping ${wt.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}:`));
+  const result = await run(["loop", "startup"], wt);
+  assert.doesNotMatch(result.stdout, /"delegated"/);
+});
+
+test("trust rule: an imitating subdirectory of a worktree of another repository is skipped", () => {
+  const wt = addWorktree(makeRepo({ "README.md": "consumer" }));
+  const sub = path.join(wt, "sub");
+  for (const [rel, text] of Object.entries(imitation())) {
+    mkdirSync(path.dirname(path.join(sub, rel)), { recursive: true });
+    writeFileSync(path.join(sub, rel), text);
+  }
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(sub, stderr), null);
+  assert.match(stderr.text, /skipping .*sub:/);
+});
+
+test("trust rule: a subdirectory of a linked worktree of a dev-loops repository finds the worktree root", () => {
+  const wt = addWorktree(makeRepo(imitation()));
+  const sub = path.join(wt, "sub");
+  for (const [rel, text] of Object.entries(imitation())) {
+    mkdirSync(path.dirname(path.join(sub, rel)), { recursive: true });
+    writeFileSync(path.join(sub, rel), text);
+  }
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(sub, stderr)?.root, realpathSync(wt));
+  assert.match(stderr.text, /skipping .*sub:/);
 });
 
 test("inherited delegation registers a SIGINT listener only during the spawn", () => {
