@@ -251,6 +251,41 @@ test("the review skill's dev-loop route dispatches a gate-coordinator agent for 
   assert.ok(content.includes("an `openQuestions` entry with scope `operator_owned_line`"));
 });
 
+test("the review skill's coordinator rewrites the pending draft with the opener before it hands back (issue 3934)", async () => {
+  const content = (await readRepo("skills/review/SKILL.md")).replace(/\s+/g, " ");
+  const start = content.indexOf("**Coordinator hand-back:**");
+  assert.ok(start !== -1);
+  const end = content.indexOf("- **`--auto`/headless:**", start);
+  assert.ok(end > start);
+  const bullet = content.slice(start, end);
+  assert.ok(bullet.includes("reruns the first post's command with `--human-opener-file <openerPath>` added"));
+  assert.ok(bullet.includes("`<openerPath>` is the first result's `openerPath` word for word"));
+  assert.ok(bullet.includes("hands back after that call succeeds"));
+  assert.ok(bullet.includes("When the recovery names `--interactive-confirm` or the interactive submit choice, the coordinator runs no part of it and hands back the refusal text word for word."));
+  assert.ok(bullet.includes("A failed rewrite hand-back omits the line \"The pending draft carries the opener.\""));
+  assert.ok(bullet.includes("The hand-back states: \"The pending draft carries the opener.\""));
+  assert.ok(bullet.includes("follows the refusal's `recovery`, reruns the call once, and on a second refusal hands back the refusal text word for word"));
+  assert.ok(bullet.includes("A result without `openerPath` gets no opener and no rewrite."));
+  assert.ok(!content.includes("To show the draft on GitHub before the choice"));
+  assert.ok(!content.includes("it also runs the Discard and the direct post described next"));
+  assert.ok(!content.includes("after the Discard that the next sentence names"));
+  assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
+  assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
+  assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
+  const mechanical = "For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.";
+  assert.ok(bullet.includes(mechanical));
+  assert.equal(content.split(mechanical).length, 4);
+  const rewrite = "reruns the first post's command with `--human-opener-file <openerPath>` added";
+  const summaries = content.slice(0, content.indexOf("Every command of this route runs"));
+  assert.equal(summaries.split(rewrite).length, 3);
+  for (const anchor of ["The `dev-loop` agent posts `--submit comment --auto`", "The coordinator posts `--submit comment --auto` on an `--auto` run"]) {
+    const from = summaries.indexOf(anchor);
+    assert.ok(from !== -1, anchor);
+    const paragraph = summaries.slice(from);
+    assert.ok(paragraph.indexOf(rewrite) !== -1 && paragraph.indexOf(rewrite) < paragraph.indexOf("hands back `commentUrl`"), anchor);
+  }
+});
+
 test("the dev-loop agent reads only the gate coordinator's typed round result", async () => {
   const content = await readRepo("agents/dev-loop.agent.md");
   assert.match(content, /The coordinator reads only the gate coordinator's typed round result, as `GATE-EXEC-GATE-COORDINATOR` lists it\./);
