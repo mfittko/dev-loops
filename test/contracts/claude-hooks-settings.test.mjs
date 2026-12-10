@@ -203,6 +203,7 @@ test("write-guard hook lets the judge write only its verdict files under a check
     for (const tool_input of [{}, { file_path: "" }, { file_path: "package.json" }, { file_path: path.join(root, "scripts/github/pull-work-order.mjs") },
       { file_path: `${rel}/../../../../../scripts/judge-verdict.json` }, { file_path: `${rel}/link/judge-verdict.json` }, { file_path: `${rel}/package.json` },
       { file_path: `${rel}/judge-verdict.json` }, { file_path: "tmp/gate-judge/o-r/dangling/judge-verdict.json" },
+      { file_path: "tmp/gate-judge/o-r/dangling/tmp/gate-judge/a/b/c/d/judge-verdict.json" },
       { file_path: path.join(root, "scripts/tmp/gate-judge/z/judge-verdict.json") },
       { file_path: "/tmp/gate-judge/z/spec-authority-verdict.json" }]) {
       assert.equal(decide(tool_input), "deny", JSON.stringify(tool_input));

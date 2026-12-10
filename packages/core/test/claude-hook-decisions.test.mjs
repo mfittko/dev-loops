@@ -2170,6 +2170,8 @@ test("decideAgentDispatch (#3199): deny reasons carry a bounded diagnostic", () 
   assert.match(d.reason, /received 500 bytes \(cap \d+\); pointer shape after trim: no match/);
   assert.ok(d.reason.includes(JSON.stringify("x".repeat(120))));
   assert.ok(!d.reason.includes("x".repeat(121)));
+  const dotDot = dispatch("gate-coordinator", "review", shortPointer("review").replace("dev-loops-run ", "dev-loops-run --repo-root /x/../y "));
+  assert.match(dotDot.reason, /pointer shape after trim: no match/);
 });
 
 test("decideAgentDispatch (#3199): the diagnostic reports the byte cap separately from the trimmed shape", () => {

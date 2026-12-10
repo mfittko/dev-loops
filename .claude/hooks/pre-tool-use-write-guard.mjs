@@ -97,11 +97,12 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
   try {
     gateJudgeRoots = parseAllWorktreePaths(execFileSync("git", ["worktree", "list"], { cwd, encoding: "utf8", stdio: ["ignore", "pipe", "ignore"] }))
       .map((root) => `${realpathNearestExisting(root)}/tmp/gate-judge`);
-  } catch { /* no git context: no allowed root, so the decider denies */ }
+  } catch { /* no git context: no listed checkout, so only the emitter layout can pass */ }
   const judgeReal = judgeAbs ? realpathNearestExisting(judgeAbs) : null;
   // The round's own root, read from the emitter layout of the target. It only ends the symlink walk;
   // decideJudgeWriteGuard checks that root and its index entry itself, so it never joins gateJudgeRoots.
-  const layoutRoot = judgeVerdictRoot(judgeReal);
+  // A target under a listed gate-judge root has no layout root: its walk ends only at that listed root.
+  const layoutRoot = gateJudgeRoots.some((r) => judgeReal?.startsWith(`${r}/`)) ? null : judgeVerdictRoot(judgeReal);
   const layoutGateJudge = layoutRoot ? `${layoutRoot}/tmp/gate-judge` : null;
   // realpathNearestExisting walks past a dangling symlink and re-appends its literal name, so
   // lstat every literal component from the target up to its gate-judge root.

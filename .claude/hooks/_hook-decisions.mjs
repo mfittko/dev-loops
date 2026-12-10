@@ -56,9 +56,8 @@ const isWorkerAgentType = (agentType) =>
  */
 export const JUDGE_AGENT_TYPE = "judge";
 const IDENTITY_PATTERN = EXECUTION_IDENTITY_RE.source.slice(1, -1);
-// The one sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
-const PULL_LINE = `dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})`;
-const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^${PULL_LINE}$`);
+// The plain sanctioned pull line: the short form that carries the execution identity alone (ADR 0115).
+const SANCTIONED_WORK_ORDER_PULL_RE = new RegExp(`^dev-loops-run scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 // The root form: the launcher runs the pull in the round's checkout. A safe root is an absolute path of ASCII letters, digits and `. _ / -` with no `..` segment.
 const SAFE_ROOT_PATTERN = "\\/[\\w.\\/-]+";
 const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
@@ -696,10 +695,12 @@ const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w
 const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
 const IDENTITY_PREFIX = { review: "r", judge: "j" };
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
-const isDispatchPointer = (prompt, role) => {
-  const match = typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES ? DISPATCH_POINTER_RE.exec(prompt.trim()) : null;
-  return Boolean(match) && match.groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDotSegment(match.groups.root ?? "");
+const hasPointerShape = (text, role) => {
+  const groups = DISPATCH_POINTER_RE.exec(text.trim())?.groups;
+  return Boolean(groups) && groups.id[0] === IDENTITY_PREFIX[role] && !hasDotDotSegment(groups.root ?? "");
 };
+const isDispatchPointer = (prompt, role) =>
+  typeof prompt === "string" && Buffer.byteLength(prompt) <= DISPATCH_POINTER_MAX_BYTES && hasPointerShape(prompt, role);
 
 // The standalone `review` gate runs no gate-coordinator judge phase: the dev-loop agent itself dispatches that
 // gate's judge (skills/review/SKILL.md Phase 3.5). Only an exact emitted judge pointer whose work-order ref names gate `review`
@@ -712,8 +713,7 @@ const isStandaloneReviewJudgePointer = (prompt, judgeWorkOrderRef) =>
 const dispatchDiagnostic = (prompt, role, judgeWorkOrderRef) => {
   const text = typeof prompt === "string" ? prompt : "";
   const bytes = Buffer.byteLength(text);
-  const shape = DISPATCH_POINTER_RE.exec(text.trim());
-  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${shape && shape.groups.id[0] === IDENTITY_PREFIX[role] ? "match" : "no match"}`];
+  const parts = [`received ${bytes} bytes (cap ${DISPATCH_POINTER_MAX_BYTES})`, `pointer shape after trim: ${hasPointerShape(text, role) ? "match" : "no match"}`];
   if (role === "judge") {
     const gate = typeof judgeWorkOrderRef === "string" ? /^judge:[^ ]+#\d+:([a-z_]+):/.exec(judgeWorkOrderRef)?.[1] : null;
     parts.push(gate ? `execution index resolved to gate ${gate}` : "execution identity not resolved through the execution index");

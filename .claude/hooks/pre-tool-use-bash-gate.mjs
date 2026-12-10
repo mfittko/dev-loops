@@ -57,7 +57,8 @@
  *     target, or a `tmp/` script run, from a coordinator (`DEVLOOPS_COORDINATOR_READONLY=1`) or a developer or fixer (always on).
  *     `shellWriteTargets` reads the targets; the hook classifies each with `classifyRepoMutation`; `decideBashGate` applies the role table.
  *   - every command from the read-only `judge` subagent except its sanctioned work-order pull
- *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115),
+ *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115, or its
+ *     `--repo-root <root>` form when the safe root holds the execution index entry, ADR 3887),
  *     its decision check (`check-judge-decision.mjs`) and its read-only search commands (ADR 0269).
  */
 import { execFileSync } from "node:child_process";
