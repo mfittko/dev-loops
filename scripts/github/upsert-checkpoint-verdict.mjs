@@ -7,7 +7,7 @@ import { guardCommentBodyNoIssuePrIds, neutralizeBareIssuePrIds } from "@dev-loo
 import { parseGateReviewCommentMarkerBody } from "@dev-loops/core/github/copilot-helpers";
 import { wrapOperatorOwnedPhrases } from "@dev-loops/core/github/operator-owned-lines";
 import { GATE_FULL_LABEL, loadDevLoopConfig, resolveEffectiveCopilotRoundCap, resolveGateAngleContract, resolveGateConfig, resolveLightMode, resolveRefinementConfig, resolveRejectForeignAngles, resolveRequireFanoutEvidence } from "@dev-loops/core/config";
-import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
+import { BLOCKED_BY_OPERATOR_STEPS, GATE_CONFIG_KEY, SEVERITY_ORDER, VALID_SEVERITIES, baseAngleName, checkFanoutAngleCoverage, freshAngleNames, composeReviewVerdict, isFullyJudged, isOpenActItem, isPastRoundCap, JUDGE_DISPOSITIONS, listOpenActItems, normalizeSeverity, normalizeSeverityCounts, pastCapBlockers, provenanceConsistencyError, QUESTION_DEFER_REASON, resolveFindingFile, severityRank } from "@dev-loops/core/loop/gate-fanin";
 import { composeBodyOnlyConvergedDraftGate, convergedActItemKey } from "@dev-loops/core/loop/fixer-disposition";
 import { parseArgs } from "node:util";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken, preflightFieldsSpec } from "../lib/jq-output.mjs";
@@ -54,6 +54,7 @@ import {
   fingerprintFinding,
   filterTrustedRoundInputs,
   humanLeadLabel,
+  humanSentence,
   HUMAN_REVIEW_BOUNDARY,
   isBelowInlineFloor,
   isDeferredGateThread,
@@ -67,6 +68,7 @@ import {
   resolveGateRound,
   REVIEW_DETAILS_CLOSE,
   REVIEW_DETAILS_OPEN,
+  SEVERITY_EMOJI,
   stripHumanLead,
   submitPendingReview,
   unwrapReviewDetails,
@@ -76,7 +78,7 @@ import { fetchAllReviewThreadsWithSkips } from "./list-review-threads.mjs";
 import { replyAndMaybeResolve } from "./_review-thread-mutations.mjs";
 import { closeGateFindings } from "./close-gate-findings.mjs";
 import { postUntrustedSkipNote } from "./_untrusted-skip-note.mjs";
-import { firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
+import { PROBLEM_CAP, firstSentence, mergeSameDefectFindings, normalizeFindingSummary } from "./_gate-finding-text.mjs";
 import { computeSpecDigest, extractSpecFromBody, normalizeCriterionText, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { readSpecAuthorityIdentity } from "../lib/spec-authority-stamp.mjs";
 import { normalizeGate as normalizeGateShared, normalizeVerdict as normalizeVerdictShared } from "./_gate-names.mjs";
@@ -931,16 +933,20 @@ function wrapHumanReviewBody(opener, body, { approve = false } = {}) {
 // A judge-rejected finding renders nothing here; it stays in the collapsed block.
 function renderHumanReviewPart(findings, { repo, headSha }) {
   const item = (finding) => {
+    const severity = normalizeSeverity(finding?.severity);
     const text = stripHumanLead(finding?.summary ?? "").replace(/\s+/g, " ").trim();
-    const sentence = firstSentence(text);
+    // A question keeps its whole summary so the reader sees the question itself.
+    const sentence = text && severity === "question" ? humanSentence(text, PROBLEM_CAP) : escapeProse(firstSentence(text));
     const location = renderBodyOnlyFindingLocation({ file: resolveFindingFile(finding), line: finding?.line }, { repo, headSha });
-    return `- ${humanLeadLabel(normalizeSeverity(finding?.severity)) ?? "**note:**"} ${escapeProse(sentence) || "no summary recorded"}${location}`;
+    return `- ${humanLeadLabel(severity) ?? "**note:**"} ${sentence || "no summary recorded"}${location}`;
   };
   const list = (title, members) => (members.length === 0 ? [] : ["", `**${title}**`, "", ...members.map(item)]);
+  // A question the judge moved from act to defer is about this PR, so it stays with the actionable items.
+  const movedQuestion = (f) => f?.judgeDisposition === "defer" && f.judgeReason === QUESTION_DEFER_REASON && normalizeSeverity(f.severity) === "question";
   return [
     HUMAN_REVIEW_BOUNDARY,
-    ...list("A few more things", findings.filter((f) => !f?.judgeDisposition || f.judgeDisposition === "act")),
-    ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer")),
+    ...list("A few more things", findings.filter((f) => !f?.judgeDisposition || f.judgeDisposition === "act" || movedQuestion(f))),
+    ...list("Later, not for this PR", findings.filter((f) => f?.judgeDisposition === "defer" && !movedQuestion(f))),
   ].join("\n");
 }
 // ADR 3905: --interactive-confirm alone previews. The call writes nothing and returns the body it would submit with its sha256.
@@ -1631,18 +1637,6 @@ export function normalizeStructuredFindings(input) {
   }
   return angles.length > 0 ? angles : null;
 }
-// Leading severity emoji marker for a body-only finding line (pivoted
-// to the two-track shape). Row/line ORDER still follows SEVERITY_ORDER's rank
-// (imported above); this legend listing order is independent and fixed:
-// high, medium, low, nit, question. An unknown/empty severity renders no
-// emoji (undefined lookup -> falsy).
-const SEVERITY_EMOJI = Object.freeze({
-  high: "🔴",
-  medium: "🟠",
-  low: "🟡",
-  nit: "⚪",
-  question: "🔵",
-});
 // Normalize a single flat (ledger/consolidator) finding into the same
 // render-ready shape normalizeStructuredFinding produces, but also carrying
 // its own `.angle` — flat findings (ledger-surfaced or flattened out of a
@@ -1989,7 +1983,7 @@ export function assertJudgeSpecSourceMatchesLedger(options, ledgerFindings) {
 // `nonLocatableFindings` also drives an invisible fingerprint+disposition
 // marker per finding, load-bearing for GATE-EXEC-FINDING-THREADS's
 // cross-round suppression/deferral tracking.
-export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy }) {
+export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, findingsSummary, nextAction, blockCleanOnFindingSeverities, executionMode, inlineReason, sizeOutcome, sizeTouchesT1, sizeWaiverGranted, sizeWaiverApprovedBy, converged, structuredFindings, findingsSeverityCounts, gateEvidenceNote, round, nonLocatableFindings, locatableFindings, foldedFindings, reviewVerdict, gateBlockers, closureFromHead, pr, judgeSpecSource, judgeUnavailableReason, staleBaseNote, judgeSkippedNoFindings, blockedBy, rejectedCountOnly = false }) {
   const lines = [
     `### Gate review: \`${gate}\``,
   ];
@@ -2084,6 +2078,7 @@ export function renderGateReviewCommentBody({ gate, headSha, repo, verdict, find
       cleanRosterLine: angles ? renderCleanRosterLine(angles) : null,
       round,
       pr,
+      rejectedCountOnly,
     });
     if (detailsBlock) lines.push("", detailsBlock);
   } else if (angles) {
@@ -4359,6 +4354,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
     converged: convergedMarker,
     staleBaseNote,
     judgeSkippedNoFindings: Array.isArray(preloadedFindingsLedger?.findings) && preloadedFindingsLedger.findings.length === 0,
+    rejectedCountOnly: Boolean(humanMode),
     findingsSummary: effectiveFindingsSummary,
     structuredFindings,
     gateEvidenceNote: coordination?.gateEvidenceNote ?? null,
@@ -4377,12 +4373,25 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   guardCommentBodyNoIssuePrIds(desiredBody, { ref: "gate verdict comment body", allowedRefs: options.allowedRefs });
   // The inline comments render here so every human-mode vocabulary refusal precedes the preview and every write.
   const inlineFindings = findingSurface ? mergeSameDefectFindings(findingSurface.locatable) : [];
+  // The judge's wording shows only on a comment that is the sole inline comment of its judged cluster: one judge text would otherwise repeat at every line.
+  const membersOf = (finding) => [finding, ...(finding.mergedFindings ?? [])];
+  const inlineClusterComments = new Map();
+  for (const finding of inlineFindings) {
+    for (const id of new Set(membersOf(finding).map((m) => m.clusterId))) inlineClusterComments.set(id, (inlineClusterComments.get(id) ?? 0) + 1);
+  }
+  const renderInline = (finding) => renderInlineCommentBody(finding, {
+    round: findingSurface.round,
+    humanLead: Boolean(humanMode),
+    judgeWording: Boolean(humanMode) && Number.isInteger(finding.clusterId)
+      && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
+      && inlineClusterComments.get(finding.clusterId) === 1,
+  });
   if (humanMode) {
     const angleNames = reviewAngleNames();
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      assertHumanReviewVocabulary(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: true }), { angleNames, where });
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where });
     }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.
@@ -4413,7 +4422,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   }
   // createGateReview refuses an inline finding comment that carries a raw issue/PR id; run that guard here so the refusal precedes the ticks.
   for (const finding of inlineFindings) {
-    guardCommentBodyNoIssuePrIds(renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: humanMode }), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
+    guardCommentBodyNoIssuePrIds(renderInline(finding), { ref: "gate review inline finding comment", allowedRefs: options.allowedRefs });
   }
   // The last refusal has passed: apply the queued reviewer-verified ticks now, before the first review or comment write, so a refused post leaves no ticked box.
   // A failed write throws before any post. A failed post (HTTP error) after the write keeps the ticks; a rerun is idempotent and re-ticks only the rows still unticked.
@@ -4658,7 +4667,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       path: resolveFindingFile(finding),
       line: finding.line,
       side: "RIGHT",
-      body: renderInlineCommentBody(finding, { round: findingSurface.round, humanLead: humanMode }),
+      body: renderInline(finding),
     })),
     allowedRefs: options.allowedRefs,
     ...(isReviewGate ? { event: resolveReviewSubmitEvent(reviewSubmitMode) } : {}),

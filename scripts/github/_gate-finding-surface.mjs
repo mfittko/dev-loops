@@ -609,14 +609,23 @@ function fenceCode(text) {
   return [`  ${fence}`, ...text.trim().split(LINE_BREAK_RE).map((line) => `  ${encodeCommentDelimiters(line)}`), `  ${fence}`];
 }
 
-const HUMAN_LEADS = { high: "blocking:", medium: "suggestion:", low: "nit:", nit: "nit:", question: "question:" };
+// The severity dot: the label of a human-mode text and the collapsed block both use it. An unknown severity has none.
+export const SEVERITY_EMOJI = Object.freeze({
+  high: "🔴",
+  medium: "🟠",
+  low: "🟡",
+  nit: "⚪",
+  question: "🔵",
+});
 
-// The bold lead label a human-mode text opens with, or null for a severity with no lead.
-export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `**${HUMAN_LEADS[severity]}**` : null);
+const HUMAN_LEADS = { high: "High (blocking):", medium: "Medium:", low: "Low:", nit: "Nit:", question: "Question:" };
+
+// The label a human-mode text opens with: the severity dot and the bold severity word, or null for a severity with no lead.
+export const humanLeadLabel = (severity) => (Object.hasOwn(HUMAN_LEADS, severity) ? `${SEVERITY_EMOJI[severity]} **${HUMAN_LEADS[severity]}**` : null);
 export const stripHumanLead = (summary) => String(summary).replace(/^\s*(?:blocking|suggestion|nit|question):\s*/iu, "");
 
 // Prose of one human-mode sentence: the text cut at its cap (a cut remainder stays in the ledger), ended with a full stop and prose-escaped.
-const humanSentence = (text, cap) => {
+export const humanSentence = (text, cap) => {
   const cut = cutAtSentence(String(text).replace(/\s+/g, " "), cap).text;
   return escapeProse(/[.!?…]$/u.test(cut) ? cut : `${cut}.`);
 };
@@ -641,17 +650,20 @@ function parseSuggestionBlock(recommendation) {
 }
 
 // The visible text of a human-mode inline comment: problem and failing case, then the suggested fix. Nothing collapses.
-function renderHumanInlineText(finding, members, severity) {
+function renderHumanInlineText(finding, members, severity, judgeWording) {
   const suggestion = hasRecommendation(finding) && Number.isInteger(finding.line) ? parseSuggestionBlock(finding.recommendation) : null;
   const failingCase = typeof finding.failingCase === "string" && finding.failingCase.trim().length > 0 ? finding.failingCase : null;
   // A failing case is a fenced block only when it holds a line break; a one-line case stays a sentence.
   const codeLike = failingCase !== null && LINE_BREAK_RE.test(failingCase.trim());
-  const problems = [humanSentence(stripHumanLead(finding.summary), PROBLEM_CAP)];
+  // The judge's wording replaces the reviewer's problem and fix; it is one text for the whole cluster, so no further member adds a sentence.
+  const useJudge = judgeWording && [finding.judgeDetail, finding.judgeFix].every((text) => typeof text === "string" && text.trim().length > 0);
+  const problems = [humanSentence(useJudge ? finding.judgeDetail : stripHumanLead(finding.summary), PROBLEM_CAP)];
   if (failingCase !== null && !codeLike) problems.push(humanSentence(failingCase, PROBLEM_CAP));
-  const fixes = hasRecommendation(finding) && suggestion === null ? [humanFixSentence(finding.recommendation)] : [];
+  const fixSource = useJudge ? finding.judgeFix : finding.recommendation;
+  const fixes = (useJudge || hasRecommendation(finding)) && suggestion === null ? [humanFixSentence(fixSource)] : [];
   // A defectKey merge can join different summaries: each further member adds its own problem and fix.
   const renderedSummaries = new Set([normalizeFindingSummary(finding.summary)]);
-  for (const member of members) {
+  for (const member of useJudge ? [] : members) {
     const normalized = normalizeFindingSummary(member.summary);
     if (renderedSummaries.has(normalized)) continue;
     renderedSummaries.add(normalized);
@@ -669,7 +681,8 @@ function renderHumanInlineText(finding, members, severity) {
 }
 
 // humanLead: the human-mode layout. The header line moves into a hidden comment block; the visible text is a bold severity lead, the problem and failing case, a blank line and the suggested fix.
-export function renderInlineCommentBody(finding, { round, humanLead = false }) {
+// judgeWording (human layout): the poster sets it when the comment is the only inline comment of its judged cluster, so the judge's problem and fix replace the reviewer's text.
+export function renderInlineCommentBody(finding, { round, humanLead = false, judgeWording = false }) {
   // Normalized ONCE and reused for both the marker and the header: a legacy-spelled severity must never
   // render its retired spelling here while its own marker parses back as the
   // canonical one.
@@ -706,7 +719,7 @@ export function renderInlineCommentBody(finding, { round, humanLead = false }) {
   const header = `**${sanitizeInline(severity)}** · ${angles}${judge}`;
   // The hidden header block keeps the agent-facing data, so the human layout needs no collapsed block.
   if (humanLead) {
-    return sanitizeCopilotSummonTokens([...markers, "<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->", ...renderHumanInlineText(finding, members, severity)].join("\n"));
+    return sanitizeCopilotSummonTokens([...markers, "<!--", encodeCommentDelimiters(header).replaceAll(">", "&gt;"), "-->", ...renderHumanInlineText(finding, members, severity, judgeWording)].join("\n"));
   }
   const lines = [...markers, header];
   // File and line references render as inline code right under the header.
@@ -825,7 +838,8 @@ function foldGroupOf(finding) {
 // renders a folded finding exactly once across rounds. Markers stay at
 // column 0 (FINDING_MARKER_RE/collectFingerprints are line-start anchored).
 // Returns "" when there is nothing to fold and no roster.
-export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine = null, round, pr }) {
+// rejectedCountOnly (human mode): the Rejected group keeps its heading count and the markers, with no line per finding.
+export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine = null, round, pr, rejectedCountOnly = false }) {
   const lines = [];
   for (const group of FOLD_GROUPS) {
     const members = foldedFindings.filter((f) => foldGroupOf(f) === group);
@@ -837,6 +851,7 @@ export function renderVerdictDetailsBlock({ foldedFindings = [], cleanRosterLine
       const target = Number.isInteger(finding.followUpIssueNumber) && finding.followUpIssueNumber > 0 ? finding.followUpIssueNumber : pr;
       const issue = group === "Deferred" && severity !== "nit" && Number.isInteger(target) && target > 0 ? target : undefined;
       lines.push(buildNonLocatableFindingMarker(finding, { round, issue }));
+      if (rejectedCountOnly && group === "Rejected") continue;
       // Location prefix: files[0] gets the :line ref, absent files renders no prefix.
       const hasFile = Array.isArray(finding.files) && finding.files.length > 0;
       const lineRef = hasFile && Number.isInteger(finding.line) ? `:${finding.line}` : "";

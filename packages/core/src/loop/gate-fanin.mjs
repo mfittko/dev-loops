@@ -1261,6 +1261,9 @@ export function assertNoProjectedForbiddenDefer(enriched, clusters) {
  * @param {{ pastCap?: boolean, round?: number, operatorDeferred?: string[], operatorRejected?: string[] }} [options] — `pastCap`: the `lowFixCapped` state from `resolveDraftRoundCap`, true at pre_approval_gate in every round and never at the draft gate (default false); `round`: the draft_gate round number from the same resolver (0 without a round count, e.g. pre_approval_gate); `operatorDeferred`/`operatorRejected`: the operator-decided fingerprints (GATE-EXEC-OPERATOR-FOCUS) that an `act` repeat through `resurfaces` takes as `defer`/`reject`
  * @returns {{ findings: Array<object>, scopeDrift: object }}
  */
+// The reason judge-pass writes when an act on an all-question cluster stands as defer; the review poster compares it for equality.
+export const QUESTION_DEFER_REASON = "question_defer (issue 3723)";
+
 export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false, round = 0, operatorDeferred = [], operatorRejected = [] } = {}) {
   const validated = validateJudgeVerdict(judgeVerdict);
   const list = Array.isArray(findings) ? findings : [];
@@ -1314,7 +1317,7 @@ export function applyJudgeDispositions(findings, judgeVerdict, { pastCap = false
     const allQuestion = memberIndices.every((i) => originalSeverities[i] === "question");
     if (disposition === "act" && allQuestion) {
       disposition = "defer";
-      reason = "question_defer (issue 3723)";
+      reason = QUESTION_DEFER_REASON;
       followUpDraft = { title: d.title.trim(), body: d.detail.trim() };
     }
     let promote = false;

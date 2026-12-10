@@ -633,12 +633,17 @@ const humanVisible = (finding) => {
   return lines.slice(lines.indexOf("-->") + 1).join("\n");
 };
 
-// The inline-layout row: one lead label, no emoji, no collapsed block, no other bold label, and the failing case (when given) visible between the lead label and the suggested fix.
-const assertInlineLayoutRow = (visible, lead, failingFragment, label) => {
-  assert.deepEqual(visible.match(/\*\*[^*\n]+\*\*/g), [`**${lead}**`, "**Suggested fix:**"], label);
-  assert.doesNotMatch(visible, /<details>|🔴|🟠|🟡|🔵|⚪|src\/Widget\.js:69|\[cut\]|continued/u, label);
-  const [lo, hi] = [visible.indexOf(`**${lead}**`), visible.indexOf("**Suggested fix:**")];
-  assert.ok(lo === 0 && lo < hi, label);
+// The severity label of the human layout: the dot, then the bold severity word.
+const LEADS = { high: ["🔴", "High (blocking):"], medium: ["🟠", "Medium:"], low: ["🟡", "Low:"], nit: ["⚪", "Nit:"], question: ["🔵", "Question:"] };
+const humanLabel = (severity) => `${LEADS[severity][0]} **${LEADS[severity][1]}**`;
+
+// The inline-layout row: one lead label with its dot, no other emoji, no collapsed block, no other bold label, and the failing case (when given) visible between the lead label and the suggested fix.
+const assertInlineLayoutRow = (visible, severity, failingFragment, label) => {
+  const [emoji, word] = LEADS[severity];
+  assert.deepEqual(visible.match(/\*\*[^*\n]+\*\*/g), [`**${word}**`, "**Suggested fix:**"], label);
+  assert.doesNotMatch(visible.slice(emoji.length), /<details>|🔴|🟠|🟡|🔵|⚪|src\/Widget\.js:69|\[cut\]|continued/u, label);
+  const [lo, hi] = [visible.indexOf(`**${word}**`), visible.indexOf("**Suggested fix:**")];
+  assert.ok(visible.startsWith(`${emoji} `) && lo === emoji.length + 1 && lo < hi, label);
   if (failingFragment) assert.ok(visible.indexOf(failingFragment) > lo && visible.indexOf(failingFragment) < hi, `${label}: ${failingFragment}`);
 };
 
@@ -653,23 +658,31 @@ test("the human layout renders the operator's example as its two paragraphs", ()
     recommendation: "register the listener once in `video_stage.js:108-118` with `this.player().on('ended', () => this.handleVideoEnded())`, as the PR already does in `sofabuddy_video_helpers.js`.",
   };
   assert.equal(humanVisible(finding), [
-    "**blocking:** `video_stage.js:108-112` adds a new `ended` listener inside every `play` handler, the same workaround this PR removes from `sofabuddy_video_helpers.js`. After two plays, `handleVideoEnded` fires twice on one end.",
+    "🔴 **High (blocking):** `video_stage.js:108-112` adds a new `ended` listener inside every `play` handler, the same workaround this PR removes from `sofabuddy_video_helpers.js`. After two plays, `handleVideoEnded` fires twice on one end.",
     "",
     "**Suggested fix:** register the listener once in `video_stage.js:108-118` with `this.player().on('ended', () => this.handleVideoEnded())`, as the PR already does in `sofabuddy_video_helpers.js`.",
   ].join("\n"));
 });
 
-test("the human layout has one lead label per severity, no emoji, no file line and no collapsed content", () => {
-  const leads = { high: "blocking:", medium: "suggestion:", low: "nit:", nit: "nit:", question: "question:" };
+test("the human layout opens with the exact severity label, and a medium finding is never labeled a suggestion", () => {
+  for (const severity of Object.keys(LEADS)) {
+    const visible = humanVisible({ ...holistic, severity, summary: "Short problem." });
+    assert.ok(visible.split("\n")[0].startsWith(`${humanLabel(severity)} Short problem.`), severity);
+    assert.doesNotMatch(visible, /suggestion:/i, severity);
+  }
+  assert.ok(humanVisible({ ...holistic, severity: "medium", summary: "Short." }).startsWith("🟠 **Medium:** "));
+});
+
+test("the human layout has one lead label per severity, one dot, no file line and no collapsed content", () => {
   const cases = [
     { summary: "Short problem." },
     { summary: `${"A long problem sentence. ".repeat(30)}tail` },
     { summary: "Short problem.", failingCase: "line one\nline two {x}" },
   ];
-  for (const [severity, lead] of Object.entries(leads)) {
+  for (const severity of Object.keys(LEADS)) {
     for (const extra of cases) {
       const visible = humanVisible({ ...holistic, severity, ...extra });
-      assertInlineLayoutRow(visible, lead, extra.failingCase?.split("\n")[0], severity);
+      assertInlineLayoutRow(visible, severity, extra.failingCase?.split("\n")[0], severity);
     }
   }
   const cut = humanVisible({ ...holistic, summary: `${"A long problem sentence. ".repeat(30)}tail` });
@@ -678,10 +691,10 @@ test("the human layout has one lead label per severity, no emoji, no file line a
 
 test("the human layout shows the failing case in paragraph 1, or as a visible fenced block when it is code-like", () => {
   const prose = humanVisible({ ...holistic, summary: "Problem one.", failingCase: "the widget overflows" }).split("\n");
-  assert.equal(prose[0], "**suggestion:** Problem one. the widget overflows.");
+  assert.equal(prose[0], "🟠 **Medium:** Problem one. the widget overflows.");
   assert.equal(prose[1], "");
   const code = humanVisible({ ...holistic, summary: "Problem one.", failingCase: "run:\n$ yarn test" }).split("\n");
-  assert.deepEqual(code.slice(0, 6), ["**suggestion:** Problem one.", "", "  ```", "  run:", "  $ yarn test", "  ```"]);
+  assert.deepEqual(code.slice(0, 6), ["🟠 **Medium:** Problem one.", "", "  ```", "  run:", "  $ yarn test", "  ```"]);
   assert.equal(code[6], "");
   assert.match(code[7], /^\*\*Suggested fix:\*\*/);
 });
@@ -689,8 +702,8 @@ test("the human layout shows the failing case in paragraph 1, or as a visible fe
 test("the human layout keeps a one-line failing case with braces or a shell prompt in paragraph 1", () => {
   for (const failingCase of ["the call `run({ id })` returns early", "$ yarn test fails"]) {
     const lines = humanVisible({ ...holistic, summary: "Problem one.", failingCase }).split("\n");
-    assertInlineLayoutRow(lines.join("\n"), "suggestion:", failingCase.split(" ")[1], failingCase);
-    assert.ok(lines[0].startsWith("**suggestion:** Problem one. "), lines[0]);
+    assertInlineLayoutRow(lines.join("\n"), "medium", failingCase.split(" ")[1], failingCase);
+    assert.ok(lines[0].startsWith("🟠 **Medium:** Problem one. "), lines[0]);
     assert.ok(lines[0].includes(failingCase.split(" ")[1]), lines[0]);
     assert.equal(lines[1], "");
     assert.ok(!lines.includes("  ```"), failingCase);
@@ -700,7 +713,7 @@ test("the human layout keeps a one-line failing case with braces or a shell prom
 test("the human layout adds each further merged member's problem and fix as plain sentences with no angle label", () => {
   const merged = mergeSameDefectFindings([holisticKeyed, noOpKeyed])[0];
   const visible = humanVisible(merged);
-  assertInlineLayoutRow(visible, { high: "blocking:", medium: "suggestion:", low: "nit:" }[merged.severity], "never scales a widget", "merged");
+  assertInlineLayoutRow(visible, merged.severity, "never scales a widget", "merged");
   const [first, blank, second] = visible.split("\n");
   assert.equal(blank, "");
   assert.ok(first.includes("never scales a widget") && first.includes("has its `applyScale` call commented out"), first);
@@ -728,7 +741,7 @@ test("a line-anchored recommendation that is one fenced block renders a suggesti
 test("the human layout renders a summary's own lead label once, and the plain layout keeps it", () => {
   for (const [severity, lead] of [["medium", "suggestion:"], ["high", "blocking:"], ["low", "nit:"], ["question", "question:"]]) {
     const visible = humanVisible({ ...holistic, severity, summary: `${lead} Short problem.` });
-    assert.ok(visible.startsWith(`**${lead}** Short problem.`), severity);
+    assert.ok(visible.startsWith(`${humanLabel(severity)} Short problem.`), severity);
     assert.doesNotMatch(visible, new RegExp(`${lead} ${lead}`));
   }
   const plain = renderInlineCommentBody({ ...holistic, summary: "suggestion: Short problem." }, { round: 1 });
@@ -872,6 +885,39 @@ test("a vocabulary refusal names the term and a recovery for the opener or the f
   const finding = refused("The round is done.");
   assert.match(finding.recovery, /^reword the named finding, rewrite the findings ledger through scripts\/github\/write-gate-findings-log\.mjs and rerun --submit pending$/);
   assert.match(finding.message, /"round" in "The round is done\."/);
+});
+
+const judged = { ...holistic, clusterId: 0, judgeDetail: "The scale step never runs for a widget that renders late.", judgeFix: "Call the scale step from the ready callback." };
+const judgedVisible = (finding, judgeWording) => {
+  const lines = renderInlineCommentBody(finding, { round: 1, humanLead: true, judgeWording }).split("\n");
+  return lines.slice(lines.indexOf("-->") + 1).join("\n");
+};
+
+test("the judge's wording replaces the reviewer's problem and fix only when the poster asks for it, and keeps the failing case", () => {
+  const withJudge = judgedVisible(judged, true);
+  assert.ok(withJudge.includes(judged.judgeDetail) && withJudge.includes(judged.judgeFix), withJudge);
+  assert.ok(withJudge.includes("overflows choice buttons"), "the failing case stays the reviewer's");
+  assert.doesNotMatch(withJudge, /never scales a widget|Extract the find-node/);
+  const reviewer = judgedVisible(judged, false);
+  assert.ok(reviewer.includes("never scales a widget") && reviewer.includes("Extract the find-node"), "two comments of one cluster keep the reviewer's text");
+  assert.doesNotMatch(reviewer, /never runs for a widget/);
+  const unjudged = judgedVisible({ ...holistic, judgeDisposition: undefined }, true);
+  assert.ok(unjudged.includes("never scales a widget"), "a finding with no judge text keeps the reviewer's text");
+});
+
+test("the judge's wording renders its problem once for a merged comment and keeps a suggestion block", () => {
+  const merged = judgedVisible({ ...judged, mergedFindings: [{ ...noOp, clusterId: 0 }] }, true);
+  assert.doesNotMatch(merged, /commented out/, "no sentence per further member");
+  const block = judgedVisible({ ...judged, recommendation: "```js\nconst a = 1;\n```" }, true).split("\n");
+  assert.ok(block[0].includes(judged.judgeDetail) && block[0].includes("overflows choice buttons"), block[0]);
+  assert.deepEqual(block.slice(2), ["**Suggested fix:**", "```suggestion", "const a = 1;", "```"]);
+});
+
+test("the vocabulary guard still refuses a listed word that comes from the judge's wording", () => {
+  const rendered = renderInlineCommentBody({ ...judged, judgeDetail: "The round count is wrong." }, { round: 1, humanLead: true, judgeWording: true });
+  const error = refused(rendered);
+  assert.match(error.message, /"round"/);
+  assert.match(error.recovery, /^reword the named finding/);
 });
 
 test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", () => {

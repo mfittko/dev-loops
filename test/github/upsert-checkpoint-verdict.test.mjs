@@ -40,6 +40,8 @@ import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { evaluatePrGateCoordination, PR_CHECKPOINT_ACTION } from "@dev-loops/core/loop/pr-gate-coordination";
 import { renderFallbackGateReviewCommentBody } from "../../skills/dev-loop/scripts/post-gate-verdict-fallback.mjs";
 import { computeSpecDigest, extractSpecFromBody } from "@dev-loops/core/loop/spec-authority";
+import { QUESTION_DEFER_REASON } from "@dev-loops/core/loop/gate-fanin";
+import { collectFingerprints } from "../../scripts/github/_gate-finding-surface.mjs";
 
 // The legacy input shapes in this file predate the round cap. A fixture repo root that does not set the cap gets
 // maxReviewRounds: 0 (the cap has its own tests in upsert-checkpoint-verdict-round-cap.test.mjs).
@@ -14493,7 +14495,7 @@ test("human mode: no human-visible text holds a gate term, an angle label or a r
       }
       const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
       assert.match(block, /\bjudge\b|\*\*Judge spec:\*\*|None was judged|none was judged/i);
-      if (judgeSpecSource === "issue") assert.match(block, /judge: reject.*GATE-EXEC-LOW-ROUND-FLOOR/);
+      if (judgeSpecSource === "issue") assert.match(block, /judge: defer/);
     }, { prefix: "dev-loops-upsert-human-vocabulary-" });
   }
 });
@@ -14522,18 +14524,19 @@ test("human mode: the visible part lists every finding without an inline comment
     const visible = humanVisiblePart(body);
     assert.ok(visible.startsWith("<!-- dev-loops:human-review -->\n"));
     const link = `[\`src/db.mjs:3\`](https://github.com/owner/repo/blob/${SINGLE_SURFACE_HEAD}/src/db.mjs#L3)`;
-    assert.match(visible, new RegExp(`\\*\\*A few more things\\*\\*\\n\\n- \\*\\*suggestion:\\*\\* The error text lacks context\\.\\n- \\*\\*nit:\\*\\* Rename the temp variable\\. ${link.replace(/[[\]().]/g, "\\$&")}\\n`));
+    assert.match(visible, new RegExp(`\\*\\*A few more things\\*\\*\\n\\n- 🟠 \\*\\*Medium:\\*\\* The error text lacks context\\.\\n- 🟡 \\*\\*Low:\\*\\* Rename the temp variable\\. ${link.replace(/[[\]().]/g, "\\$&")}\\n`));
     assert.doesNotMatch(visible, /Later, not for this PR|parser accepts/);
   }, { prefix: "dev-loops-upsert-human-lists-a-" });
   await withTempDir(async (tempDir) => {
     const { body } = await humanRound(tempDir, HUMAN_ROUND_JUDGED, { judgeSpecSource: "issue" });
     const visible = humanVisiblePart(body);
-    assert.match(visible, /\*\*A few more things\*\*\n\n- \*\*suggestion:\*\* Document the new option\.\n/);
-    assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- \*\*nit:\*\* Split the module later\.\n/);
-    for (const line of visible.split("\n").filter((l) => l.startsWith("- "))) assert.match(line, /^- \*\*(?:blocking|suggestion|nit|question):\*\* \S/);
+    assert.match(visible, /\*\*A few more things\*\*\n\n- 🟠 \*\*Medium:\*\* Document the new option\.\n/);
+    assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- 🟡 \*\*Low:\*\* Split the module later\.\n/);
+    for (const line of visible.split("\n").filter((l) => l.startsWith("- "))) assert.match(line, /^- (?:🔴|🟠|🟡|⚪|🔵) \*\*(?:High \(blocking\)|Medium|Low|Nit|Question):\*\* \S/);
     assert.doesNotMatch(visible, /name is odd|<details>/);
     const block = body.slice(body.indexOf(HUMAN_BLOCK_OPEN));
-    assert.match(block, /\*\*Rejected \(1\)\*\*[\s\S]*The name is odd[\s\S]*GATE-EXEC-LOW-ROUND-FLOOR/);
+    assert.match(block, /\*\*Rejected \(1\)\*\*\n<!-- dev-loops:finding [0-9a-f]{16} severity=medium angle=scope round=1 -->\n\n/);
+    assert.doesNotMatch(block, /The name is odd|GATE-EXEC-LOW-ROUND-FLOOR/);
   }, { prefix: "dev-loops-upsert-human-lists-b-" });
 });
 
@@ -14548,7 +14551,8 @@ test("human mode: one collapsed block ends the body, header first in it, and the
     await withTempDir(async (botDir) => {
       const bot = await humanRound(botDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
       const inner = body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length, body.lastIndexOf("\n\n</details>"));
-      assert.equal(bot.body, inner);
+      // The human body keeps only the rejected count and markers; the bot body keeps one line per rejected finding.
+      assert.equal(bot.body.replace(/^- `src\/db\.mjs:2` \*\*medium\*\* \(`scope`\): The name is odd\..*\n/m, ""), inner);
     }, { prefix: "dev-loops-upsert-human-markers-bot-" });
     const withOpener = `Thanks for the change.\n\n${body}`;
     for (const text of [body, withOpener]) {
@@ -14559,6 +14563,92 @@ test("human mode: one collapsed block ends the body, header first in it, and the
       for (const f of findings.filter((x) => !x.files || x.judgeDisposition === "reject")) assert.ok(suppressed.has(fingerprintFinding(f)), f.summary);
     }
   }, { prefix: "dev-loops-upsert-human-markers-" });
+});
+
+const bodyOnly = (extra) => humanAt({ files: undefined, line: undefined, ...extra });
+
+test("human mode: every list item opens with its severity label and holds exactly one emoji", async () => {
+  const labels = { high: "🔴 **High (blocking):**", medium: "🟠 **Medium:**", low: "🟡 **Low:**", nit: "⚪ **Nit:**", question: "🔵 **Question:**" };
+  await withTempDir(async (tempDir) => {
+    const findings = Object.keys(labels).map((severity) => bodyOnly({ severity, angle: "docs", summary: `Text for ${severity}.` }));
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "none" });
+    const items = humanVisiblePart(body).split("\n").filter((line) => line.startsWith("- "));
+    assert.equal(items.length, 5);
+    for (const severity of Object.keys(labels)) assert.ok(items.some((line) => line.startsWith(`- ${labels[severity]} Text for ${severity}.`)), severity);
+    for (const line of items) assert.equal(line.match(/[🔴🟠🟡⚪🔵]/gu).length, 1, line);
+  }, { prefix: "dev-loops-upsert-human-labels-" });
+});
+
+test("human mode: a question item keeps its whole summary and another severity keeps the first sentence", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [
+      bodyOnly({ severity: "question", angle: "docs", summary: "The cache is skipped here. Is that safe for stale rows?" }),
+      bodyOnly({ angle: "docs", summary: "The label is unclear. It could say more." }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "none" });
+    const visible = humanVisiblePart(body);
+    assert.ok(visible.includes("- 🔵 **Question:** The cache is skipped here. Is that safe for stale rows?\n"), visible);
+    assert.ok(visible.includes("- 🟠 **Medium:** The label is unclear.\n"), visible);
+    assert.doesNotMatch(visible, /could say more/);
+  }, { prefix: "dev-loops-upsert-human-question-" });
+});
+
+test("human mode: a question the judge moved from act to defer is listed with the actionable items, one the judge deferred stays later", async () => {
+  await withTempDir(async (tempDir) => {
+    const findings = [
+      bodyOnly({ severity: "question", angle: "docs", summary: "Why is the cache skipped?", judgeDisposition: "defer", judgeReason: QUESTION_DEFER_REASON, followUpIssueNumber: 5 }),
+      bodyOnly({ severity: "question", angle: "scope", summary: "Should this move later?", judgeDisposition: "defer", judgeReason: "outside this change", followUpIssueNumber: 5 }),
+    ];
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const visible = humanVisiblePart(body);
+    assert.match(visible, /\*\*A few more things\*\*\n\n- 🔵 \*\*Question:\*\* Why is the cache skipped\?\n/);
+    assert.match(visible, /\*\*Later, not for this PR\*\*\n\n- 🔵 \*\*Question:\*\* Should this move later\?\n/);
+    assert.doesNotMatch(visible, /A few more things[\s\S]*Should this move later[\s\S]*Later, not for this PR/);
+  }, { prefix: "dev-loops-upsert-human-question-defer-" });
+});
+
+test("human mode: the rejected group is a count with its markers and no line per finding, and a bot author keeps the lines", async () => {
+  const rejected = ["The name is odd.", "The loop is slow.", "The import is unused."].map((summary) => humanAt({ summary, judgeDisposition: "reject", judgeReason: "not for this change" }));
+  const findings = [humanAt({ severity: "high", summary: "The query skips the limit.", judgeDisposition: "act" }), ...rejected];
+  let humanInner;
+  await withTempDir(async (tempDir) => {
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    assert.ok(body.includes("**Rejected (3)**\n"));
+    for (const f of rejected) {
+      assert.match(body, new RegExp(`<!-- dev-loops:finding ${fingerprintFinding(f)} severity=medium angle=correctness round=1 -->`));
+      assert.ok(!body.includes(f.summary), f.summary);
+    }
+    assert.doesNotMatch(body, /not for this change/);
+    const inner = body.slice(body.indexOf(HUMAN_BLOCK_OPEN) + HUMAN_BLOCK_OPEN.length, body.lastIndexOf("\n\n</details>"));
+    humanInner = inner;
+    const fps = new Set();
+    collectFingerprints(body, fps);
+    for (const f of rejected) assert.ok(fps.has(fingerprintFinding(f)), f.summary);
+  }, { prefix: "dev-loops-upsert-human-rejected-count-" });
+  await withTempDir(async (tempDir) => {
+    const { body } = await humanRound(tempDir, findings, { judgeSpecSource: "issue", author: { login: "copilot", is_bot: true } });
+    for (const f of rejected) assert.ok(body.includes(`**medium** (\`correctness\`): ${f.summary}`), f.summary);
+    // The field parser reads the count-only block like the mechanical body: the rejected lines are the only difference.
+    assert.deepEqual(parseGateReviewCommentBody(humanInner), parseGateReviewCommentBody(body.replace(/^- `src\/db\.mjs:2` \*\*medium\*\*.*\n/gm, "")));
+  }, { prefix: "dev-loops-upsert-bot-rejected-lines-" });
+});
+
+test("human mode: the judge's wording shows only on the sole inline comment of its cluster", async () => {
+  const judged = (extra) => humanAt({ judgeDisposition: "act", judgeDetail: `Better wording for ${extra.summary}`, judgeFix: "Better fix text.", recommendation: "Reviewer fix text.", ...extra });
+  await withTempDir(async (tempDir) => {
+    const findings = [
+      judged({ summary: "alpha", line: 2, clusterId: 0 }),
+      judged({ summary: "beta", line: 3, clusterId: 1 }),
+      judged({ summary: "gamma", line: 4, clusterId: 1 }),
+    ];
+    const { comments } = await humanRound(tempDir, findings, { judgeSpecSource: "issue" });
+    const bodyAt = (line) => comments.find((c) => c.line === line).body;
+    assert.match(bodyAt(2), /Better wording for alpha\.\n\n\*\*Suggested fix:\*\* Better fix text\./);
+    for (const [line, summary] of [[3, "beta"], [4, "gamma"]]) {
+      assert.ok(bodyAt(line).includes(`${summary}.`) && bodyAt(line).includes("Reviewer fix text."), summary);
+      assert.doesNotMatch(bodyAt(line), /Better wording/);
+    }
+  }, { prefix: "dev-loops-upsert-human-judge-wording-" });
 });
 
 test("a bot-author pending round keeps the mechanical body and the header-first inline layout", async () => {
