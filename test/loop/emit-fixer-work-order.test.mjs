@@ -23,6 +23,7 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { assertFixerDispatchPayload, buildFixerDispatchPayload, defaultFetchVerdictMarkers, POLICY_HOOK_DENIAL_SPLIT, emitFixerWorkOrder, locateFixerUnit, missingCapLedgerRefusal, main as fixerMain, renderWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
 import { resolveCapRound } from "../../scripts/github/write-gate-context.mjs";
 import { verifyFixerDisposition } from "../../scripts/github/verify-fixer-disposition.mjs";
+import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { DEFAULT_MAX_ATTEMPTS } from "../../scripts/github/rerun-failed-ci.mjs";
 import { resolveFixerDispositionInput } from "../../scripts/loop/detect-pr-gate-coordination-state.mjs";
 import { addLocalOrigin, ensureOriginHead, makeGhMock, runIdFreeEnv, withTempDir, withoutClaudeCode } from "../_helpers.mjs";
@@ -67,6 +68,9 @@ const pull = (unit, cwd, over = {}) => {
   assert.equal(bash(cwd, pullLine(identity), over.agentId ?? AGENT), "allow");
   return spawnSync("node", [PULL, identity.executionIdentity], { cwd, encoding: "utf8", env: gitFreeEnv() });
 };
+// The same pull script `main` without the Bash-gate grant and the process boundary, for cases that need a pulled
+// receipt or a pull outcome but do not prove the grant or the spawned pull line. The result has the shape of `pull`.
+const pullLocal = (unit, cwd) => runMain(pullMain, [unit.executionIdentity], { cwd });
 let clock = 1_790_000_000_000;
 const nextExecution = () => `f${clock++}-0000abcd`;
 
@@ -174,7 +178,7 @@ test("capture preserves genuine full delivery before replacement without grantin
 for (const field of ["receiptTmpRoot", "role"]) test(`capture ignores plan ${field} override and requires the canonical fixer receipt`, async () => {
   await withFixture(async ({ root, emit }) => {
     const old = await emit({ phase: "full" });
-    assert.equal(pull(old, root).status, 0);
+    assert.equal((await pullLocal(old, root)).status, 0);
     const tmp = path.join(root, "tmp");
     const receiptPath = pullReceiptPath(tmp, old.workOrderRef);
     const genuine = await readFile(receiptPath);
@@ -294,7 +298,7 @@ for (const unsafe of ["unequal", "symlink", "hardlink", "directory", "ancestor",
         await symlink(`${file}-elsewhere`, file);
       }
       if (unsafe.endsWith("-ancestor")) {
-        if (unsafe === "receipt-ancestor") assert.equal(pull(old, root).status, 0);
+        if (unsafe === "receipt-ancestor") assert.equal((await pullLocal(old, root)).status, 0);
         const parent = path.join(root, "tmp", unsafe === "index-ancestor" ? "work-order-executions" : "work-order-receipts");
         await mkdir(parent, { recursive: true });
         await rename(parent, `${parent}-elsewhere`);
@@ -310,7 +314,7 @@ for (const changed of ["active", "source", "prompt", "report", "receipt", "direc
   test(`capture detects ${changed} identity changes across authority await`, async () => {
     await withFixture(async ({ root, head, files, emit }) => {
       const old = await emit({ phase: "full" });
-      if (changed !== "missing-receipt-directory") assert.equal(pull(old, root).status, 0);
+      if (changed !== "missing-receipt-directory") assert.equal((await pullLocal(old, root)).status, 0);
       else await mkdir(path.join(root, "tmp", "work-order-receipts"));
       await mkdir(path.dirname(old.workOrder.outputRefs[0]), { recursive: true });
       await writeFile(old.workOrder.outputRefs[0], "report");
@@ -464,7 +468,7 @@ test("F1: older authority contracts cannot replace the emitting toolchain's pinn
       const digest = execFileSync("shasum", ["-a", "256", path.join(toolchainRoot, contract.path)], { encoding: "utf8" }).split(/\s/)[0];
       assert.equal(digest, contract.digest);
     }
-    const order = pull(unit, root);
+    const order = await pullLocal(unit, root);
     assert.equal(order.status, 0, order.stderr);
     assert.equal(order.stdout, await readFile(unit.promptPath, "utf8"));
     const pinned = await readFile(unit.workOrder.executionRules.contract, "utf8");
@@ -473,7 +477,7 @@ test("F1: older authority contracts cannot replace the emitting toolchain's pinn
     plan.workOrder.executionRules.contract = path.join(wt, "agents/fixer.agent.md");
     assert.equal(workOrderDigest(plan.workOrder), unit.workOrderDigest, "absolute roots are local material, not semantic identity");
     await writeFile(unit.planPath, JSON.stringify(plan));
-    assert.equal(refusal(pull(unit, root)), "local_materialization_integrity_failure", "changing the local contract root must disagree with rendered bytes");
+    assert.equal(refusal(await pullLocal(unit, root)), "local_materialization_integrity_failure", "changing the local contract root must disagree with rendered bytes");
   });
 });
 
@@ -591,7 +595,7 @@ test("C15: the pinned act-list read is the emitter's own copy and survives an ov
 test("C15: an overwrite of the caller's act list adds no act-list warning to the request-copilot-review disposition input", async () => {
   await withFixture(async (fx) => {
     const unit = await (await fx.prepareFull()).full();
-    assert.equal(pull(unit, fx.wt).status, 0);
+    assert.equal((await pullLocal(unit, fx.wt)).status, 0);
     // request-copilot-review reads the shared resolveFixerDispositionInput seam.
     const read = () => resolveFixerDispositionInput({ repo: REPO, pr: PR, currentHeadSha: unit.workOrder.headSha, parsedThreads: { threads: [], comments: [] } },
       { env: runIdFreeEnv(), repoRoot: fx.wt, runChild: makeGhMock([]).runChild });
@@ -1038,11 +1042,11 @@ test("--review-id refuses a review id the handoff normalizer would reject", asyn
 test("AC6: a review-body unit pulls, and an edited snapshot makes it stale_dispatch", async () => {
   await withFixture(async ({ root, head, emit }) => {
     const unit = await emitReview(emit, [reviewFor(head)]);
-    const pulled = pull(unit, root);
+    const pulled = await pullLocal(unit, root);
     assert.equal(pulled.status, 0, pulled.stderr);
     assert.equal(pulled.stdout, await readFile(unit.promptPath, "utf8"));
     await writeFile(unit.workOrder.requiredReads[0].path, "{}");
-    assert.equal(refusal(pull(unit, root)), "stale_dispatch");
+    assert.equal(refusal(await pullLocal(unit, root)), "stale_dispatch");
   });
 });
 
@@ -1145,7 +1149,7 @@ test("F2: dispatchPrompt is the shared envelope, fits the cap for a worst-case r
 test("F2: initial, resumed and replacement dispatches of one reference pull the same bytes", async () => {
   await withFixture(async ({ wt, emit }) => {
     const unit = await emit();
-    const pulls = [pull(unit, wt), pull(unit, wt), pull(unit, wt)];
+    const pulls = [await pullLocal(unit, wt), await pullLocal(unit, wt), await pullLocal(unit, wt)];
     for (const result of pulls) assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(new Set(pulls.map((result) => result.stdout)).size, 1);
     assert.equal(pulls[0].stdout, await readFile(unit.promptPath, "utf8"));
@@ -1272,14 +1276,14 @@ test("F3: an unknown execution, a changed payload and a malformed payload refuse
     assert.equal(refusal(unknown), "dispatch_reference_mismatch");
     const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: ["src"] } } }));
-    assert.equal(refusal(pull(unit, wt)), "semantic_identity_mismatch");
+    assert.equal(refusal(await pullLocal(unit, wt)), "semantic_identity_mismatch");
     const { workOrderDigest } = await import("../../scripts/github/_work-order-protocol.mjs");
     const invalid = { ...plan.workOrder, mutationAuthority: { ...plan.workOrder.mutationAuthority, allowedPaths: [] } };
     await writeFile(unit.planPath, JSON.stringify({ ...plan, workOrder: invalid, workOrderDigest: workOrderDigest(invalid) }));
     const tmpRoot = path.resolve(path.dirname(unit.planPath), "../../..");
     const indexFile = executionIndexPath(tmpRoot, unit.executionIdentity);
     await writeFile(indexFile, JSON.stringify({ ...JSON.parse(await readFile(indexFile, "utf8")), workOrderDigest: workOrderDigest(invalid) }));
-    assert.equal(refusal(pull(unit, wt)), "invalid_work_order");
+    assert.equal(refusal(await pullLocal(unit, wt)), "invalid_work_order");
   });
 });
 
@@ -1287,26 +1291,26 @@ test("F3: a superseded ref, a changed act list, a retired gate round and a rewri
   await withFixture(async ({ root, wt, head, files, emit }) => {
     const first = await emit();
     const second = await emit();
-    assert.equal(refusal(pull(first, wt)), "stale_dispatch");
-    assert.equal(pull(second, wt).status, 0);
+    assert.equal(refusal(await pullLocal(first, wt)), "stale_dispatch");
+    assert.equal((await pullLocal(second, wt)).status, 0);
 
     await writeFile(files.actList, JSON.stringify([]));
-    assert.equal(pull(second, wt).status, 0); // C15: the caller's file is not the pinned read
+    assert.equal((await pullLocal(second, wt)).status, 0); // C15: the caller's file is not the pinned read
     const copy = second.workOrder.requiredReads.find((r) => r.kind === "act-list").path;
     await writeFile(copy, JSON.stringify([]));
-    assert.equal(refusal(pull(second, wt)), "stale_dispatch");
+    assert.equal(refusal(await pullLocal(second, wt)), "stale_dispatch");
     await writeFile(copy, JSON.stringify(ACT));
     await writeFile(files.actList, JSON.stringify(ACT));
 
     const retired = path.join(root, "tmp", "retired-gate-rounds", head, "r1");
     await mkdir(retired, { recursive: true });
     await writeFile(path.join(retired, "retirement.json"), JSON.stringify({ gate: "draft_gate", retiredAt: new Date(clock).toISOString() }));
-    assert.match(pull(second, wt).stdout, /stale_dispatch.*retired/);
+    assert.match((await pullLocal(second, wt)).stdout, /stale_dispatch.*retired/);
     await rm(path.join(root, "tmp", "retired-gate-rounds"), { recursive: true });
-    assert.equal(pull(second, wt).status, 0);
+    assert.equal((await pullLocal(second, wt)).status, 0);
 
     git(wt, "reset", "-q", "--hard", "HEAD~1");
-    assert.match(pull(second, wt).stdout, /stale_dispatch.*no longer contains head/);
+    assert.match((await pullLocal(second, wt)).stdout, /stale_dispatch.*no longer contains head/);
   });
 });
 
@@ -1326,10 +1330,10 @@ test("F3: a threads-sourced work order pulls, and a rewritten threads file is st
 
 test("F3: after a local fix commit a second full emission at the PR head is not stale", async () => {
   await withFixture(async ({ wt, emit }) => {
-    assert.equal(pull(await emit({ phase: "full" }), wt).status, 0);
+    assert.equal((await pullLocal(await emit({ phase: "full" }), wt)).status, 0);
     git(wt, "commit", "-q", "--allow-empty", "-m", "local fix");
     const second = await emit({ phase: "full" });
-    const result = pull(second, wt);
+    const result = await pullLocal(second, wt);
     assert.equal(result.status, 0, result.stdout + result.stderr);
   });
 });
@@ -1351,8 +1355,8 @@ test("F4: two checkout roots emit equal digests with independently valid materia
     assert.equal(a.workOrderDigest, b.workOrderDigest);
     assert.notEqual(a.materializationHash, b.materializationHash);
     assert.ok(b.promptPath.startsWith(clone));
-    assert.equal(pull(a, wt).status, 0);
-    assert.equal(pull(b, clone).status, 0);
+    assert.equal((await pullLocal(a, wt)).status, 0);
+    assert.equal((await pullLocal(b, clone)).status, 0);
     assert.equal(head, git(clone, "rev-parse", "issue-1"));
   });
 });
@@ -1394,7 +1398,7 @@ test("complete order without its completesExecution root is refused at pull", as
     unit.workOrder.operation = "complete";
     unit.workOrder.mutationAuthority.allowedPaths = [];
     await sealBaselineUnit(unit, root);
-    const result = pull(unit, wt);
+    const result = await pullLocal(unit, wt);
     assert.equal(result.status, 1);
     assert.match(result.stdout + result.stderr, /completesExecution/);
   });
@@ -1717,7 +1721,7 @@ for (const check of [false, true]) for (const form of ["unchanged", "empty", "al
       const boundThreads = [{ ...THREADS.threads[0], threadId: "PRRT_SOURCE" }];
       await writeFile(files.threads, JSON.stringify({ ...THREADS, threads: boundThreads }));
       const unit = await emit({ ...threadsOnly, threadsFile: files.threads });
-      const pulled = pull(unit, wt);
+      const pulled = await pullLocal(unit, wt);
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
       const plan = JSON.parse(await readFile(unit.planPath, "utf8"));
       const source = form === "unchanged" ? { ...THREADS, threads: boundThreads }
@@ -2092,8 +2096,8 @@ test("operator focus: an item binds by fingerprint on an act list; a threads sou
   });
 });
 
-// Drive the fixer CLI main() with captured stdout and stderr.
-async function runFixerMain(argv, opts) {
+// Drive a CLI main() with captured stdout and stderr; `status` repeats `code` for the shape of a spawn result.
+async function runMain(main, argv, opts) {
   const out = [];
   const err = [];
   const writeOut = process.stdout.write;
@@ -2101,13 +2105,14 @@ async function runFixerMain(argv, opts) {
   process.stdout.write = (chunk) => (out.push(String(chunk)), true);
   process.stderr.write = (chunk) => (err.push(String(chunk)), true);
   try {
-    const code = await fixerMain(argv, opts);
-    return { code, stdout: out.join(""), stderr: err.join("") };
+    const code = await main(argv, opts);
+    return { code, status: code, stdout: out.join(""), stderr: err.join("") };
   } finally {
     process.stdout.write = writeOut;
     process.stderr.write = writeErr;
   }
 }
+const runFixerMain = (argv, opts) => runMain(fixerMain, argv, opts);
 
 test("operator focus CLI: an empty --operator-focus-file is a usage error (exit 2, stderr USAGE)", async () => {
   await withFixture(async ({ wt, head, files }) => {
@@ -2171,7 +2176,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.doesNotMatch(text, /Also fix every act item/);
     assert.doesNotMatch(text, /--construct/);
     assert.equal(unit.joinRef, workOrder.outputRefs[0]);
-    assert.equal(pull(unit, fx.root).status, 0);
+    assert.equal((await pullLocal(unit, fx.root)).status, 0);
   });
 });
 
@@ -2269,7 +2274,7 @@ test("issue 3414: --ci-file with --act-list-file feeds the unposted act list and
     assert.match(text, /Commit and push them even when you find no defect behind the failing checks, and run no `rerun-failed-ci\.mjs` call/);
     assert.doesNotMatch(text, /rerun-failed-ci\.mjs --repo/);
     assert.doesNotMatch(text, /make no commit and push nothing/);
-    assert.equal(pull(unit, fx.root).status, 0);
+    assert.equal((await pullLocal(unit, fx.root)).status, 0);
     await writeFile(fx.files.actList, "[]");
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: "draft_gate" }), /not a non-empty judge-pass --out array/);
     await assert.rejects(emitCi(fx, { actListFile: fx.files.actList, gate: undefined }), /--act-list-file needs --gate/);
@@ -2357,7 +2362,7 @@ test("issue 2787 C11: a wide red result carries the first 50 names cut at 200 ch
 const pulledFull = async (fx, route) => {
   const unit = route === "ACT" ? await (await fx.prepareFull()).full()
     : await fx.emit({ phase: "full", actListFile: undefined, gate: undefined, threadsFile: fx.files.threads });
-  assert.equal(pull(unit, fx.wt).status, 0);
+  assert.equal((await pullLocal(unit, fx.wt)).status, 0);
   git(fx.wt, "commit", "-q", "--allow-empty", "-m", "fixing F");
   return unit;
 };
@@ -2414,7 +2419,7 @@ test("a consumer .devloops low tier reaches the Claude fixer model on the normal
     const normal = await fx.emit({ phase: "full" });
     assert.equal(buildFixerDispatchPayload({ harness: "claude", plan: normal, cwd: fx.wt, model: normal.fixerModel }).model, "sonnet");
     const old = await pulledFull(fx, "ACT");
-    assert.equal(pull(old, fx.wt).status, 0);
+    assert.equal((await pullLocal(old, fx.wt)).status, 0);
     const completion = await reenter(fx, "ACT");
     assert.equal(completion.workOrder.operation, "complete");
     assert.equal(completion.fixerModel, "sonnet");
@@ -2439,7 +2444,7 @@ test("issue 2787 C14: a second re-entry keeps the genuine output of the first", 
   await withFixture(async (fx) => {
     await pulledFull(fx, "THREAD");
     const first = await reenter(fx, "THREAD");
-    assert.equal(pull(first, fx.wt).status, 0);
+    assert.equal((await pullLocal(first, fx.wt)).status, 0);
     await mkdir(path.dirname(first.workOrder.outputRefs[0]), { recursive: true });
     await writeFile(first.workOrder.outputRefs[0], '{ "genuine": true }\n');
     await assert.rejects(reenter(fx, "THREAD"), /exists and postdates the pull/);
@@ -2458,7 +2463,7 @@ test("issue 2787 C14: a descendant live head re-enters; a diverged head refuses 
     assert.equal(unit.workOrder.headSha, live);
     assert.equal(unit.workOrder.operation, "complete");
     assert.equal(unit.workOrderRef.includes(`:${live}:`), true);
-    assert.equal(pull(unit, fx.wt).status, 0);
+    assert.equal((await pullLocal(unit, fx.wt)).status, 0);
     git(fx.wt, "reset", "-q", "--hard", `${candidate}~1`);
     git(fx.wt, "commit", "-q", "--allow-empty", "-m", "diverged");
     const diverged = git(fx.wt, "rev-parse", "HEAD");

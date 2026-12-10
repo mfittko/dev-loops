@@ -166,12 +166,18 @@ const REVIEW_BODY_EDIT_RULE = "Edit rule: write file content only with the Edit 
 // Step 3 wait rules shared by the ci-failure order and the numbered full-phase steps.
 const WAIT_STEP_RULES = "If it prints `outcome: \"pending\"` (exit 2), run its `reissue` command unchanged in the foreground and repeat until the outcome is no longer pending. If it exits 2 with any outcome other than pending, run the original step 3 wait command exactly once more in the foreground. If the harness moves a wait to the background, run the last printed `reissue` command (or the original wait command when none was printed) in the foreground and never read raw `gh pr checks` or run `gh run watch`, because only the wait excludes `gate-evidence`.";
 
+// Branch names git already accepted: a rejected name is never added, so it throws on every render.
+const acceptedBranches = new Set();
+
 // The branch and wait-pr-checks command shared by every numbered full-phase order.
 function branchAndWait(workOrder) {
   const root = path.dirname(path.dirname(workOrder.executionRules.contract));
   const { repo, pr } = workOrder.target;
   const { branch } = workOrder.mutationAuthority;
-  if (spawnSync("git", ["check-ref-format", "--branch", branch]).status !== 0) throw new Error(`refusing to render a branch name git rejects: ${JSON.stringify(branch)}`);
+  if (!acceptedBranches.has(branch)) {
+    if (spawnSync("git", ["check-ref-format", "--branch", branch]).status !== 0) throw new Error(`refusing to render a branch name git rejects: ${JSON.stringify(branch)}`);
+    acceptedBranches.add(branch);
+  }
   return { branch, wait: `node ${shellQuote(path.join(root, "scripts/github/wait-pr-checks.mjs"))} --repo ${shellQuote(repo)} --pr ${pr} --timeout ${DELIVERY_WAIT_SECONDS}` };
 }
 const CI_RED_HANDBACK = "hand back `ci_failed` with the failing check names";
