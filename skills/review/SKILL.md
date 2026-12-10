@@ -197,7 +197,7 @@ Every command of this route runs with the round's checkout as the launcher root 
        The main session shows that file in the choice. The operator accepts it, edits it, or picks another mode. Then
        run the result's `submitCommand` (it ends with `--submit comment --human-opener-file <openerPath> --interactive-confirm`;
        swap `comment` for `approve` when the operator picks approve).
-       The coordinator has already rewritten the pending draft with the opener, so the main session names `commentUrl` in the submit question as the draft that will be posted. After an edit of the opener file, `previewBody` is the text that will be posted.
+       When the hand-back states "The pending draft carries the opener.", the main session names `commentUrl` in the submit question as the draft that will be posted. Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted. After an edit of the opener file, `previewBody` is the text that will be posted.
        The first run of `submitCommand` previews: it writes nothing and returns `previewBody` and `previewSha256`.
        Show `previewBody` in the submit question. When the operator confirms, run the same command again with `--confirmed-preview <previewSha256>`.
        `previewSha256` is the sha256 of the submit mode, a newline and `previewBody`, so a hash from another mode is refused.
