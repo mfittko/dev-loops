@@ -88,9 +88,9 @@ if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type
 // --- Boundary 0: judge write boundary (ADR 0106) ------------------------------
 // The read-only judge writes only its two verdict files under a listed checkout's
 // tmp/gate-judge/ (the roots the emitter writes and the pull scans), or a verdict file in the
-// emitter layout of a round root outside that list. A missing or
-// unparseable path, an unresolvable checkout list, or a symlink on the way denies
-// fail-closed.
+// emitter layout of a round root outside that list. A missing or unparseable path or a
+// symlink on the way denies fail-closed. An unresolvable checkout list denies every target
+// outside the emitter layout.
 if (typeof input?.agent_type === "string" && normalizeAgentType(input.agent_type) === JUDGE_AGENT_TYPE) {
   const judgeAbs = typeof filePath === "string" && filePath ? path.resolve(cwd, filePath) : null;
   let gateJudgeRoots = [];

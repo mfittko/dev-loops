@@ -135,7 +135,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
 /**
  * Decide whether a PreToolUse Bash command must be blocked by a dev-loop gate boundary.
  *
- * The `judge` agent (plugin-namespaced or bare) may run ONLY the sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
+ * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
  * every other command, including test/build entrypoints, is denied fail-closed.
  *
  * The gated-command inventory — each command with its rationale inline at its check — lives in
@@ -359,7 +359,7 @@ function isEmitterLayoutVerdict(targetPath) {
 
 /**
  * Decide whether a PreToolUse Write/Edit/NotebookEdit by the read-only `judge` agent must be
- * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write only its two
+ * denied (ADR 0106, agents/judge.agent.md tool boundary). The judge may write its two
  * verdict files in a round directory under one of `gateJudgeRoots`. Any other target could
  * plant code that the sanctioned `dev-loops-run` pull line then executes, or overwrite a
  * verdict outside the checkouts the pull scans.
@@ -370,7 +370,8 @@ function isEmitterLayoutVerdict(targetPath) {
  * tmp roots). `symlinked` is true when the literal target or an existing path between it and
  * its root is a symlink (a dangling one survives realpath). The judge may also write a verdict file in the
  * emitter layout (see `judgeVerdictRoot`) when its root is safe and holds the identity's execution index entry. A missing, relative or unnormalized
- * path, an empty root list, or a symlinked target denies fail-closed. Every non-judge agent is
+ * path or a symlinked target denies fail-closed, and an empty root list denies every target
+ * outside the emitter layout. Every non-judge agent is
  * allowed here (the other boundaries apply).
  *
  * @param {Object} params
@@ -689,8 +690,8 @@ const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
 // shell variables at runtime evades it, and the digest-verified pull stays the integrity boundary.
 const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w.-]+#\\d+:|\\b${IDENTITY_PATTERN}\\b`);
-// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line;
-// the identity prefix names the role.
+// The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line,
+// with an optional `--repo-root <root>`; the identity prefix names the role.
 const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
 const IDENTITY_PREFIX = { review: "r", judge: "j" };
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
