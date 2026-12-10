@@ -4384,19 +4384,20 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
   for (const finding of inlineFindings) {
     for (const id of new Set(membersOf(finding).map((m) => m.clusterId))) inlineClusterComments.set(id, (inlineClusterComments.get(id) ?? 0) + 1);
   }
+  const hasJudgeWording = (finding) => Boolean(humanMode) && Number.isInteger(finding.clusterId)
+    && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
+    && inlineClusterComments.get(finding.clusterId) === 1;
   const renderInline = (finding) => renderInlineCommentBody(finding, {
     round: findingSurface.round,
     humanLead: Boolean(humanMode),
-    judgeWording: Boolean(humanMode) && Number.isInteger(finding.clusterId)
-      && membersOf(finding).every((m) => m.clusterId === finding.clusterId && m.judgeDisposition)
-      && inlineClusterComments.get(finding.clusterId) === 1,
+    judgeWording: hasJudgeWording(finding),
   });
   if (humanMode) {
     const angleNames = reviewAngleNames();
     assertHumanReviewVocabulary(desiredBody, { angleNames });
     for (const finding of inlineFindings) {
       const where = `${finding.files?.[0] ?? finding.file ?? "finding"}${Number.isInteger(finding.line) ? `:${finding.line}` : ""}`;
-      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where });
+      assertHumanReviewVocabulary(renderInline(finding), { angleNames, where, source: hasJudgeWording(finding) ? "judge" : "finding" });
     }
   }
   // ADR 3905: a --interactive-confirm call previews the final body before every write below: the submitted-review update, the ticks and the stale-pending delete.

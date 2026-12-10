@@ -14652,6 +14652,16 @@ test("human mode: the judge's wording shows only on the sole inline comment of i
       assert.doesNotMatch(bodyAt(line), /Better wording/);
     }
   }, { prefix: "dev-loops-upsert-human-judge-wording-" });
+  // A merged comment whose members come from two clusters keeps each reviewer's summary and no judge text.
+  await withTempDir(async (tempDir) => {
+    const { comments } = await humanRound(tempDir, [
+      judged({ summary: "zeta", line: 2, clusterId: 0, defectKey: "K" }),
+      judged({ summary: "eta", line: 2, clusterId: 1, defectKey: "K" }),
+    ], { judgeSpecSource: "issue" });
+    const text = comments.find((c) => c.line === 2).body;
+    assert.ok(text.includes("zeta") && text.includes("eta"), text);
+    assert.doesNotMatch(text, /Better wording/);
+  }, { prefix: "dev-loops-upsert-human-judge-wording-" });
   // A finding without a disposition, or without a cluster id, keeps the reviewer's text.
   await withTempDir(async (tempDir) => {
     const noDisposition = await humanRound(tempDir, [judged({ summary: "delta", line: 2, clusterId: 0, judgeDisposition: undefined })], { judgeSpecSource: "none" });

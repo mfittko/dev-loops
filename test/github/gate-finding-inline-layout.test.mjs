@@ -915,9 +915,9 @@ test("the judge's wording renders its problem once for a merged comment and keep
 
 test("the vocabulary guard still refuses a listed word that comes from the judge's wording", () => {
   const rendered = renderInlineCommentBody({ ...judged, judgeDetail: "The round count is wrong." }, { round: 1, humanLead: true, judgeWording: true });
-  const error = refused(rendered);
+  const error = refused(rendered, "judge");
   assert.match(error.message, /"round"/);
-  assert.match(error.recovery, /^reword the named finding/);
+  assert.match(error.recovery, /^reword the detail and fix text of the named finding in the judge verdict artifact/);
 });
 
 test("renderFindingLine labels an act finding with remedyKind evidence_only (#3197)", () => {
