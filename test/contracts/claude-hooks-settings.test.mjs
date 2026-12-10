@@ -1187,10 +1187,10 @@ test("write-guard hook denies an emitter-layout verdict when the repo slug direc
     const root = path.join(base, "round");
     fs.mkdirSync(path.join(root, "tmp", "work-order-executions"), { recursive: true });
     fs.mkdirSync(path.join(root, "tmp", "gate-judge"), { recursive: true });
-    fs.mkdirSync(path.join(base, "elsewhere"));
+    fs.mkdirSync(path.join(root, "tmp", "gate-judge", "real-o-r", "pr-7", "draft_gate-abc", id), { recursive: true });
     fs.mkdirSync(path.join(base, "session"));
     fs.writeFileSync(path.join(root, "tmp", "work-order-executions", `${id}.json`), "{}");
-    fs.symlinkSync(path.join(base, "elsewhere"), path.join(root, "tmp", "gate-judge", "o-r"));
+    fs.symlinkSync(path.join(root, "tmp", "gate-judge", "real-o-r"), path.join(root, "tmp", "gate-judge", "o-r"));
     const verdict = path.join(root, "tmp", "gate-judge", "o-r", "pr-7", "draft_gate-abc", id, "judge-verdict.json");
     const res = runHook("pre-tool-use-write-guard.mjs", { tool_name: "Write", tool_input: { file_path: verdict }, cwd: path.join(base, "session"), agent_type: "judge" });
     assert.equal(res.json?.hookSpecificOutput?.permissionDecision, "deny");

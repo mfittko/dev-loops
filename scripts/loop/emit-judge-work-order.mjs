@@ -429,8 +429,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
   if (jqSyntaxError !== undefined) return jqSyntaxError;
   const tmpRoot = values["tmp-root"] ? path.resolve(cwd, values["tmp-root"]) : undefined;
   if (tmpRoot) {
-    // The judge write guard allows verdicts only under a listed checkout's tmp/gate-judge,
-    // and the pull scans only those checkouts, so any other tmp root strands the round.
+    // The pull scans only the listed checkouts, so any other tmp root strands the work order.
     const canonical = (p) => { try { return realpathSync(p); } catch { return p; } };
     const allowed = resolveLedgerCheckouts(cwd).map((root) => canonical(path.join(root, "tmp")));
     if (!allowed.includes(canonical(tmpRoot))) {
