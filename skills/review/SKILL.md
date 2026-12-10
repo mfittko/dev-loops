@@ -247,7 +247,7 @@ Every command of this route runs with the round's checkout as the launcher root 
      A result without `openerPath` gets no opener and no rewrite.
      The coordinator never proposes pasting the text by hand,
      and never runs `submitCommand` itself. Only the main session runs it, after the operator's choice: swap `comment` for `approve`,
-     or, for a mechanical mode, drop `--human-opener-file <openerPath>` after the Discard that the next sentence names. Approve, request-changes and discard keep `--interactive-confirm`
+     or drop `--human-opener-file <openerPath>` for a mechanical mode. Approve, request-changes and discard keep `--interactive-confirm`
      (add it to the bot command); only a mechanical comment drops it.
      A draft that carries the pending opener stays human-style: approve and comment keep `--human-opener-file <openerPath>`, and a mechanical mode needs Discard first. For a mechanical mode on a draft that carries the opener, the main session first runs Discard (preview, then confirm with the returned preview sha256), then creates the review directly through the selected non-pending mode, built from `submitCommand` without `--human-opener-file <openerPath>` or `--require-pending`, keeping that mode's preview and confirmation safeguards.
    - **`--auto`/headless:** the coordinator posts `--submit comment --auto`; no prompt runs.

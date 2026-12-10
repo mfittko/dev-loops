@@ -268,6 +268,7 @@ test("the review skill's coordinator rewrites the pending draft with the opener 
   assert.ok(bullet.includes("A result without `openerPath` gets no opener and no rewrite."));
   assert.ok(!content.includes("To show the draft on GitHub before the choice"));
   assert.ok(!content.includes("it also runs the Discard and the direct post described next"));
+  assert.ok(!content.includes("after the Discard that the next sentence names"));
   assert.ok(content.includes("names `commentUrl` in the submit question as the draft that will be posted"));
   assert.ok(content.includes("Otherwise the main session shows the handed-back refusal or error text and `previewBody` is the text that will be posted."));
   assert.ok(content.includes("After an edit of the opener file, `previewBody` is the text that will be posted."));
