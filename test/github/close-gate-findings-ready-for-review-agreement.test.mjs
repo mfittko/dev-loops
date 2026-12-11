@@ -214,7 +214,7 @@ test("#2381 shared fixture: a judge-rejected question — close-gate-findings cl
     assert.equal(threadState.isResolved, true, "close-gate-findings must have resolved the thread");
 
     const readyResult = await readyForReview(
-      { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
+      { repo: REPO, pr: PR },
       {
         env: runIdFreeEnv(),
         ghCommand: "gh",
@@ -260,7 +260,7 @@ test("#2381 shared fixture: a defect (high) thread — close-gate-findings never
 
     await assert.rejects(
       () => readyForReview(
-        { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
+        { repo: REPO, pr: PR },
         {
           env: runIdFreeEnv(),
           ghCommand: "gh",
@@ -314,7 +314,7 @@ test("#2381 shared fixture: a mixed question+defect PR — the question reject-c
 
     await assert.rejects(
       () => readyForReview(
-        { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
+        { repo: REPO, pr: PR },
         {
           env: runIdFreeEnv(),
           ghCommand: "gh",
@@ -368,7 +368,7 @@ test("#2381 shared fixture: an unreadable thread state (-1) refuses ready-for-re
 
     await assert.rejects(
       () => readyForReview(
-        { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
+        { repo: REPO, pr: PR },
         {
           env: runIdFreeEnv(),
           ghCommand: "gh",
@@ -410,7 +410,7 @@ test("#2381 shared fixture: an answer authored by the gate's own login still rej
     assert.equal(threadState.isResolved, true);
 
     const readyResult = await readyForReview(
-      { repo: REPO, pr: PR, waiveSizeBudget: false, reason: null, approvedBy: null },
+      { repo: REPO, pr: PR },
       {
         env: runIdFreeEnv(),
         ghCommand: "gh",

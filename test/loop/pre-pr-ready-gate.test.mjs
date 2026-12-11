@@ -492,11 +492,10 @@ test("#1585 (d) ordering: the fixer sees nice-to-haves BEFORE the disposition pa
 // ---------------------------------------------------------------------------
 // Fail-closed PR size budget (gates.size) — the same computation
 // readyForReview() runs, mirrored on the raw `gh pr ready` hook path. No
-// waiver surface here: only ready-for-review.mjs's --waive-size-budget can
-// grant one, so these scenarios never need to exercise a waiver.
+// waiver surface exists on either path; an escalate proceeds and a block refuses.
 // ---------------------------------------------------------------------------
 
-test("size budget: escalate outcome still passes the gate (no waiver surface needed) and records the signal", async () => {
+test("size budget: escalate outcome still passes the gate and records the signal", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-escalate-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
@@ -518,13 +517,38 @@ test("size budget: escalate outcome still passes the gate (no waiver surface nee
   assert.equal(parsed.sizeBudget.outcome, "escalate");
 });
 
-test("size budget: a block outcome (default.waiverLoc, no waiver possible on this path) refuses the raw gh pr ready path", async () => {
+test("size budget: waiverLoc and absoluteHardLoc crossings escalate and pass the raw gh pr ready path", async () => {
+  for (const devloopsYaml of [
+    "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 2\n",
+    "version: 1\ngates:\n  size:\n    absoluteHardLoc: 2\n",
+  ]) {
+    const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-escalate-hard-"));
+    onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
+
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
+      devloopsYaml,
+      headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(10) }],
+    });
+    const { env } = await writeGhStub(tmpDir, [
+      { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
+      { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
+      ...gateCloseStubs(),
+    ]);
+
+    const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
+
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).sizeBudget.outcome, "escalate");
+  }
+});
+
+test("size budget: a block outcome (an evidence failure) refuses the raw gh pr ready path", async () => {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-block-"));
   onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
 
   const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
-    devloopsYaml: "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 2\n",
-    headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(10) }],
+    devloopsYaml: 'version: 1\ngates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - "docs/**"\n        sliceHardLoc: 1000\n',
+    headFiles: [{ path: "docs/x.md", content: repeatedLinesContent(10) }],
   });
   const { env } = await writeGhStub(tmpDir, [
     { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
@@ -538,30 +562,7 @@ test("size budget: a block outcome (default.waiverLoc, no waiver possible on thi
   const stderrParsed = JSON.parse(result.stderr);
   assert.equal(stderrParsed.ok, false);
   assert.match(stderrParsed.error, /blocked by size budget/i);
-  assert.match(stderrParsed.error, /waiverLoc/);
-});
-
-test("size budget: an unwaivable block (absoluteHardLoc) refuses the raw gh pr ready path", async () => {
-  const tmpDir = await mkdtemp(path.join(os.tmpdir(), "pre-pr-size-unwaivable-"));
-  onTestFinished(() => rm(tmpDir, { recursive: true, force: true }));
-
-  const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tmpDir, {
-    devloopsYaml: "version: 1\ngates:\n  size:\n    absoluteHardLoc: 2\n",
-    headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(10) }],
-  });
-  const { env } = await writeGhStub(tmpDir, [
-    { stdout: JSON.stringify(buildPrStateResponse({ isDraft: true, headRefOid: headSha, baseRefName: baseBranch })) },
-    { stdout: JSON.stringify([makeDraftGateComment(headSha.slice(0, 7))]) },
-    ...gateCloseStubs(),
-  ]);
-
-  const result = await runNode(["--repo", "owner/repo", "--pr", "42"], { cwd: tmpDir, env });
-
-  assert.equal(result.code, 1);
-  const stderrParsed = JSON.parse(result.stderr);
-  assert.equal(stderrParsed.ok, false);
-  assert.match(stderrParsed.error, /absoluteHardLoc/);
-  assert.match(stderrParsed.error, /no waiver possible/i);
+  assert.match(stderrParsed.error, /t1\/t3 pattern/);
 });
 
 test("size budget: fails closed when the PR has no resolvable baseRefName (guard throws before the diff)", async () => {

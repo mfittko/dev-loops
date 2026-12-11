@@ -12,7 +12,6 @@ import {
   parseCheckSizeBudgetCliArgs,
   parseNumstatZ,
   resolveFileTier,
-  resolveSizeBounds,
   evaluatePrSizeBudget,
   runCli,
 } from "../../scripts/loop/check-size-budget.mjs";
@@ -194,7 +193,7 @@ test("runtime pins: exact normalized basenames have zero accounting under existi
     }
   }
   const result = computeSizeBudget({ nameStatusOutput: "M\truntime.node-version\n", numstatOutput: numstatZ([[1, 0, "runtime.node-version"]]) });
-  assert.equal(result.outcome, "block");
+  assert.equal(result.outcome, "escalate");
   assert.ok(result.reasons.some((reason) => /SIZE-RUNTIME-PIN-ACCOUNTING/.test(reason)));
 });
 
@@ -211,21 +210,17 @@ test("vendored and generated hook mirrors add 0 logic; look-alike paths still co
 test("vendored unknown-category file leaves unclassified accounting; tier-pattern reason names vendored files", () => {
   const vendored = ".claude/hooks/_vendor/sh-syntax/main.wasm";
   const result = computeSizeBudget({ nameStatusOutput: `M\ttools/build-runner\nM\t${vendored}\n`, numstatOutput: numstatZ([[1, 0, "tools/build-runner"], [900, 0, vendored]]) });
-  assert.equal(result.outcome, "block");
+  assert.equal(result.outcome, "escalate");
   assert.ok(result.reasons.some((reason) => reason.includes("tools/build-runner") && !reason.includes("main.wasm")));
   const tiered = computeSizeBudget({ nameStatusOutput: "M\t.claude/hooks/_vendor/sh-syntax/index.mjs\n", numstatOutput: numstatZ([[5, 0, ".claude/hooks/_vendor/sh-syntax/index.mjs"]]), sizeConfig: { tiers: { t1: { patterns: [".claude/hooks/**"] } } } });
   assert.equal(tiered.outcome, "block");
   assert.ok(tiered.reasons.some((reason) => reason.includes("configured t1/t3 pattern") && reason.includes("vendored")));
 });
 
-test("runtime pins: cannot dilute unknown source or waive its block", () => {
-  for (const waived of [false, true]) {
-    const result = computeSizeBudget({ nameStatusOutput: "M\ttools/build-runner\nM\t.node-version\n", numstatOutput: numstatZ([[1, 0, "tools/build-runner"], [100, 0, ".node-version"]]), waived });
-    assert.equal(result.outcome, "block");
-    assert.equal(result.waivable, false);
-    assert.equal(result.waiver.defaultValid, false);
-    assert.ok(result.reasons.some((reason) => reason.includes("tools/build-runner") && !reason.includes(".node-version")));
-  }
+test("runtime pins: cannot dilute unknown source", () => {
+  const result = computeSizeBudget({ nameStatusOutput: "M\ttools/build-runner\nM\t.node-version\n", numstatOutput: numstatZ([[1, 0, "tools/build-runner"], [100, 0, ".node-version"]]) });
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((reason) => reason.includes("tools/build-runner") && !reason.includes(".node-version")));
 });
 
 test("runtime pins: unknown diagnostic lists five positive contributors and exact remainder", () => {
@@ -284,41 +279,35 @@ test("escalate: whole-PR logic LOC over softLoc but within waiverLoc", () => {
   assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
 });
 
-test("block, no waiver possible: whole-PR logic LOC over absoluteHardLoc even when waived", () => {
+test("escalate: whole-PR logic LOC over absoluteHardLoc and waiverLoc, with the waiver object kept false", () => {
   const result = computeSizeBudget({
     nameStatusOutput: MIXED_NAME_STATUS,
     diffOutput: MIXED_DIFF,
     numstatOutput: numstatZ([[2500, 0, "src/foo.mjs"], [0, 0, "test/foo.test.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true,
-    approvedBy: "Jane Reviewer",
   });
-  assert.equal(result.outcome, "block");
-  assert.ok(result.reasons.some((r) => r.includes("absoluteHardLoc") && r.includes("no waiver possible")));
-  assert.equal(result.waivable, false);
-  // Output-contract: waiver.*Valid must not read true under an unwaivable
-  // ceiling, even though --waived/--approved-by were both given and wholeLoc
-  // (2500) also exceeds default.waiverLoc (1500).
-  assert.equal(result.waiver.defaultValid, false);
-  assert.equal(result.waiver.t1Valid, false);
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("absoluteHardLoc") && r.includes("escalating")));
+  assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("escalating")));
+  assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
+  assert.equal("waivable" in result, false);
+  assert.deepEqual(result.waiver, { requested: false, approvedBy: null, t1Valid: false, defaultValid: false });
 });
 
-test("block, no waiver possible: config errors present, regardless of waiver", () => {
+test("block: config errors present", () => {
   const result = computeSizeBudget({
     nameStatusOutput: MIXED_NAME_STATUS,
     diffOutput: MIXED_DIFF,
     numstatOutput: numstatZ([[3, 0, "src/foo.mjs"]]),
     sizeConfig: SIZE_CONFIG,
     configErrors: [{ path: "gates.size.tiers", message: "invalid" }],
-    waived: true,
-    approvedBy: "Jane Reviewer",
   });
   assert.equal(result.outcome, "block");
   assert.equal(result.configErrorCount, 1);
   assert.ok(result.reasons.some((r) => r.includes("config errors present")));
 });
 
-test("block, no waiver possible: a mixed diff whose full-diff capture is absent", () => {
+test("block: a mixed diff whose full-diff capture is absent", () => {
   // Best-effort full-diff capture may degrade to empty while name-status still
   // supplies honest surfaces. Angle selection legitimately classifies that from
   // its T0 surfaces (analyzeDiff keeps `ambiguous` false so the code-review
@@ -332,17 +321,14 @@ test("block, no waiver possible: a mixed diff whose full-diff capture is absent"
     diffOutput: "",
     numstatOutput: numstatZ([[3, 0, "src/foo.mjs"], [2, 0, "test/foo.test.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true,
-    approvedBy: "Jane Reviewer",
   });
   assert.equal(result.outcome, "block");
   assert.equal(result.ambiguous, false, "angle selection still classifies from T0 surfaces");
   assert.equal(result.fullDiffMissing, true, "the size gate has its OWN evidence-availability signal");
-  assert.ok(result.reasons.some((r) => r.includes("full-diff capture is absent") && r.includes("no waiver possible")));
-  assert.equal(result.waiver.defaultValid, false);
+  assert.ok(result.reasons.some((r) => r.includes("full-diff capture is absent")));
 });
 
-test("block, no waiver possible: unclassifiable (ambiguous) diff with a present but category-less full diff", () => {
+test("block: unclassifiable (ambiguous) diff with a present but category-less full diff", () => {
   // The `diffAnalysis.ambiguous` fail-closed branch: a mixed diff WITH a
   // full-diff capture whose hunks establish no category (context-only hunk) is
   // genuinely unclassifiable. This is the branch the hunk-less-mixed change
@@ -353,111 +339,64 @@ test("block, no waiver possible: unclassifiable (ambiguous) diff with a present 
     diffOutput: "@@ -1,1 +1,1 @@\n unchanged context line\n",
     numstatOutput: numstatZ([[3, 0, "src/foo.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true,
-    approvedBy: "Jane Reviewer",
   });
   assert.equal(result.outcome, "block");
   assert.equal(result.ambiguous, true);
   assert.equal(result.fullDiffMissing, false);
-  assert.ok(result.reasons.some((r) => r.includes("unclassifiable") && r.includes("no waiver possible")));
-  assert.equal(result.waiver.defaultValid, false);
+  assert.ok(result.reasons.some((r) => r.includes("unclassifiable")));
 });
 
-test("block: T1 slice over sliceHardLoc, not waived", () => {
+test("escalate: T1 slice over sliceHardLoc", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/billing/charge.mjs\n",
     diffOutput: "",
     numstatOutput: numstatZ([[500, 0, "src/billing/charge.mjs"]]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(result.outcome, "block");
-  assert.equal(result.t1SliceLoc, 500);
-  assert.ok(result.reasons.some((r) => r.includes("t1.sliceHardLoc") && r.includes("not waived")));
-});
-
-test("T1 waiver WITHOUT a named approver stays blocked", () => {
-  const result = computeSizeBudget({
-    nameStatusOutput: "M\tsrc/billing/charge.mjs\n",
-    diffOutput: "",
-    numstatOutput: numstatZ([[500, 0, "src/billing/charge.mjs"]]),
-    sizeConfig: SIZE_CONFIG,
-    waived: true,
-    // approvedBy omitted
-  });
-  assert.equal(result.outcome, "block");
-  assert.equal(result.waiver.t1Valid, false);
-  assert.ok(result.reasons.some((r) => r.includes("requires --approved-by naming a human approver")));
-});
-
-test("T1 waiver WITH a named approver is valid and clears the slice-hard-loc block", () => {
-  const result = computeSizeBudget({
-    nameStatusOutput: "M\tsrc/billing/charge.mjs\n",
-    diffOutput: "",
-    numstatOutput: numstatZ([[500, 0, "src/billing/charge.mjs"]]),
-    sizeConfig: SIZE_CONFIG,
-    waived: true,
-    approvedBy: "Jane Reviewer",
-  });
-  // 500 whole-PR logic LOC also exceeds default.softLoc (400), so the waiver
-  // clears the BLOCK but the whole-PR total still escalates on its own.
   assert.equal(result.outcome, "escalate");
-  assert.equal(result.waiver.t1Valid, true);
-  assert.equal(result.waiver.approvedBy, "Jane Reviewer");
-  assert.ok(result.reasons.some((r) => r.includes("waived by Jane Reviewer")));
-  assert.ok(!result.reasons.some((r) => r.includes("t1.sliceHardLoc") && r.includes("not waived")));
+  assert.equal(result.t1SliceLoc, 500);
+  assert.ok(result.reasons.some((r) => r.includes("t1.sliceHardLoc") && r.includes("escalating")));
 });
 
-test("a T1 slice over sliceHardLoc alongside an unwaivable block (absoluteHardLoc) blocks with a valid waiver request present, both the T1 and default-tier reason arms name the unwaivable-block collision", () => {
+test("escalate: a T1 slice over sliceHardLoc alongside absoluteHardLoc and default.waiverLoc adds one reason line each", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/billing/charge.mjs\n",
     diffOutput: "",
-    // 2500 whole-PR logic LOC: over t1.sliceHardLoc (400), over
-    // absoluteHardLoc (2000, unwaivable), and over default.waiverLoc (1500).
     numstatOutput: numstatZ([[2500, 0, "src/billing/charge.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true,
-    approvedBy: "Jane Reviewer",
   });
-  assert.equal(result.outcome, "block");
-  assert.equal(result.waiver.t1Valid, false);
-  assert.equal(result.waiver.defaultValid, false);
-  assert.ok(
-    result.reasons.some(
-      (r) => r.includes("t1.sliceHardLoc") && r.includes("no waiver possible alongside an unwaivable block"),
-    ),
-  );
-  assert.ok(
-    result.reasons.some(
-      (r) => r.includes("default.waiverLoc") && r.includes("no waiver possible alongside an unwaivable block"),
-    ),
-  );
-});
-
-test("default-tier waiver: over waiverLoc blocks when not waived", () => {
-  const result = computeSizeBudget({
-    nameStatusOutput: MIXED_NAME_STATUS,
-    diffOutput: MIXED_DIFF,
-    numstatOutput: numstatZ([[1600, 0, "src/foo.mjs"]]),
-    sizeConfig: SIZE_CONFIG,
-  });
-  assert.equal(result.outcome, "block");
-  assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("not waived")));
-});
-
-test("default-tier waiver: granting it clears the block but the escalation still stands", () => {
-  const result = computeSizeBudget({
-    nameStatusOutput: MIXED_NAME_STATUS,
-    diffOutput: MIXED_DIFF,
-    numstatOutput: numstatZ([[1600, 0, "src/foo.mjs"]]),
-    sizeConfig: SIZE_CONFIG,
-    waived: true,
-  });
-  // A waived default-tier over-budget PR still escalates the review contract
-  // (author annotations, human review, no Copilot-clean) — the waiver only
-  // lifts the BLOCK, never the raised bar.
   assert.equal(result.outcome, "escalate");
-  assert.equal(result.waiver.defaultValid, true);
-  assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("waived")));
+  for (const name of ["t1.sliceHardLoc", "absoluteHardLoc", "default.waiverLoc", "default.softLoc"]) {
+    assert.ok(result.reasons.some((r) => r.includes(name) && r.includes("escalating")), name);
+  }
+});
+
+test("escalate: over default.waiverLoc", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: MIXED_NAME_STATUS,
+    diffOutput: MIXED_DIFF,
+    numstatOutput: numstatZ([[1600, 0, "src/foo.mjs"]]),
+    sizeConfig: SIZE_CONFIG,
+  });
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("escalating")));
+});
+
+test("an evidence block outranks a size escalation", () => {
+  const result = computeSizeBudget({
+    nameStatusOutput: MIXED_NAME_STATUS,
+    diffOutput: MIXED_DIFF,
+    numstatOutput: numstatZ([[2500, 0, "src/foo.mjs"]]),
+    sizeConfig: SIZE_CONFIG,
+    configErrors: [{ path: "gates.size", message: "invalid" }],
+  });
+  assert.equal(result.outcome, "block");
+  assert.ok(result.reasons.some((r) => r.includes("absoluteHardLoc")));
+});
+
+test("parseCheckSizeBudgetCliArgs: the removed --waived and --approved-by flags are unknown arguments", () => {
+  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "--waived"]), /Unknown argument: --waived/);
+  assert.throws(() => parseCheckSizeBudgetCliArgs(["--base", "main", "--approved-by", "x"]), /Unknown argument: --approved-by/);
 });
 
 test("default tier: relaxed default (softLoc: null) never escalates on LOC alone", () => {
@@ -509,16 +448,14 @@ test("t3 thresholds: 900 logic LOC all in t3 with t3.softLoc 1000 passes", () =>
   assert.equal(result.thresholds.t3.softLoc, 1000);
 });
 
-test("t3 thresholds: all-t3 above t3.waiverLoc blocks as waivable; a waiver lifts it", () => {
-  const input = {
+test("t3 thresholds: all-t3 above t3.waiverLoc escalates", () => {
+  const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
     numstatOutput: numstatZ([[1200, 0, "src/scaffold/widget.mjs"]]),
     sizeConfig: t3Config({ softLoc: 1000, waiverLoc: 1100 }),
-  };
-  const blocked = computeSizeBudget(input);
-  assert.equal(blocked.outcome, "block");
-  assert.ok(blocked.reasons.some((r) => r.includes("t3.waiverLoc")));
-  assert.equal(computeSizeBudget({ ...input, waived: true }).waiver.defaultValid, true);
+  });
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("t3.waiverLoc")));
 });
 
 test("t3 thresholds: a mixed diff uses the default thresholds on the whole diff", () => {
@@ -549,19 +486,18 @@ test("t3 thresholds: a t3 tier that sets only softLoc keeps default.waiverLoc", 
     numstatOutput: numstatZ([[1600, 0, "src/scaffold/widget.mjs"]]),
     sizeConfig: t3Config({ softLoc: 1000 }),
   });
-  assert.equal(result.outcome, "block");
+  assert.equal(result.outcome, "escalate");
   assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc")));
 });
 
-test("t3 thresholds: absoluteHardLoc blocks an all-t3 diff even with a waiver", () => {
+test("t3 thresholds: absoluteHardLoc escalates an all-t3 diff", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tsrc/scaffold/widget.mjs\n",
     numstatOutput: numstatZ([[2100, 0, "src/scaffold/widget.mjs"]]),
     sizeConfig: t3Config({ softLoc: 3000, waiverLoc: 4000 }),
-    waived: true,
   });
-  assert.equal(result.outcome, "block");
-  assert.equal(result.waivable, false);
+  assert.equal(result.outcome, "escalate");
+  assert.ok(result.reasons.some((r) => r.includes("absoluteHardLoc")));
 });
 
 test("tierLogicLoc reconciles with wholeLogicLoc across tiers under a fractional testDiscount", () => {
@@ -595,13 +531,12 @@ test("tierLogicLoc reconciles with wholeLogicLoc across tiers under a fractional
 // computeSizeBudget — boundary values (strict `>`, not `>=`)
 // ---------------------------------------------------------------------------
 
-test("boundary: absoluteHardLoc — AT threshold does not block on it, ABOVE does", () => {
+test("boundary: absoluteHardLoc — AT threshold does not escalate on it, ABOVE does", () => {
   const atThreshold = computeSizeBudget({
     nameStatusOutput: "M\tsrc/foo.mjs\n",
     diffOutput: "",
     numstatOutput: numstatZ([[2000, 0, "src/foo.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true, // clears the default.waiverLoc block this whole-PR total also crosses
   });
   assert.ok(!atThreshold.reasons.some((r) => r.includes("absoluteHardLoc")));
 
@@ -610,13 +545,12 @@ test("boundary: absoluteHardLoc — AT threshold does not block on it, ABOVE doe
     diffOutput: "",
     numstatOutput: numstatZ([[2001, 0, "src/foo.mjs"]]),
     sizeConfig: SIZE_CONFIG,
-    waived: true,
   });
-  assert.equal(aboveThreshold.outcome, "block");
-  assert.ok(aboveThreshold.reasons.some((r) => r.includes("absoluteHardLoc") && r.includes("no waiver possible")));
+  assert.equal(aboveThreshold.outcome, "escalate");
+  assert.ok(aboveThreshold.reasons.some((r) => r.includes("absoluteHardLoc") && r.includes("escalating")));
 });
 
-test("boundary: default.waiverLoc — AT threshold does not block, ABOVE does", () => {
+test("boundary: default.waiverLoc — AT threshold does not escalate on it, ABOVE does", () => {
   const atThreshold = computeSizeBudget({
     nameStatusOutput: "M\tsrc/foo.mjs\n",
     diffOutput: "",
@@ -631,8 +565,8 @@ test("boundary: default.waiverLoc — AT threshold does not block, ABOVE does", 
     numstatOutput: numstatZ([[1501, 0, "src/foo.mjs"]]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(aboveThreshold.outcome, "block");
-  assert.ok(aboveThreshold.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("not waived")));
+  assert.equal(aboveThreshold.outcome, "escalate");
+  assert.ok(aboveThreshold.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("escalating")));
 });
 
 test("boundary: default.softLoc — AT threshold does not escalate, ABOVE does", () => {
@@ -654,7 +588,7 @@ test("boundary: default.softLoc — AT threshold does not escalate, ABOVE does",
   assert.ok(aboveThreshold.reasons.some((r) => r.includes("default.softLoc")));
 });
 
-test("boundary: t1.sliceHardLoc — AT threshold does not block, ABOVE does", () => {
+test("boundary: t1.sliceHardLoc — AT threshold does not escalate, ABOVE does", () => {
   const atThreshold = computeSizeBudget({
     nameStatusOutput: "M\tsrc/billing/charge.mjs\n",
     diffOutput: "",
@@ -669,8 +603,8 @@ test("boundary: t1.sliceHardLoc — AT threshold does not block, ABOVE does", ()
     numstatOutput: numstatZ([[401, 0, "src/billing/charge.mjs"]]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(aboveThreshold.outcome, "block");
-  assert.ok(aboveThreshold.reasons.some((r) => r.includes("t1.sliceHardLoc") && r.includes("not waived")));
+  assert.equal(aboveThreshold.outcome, "escalate");
+  assert.ok(aboveThreshold.reasons.some((r) => r.includes("t1.sliceHardLoc") && r.includes("escalating")));
 });
 
 test("boundary: UNCLASSIFIED_BLOCK_RATIO (source-like denominator) — AT threshold does not block on it, ABOVE does", () => {
@@ -685,15 +619,15 @@ test("boundary: UNCLASSIFIED_BLOCK_RATIO (source-like denominator) — AT thresh
   assert.ok(!atThreshold.reasons.some((r) => r.includes("unclassified")));
 
   // ABOVE: 500 code + 501 unknown -> sourceChangedLines 1001, ratio 501/1001
-  // > 0.5 -> blocks.
+  // > 0.5 -> escalates as size unavailable.
   const aboveThreshold = computeSizeBudget({
     nameStatusOutput: "M\tsrc/foo.mjs\nM\tapp/models/thing.xyz\n",
     diffOutput: MIXED_DIFF,
     numstatOutput: numstatZ([[500, 0, "src/foo.mjs"], [501, 0, "app/models/thing.xyz"]]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(aboveThreshold.outcome, "block");
-  assert.ok(aboveThreshold.reasons.some((r) => r.includes("unclassified") && r.includes("no waiver possible")));
+  assert.equal(aboveThreshold.outcome, "escalate");
+  assert.ok(aboveThreshold.reasons.some((r) => r.includes("unclassified") && r.includes("size unavailable")));
 });
 
 // ---------------------------------------------------------------------------
@@ -716,16 +650,16 @@ test("a lockfile with a large numstat count contributes 0 logic LOC alongside a 
 // computeSizeBudget — fail-closed on substantially unclassified source
 // ---------------------------------------------------------------------------
 
-test("a pure-unknown-source diff (all files classify unknown) blocks — size budget cannot be computed safely", () => {
+test("a pure-unknown-source diff (all files classify unknown) escalates with a size unavailable reason naming its paths", () => {
   const result = computeSizeBudget({
     nameStatusOutput: "M\tapp/models/subscription.xyz\n",
     diffOutput: "",
     numstatOutput: numstatZ([[500, 0, "app/models/subscription.xyz"]]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(result.outcome, "block");
+  assert.equal(result.outcome, "escalate");
   assert.equal(result.wholeLogicLoc, 0);
-  assert.ok(result.reasons.some((r) => r.includes("unclassified") && r.includes("no waiver possible")));
+  assert.ok(result.reasons.some((r) => r.includes("size unavailable") && r.includes("app/models/subscription.xyz")));
 });
 
 test("a pure-Ruby diff computes logic LOC and does NOT block — the seam this PR restores", () => {
@@ -767,7 +701,7 @@ test("a mostly-JS diff with a little unknown source still computes normally (no 
   assert.equal(result.wholeLogicLoc, 300);
 });
 
-test("a substantially-unclassified diff still blocks when padded with docs+config (docs/config must not dilute the unclassified ratio)", () => {
+test("a substantially-unclassified diff still escalates when padded with docs+config (docs/config must not dilute the unclassified ratio)", () => {
   // Same shape as the pure-unknown-source case above, but padded with docs/config
   // lines that contribute 0 logicLoc and are NOT source-like: the ratio
   // denominator is source-like changed lines (code + test + unknown) only,
@@ -775,7 +709,7 @@ test("a substantially-unclassified diff still blocks when padded with docs+confi
   // threshold. Before the fix, the denominator was ALL changed lines
   // (300 xyz + 300 docs + 100 config = 700, ratio 300/700 = 0.43 -> pass);
   // after the fix, the denominator is source-like lines only (300 xyz,
-  // docs/config excluded), so ratio is 300/300 = 1.0 -> still blocks.
+  // docs/config excluded), so ratio is 300/300 = 1.0 -> still escalates.
   const result = computeSizeBudget({
     nameStatusOutput: "M\tapp/models/subscription.xyz\nM\tdocs/design.md\nM\tconfig/settings.yml\n",
     diffOutput: MIXED_DIFF,
@@ -786,9 +720,9 @@ test("a substantially-unclassified diff still blocks when padded with docs+confi
     ]),
     sizeConfig: SIZE_CONFIG,
   });
-  assert.equal(result.outcome, "block");
+  assert.equal(result.outcome, "escalate");
   assert.equal(result.wholeLogicLoc, 0);
-  assert.ok(result.reasons.some((r) => r.includes("unclassified") && r.includes("no waiver possible")));
+  assert.ok(result.reasons.some((r) => r.includes("unclassified") && r.includes("size unavailable")));
 });
 
 test("a docs-only diff (zero source-like changed lines) does not spuriously block as unclassified source", () => {
@@ -816,7 +750,7 @@ test("a configured t1 pattern matching a file that classifies unknown (0 LOC) bl
     sizeConfig: SIZE_CONFIG,
   });
   assert.equal(result.outcome, "block");
-  assert.ok(result.reasons.some((r) => r.includes("t1/t3 pattern") && r.includes("no waiver possible")));
+  assert.ok(result.reasons.some((r) => r.includes("t1/t3 pattern")));
 });
 
 // ---------------------------------------------------------------------------
@@ -936,7 +870,7 @@ test("comments-only multi-thousand-line code diff scores ~0 logic and passes", (
     sizeConfig: SIZE_CONFIG,
   });
   // Without the discount, 2500 code LOC would exceed absoluteHardLoc (2000)
-  // and hard-block with no waiver possible; comment-awareness drops it to 0.
+  // and escalate; comment-awareness drops it to 0.
   assert.equal(result.wholeLogicLoc, 0);
   assert.equal(result.outcome, "pass");
   assert.equal(result.ok, true);
@@ -1000,13 +934,6 @@ test("a license/ownership-only diff passes the size budget with no classify rule
   });
   assert.equal(result.outcome, "pass");
   assert.ok(!result.reasons.some((r) => r.includes("unclassified")));
-});
-
-test("resolveSizeBounds reads softLoc, waiverLoc, minLoc and absoluteHardLoc from resolved config, with shipped fallbacks", () => {
-  assert.deepEqual(resolveSizeBounds({}), { softLoc: 400, waiverLoc: 1500, minLoc: 150, absoluteHardLoc: 2000 });
-  const config = { gates: { size: { absoluteHardLoc: 900, tiers: { default: { softLoc: 40, waiverLoc: 75 } }, planningBand: { minLoc: 0 } } } };
-  assert.deepEqual(resolveSizeBounds(config), { softLoc: 40, waiverLoc: 75, minLoc: 0, absoluteHardLoc: 900 });
-  assert.equal(resolveSizeBounds({ gates: { size: { tiers: { default: { waiverLoc: null } } } } }).waiverLoc, null);
 });
 
 // deletionDiscount (#3574): removed code lines weigh deletionDiscount (default 0.25).

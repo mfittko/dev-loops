@@ -12,10 +12,7 @@ import {
   PLAN_FILE_REFINE_STOP,
 } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mjs";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { resolveSizeBounds } from "../loop/check-size-budget.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -31,22 +28,14 @@ Required:
   --plan-file <path>  Path to the phase-doc-format plan file to refine in place
   --payload <path>    Path to a JSON file with the refiner output
                       ({ acceptanceCriteria, definitionOfDone, coverageMatrix,
-                        sizeEstimate: { logicLoc, sourceFiles, tier?,
-                          oversizeJustification?, mergeAssessment? },
+                        sizeEstimate?: { logicLoc, sourceFiles?, tier? },
                         grillFindings? })
-                      sizeEstimate uses check-size-budget.mjs's vocabulary
-                      (logicLoc, tier: default|t1|t3). An estimate over the
-                      repo's gates.size.tiers.default.softLoc must carry a
-                      non-empty oversizeJustification (the split assessment:
-                      the seam considered and why the phase stays whole) or
-                      the refine fails closed. An estimate at or above the
-                      default tier's waiverLoc always fails closed
-                      (size_estimate_split_required; PLAN-SIZE-BAND).
-                      sourceFiles (forecast paths) is required when
-                      logicLoc > 0. An estimate under gates.size.planningBand.minLoc
-                      (0 disables) must carry a non-empty mergeAssessment or
-                      the refine fails closed (size_estimate_merge_not_assessed;
-                      PLAN-SIZE-BAND).
+                      sizeEstimate is optional and uses check-size-budget.mjs's
+                      vocabulary (logicLoc, tier: default|t1|t3). It is a
+                      review-load signal, never a split or merge obligation
+                      (PLAN-SIZE-BAND): an absent estimate is unknown, and a
+                      present estimate with an invalid logicLoc or tier fails
+                      closed.
 Optional:
   --json              Machine-readable JSON output
   --help              Show this help
@@ -109,7 +98,7 @@ export function parseRefinePlanFileCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, repoRoot = resolveRepoRoot(process.cwd()) } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
   const options = parseRefinePlanFileCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
@@ -137,25 +126,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     };
   });
 
-  // Same threshold the actual post-hoc PR size budget escalates on: a
-  // repo-configured gates.size.tiers.default.softLoc wins, else the
-  // check-size-budget.mjs fallback — the plan-time estimate and the real diff
-  // measurement are checked against the same number.
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  // A broken .devloops must not silently pick the fallback bounds (softLoc, waiverLoc, minLoc) at plan
-  // time and diverge from the post-hoc size-budget gate (which fails closed on
-  // config errors). Plan-time is advisory — the real diff measurement re-checks
-  // fail-closed — so surface the errors rather than aborting the refine.
-  if (Array.isArray(configErrors) && configErrors.length > 0) {
-    const detail = configErrors
-      .map((e) => (typeof e === "string" ? e : e?.message ?? JSON.stringify(e)))
-      .join("; ");
-    process.stderr.write(
-      `refine-plan-file: ${configErrors.length} .devloops config error(s); the plan-time size bounds softLoc, waiverLoc and minLoc all fall back to the shipped defaults, and the post-hoc size-budget gate re-checks fail-closed: ${detail}\n`,
-    );
-  }
-  const { softLoc: sizeSoftLoc, waiverLoc: sizeWaiverLoc, minLoc: sizeMinLoc } = resolveSizeBounds(config);
-
   const [acHeading, dodHeading] = PLAN_FILE_REFINEMENT_SECTIONS;
   const result = refinePlanFileInPlace({
     markdownText,
@@ -163,9 +133,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     hasAcceptanceCriteria: extractSection(markdownText, acHeading) ? true : false,
     hasDefinitionOfDone: extractSection(markdownText, dodHeading) ? true : false,
     payload: { ...payload, grillDispositions },
-    sizeSoftLoc,
-    sizeWaiverLoc,
-    sizeMinLoc,
   });
 
   if (!result.ok) {
@@ -174,7 +141,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       const failurePayload = { ok: false, reason: result.reason, planFileIntakeState: result.planFileIntakeState ?? null };
       process.exitCode = emitResult(failurePayload, { jq: options.jq, silent: options.silent, fields: options.fields, stdout });
     } else {
-      stdout.write(`refine-plan-file: FAIL (${result.reason}${result.reason.startsWith("size_estimate_") ? "; PLAN-SIZE-BAND" : ""})\n`);
+      stdout.write(`refine-plan-file: FAIL (${result.reason}${result.reason.endsWith("_size_estimate_loc") || result.reason.endsWith("_size_estimate_tier") ? "; PLAN-SIZE-BAND" : ""})\n`);
       process.exitCode = 1;
     }
     return result;
@@ -201,7 +168,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         `  state: ${result.planFileIntakeState}`,
         `  stop: ${result.stop.kind} (${PLAN_FILE_REFINE_STOP.LOCAL_HUMAN_REVIEW === result.stop.kind ? "stop for local human review; no tracker artifact created" : result.stop.kind})`,
         `  grill findings recorded: ${result.grillDispositions.length}`,
-        `  size estimate: ${result.sizeEstimate.logicLoc} logic LOC (tier: ${result.sizeEstimate.tier})${result.sizeEstimate.overBudget ? ` — oversize: justified (${result.sizeEstimate.oversizeNote})` : ""}`,
+        `  size estimate: ${result.sizeEstimate.logicLoc ?? "unknown"} logic LOC (tier: ${result.sizeEstimate.tier})`,
       ].join("\n") + "\n",
     );
   }

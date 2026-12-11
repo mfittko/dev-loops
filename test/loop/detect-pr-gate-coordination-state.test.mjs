@@ -31,6 +31,8 @@ import { formatCliError } from "../../scripts/_core-helpers.mjs";
 import { PR_CHECKPOINT, PR_CHECKPOINT_ACTION, shouldGuardCopilotReviewRequest, evaluatePrGateCoordination } from "@dev-loops/core/loop/pr-gate-coordination";
 import { loadDevLoopConfig, resolveGateConfig, resolveRefinementConfig } from "@dev-loops/core/config";
 import { evaluateUiDesignerReviewScoping, DESIGNER_REVIEW_SATISFIED_OUTCOME } from "../../packages/core/src/loop/ui-designer-review-scoping.mjs";
+import { decideCapRound } from "../../packages/core/src/loop/review-round-cap.mjs";
+import { forecastWlocs } from "../../scripts/loop/spec-lint.mjs";
 import { buildPlanFilePromotionMarker, buildPromotionPrBody } from "@dev-loops/core/loop/plan-file-promote-contract";
 import { pullReceiptPath, workOrderDigest } from "../../scripts/github/_work-order-protocol.mjs";
 import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
@@ -895,7 +897,7 @@ test("#2381: a foreign marker-quoting thread (not the gate's own login) is narro
 
 const PASS_EARLY_SURFACE = async () => ({
   adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [] },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
@@ -938,7 +940,7 @@ const BEYOND_BODY = specBody([["The rule is stated and enforced.", `A test passe
 const digestOf = (body) => computeSpecDigest(requireSpecFromBody(body));
 const SPEC_ADR_BLOCK = async () => ({
   adrTripwire: { outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: SPEC_CONTRACT }], reasons: ["r"], remedies: [] },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 const staleFixture = ({ current, recorded = digestOf(RECORDED_BODY), history = async () => [RECORDED_BODY], extra = {} }) => runEarlySurfaceFixture({
   isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: current }], evaluateEarlySurface: SPEC_ADR_BLOCK,
@@ -979,7 +981,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: a draft PR with clean draft evidence and an AD
     baseRefName: "main",
     evaluateEarlySurface: async () => ({
       adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [] },
-      sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+      sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
     }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
@@ -992,7 +994,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: a size-budget escalate with clean draft eviden
     baseRefName: "main",
     evaluateEarlySurface: async () => ({
       adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [] },
-      sizeBudget: { outcome: "escalate", wholeLogicLoc: 900, thresholds: null, waivable: true, reasons: [] },
+      sizeBudget: { outcome: "escalate", wholeLogicLoc: 900, thresholds: null, reasons: [] },
     }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
@@ -1010,7 +1012,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
 const LINKED_ISSUE_BODY = "## Problem\n\nX.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of `skills/docs/a-contract.md` is in the diff. |\n\n## Non-goals\n\n- none\n";
 const adrBlockWithList = async (args) => ({
   adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: one linked issue passes its body to the evaluator and carries the list, nextAction unchanged", async () => {
@@ -2708,15 +2710,24 @@ test("detect-pr-gate-coordination-state does NOT release the runner-coordination
   }
 });
 
-test("TERMINAL_RUNNER_RELEASE_ACTIONS covers exactly the six run-completion/stop actions (#1632)", () => {
-  // All six gate-coordination terminal stop actions trigger the release; no
+test("a forecast line without files= still feeds forecastWlocs, and growth past it still fires growth_past_forecast", () => {
+  const body = "## Size forecast\n\n- forecast: slice=A wloc=100";
+  const [forecastWloc] = forecastWlocs(body);
+  assert.equal(forecastWloc, 100);
+  assert.deepEqual(decideCapRound({ round: 1, cap: 3, wholeLogicLoc: 201, forecastWloc }), { action: "operator", reason: "growth_past_forecast", numbers: { wholeLogicLoc: 201, forecastWloc: 100 } });
+  assert.equal(decideCapRound({ round: 1, cap: 3, wholeLogicLoc: 200, forecastWloc }).action, "full_round");
+  assert.equal(decideCapRound({ round: 1, cap: 3, wholeLogicLoc: 5000, forecastWloc: null }).action, "full_round");
+});
+
+test("TERMINAL_RUNNER_RELEASE_ACTIONS covers exactly the five run-completion/stop actions (#1632)", () => {
+  // All five gate-coordination terminal stop actions trigger the release; no
   // mid-gate / non-terminal action does. Proves the Set membership that the
-  // integration test (REPORT_BLOCKED) exercises for one action holds for all six.
-  // Cardinality is asserted so a future accidental 7th member is caught here
+  // integration test (REPORT_BLOCKED) exercises for one action holds for all five.
+  // Cardinality is asserted so a future accidental 6th member is caught here
   // rather than silently releasing at a non-terminal mid-gate boundary.
-  assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.size, 6);
+  assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.size, 5);
   assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.has(PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE), true);
-  assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.has(PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET), true);
+  assert.equal("RESOLVE_SIZE_BUDGET" in PR_CHECKPOINT_ACTION, false);
   assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.has(PR_CHECKPOINT_ACTION.AWAIT_FINAL_HUMAN_APPROVAL), true);
   assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.has(PR_CHECKPOINT_ACTION.DECLARE_MERGE_READY), true);
   assert.equal(TERMINAL_RUNNER_RELEASE_ACTIONS.has(PR_CHECKPOINT_ACTION.REPORT_DONE), true);

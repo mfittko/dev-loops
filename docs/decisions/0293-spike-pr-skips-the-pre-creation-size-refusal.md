@@ -6,6 +6,8 @@ Accepted — 2026-11-18 ([issue 3249](https://github.com/mfittko/dev-loops/issue
 
 Amends [0154](./0154-pr-create-refuses-oversize-before-creation.md) and [0022](./0022-spike-mode-relaxed-gate-carveout.md).
 
+Amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md): `pr create` has no size refusal, so no spike exemption is needed for one.
+
 ## Context
 
 Record 0154 makes `pr create` refuse at or above the default-tier `waiverLoc` with no override. A spike PR is a reference draft that never merges. Its size follows from the exploration, and a split into stacked PRs only to open it gives no review value ([issue 3249](https://github.com/mfittko/dev-loops/issues/3249)).
