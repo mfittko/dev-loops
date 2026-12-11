@@ -6,7 +6,8 @@ import path from "node:path";
 import { spawn } from "node:child_process";
 import { afterAll as after, beforeAll as before, test } from "bun:test";
 import { evaluatePrSizeBudget as realEvaluatePrSizeBudget } from "../../scripts/loop/check-size-budget.mjs";
-import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
+import { readyForReview } from "../../scripts/github/ready-for-review.mjs";
+import { DEFAULT_TEST_PR_BODY, initGitFixture, initSizeBudgetFixtureRepo, repeatedLinesContent, makeGhMock as makeGhMockRaw, runGitFixture, runIdFreeEnv, runNode as runNodeHelper, trustCommentFixtures, trustGhEntries, withTempDir, writeGhStub as writeGhStubHelper, writeJson as writeJsonHelper } from "../_helpers.mjs";
 
 import {
   assertGateValidationArtifact,
@@ -1448,7 +1449,8 @@ test("upsert-checkpoint-verdict derives the size budget for pre_approval_gate fr
 // origin/<baseRefName>. One real fixture diff, no stub: both callers must report the same outcome.
 test("upsert-checkpoint-verdict posts the size outcome that the ready flip computes for the same diff", async () => {
   await withTempDir(async (tempDir) => {
-    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir);
+    // Over the default softLoc (400), so both callers must report escalate.
+    const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "src/big.mjs", content: repeatedLinesContent(450) }] });
     const baseSha = runGitFixture(tempDir, ["rev-parse", `${baseBranch}~1`]);
     await writeFile(path.join(tempDir, ".devloops"), await readFile(path.join(fanoutDisabledRepoRoot, ".devloops"), "utf8"), "utf8");
     // The suite stubs git on PATH; the real evaluator needs the real git.
@@ -1457,7 +1459,22 @@ test("upsert-checkpoint-verdict posts the size outcome that the ready flip compu
       process.env.PATH = originalPath;
       try { return await fn(); } finally { process.env.PATH = stubbed; }
     };
-    const readyFlipOutcome = await withRealGit(() => realEvaluatePrSizeBudget({ base: `origin/${baseBranch}`, head: headSha, repoRoot: tempDir }));
+    // Run the real ready flip up to its size check; the spy records the outcome and stops the flow.
+    let readyFlipOutcome = null;
+    const stop = new Error("size check recorded");
+    const { runChild } = makeGhMockRaw(trustGhEntries([
+      { stdout: JSON.stringify({ data: { repository: { pullRequest: { id: "PR_1", isDraft: true, headRefOid: headSha, baseRefName: baseBranch, state: "OPEN", mergeStateStatus: "CLEAN", closingIssuesReferences: { nodes: [] } } } } }) },
+      { stdout: JSON.stringify([{ name: "test", state: "success", bucket: "pass" }]) },
+      { stdout: JSON.stringify([{ body: `Gate review: draft_gate\nReviewed head SHA: ${headSha}\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review`, id: 101, html_url: "https://github.com/owner/repo/pull/17#issuecomment-101", created_at: "2026-06-05T00:00:00Z", updated_at: "2026-06-05T00:00:00Z" }]) },
+      { stdout: "[]" },
+      { assertArgs: ["api", "user"], stdout: `${JSON.stringify({ login: "pi-local-run" })}\n` },
+      { assertArgs: ["api", "graphql"], assertArgContains: ["reviewThreads"], stdout: `${JSON.stringify({ data: { repository: { pullRequest: { reviewThreads: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: [] } } } } })}\n` },
+    ]));
+    await assert.rejects(() => withRealGit(() => readyForReview({ repo: "owner/repo", pr: 17 }, {
+      env: { DEVLOOPS_RUN_ID: "" }, repoRoot: tempDir, runChild,
+      evaluatePrSizeBudget: async (args) => { readyFlipOutcome = await realEvaluatePrSizeBudget(args); throw stop; },
+    })), (error) => error === stop);
+    assert.equal(readyFlipOutcome.outcome, "escalate");
     let posterBase = null;
     const evaluatePrSizeBudget = (args) => { posterBase = args.base; return withRealGit(() => realEvaluatePrSizeBudget(args)); };
     const env = await writeGhStub(tempDir, [
