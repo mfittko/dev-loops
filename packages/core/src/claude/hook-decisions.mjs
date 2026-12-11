@@ -12,7 +12,7 @@
 import { statSync } from "node:fs";
 import { resolveRunId } from "../loop/run-context.mjs";
 import { isUnderWorktreePath } from "../loop/worktree-guard.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, executionIndexPath } from "../loop/work-order-digest.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, IDENTITY_ROLES, executionIndexPath } from "../loop/work-order-digest.mjs";
 import {
   DEV_LOOP_AGENT_TYPE,
   GATE_COORDINATOR_AGENT_TYPE,
@@ -63,7 +63,20 @@ const SAFE_ROOT_RE = new RegExp(`^${SAFE_ROOT_PATTERN}$`);
 const hasDotDot = (root) => root.includes("..");
 const SANCTIONED_ROOT_PULL_RE = new RegExp(`^dev-loops-run --repo-root (${SAFE_ROOT_PATTERN}) scripts/github/pull-work-order\\.mjs (${IDENTITY_PATTERN})$`);
 
-// True only for a regular file; a directory, a missing path or any stat error is absent.
+// The two template forms of ADR 2482, each plain or with the root prefix: the bound pull `--role <role> <executionIdentity>`
+// and the lookup `--role <role>`. The role must be a registered role, and a bound pull's role must be the role of the identity prefix.
+const TEMPLATE_PULL_RE = new RegExp(`^dev-loops-run (?:--repo-root (${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs --role (${Object.values(IDENTITY_ROLES).join("|")})(?: (${IDENTITY_PATTERN}))?$`);
+
+/** Of the exact trimmed template pull line: `{ root, role, executionIdentity }` (`root` and `executionIdentity` null when absent); else null. */
+export function parseRoleTemplatePullLine(command) {
+  const match = typeof command === "string" ? TEMPLATE_PULL_RE.exec(command.trim()) : null;
+  if (!match) return null;
+  const [, root = null, role, executionIdentity = null] = match;
+  if ((root !== null && hasDotDot(root)) || (executionIdentity !== null && IDENTITY_ROLES[executionIdentity[0]] !== role)) return null;
+  return { root, role, executionIdentity };
+}
+
+// True only for a regular file; a missing path or any stat error is absent.
 function isFile(path) {
   try {
     return statSync(path).isFile();
@@ -72,14 +85,33 @@ function isFile(path) {
   }
 }
 
+// True only for a directory; a missing path or any stat error is absent.
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
+  } catch {
+    return false;
+  }
+}
+
 /**
- * True when the exact trimmed `command` is the root form of the pull line, its root is safe and the execution
- * index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` exists. The plain line is not matched here.
+ * True when the exact trimmed `command` is a root form of a pull line (`--repo-root <root>`), its root is safe and the
+ * root holds the execution index entry `<root>/tmp/work-order-executions/<executionIdentity>.json` (the context pull and the
+ * bound template pull), or the directory `<root>/tmp/work-order-executions` (the lookup form, which names no identity).
+ * The plain lines are not matched here.
  */
 export function isRootPullLineWithIndexEntry(command) {
   const match = typeof command === "string" ? SANCTIONED_ROOT_PULL_RE.exec(command.trim()) : null;
-  return Boolean(match) && !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  if (match) return !hasDotDot(match[1]) && isFile(executionIndexPath(`${match[1]}/tmp`, match[2]));
+  const template = parseRoleTemplatePullLine(command);
+  if (template?.root == null) return false;
+  return template.executionIdentity === null
+    ? isDirectory(`${template.root}/tmp/work-order-executions`)
+    : isFile(executionIndexPath(`${template.root}/tmp`, template.executionIdentity));
 }
+
+/** True when the exact trimmed `command` is a plain (no root prefix) template pull line. */
+export const isPlainTemplatePullLine = (command) => parseRoleTemplatePullLine(command)?.root === null;
 // The judge's read-only check of its own decision file, run before it hands back.
 const JUDGE_DECISION_CHECK_RE = /^dev-loops-run scripts\/loop\/check-judge-decision\.mjs --file [\w.\/#-]*tmp\/gate-judge\/[\w.\/#-]+\.json$/;
 export const isJudgeDecisionCheckLine = (command) => typeof command === "string" && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes("..");
@@ -134,7 +166,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
 /**
  * Decide whether a PreToolUse Bash command must be blocked by a dev-loop gate boundary.
  *
- * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
+ * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the plain or root template pull (`--role <role> <executionIdentity>`, `--role <role>`), the decision check and the read-only search commands (ADR 0269);
  * every other command, including test/build entrypoints, is denied fail-closed.
  *
  * The gated-command inventory — each command with its rationale inline at its check — lives in
@@ -195,24 +227,28 @@ export function decideBashGate({
     return { decision: "deny", reason: unresolve.reason };
   }
   if (normalizeAgentType(agentType) === JUDGE_AGENT_TYPE) {
-    return parseSanctionedPullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
+    return parseSanctionedPullLine(command) || isPlainTemplatePullLine(command) || isRootPullLineWithIndexEntry(command) || isJudgeDecisionCheckLine(command) || isJudgeSearchLine(command) ? ALLOW : {
       decision: "deny",
       reason: withHookMarker("JUDGE_READ_BOUNDARY",
         "Judge read-only boundary (agents/judge.agent.md, ADR 0106): the judge may run only its " +
         "dispatched pull line, either `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` or " +
         "`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <executionIdentity>` (an absolute safe root that holds the execution index entry), run exactly as dispatched, " +
+        "or the template pull of ADR 2482, `dev-loops-run scripts/github/pull-work-order.mjs --role <role> <executionIdentity>` (the role of the identity prefix) or `dev-loops-run scripts/github/pull-work-order.mjs --role <role>`, each also with the `--repo-root <root>` prefix, " +
         "alone, with no chaining, redirection or substitution, or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`. Read " +
         "files with `Read` (it accepts offset and limit), or search with read-only `grep -n`, `rg -n`, `git show` or `git diff`, with the pattern in single quotes (so `|` and `$` inside it pass), glob characters (`*`, `?`, `[`) only inside single quotes, `git diff` only as a range such as `origin/main...<headSha>` or two revisions, no redirection, pipe, chaining, substitution or write flag; read a PR worktree file with `Read` at its absolute path under the evidence read's `worktree:` line, or with `git show <headSha>:<path>` from your cwd without `-C`, because a git worktree shares one object store with its main checkout; `Read` reaches any file the search refuses; never run other shell, test or build commands."),
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command)) {
+  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
+    const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
     return {
       decision: "deny",
       reason: withHookMarker("FIXER_PULL_LINE",
         "Fixer pull boundary (agents/fixer.agent.md, ADR 0107): the fixer's grant binding is recorded only for the exact " +
-        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${command.match(FIXER_IDENTITY_TOKEN_RE)[0]}\`, ` +
-        "alone, with no prefix, suffix, redirect, chaining or `cd`."),
+        `dispatched pull line. Run it again exactly as dispatched: \`dev-loops-run scripts/github/pull-work-order.mjs ${identity}\`, ` +
+        "alone, with no prefix, suffix, redirect, chaining or `cd`. " +
+        `Its template pull (ADR 2482) is \`dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity}\`, run the same way.`),
     };
   }
   if (typeof command !== "string") {
@@ -692,7 +728,7 @@ const GATE_UNIT_TOKEN_RE = new RegExp(`\\b(?:review|judge|fixer):[\\w.-]+\\/[\\w
 // The exact `buildDispatchPointer` text (scripts/github/_work-order-protocol.mjs) around the pull line,
 // with an optional `--repo-root <root>`; the identity prefix names the role.
 const DISPATCH_POINTER_RE = new RegExp(`^Run \`dev-loops-run (?:--repo-root (?<root>${SAFE_ROOT_PATTERN}) )?scripts/github/pull-work-order\\.mjs (?<id>${IDENTITY_PATTERN})\`; follow its printed work order exactly\\. Exit 1: report its JSON verbatim, stop\\.$`);
-const IDENTITY_PREFIX = { review: "r", judge: "j" };
+const IDENTITY_PREFIX = Object.fromEntries(Object.entries(IDENTITY_ROLES).map(([prefix, role]) => [role, prefix]));
 // Surrounding whitespace is ignored (a relayed prompt often gains a trailing newline); any other difference stays denied.
 const hasPointerShape = (text, role) => {
   const groups = DISPATCH_POINTER_RE.exec(text.trim())?.groups;
