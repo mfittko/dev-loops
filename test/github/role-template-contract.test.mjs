@@ -11,7 +11,7 @@ import { test } from "bun:test";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
-  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, verifyExecutionReceipts, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
+  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
 } from "../../scripts/github/_work-order-protocol.mjs";
 import { ROLE_STEPS, assertContextReads, buildSourceTemplate, pinRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
@@ -340,6 +340,82 @@ test("the emitter refuses a required read without a before step, a path in both 
   assert.throws(() => assertContextReads("judge", { requiredReads: [read()], suggestedReads: [{ path: "no/such/file.md" }] }, REPO_ROOT), { refusal: "invalid_context_reads", message: /does not resolve/ });
   assert.throws(() => assertContextReads("fixer", { requiredReads: [read({ before: "review" })] }, REPO_ROOT), { refusal: "invalid_context_reads" }, "a step of another role is not a step of this role");
   for (const role of Object.keys(emitters)) assert.ok(ROLE_STEPS[role].length > 0, role);
+});
+
+const EMIT_COORDINATOR = path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs");
+const emitFresh = (root, { issue = 42, harness = "claude" } = {}) => {
+  const emitted = run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", harness, "--repo", "o/r", "--issue", String(issue), "--tmp-root", path.join(root, "tmp")], root);
+  assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+  return JSON.parse(emitted.stdout);
+};
+const freshQuery = (root, unit) => ({ receiptTmpRoot: receiptRoot(root), role: "coordinator", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity });
+const contextPull = (root, unit) => run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
+
+test("a fresh coordinator that crashes between its pulls, or before the first, is refused at acceptance with the missing pull as its recovery (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const unit = emitFresh(root);
+    // Crash before any pull: no context receipt.
+    const none = await verifyPullReceipt(freshQuery(root, unit));
+    assert.deepEqual({ reason: none.reason, recovery: none.recovery.includes(`pull-work-order.mjs ${unit.executionIdentity}`) }, { reason: "receipt_missing", recovery: true });
+    // Crash after the context pull and before the template pull: the context receipt exists, the template receipt does not.
+    assert.equal(contextPull(root, unit).status, 0);
+    const half = await verifyPullReceipt(freshQuery(root, unit));
+    assert.equal(half.reason, "template_receipt_missing");
+    assert.match(half.recovery, new RegExp(`pull-work-order\\.mjs --role coordinator ${unit.executionIdentity}`));
+    // The named recovery, run as written, completes the pair.
+    assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0);
+    assert.equal((await verifyPullReceipt(freshQuery(root, unit))).ok, true);
+  });
+});
+
+test("a fresh coordinator context without an index entry, or an index entry without a context, refuses with a re-emit recovery (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const expectRefusal = (unit) => {
+      const body = refusalOf(run(PULL, [unit.executionIdentity], root));
+      assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
+    };
+    const noIndex = emitFresh(root, { issue: 42 });
+    await rm(executionIndexPath(receiptRoot(root), noIndex.executionIdentity));
+    expectRefusal(noIndex);
+    const noContext = emitFresh(root, { issue: 43 });
+    await rm(noContext.planPath);
+    expectRefusal(noContext);
+    assert.equal((await verifyPullReceipt(freshQuery(root, noContext))).reason, "receipt_missing");
+  });
+});
+
+test("a fresh coordinator re-emission of identical inputs rebuilds the same ref, digest and plan; different content cannot take an indexed identity (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const first = emitFresh(root);
+    const plan = await readFile(first.planPath, "utf8");
+    const again = emitFresh(root);
+    assert.deepEqual({ ref: again.workOrderRef, digest: again.workOrderDigest, planPath: again.planPath }, { ref: first.workOrderRef, digest: first.workOrderDigest, planPath: first.planPath });
+    assert.notEqual(again.executionIdentity, first.executionIdentity, "a re-emission is a new execution of the same unit");
+    assert.equal(await readFile(again.planPath, "utf8"), plan, "the plan holds no execution identity");
+    for (const unit of [first, again]) assert.equal(contextPull(root, unit).status, 0);
+    const entry = { executionIdentity: first.executionIdentity, workOrderRef: first.workOrderRef, workOrderDigest: first.workOrderDigest };
+    await writeExecutionIndex(receiptRoot(root), entry);
+    await assert.rejects(writeExecutionIndex(receiptRoot(root), { ...entry, workOrderDigest: `sha256:${"0".repeat(64)}` }), { refusal: "execution_index_collision" });
+  });
+});
+
+test("a fresh coordinator context re-emitted for changed authority gets a new ref, and a plan replaced under the old ref refuses the superseded pointer (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const old = emitFresh(root, { harness: "claude" });
+    const next = emitFresh(root, { harness: "codex" });
+    assert.notEqual(next.workOrderDigest, old.workOrderDigest);
+    assert.notEqual(next.workOrderRef, old.workOrderRef, "changed content is a new reference, never an overwrite");
+    assert.equal(contextPull(root, old).status, 0, "the old unit stays intact under its own reference");
+    // A later emission that replaces the plan under the old reference leaves the old pointer unresolvable.
+    const replacement = JSON.parse(await readFile(next.planPath, "utf8"));
+    await writeFile(old.planPath, JSON.stringify(replacement));
+    const body = refusalOf(run(PULL, [old.executionIdentity], root));
+    assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
+  });
 });
 
 test("a fresh coordinator entry emits a context with a target and no handoff, and its hand-back is accepted only with both receipts (A8)", async () => {
