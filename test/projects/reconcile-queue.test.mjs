@@ -14,7 +14,7 @@ const LIVE_LINKED_PR = { ...READY_LINKED_PR, liveClaim: true };
 const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null };
 const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null };
 
-const OPEN_LINKED_PR_FACTS ={ itemKind: "issue", issueState: "OPEN", prState: "OPEN" };
+const OPEN_LINKED_PR_FACTS = { itemKind: "issue", issueState: "OPEN", prState: "OPEN" };
 
 // Batched-query alias payload helpers (detectLinkedIssuePrs).
 const batchTimeline = (nodes) => ({ timelineItems: { pageInfo: { hasNextPage: false }, nodes } });

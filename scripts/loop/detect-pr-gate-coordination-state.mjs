@@ -163,11 +163,11 @@ Output (stdout, JSON):
   (toolchain names the checkout that answered, its HEAD, and whether the PR changes the gate toolchain of this repository; headSha is null when selfHosting is false)
   (a self-hosting PR whose head is neither the toolchain HEAD nor one of its ancestors is refused with toolchain_head_mismatch: run this script from the worktree that holds the PR head)
   (recovery is the fix_ci_failure route string that embeds agentRemedy.command and the emit-fixer-work-order.mjs --phase full --ci-file step, and is present only on a failing-CI report_blocked result that carries an agentRemedy)
-  (blockedOn is present on report_blocked results, and replaces agentRemedy on
-  those reply_resolve_review_threads and address_review_feedback results when
-  the repo or PR cannot form an agent command; agentRemedy is present on
-  report_blocked results and on some reply_resolve_review_threads and
-  address_review_feedback results; a result carries at most one of them. Results listed in KNOWN_GAPS in
+  (a report_blocked result, and a reply_resolve_review_threads or
+  address_review_feedback result that carries a remedy, has exactly one of
+  agentRemedy (when the repo and PR form an agent command) or blockedOn (when
+  they cannot, or the state needs an operator decision; a reconcile_draft_gate
+  result carries neither). Results listed in KNOWN_GAPS in
   packages/core/src/loop/gate-no-dead-end.mjs carry neither until the
   issue 3105 slices that remove them land)
   (fixerDispositionWarning is present only when the fixer disposition is
