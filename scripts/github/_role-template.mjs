@@ -13,7 +13,7 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
 import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
-import { TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
+import { SECTION_CLOSE, SECTION_OPEN, TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
@@ -127,16 +127,20 @@ export function assertContextReads(role, { requiredReads = [], suggestedReads = 
 
 /** Refuse a template whose section markers are unbalanced or nested, or a key that no section defines (the filter would drop it silently). */
 function assertSectionMarkers(role, text, keys = []) {
+  // The same marker grammar as the section filter: an opening marker needs its line break.
   let depth = 0;
-  for (const [marker] of text.matchAll(/<!-- (?:section: \S+|\/section) -->/g)) {
+  for (const [marker] of text.matchAll(new RegExp(`${SECTION_OPEN}|${SECTION_CLOSE}`, "g"))) {
     depth += marker.startsWith("<!-- section") ? 1 : -1;
     if (depth < 0 || depth > 1) break;
   }
-  if (depth !== 0) throw new WorkOrderRefusal("role_template_markers_invalid", `the ${role} template has an unbalanced or nested section marker`, false, `fix agents/templates/${role}.md so each \`<!-- section: KEY -->\` closes with \`<!-- /section -->\` before the next opens, then re-run the emitter`);
-  const defined = new Set([...text.matchAll(/<!-- section: (\S+) -->/g)].flatMap(([, key]) => key.split("|")));
+  if (depth !== 0) throw new WorkOrderRefusal("role_template_markers_invalid", `the ${role} template has an unbalanced or nested section marker`, false, `operator: fix agents/templates/${role}.md so each \`<!-- section: KEY -->\` line closes with \`<!-- /section -->\` before the next opens, then re-run the emitter`);
+  const defined = new Set([...text.matchAll(new RegExp(SECTION_OPEN, "g"))].flatMap(([, key]) => key.split("|")));
   const unknown = keys.find((key) => !defined.has(key));
-  if (unknown !== undefined) throw new WorkOrderRefusal("role_template_key_unknown", `the ${role} template defines no section keyed ${JSON.stringify(unknown)}; defined: ${[...defined].sort().join(", ") || "none"}`, false, `pass a key that agents/templates/${role}.md defines, then re-run the emitter`);
+  if (unknown !== undefined) throw new WorkOrderRefusal("role_template_key_unknown", `the ${role} template defines no section keyed ${JSON.stringify(unknown)}; defined: ${[...defined].sort().join(", ") || "none"}`, false, `operator: pass a key that agents/templates/${role}.md defines, or add that section to the template, then re-run the emitter`);
 }
+
+/** The marker and key check of a pin's stored template against `pin.keys`, for an emitter that adds keys to a pin after `pinRoleTemplate` (one unit's keys of a round). */
+export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFileSync(pin.path, "utf8"), pin.keys);
 
 /**
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
@@ -161,7 +165,7 @@ export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
       await rename(temp, file);
     } catch (err) {
       await rm(temp, { force: true }).catch(() => {}); // best effort: the refusal below names the store failure
-      throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
+      throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `operator: make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
     }
   }
   const root = rooted ? pointerRoot(tmpRoot) : null;

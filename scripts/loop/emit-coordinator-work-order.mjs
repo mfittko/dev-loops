@@ -118,8 +118,9 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   await writeAtomic(promptPath, text);
   // The plan holds no execution identity: a resume re-emits identical bytes.
   await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
-  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
   const dispatchPrompt = await publishExecution({ tmpRoot, identity });
+  // The record follows a successful publish, so a failed emission supersedes nothing.
+  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
   return { ...identity, dispatchPrompt, planPath };
 }
 
@@ -135,9 +136,15 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} is unreadable; re-emit the coordinator work order`);
     });
     if (!plan || plan.workOrderRef !== ref) continue;
-    // A later emission for the target with another ref superseded this unit; a target without a record (an older emission) stays valid.
-    const current = await readFile(currentPath(tmpRoot, repo, n), "utf8").then(JSON.parse).catch(() => null);
-    if (current && current.workOrderRef !== ref) continue;
+    // A later emission for the target with another ref superseded this unit; a target without a record (an older emission, ENOENT) stays valid. Any other read, parse or shape failure refuses.
+    const currentFile = currentPath(tmpRoot, repo, n);
+    const badCurrent = (why) => new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator current record ${currentFile} ${why}; re-emit the coordinator work order`, false, "re-emit the coordinator work order with its emitter, then dispatch the new pointer");
+    const current = await readFile(currentFile, "utf8").then(JSON.parse).catch((err) => {
+      if (err?.code === "ENOENT") return undefined;
+      throw badCurrent("is unreadable");
+    });
+    if (current !== undefined && typeof current?.workOrderRef !== "string") throw badCurrent("names no workOrderRef");
+    if (current !== undefined && current.workOrderRef !== ref) continue;
     const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
     // A plan that kept its reference but lost its order cannot render: refuse by name, not with a TypeError.
     let rendered;

@@ -34,7 +34,7 @@ are searched (default: tmp/ of every checkout of this repo, current checkout fir
 --role <role> <executionIdentity> (ADR 2482) is the bound template pull: <role> is the role of the identity's
 prefix. When the verified context pins a role template, the pull prints the stored template bytes after
 the materializationHash check and writes a template receipt under tmp/work-order-receipts/templates/.
---role <role> alone prints the current template of <role>, built from this checkout, with its digest, and writes no receipt.
+--role <role> alone prints the current template of <role>, built from this checkout, with its digest and a toolchainRoot: line (the root the template's <toolchainRoot> contract paths resolve against), and writes no receipt.
 Refusals (stdout JSON, exit 1; a refusal that names a recovery carries it in "recovery"): dispatch_reference_mismatch (retryable: a caller that
 passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME unit
 with its canonical reference), dispatch_identity_mismatch,
@@ -205,7 +205,8 @@ function lookupRoleTemplate(role) {
   if (!build) return refused({ refusal: "role_template_missing", retryable: false, error: `role ${role} has no template source yet`, recovery: "pull the context with `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`" });
   const built = build();
   if (!built.ok) return refused({ refusal: built.reason, retryable: false, error: built.error, recovery: built.recovery });
-  process.stdout.write(`digest: ${materializationHash(built.text)}\n\n${built.text}`);
+  // A lookup has no context to carry `roleTemplate.toolchainRoot`, so the template's `<toolchainRoot>` resolves against this line.
+  process.stdout.write(`digest: ${materializationHash(built.text)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built.text}`);
   return 0;
 }
 

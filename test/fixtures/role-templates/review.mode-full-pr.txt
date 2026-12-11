@@ -7,7 +7,7 @@
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, `tee`, `sed -i` or `perl -i` (`OPS-EDITOR-TOOL-WRITES`).
 - Never run `git stash` (`WORKTREE-NO-STASH`).
 - Never wait with `sleep`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (`COPILOT-FOLLOWUP-WAIT-TOOLS`).
-- Run repository scripts as `dev-loops-run --repo-root <checkout> <path>` with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`). A command that this work order spells out runs exactly as written. The contracts live under `skills/docs/` of the `roleTemplate.toolchainRoot` of your execution context (`<toolchainRoot>`). Never search for them with `find /`.
+- Run repository scripts as `dev-loops-run --repo-root <checkout> <path>` with no `cd` prefix (`WORKTREE-SCRIPT-LAUNCHER-CWD`). A command that this work order spells out runs exactly as written. The contracts live under `skills/docs/` of the `roleTemplate.toolchainRoot` of your execution context, or the `toolchainRoot:` line of a template lookup (`<toolchainRoot>`). Never search for them with `find /`.
 - On a denial whose text ends with a `policy-hook:` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (`OPS-POLICY-HOOK-DENIAL-RECOVERABLE`).
 
 ## Role

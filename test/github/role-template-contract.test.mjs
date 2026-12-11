@@ -14,7 +14,7 @@ import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT
 import {
   DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, executionIndexPath, verifyExecutionReceipts, writeExecutionIndex, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, pullWorkOrder, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest,
 } from "../../scripts/github/_work-order-protocol.mjs";
-import { ROLE_STEPS, assertContextReads, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import { ROLE_STEPS, assertContextReads, assertPinnedKeys, buildSourceTemplate, pinRoleTemplate, registerRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { materializeCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
@@ -145,9 +145,9 @@ for (const role of Object.keys(emitters)) {
       await withRoot(async (empty) => {
         const lookup = run(PULL, ["--role", role], empty);
         assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
-        assert.ok(lookup.stdout.startsWith(`digest: ${pin.digest}\n\n# ${role} role template\n`));
+        assert.ok(lookup.stdout.startsWith(`digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n# ${role} role template\n`));
         assert.deepEqual(await readdir(empty), [], "the lookup writes nothing");
-        assert.equal(lookup.stdout.slice(`digest: ${pin.digest}\n\n`.length), stored, "the lookup prints the bytes the emitter stored");
+        assert.equal(lookup.stdout.slice(`digest: ${pin.digest}\ntoolchainRoot: ${pin.toolchainRoot}\n\n`.length), stored, "the lookup prints the bytes the emitter stored");
       });
 
       // A role other than the identity's refuses.
@@ -439,6 +439,10 @@ test("a fresh coordinator context re-emitted for changed authority gets a new re
     assert.equal(refusalOf(run(PULL, ["--role", "coordinator", old.executionIdentity], root)).refusal, "dispatch_reference_mismatch");
     assert.equal(contextPull(root, next).status, 0);
     assert.equal(contextPull(root, other).status, 0);
+    // A Codex emission prints its own harness section and none of the Claude one (A8).
+    const codexTemplate = run(PULL, ["--role", "coordinator", next.executionIdentity], root);
+    assert.equal(codexTemplate.status, 0, codexTemplate.stderr || codexTemplate.stdout);
+    assert.deepEqual({ claude: codexTemplate.stdout.includes("## Claude CLI invocation"), codex: codexTemplate.stdout.includes("## Codex bootstrap") }, { claude: false, codex: true });
   });
 });
 
@@ -560,18 +564,27 @@ test("pinRoleTemplate refuses a key no section defines and a template with unbal
   await withRoot(async (root) => {
     const tmpRoot = path.join(root, "tmp");
     const unknown = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:no-such-mode"] }).catch((error) => error);
-    assert.deepEqual({ refusal: unknown.refusal, recovery: typeof unknown.recovery }, { refusal: "role_template_key_unknown", recovery: "string" });
+    assert.deepEqual({ refusal: unknown.refusal, recovery: /^operator: /.test(unknown.recovery) }, { refusal: "role_template_key_unknown", recovery: true });
     const real = roleTemplateBuilder("fixer");
     try {
-      for (const text of ["<!-- section: a -->\nbody\n", "<!-- /section -->\nbody\n", "<!-- section: a -->\n<!-- section: b -->\nx\n<!-- /section -->\n<!-- /section -->\n"]) {
+      // The last text has an opening marker without its line break: the section filter would not see it, so the check does not either.
+      for (const text of ["<!-- section: a -->\nbody\n", "<!-- /section -->\nbody\n", "<!-- section: a -->\n<!-- section: b -->\nx\n<!-- /section -->\n<!-- /section -->\n", "<!-- section: a -->body\n<!-- /section -->\n"]) {
         registerRoleTemplate("fixer", () => ({ ok: true, text }));
         const refused = await pinRoleTemplate({ role: "fixer", tmpRoot }).catch((error) => error);
-        assert.deepEqual({ refusal: refused.refusal, recovery: typeof refused.recovery }, { refusal: "role_template_markers_invalid", recovery: "string" }, JSON.stringify(text));
+        assert.deepEqual({ refusal: refused.refusal, recovery: /^operator: /.test(refused.recovery) }, { refusal: "role_template_markers_invalid", recovery: true }, JSON.stringify(text));
       }
     } finally {
       registerRoleTemplate("fixer", real);
     }
     assert.equal(existsSync(path.join(tmpRoot, "role-templates")), false, "a refused template stores nothing");
+  });
+});
+
+test("assertPinnedKeys runs the key check on keys added to a pin after it was stored (A5)", async () => {
+  await withRoot(async (root) => {
+    const pin = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp") });
+    assertPinnedKeys({ ...pin, keys: ["mode:gate-fix"] });
+    assert.throws(() => assertPinnedKeys({ ...pin, keys: ["mode:no-such-mode"] }), { refusal: "role_template_key_unknown", recovery: /^operator: / });
   });
 });
 
@@ -582,10 +595,74 @@ test("a template that cannot be stored refuses as role_template_store_failed wit
     await mkdir(file, { recursive: true }); // a directory where the file belongs: the rename fails after the temp file is written
     const refused = await pinRoleTemplate({ role: "fixer", tmpRoot }).catch((error) => error);
     assert.deepEqual({ refusal: refused.refusal, recovery: /writable/.test(refused.recovery) }, { refusal: "role_template_store_failed", recovery: true });
+    assert.match(refused.recovery, /^operator: /);
     assert.deepEqual(await readdir(path.dirname(file)), [path.basename(file)], "the temp file is removed");
     await writeFile(path.join(root, "blocker"), "x");
     const blocked = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "blocker", "tmp") }).catch((error) => error);
     assert.equal(blocked.refusal, "role_template_store_failed", "a failed mkdir is typed too");
+  });
+});
+
+test("the default hand-back check compares the target of the current unit and refuses the hand-back of a superseded unit (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const VALIDATE = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mjs");
+    const emitPr = (...flags) => {
+      const emitted = run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--pr", "7", ...flags, "--tmp-root", path.join(root, "tmp")], root);
+      assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+      return JSON.parse(emitted.stdout);
+    };
+    const pulled = (unit) => (assert.equal(contextPull(root, unit).status, 0), assert.equal(run(PULL, ["--role", "coordinator", unit.executionIdentity], root).status, 0), unit);
+    // No injected verifyReceipts: the CLI runs its own default check from the checkout.
+    const handback = async (unit, pr) => {
+      const packet = path.join(root, `packet-${pr}.json`);
+      await writeFile(packet, JSON.stringify({ pr, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
+      const result = run(VALIDATE, ["--packet", packet, "--execution", unit.executionIdentity], root);
+      return { code: result.status, refusal: JSON.parse(result.stdout).refusal };
+    };
+    const old = pulled(emitPr());
+    assert.deepEqual(await handback(old, 7), { code: 0, refusal: undefined });
+    assert.deepEqual(await handback(old, 8), { code: 1, refusal: "execution_target_mismatch" });
+    const next = pulled(emitPr("--review"));
+    assert.notEqual(next.workOrderRef, old.workOrderRef);
+    assert.deepEqual(await handback(next, 7), { code: 0, refusal: undefined });
+    assert.deepEqual(await handback(old, 7), { code: 1, refusal: "dispatch_reference_mismatch" });
+  });
+});
+
+test("a current record that is unreadable, malformed or without a workOrderRef refuses the pull; only a missing record is no record (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const unit = emitFresh(root);
+    assert.equal(contextPull(root, unit).status, 0);
+    const current = path.join(path.dirname(path.dirname(unit.planPath)), "current.json");
+    assert.equal(JSON.parse(await readFile(current, "utf8")).workOrderRef, unit.workOrderRef);
+    for (const body of ["", "{", "{}", "[]", "null", '{"workOrderRef":5}']) {
+      await writeFile(current, body);
+      assert.equal(refusalOf(contextPull(root, unit)).refusal, "local_materialization_integrity_failure", JSON.stringify(body));
+    }
+    await rm(current);
+    await mkdir(current); // EISDIR on read
+    const refused = refusalOf(contextPull(root, unit));
+    assert.deepEqual({ refusal: refused.refusal, recovery: /re-emit/.test(refused.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
+    await rm(current, { recursive: true });
+    assert.equal(contextPull(root, unit).status, 0, "no record at all (ENOENT) leaves the unit valid");
+  });
+});
+
+test("an emission whose publish fails supersedes nothing: the current record is written after the publish (A11)", async () => {
+  await withRoot(async (root) => {
+    const tmp = path.join(root, "tmp");
+    const emit = async (startup, executionIdentity) => {
+      const { workOrder } = buildFreshCoordinatorWorkOrder({ repo: "o/r", issue: 44, startup });
+      const context = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot: tmp, keys: ["entry:fresh"] }) };
+      return materializeCoordinatorWorkOrder({ workOrder: context, workOrderDigest: workOrderDigest(context), entry: "fresh", tmpRoot: tmp, executionIdentity });
+    };
+    const first = await emit({}, "c1-aaaaaaaa");
+    const current = path.join(path.dirname(path.dirname(first.planPath)), "current.json");
+    // The same identity for another digest collides at the index write, which is the publish.
+    await assert.rejects(emit({ auto: true }, "c1-aaaaaaaa"), { refusal: "execution_index_collision" });
+    assert.equal(JSON.parse(await readFile(current, "utf8")).workOrderRef, first.workOrderRef);
   });
 });
 

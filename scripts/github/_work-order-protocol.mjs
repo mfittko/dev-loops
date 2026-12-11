@@ -34,8 +34,8 @@ const workerRules = (proseContract, packageRoot = "the dev-loops package root") 
 - Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of ${packageRoot}. Never search for them with \`find /\`.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
 export const WORKER_RULE_BLOCK = workerRules(path.join(TOOLCHAIN_ROOT, "skills/docs/github-prose.md"));
-// The role template holds no checkout path (ADR 2482): the same rules, with the contracts resolved against the `roleTemplate.toolchainRoot` of the execution context (an absolute path outside the digest).
-export const TEMPLATE_WORKER_RULES = workerRules("<toolchainRoot>/skills/docs/github-prose.md", "the `roleTemplate.toolchainRoot` of your execution context (`<toolchainRoot>`)");
+// The role template holds no checkout path (ADR 2482): the same rules, with the contracts resolved against the `roleTemplate.toolchainRoot` of the execution context (an absolute path outside the digest); a lookup has no context and prints the same root as its `toolchainRoot:` line.
+export const TEMPLATE_WORKER_RULES = workerRules("<toolchainRoot>/skills/docs/github-prose.md", "the `roleTemplate.toolchainRoot` of your execution context, or the `toolchainRoot:` line of a template lookup (`<toolchainRoot>`)");
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
 export const DELIVERY_WAIT_SECONDS = 540;
@@ -78,7 +78,10 @@ Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}
 ` : "");
 
 /** A keyed template section (ADR 2482): `<!-- section: KEY -->` to `<!-- /section -->`, printed only when the context names KEY. `KEY` may list alternatives joined by `|`. */
-const SECTION_RE = /<!-- section: (\S+) -->\n([\s\S]*?)<!-- \/section -->\n?/g;
+// The one marker grammar: this filter and the marker check of _role-template.mjs both build on these two sources.
+export const SECTION_OPEN = String.raw`<!-- section: (\S+) -->\n`;
+export const SECTION_CLOSE = String.raw`<!-- \/section -->`;
+const SECTION_RE = new RegExp(`${SECTION_OPEN}([\\s\\S]*?)${SECTION_CLOSE}\\n?`, "g");
 export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_RE, (_, key, body) => (key.split("|").some((alternative) => keys.includes(alternative)) ? body : ""));
 
 /**
@@ -322,9 +325,12 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
 export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role = IDENTITY_ROLES[String(execution)[0]] }) {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
   const check = await verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
-  // A verified hand-back also names the target of its work order, so the caller can tie the packet to it (a superseded unit has none).
-  const unit = check.ok ? await WORK_ORDER_ROLES.get(role)?.locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots }) : null;
-  return unit?.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
+  const locate = WORK_ORDER_ROLES.get(role)?.locate;
+  if (!check.ok || !locate) return check;
+  // A verified hand-back also names the target of its work order, so the caller can tie the packet to it. A unit that no longer resolves was superseded by a later emission (A11): its hand-back is refused.
+  const unit = await locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots });
+  if (!unit) throw new WorkOrderRefusal("dispatch_reference_mismatch", `execution ${execution} names ${workOrderRef}, which a later emission superseded or whose unit is gone; its hand-back is not accepted`, true, REEMIT_RECOVERY);
+  return unit.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }
 
 /**

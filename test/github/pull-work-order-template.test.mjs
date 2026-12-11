@@ -8,6 +8,7 @@ import { test } from "bun:test";
 import { WORK_ORDER_ROLES, WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { registerRoleTemplate, roleTemplateBuilder, unregisterRoleTemplate } from "../../scripts/github/_role-template.mjs";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
+import { TOOLCHAIN_ROOT } from "../../scripts/loop/_repo-root-resolver.mjs";
 import { withTempDir } from "../_helpers.mjs";
 
 const IDENTITY = "q1790000000000-abcdef12";
@@ -203,7 +204,8 @@ test("the lookup form builds the registered template with its digest and writes 
     const built = "# Built from this checkout\n";
     registerRoleTemplate("quality", () => ({ ok: true, text: built }));
     const lookup = await runMain(["--role", "quality"], { cwd: root, receiptTmpRoot: path.join(root, "tmp") });
-    assert.deepEqual({ status: lookup.status, stdout: lookup.stdout }, { status: 0, stdout: `digest: ${materializationHash(built)}\n\n${built}` });
+    assert.deepEqual({ status: lookup.status, stdout: lookup.stdout }, { status: 0, stdout: `digest: ${materializationHash(built)}\ntoolchainRoot: ${TOOLCHAIN_ROOT}\n\n${built}` });
+    assert.ok(path.isAbsolute(TOOLCHAIN_ROOT), "the lookup names the absolute root its contract paths resolve against");
     assert.equal(existsSync(path.join(root, "tmp")), false, "the lookup writes nothing");
     const missing = await runMain(["--role", "refiner"], { cwd: root });
     assert.equal(missing.status, 1);

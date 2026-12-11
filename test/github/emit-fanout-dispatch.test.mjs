@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix, listPriorFindingsLogHeads, main as emitMain, unitBudgetBasis, unitTemplateKeys } from "../../scripts/github/emit-fanout-dispatch.mjs";
 import { dispatchUnitScope, expandDispatchUnits, packDispatchUnits, sanitizeScopeSegment, splitSubUnitName, unitScopeSegment } from "../../scripts/github/_dispatch-units.mjs";
-import { buildSourceTemplate } from "../../scripts/github/_role-template.mjs";
+import { buildSourceTemplate, registerRoleTemplate, roleTemplateBuilder } from "../../scripts/github/_role-template.mjs";
 import { buildGateContextPath, buildGateEmitPlanPath, buildGateFaninLedgerPath, buildGateReviewsDir, mapGateToConfigKey, parseWriteGateContextCliArgs, readCompletedAnglesForHead, renderPrBodyRead, renderRequiredReadLine, resolveFanoutDispatch, writeGateContext } from "../../scripts/github/write-gate-context.mjs";
 import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artifact-seal.mjs";
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
@@ -1331,6 +1331,30 @@ test("a colliding execution index entry refuses the emission and persists no pla
     assert.equal(body.refusal, "execution_index_collision");
     assert.match(body.error, /^GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — execution index .* already names a different unit/);
     assert.deepEqual(JSON.parse(await readFile(executionIndexPath(tmpRoot, other.executionIdentity), "utf8")), { ...other, emitterRoot: TOOLCHAIN_ROOT });
+    await assert.rejects(() => readFile(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), "utf8"), { code: "ENOENT" });
+  });
+});
+
+test("a unit key that the review template defines no section for refuses the emission with an operator recovery and persists no plan (A5)", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir, { fanout: { groups: [{ name: "acceptance-criteria", angles: ["acceptance-criteria"] }] } });
+    const tmpRoot = path.join(tmpDir, "tmp");
+    const real = roleTemplateBuilder("review");
+    registerRoleTemplate("review", () => ({ ok: true, text: "# review role template\n\nNo keyed sections.\n" }));
+    const out = [];
+    const write = process.stdout.write;
+    process.stdout.write = (chunk) => (out.push(String(chunk)), true);
+    let status;
+    try {
+      status = await main(["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA], { tmpRootDefault: tmpRoot, ledgerTmpRootDefault: tmpRoot, roundId: "r1-0000beef" });
+    } finally {
+      process.stdout.write = write;
+      registerRoleTemplate("review", real);
+    }
+    assert.equal(status, 1);
+    const body = JSON.parse(out.join(""));
+    assert.deepEqual({ refusal: body.refusal, recovery: /^operator: /.test(body.recovery) }, { refusal: "role_template_key_unknown", recovery: true });
+    assert.match(body.error, /defines no section keyed "verified-items"/);
     await assert.rejects(() => readFile(buildGateEmitPlanPath({ repo: REPO, pr: PR, gate: GATE, headSha: HEAD_SHA, tmpRoot }), "utf8"), { code: "ENOENT" });
   });
 });

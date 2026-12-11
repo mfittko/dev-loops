@@ -13,7 +13,7 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
 import { WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
-import { assertContextReads, pinRoleTemplate } from "./_role-template.mjs";
+import { assertContextReads, assertPinnedKeys, pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -941,6 +941,12 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     const budget = computeReviewerUnitBudget({ ...budgetBasis, angles: angles.length, unitBound });
     // The stored template is the round's one file; each unit's context names the keyed sections it needs.
     const unitTemplate = { ...roleTemplate, keys: unitTemplateKeys({ angles, unitReads, resolutionPaths: resolutionDeltaPaths, sameHeadRetry: retryEmitted.has(unit) }) };
+    try {
+      assertPinnedKeys(unitTemplate); // the pin checked no keys, so each unit's keys get the same check
+    } catch (err) {
+      if (!(err instanceof WorkOrderRefusal)) throw err;
+      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, ...(err.recovery ? { recovery: err.recovery } : {}) }, false);
+    }
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {
       await mkdir(path.dirname(suffixPath), { recursive: true });
