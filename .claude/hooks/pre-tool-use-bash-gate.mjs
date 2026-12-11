@@ -58,7 +58,8 @@
  *     `shellWriteTargets` reads the targets; the hook classifies each with `classifyRepoMutation`; `decideBashGate` applies the role table.
  *   - every command from the read-only `judge` subagent except its sanctioned work-order pull
  *     (`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`, ADR 0106, ADR 0115, or its
- *     `--repo-root <root>` form when the safe root holds the execution index entry, ADR 3887),
+ *     `--repo-root <root>` form when the safe root holds the execution index entry, ADR 3887, or its template
+ *     pull forms `--role <role> <executionIdentity>` and `--role <role>`, ADR 2482),
  *     its decision check (`check-judge-decision.mjs`) and its read-only search commands (ADR 0269).
  */
 import { execFileSync } from "node:child_process";
@@ -66,7 +67,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-import { decideBashGate, FIXER_AGENT_TYPE, normalizeAgentType, parseSanctionedPullLine } from "./_hook-decisions.mjs";
+import { decideBashGate, FIXER_AGENT_TYPE, isFixerPullAttempt, normalizeAgentType } from "./_hook-decisions.mjs";
 import { withHookMarker } from "./_bash-gate-decisions.mjs";
 import { listCheckouts, parseFixerPullCommand, recordFixerAgentBinding } from "./_fixer-grants.mjs";
 import {
@@ -91,9 +92,10 @@ const agentType = typeof input?.agent_type === "string" ? input.agent_type : nul
 const cwd = typeof input?.cwd === "string" && input.cwd ? input.cwd : process.cwd();
 
 // Fixer grant binding (ADR 0107): the sanctioned pull line binds the pull's grant to this fixer's
-// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant.
+// agent_id (see _fixer-grants.mjs); the Write/Edit guard honors only a bound grant. The plain bound
+// template pull `--role fixer <executionIdentity>` records a second, template binding (ADR 2482).
 const isFixer = normalizeAgentType(agentType) === FIXER_AGENT_TYPE;
-const mainRoot = isFixer && parseSanctionedPullLine(command) ? listCheckouts(cwd)[0]?.root : null;
+const mainRoot = isFixer && isFixerPullAttempt(command) ? listCheckouts(cwd)[0]?.root : null;
 const fixerPull = mainRoot ? parseFixerPullCommand(command, mainRoot) : null;
 if (fixerPull) recordFixerAgentBinding(mainRoot, { agentId: input?.agent_id, ...fixerPull });
 
