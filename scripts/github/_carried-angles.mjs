@@ -1,5 +1,4 @@
 import path from "node:path";
-import { SEVERITY_ORDER, VALID_SEVERITIES, normalizeSeverity } from "@dev-loops/core/loop/gate-fanin";
 const CARRIED_FROM_HEAD_RE = /^[0-9a-f]{7,64}$/i;
 
 // Shared --carried-angles JSON-array CLI parse (issue 1782), used by both
@@ -55,42 +54,14 @@ export function validateCarryForwardPlanEntries(carried) {
       throw new Error(`--carry-forward-plan-file carried[${i}].carriedFromHead must be a 7-64 char hex SHA (write-gate-findings-log.mjs's own provenance bound), got ${JSON.stringify(entry.carriedFromHead)}`);
     }
     entry.carriedFromHead = normalized;
-    // Optional: a carried entry may declare the PRIOR verdict it is carrying
-    // ("clean" or "findings_present"). Absent entirely, the upsert below
-    // defaults to clean/no findings for backward compatibility with an older
-    // plan shape.
-    if (entry.prevVerdict !== undefined) {
-      if (entry.prevVerdict !== "clean" && entry.prevVerdict !== "findings_present") {
-        throw new Error(`--carry-forward-plan-file carried[${i}].prevVerdict must be "clean" or "findings_present", got ${JSON.stringify(entry.prevVerdict)}`);
-      }
-      // Fail closed both directions here, at the one place every carried
-      // entry passes through: a "findings_present" carry with no findings
-      // would silently drop the real findings it claims to carry, and a
-      // "clean" carry smuggling non-empty findings would hide them behind an
-      // approval — reject both rather than let either surface downstream
-      // where the cause is harder to trace.
-      if (entry.prevVerdict === "findings_present") {
-        if (!Array.isArray(entry.findings) || entry.findings.length === 0) {
-          throw new Error(`--carry-forward-plan-file carried[${i}] declares prevVerdict "findings_present" but has no non-empty "findings" array to carry — refusing to mint a findings_present carried entry with no findings (fail-closed: this would drop the very findings carry-forward exists to preserve)`);
-        }
-        entry.findings.forEach((f, j) => {
-          if (!f || typeof f !== "object" || Array.isArray(f)
-              || typeof f.severity !== "string" || !VALID_SEVERITIES.has(normalizeSeverity(f.severity.trim()))
-              || typeof f.summary !== "string" || f.summary.trim().length === 0) {
-            throw new Error(`--carry-forward-plan-file carried[${i}].findings[${j}] must be an object with a valid "severity" (${SEVERITY_ORDER.join("|")}) and a non-empty "summary"`);
-          }
-        });
-      } else if (Array.isArray(entry.findings) && entry.findings.length > 0) {
-        throw new Error(`--carry-forward-plan-file carried[${i}] declares prevVerdict "clean" but carries a non-empty "findings" array — a clean carry must never smuggle findings through (fail-closed)`);
-      }
-    } else if (entry.findings !== undefined && entry.findings !== null
+    // Only a clean angle carries (GATE-EXEC-ANGLE-CARRY-FORWARD). A plan written before the upgrade
+    // that carries a findings_present angle or its findings is refused, so the round re-runs it.
+    if (entry.prevVerdict !== undefined && entry.prevVerdict !== "clean") {
+      throw new Error(`--carry-forward-plan-file carried[${i}].prevVerdict must be "clean" (only a clean angle carries forward), got ${JSON.stringify(entry.prevVerdict)}`);
+    }
+    if (entry.findings !== undefined && entry.findings !== null
         && (!Array.isArray(entry.findings) || entry.findings.length > 0)) {
-      // Symmetric fail-closed case: an entry with no prevVerdict at all must
-      // not be a backdoor around the check above. This also covers a
-      // malformed (non-array) findings payload, not just a non-empty array —
-      // only an explicit prevVerdict: "findings_present" with a well-formed
-      // non-empty findings array is eligible to carry findings through.
-      throw new Error(`--carry-forward-plan-file carried[${i}] carries a "findings" payload (${Array.isArray(entry.findings) ? "non-empty array" : typeof entry.findings}) but no "prevVerdict": "findings_present" — refusing to upsert it as a clean carry (fail-closed)`);
+      throw new Error(`--carry-forward-plan-file carried[${i}] carries a "findings" payload (${Array.isArray(entry.findings) ? "non-empty array" : typeof entry.findings}) — a carry is always clean and never carries findings (fail-closed)`);
     }
   });
   return carried;
@@ -137,7 +108,7 @@ export function verifyZeroUnitCarryProvenance(proof, rows) {
     for (const key of ["carriedFromHead", "reviewer", "model", "dispatchId"]) {
       if (row[key] !== entry[key]) throw new Error(`zero-unit carry proof differs from provenance for ${entry.angle}.${key}`);
     }
-    if (row.carriedVerdict !== (entry.prevVerdict ?? "clean")) {
+    if (row.carriedVerdict !== "clean") {
       throw new Error(`zero-unit carry proof differs from provenance for ${entry.angle}.carriedVerdict`);
     }
   }
