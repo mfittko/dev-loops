@@ -37,7 +37,7 @@ export function writePrePrReviewRecord({ cwd = process.cwd(), verdict, dispositi
   if (!PRE_PR_REVIEW_VERDICTS.includes(verdict)) throw new Error(`--verdict must be one of ${PRE_PR_REVIEW_VERDICTS.join(", ")}`);
   if (!PRE_PR_REVIEW_DISPOSITIONS.includes(disposition)) throw new Error(`--disposition must be one of ${PRE_PR_REVIEW_DISPOSITIONS.join(", ")}`);
   const head = git(cwd, ["rev-parse", "HEAD"]);
-  if (expectedHead && head !== expectedHead) throw Object.assign(new Error(`HEAD moved from ${expectedHead} to ${head} after the stale-surface scan`), { recovery: "commit the change, then rerun dev-loops loop pre-pr-review so the scan and the record cover the same head" });
+  if (expectedHead && head !== expectedHead) throw Object.assign(new Error(`HEAD moved from ${expectedHead} to ${head} after the stale-surface scan`), { recovery: "rerun dev-loops loop pre-pr-review with the same flags once HEAD no longer moves, so the scan and the record cover the same head" });
   const record = { head, verdict, disposition, ...(rationale ? { rationale } : {}), integrity: integrityOf({ head, verdict, disposition }) };
   const file = path.join(recordDir(cwd), `${head}.json`);
   mkdirSync(path.dirname(file), { recursive: true });
