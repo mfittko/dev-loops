@@ -6,8 +6,6 @@ Accepted, 2026-12-11 ([issue 3783](https://github.com/mfittko/dev-loops/issues/3
 
 Amended by [3962](./3962-loop-comment-marker.md): slice B1, the loop comment marker on comments posted through `comment-issue.mjs`.
 
-Extended by slice B2: amends [ADR 0304](./0304-developer-pre-pr-self-check.md) and [ADR 0310](./0310-developer-checklist-gains-refine-state-recovery-rows.md) for the self-check record (decision 9).
-
 Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md), [ADR 0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md), [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md), [ADR 0263](./0263-runtime-pin-size-accounting.md) and [ADR 0212](./0212-lightweight-startup-uses-shared-light-mode-cap.md). Every other decision of these records stays in force. Removing the waiver flags follows ADR 0015 (no bypass flags on helper CLIs).
 
 ## Context
@@ -26,14 +24,12 @@ Source: [issue 3783](https://github.com/mfittko/dev-loops/issues/3783), slice A.
 6. `LOCAL-DEV-SIZE-STOP` is a growth stop with no LOC number: the developer stops and hands back when the change touches files outside the planned phase or delivers outcomes beyond it. `PRE-PR-SIZE-CHECK` drops the developer's size run.
 7. The stand-in gate plan reads the class of each slice from `Class per slice` alone, and the `Size per class` field leaves the required list (amends ADR 3210).
 8. `gates.size.planningBand.minLoc` still loads and its description says it has no effect.
-9. `loop pre-pr-review` record mode takes no `--self-check-file`: the strict argument parse refuses the flag before any write, and the record stores no `selfCheck` entries. The head pin stays: the writer refuses when HEAD differs from the head the stale-surface scan covered. The `selfCheck` object of `loop implementation-brief` and its checklist `items` stay, and the developer applies them while it writes (`PRE-PR-DEVELOPER-SELF-CHECK`; amends ADR 0304 and ADR 0310). The id derivation for the record (`requiredSelfCheckIds`), the strict resolver mode and the `pre_pr_self_check_missing` code go with it. A lane that still passes the flag reruns without it. If checklist-class `draft_gate` act items rise after B2, restore the record for those checklist lines.
 
 ## Rejected alternatives
 
 - A new approval at `pr create`: no PR exists yet, so no head-pinned comment can carry it.
 - A second approval at the ready flip: one more operator stop per large PR before the evidence is complete. The operator chose merge-only approval on 2026-12-11.
 - A new `unavailable` outcome value: every consumer would need a new branch. `escalate` already gives full fan-out, lightweight ineligibility and a fresh merge approval.
-- Keeping the self-check receipt as optional: two ways to record one fact.
 
 ## Consequences
 
