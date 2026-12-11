@@ -178,8 +178,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     const r = spawnSync(process.execPath, [path.join(target, PULL_SCRIPT), ...childArgs], { cwd: target, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [PULL_DELEGATED_ENV]: "1" } });
     if (r.error) process.stderr.write(`pull-work-order: delegated pull failed to start: ${r.error.message}\n`);
     // An order emitted from the main checkout can differ from the worktree's renderer: pull locally once.
-    // A worktree that predates `--role` rejects the unknown option with exit 2: pull locally once as well.
-    if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "") && !(values.role !== undefined && r.status === 2)) {
+    if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "")) {
       process.stdout.write(r.stdout ?? "");
       return r.status ?? 2;
     }

@@ -78,6 +78,8 @@ test("a grant requires the template binding and receipt only for an order that p
     const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, role: "fixer", templateDigest: pin.digest, ...over }));
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
     assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), true, "no pin, no requirement");
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: null }, "agent-a", receiptName), true, "a null pin is no pin, as in the pull");
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: { role: "fixer" } }, "agent-a", receiptName), true, "a pin without a digest is no pin, as in the pull");
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "no binding and no receipt");
     recordFixerAgentBinding(root, { agentId: "agent-a", ...ENTRY, template: true });
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a binding without a template receipt");

@@ -77,11 +77,19 @@ export function parseRoleTemplatePullLine(command) {
   return { root, role, executionIdentity };
 }
 
-// True only for a regular file (or, with `directory`, a directory); a missing path or any stat error is absent.
-function isFile(path, directory = false) {
+// True only for a regular file; a missing path or any stat error is absent.
+function isFile(path) {
   try {
-    const stats = statSync(path);
-    return directory ? stats.isDirectory() : stats.isFile();
+    return statSync(path).isFile();
+  } catch {
+    return false;
+  }
+}
+
+// True only for a directory; a missing path or any stat error is absent.
+function isDirectory(path) {
+  try {
+    return statSync(path).isDirectory();
   } catch {
     return false;
   }
@@ -99,7 +107,7 @@ export function isRootPullLineWithIndexEntry(command) {
   const template = parseRoleTemplatePullLine(command);
   if (template?.root == null) return false;
   return template.executionIdentity === null
-    ? isFile(`${template.root}/tmp/work-order-executions`, true)
+    ? isDirectory(`${template.root}/tmp/work-order-executions`)
     : isFile(executionIndexPath(`${template.root}/tmp`, template.executionIdentity));
 }
 

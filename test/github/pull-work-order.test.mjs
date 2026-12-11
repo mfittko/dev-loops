@@ -624,21 +624,6 @@ test("self-hosting pull: from the main cwd, the pull runs the linked worktree's 
   });
 });
 
-test("self-hosting template pull: a delegated exit 2 from a pre-role worktree falls through to the local pull; the plain pull still relays it", async () => {
-  await withDir(async (base) => {
-    const main = process.cwd();
-    await withRealLinkedWorktree(base, "linked", async (linked) => {
-      await seedDelegateCheckout(linked);
-      await writeFile(path.join(linked, "scripts/github/pull-work-order.mjs"), `console.log("STUB_USAGE");\nprocess.exit(2);\n`, "utf8");
-      const retried = run("pull-work-order.mjs", ["--role", "review", DELEGATE_ID], main);
-      assert.ok(!retried.stdout.includes("STUB_USAGE"), retried.stdout);
-      assert.equal(typeof refusal(retried).refusal, "string");
-      const relayed = pullShort(DELEGATE_ID, main);
-      assert.deepEqual({ status: relayed.status, stdout: relayed.stdout }, { status: 2, stdout: "STUB_USAGE\n" });
-    });
-  });
-});
-
 test("pullDelegationTarget: no delegation for the own checkout, a non-dev-loops checkout, a missing pull script, the marker, or no index entry", async () => {
   await withDir(async (base) => withRealLinkedWorktree(base, "a", async (a) => withDir(async (b) => withDir(async (c) => {
     await seedDelegateCheckout(a);

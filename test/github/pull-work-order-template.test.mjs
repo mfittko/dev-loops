@@ -102,6 +102,19 @@ test("an order that pins a template passes acceptance only with a matching templ
   });
 });
 
+test("a kept context receipt without templateDigest is rewritten for a pinned order, so the template receipt stays required", async () => {
+  await withDir(async (root) => {
+    const { tmp, digest, query, pull } = await seed(root);
+    const { templateDigest, ...stale } = (await pull()).receipt;
+    assert.equal(templateDigest, digest);
+    await writeFile(pullReceiptPath(tmp, REF), JSON.stringify(stale), "utf8");
+    assert.equal((await verifyPullReceipt(query)).ok, true, "the stale receipt alone passes acceptance");
+    assert.equal((await pull()).receipt.templateDigest, digest);
+    assert.equal(JSON.parse(await readFile(pullReceiptPath(tmp, REF), "utf8")).templateDigest, digest);
+    assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
+  });
+});
+
 test("an order that pins no template passes acceptance with its context receipt alone, and refuses the template pull with role_template_not_pinned (rows E2 and E3)", async () => {
   await withDir(async (root) => {
     const { tmp, query, pull } = await seed(root, { pinned: false });
@@ -123,6 +136,17 @@ test("a role other than the identity's role refuses with dispatch_identity_misma
       assert.ok(execution !== IDENTITY || refused.recovery === `dev-loops-run scripts/github/pull-work-order.mjs --role quality ${IDENTITY}`, refused.recovery);
     }
     assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
+  });
+});
+
+test("a role mismatch with a malformed identity returns the fallback recovery, never a command built from the identity", async () => {
+  await withDir(async (root) => {
+    const { pull } = await seed(root);
+    for (const execution of ["q1 x; id", "q1 x", "q1;rm x"]) {
+      const refused = await refusalOf(pull({ execution, templateRole: "review" }));
+      assert.equal(refused.refusal, "dispatch_identity_mismatch");
+      assert.equal(refused.recovery, "pull with the exact line of the dispatch pointer", execution);
+    }
   });
 });
 

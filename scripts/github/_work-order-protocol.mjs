@@ -144,7 +144,7 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   if (templateRole !== undefined && IDENTITY_ROLES[String(execution)[0]] !== templateRole) {
     const own = IDENTITY_ROLES[String(execution)[0]];
     throw new WorkOrderRefusal("dispatch_identity_mismatch", `--role ${templateRole} does not match the role ${own ?? "(unknown prefix)"} of execution ${execution}`, false,
-      own ? `dev-loops-run scripts/github/pull-work-order.mjs --role ${own} ${execution}` : "pull with the exact line of the dispatch pointer");
+      own && EXECUTION_IDENTITY_RE.test(String(execution)) ? `dev-loops-run scripts/github/pull-work-order.mjs --role ${own} ${execution}` : "pull with the exact line of the dispatch pointer");
   }
   const fromIndex = ref === undefined;
   if (fromIndex) ({ workOrderRef: ref, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd));
@@ -206,7 +206,8 @@ async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTm
  * Receipt-verification seam for every result consumer (gate fan-in first).
  * Returns { ok: true, receipt } or { ok: false, reason } where reason is one of
  * receipt_missing, unit_mismatch, role_mismatch, execution_mismatch, digest_mismatch,
- * template_receipt_missing, template_receipt_mismatch. The two template reasons apply only when the
+ * template_receipt_missing, template_receipt_mismatch. The two template refusals also carry
+ * `recovery`, the command that fixes them ({ ok: false, reason, recovery }). The two template reasons apply only when the
  * context pinned a template at its pull (the receipt carries its `templateDigest`): a template-less order is accepted
  * with its context receipt alone (ADR 2482, expand step).
  */
