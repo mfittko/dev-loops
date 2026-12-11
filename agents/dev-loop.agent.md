@@ -48,7 +48,7 @@ The envelope is the primary handoff artifact — it is derived from resolver out
 3. **Package-relative (legacy):** `../..` from this agent's own directory (the original package-local install layout).
 4. **Global npm root:** `$(npm root -g)/dev-loops`.
 
-NEVER fall back to `find /` or any unbounded filesystem walk to locate the CLI — it stalls and trips the needs-attention timeout. If every bounded candidate fails, stop and ask the orchestrator/operator for the dev-loops package root rather than searching. (The `dev-loop` skill resolves it analogously — same checkout-first probe, same "checkout wins, no version comparison" rule.)
+NEVER fall back to `find /` or any unbounded filesystem walk to locate the CLI — it stalls and trips the needs-attention timeout. If every bounded candidate fails, stop and ask the orchestrator/operator for the dev-loops package root rather than searching. (The `dev-loop` skill resolves it analogously — same checkout-first probe, same "checkout wins once trusted, no version comparison" rule.)
 <!-- /pi-only -->
 
 1. Run the deterministic startup resolver to produce the authoritative state bundle: `node <dev-loops-package-root>/cli/index.mjs loop startup --issue <n>` for issues, or `node <dev-loops-package-root>/cli/index.mjs loop startup --pr <n>` for PRs. Apply the startup `--claim` rule in `skills/dev-loop/SKILL.md`. Write the resolver output to a file under the main checkout's tmp root and report that startup-output path in your hand-back so the orchestrator can resume you.
