@@ -135,6 +135,9 @@ const boundTo = (mainRoot, receipt, agentId, template = false) => {
 export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName) => {
   if (typeof order.roleTemplate?.digest !== "string") return true;
   try {
+    // Re-hash the stored template on every call, as the context materialization is: a refused re-pull cannot ride an older receipt.
+    const { path: templatePath, digest } = order.roleTemplate;
+    if (typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
     const templateReceipt = JSON.parse(readFileSync(path.join(mainRoot, "tmp", "work-order-receipts", "templates", receiptName), "utf8"));
     return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === "fixer" && templateReceipt.templateDigest === order.roleTemplate.digest;
   } catch {

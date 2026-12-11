@@ -73,7 +73,9 @@ test("parseFixerPullCommand marks only the plain bound template line and ignores
 test("a grant requires the template binding and receipt only for an order that pins a template", async () => {
   await withRepo(async (root) => {
     const receipt = { ...ENTRY, role: "fixer" };
-    const pin = { role: "fixer", digest: `sha256:${"c".repeat(64)}` };
+    const templateFile = path.join(root, "template.md");
+    await writeFile(templateFile, "template\n");
+    const pin = { role: "fixer", path: templateFile, digest: `sha256:${createHash("sha256").update("template\n").digest("hex")}` };
     const receiptName = "receipt.json";
     const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, role: "fixer", templateDigest: pin.digest, ...over }));
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
@@ -86,6 +88,8 @@ test("a grant requires the template binding and receipt only for an order that p
     await writeTemplateReceipt();
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), true);
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-b", receiptName), false, "another agent");
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: { ...pin, path: path.join(root, "missing.md") } }, "agent-a", receiptName), false, "a missing stored template");
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: { role: "fixer", digest: pin.digest } }, "agent-a", receiptName), false, "a pin without a path");
     await writeTemplateReceipt({ templateDigest: `sha256:${"d".repeat(64)}` });
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a receipt for another digest");
     await writeTemplateReceipt({ executionIdentity: "f1-deadbeef" });
@@ -101,7 +105,9 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
   await withRepo(async (root) => {
     const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, env: env(), encoding: "utf8" }).trim();
     git("commit", "-q", "--allow-empty", "-m", "init");
-    const pin = { role: "fixer", digest: `sha256:${"c".repeat(64)}` };
+    const templateFile = path.join(root, "template.md");
+    await writeFile(templateFile, "template\n");
+    const pin = { role: "fixer", path: templateFile, digest: `sha256:${createHash("sha256").update("template\n").digest("hex")}` };
     const order = { role: "fixer", headSha: git("rev-parse", "HEAD"), requiredReads: [], mutationAuthority: { branch: "main", allowedPaths: ["a.txt"] }, roleTemplate: pin };
     const entry = { ...ENTRY, workOrderDigest: workOrderDigest(order) };
     const planDir = path.join(root, "tmp", "gate-fixer", "plan");
@@ -120,5 +126,7 @@ test("loadFixerGrants grants a pinned order only after the same agent's template
     const grants = loadFixerGrants(root, "agent-a", [root]);
     assert.deepEqual(grants.map(({ branch, allowedPaths }) => ({ branch, allowedPaths })), [{ branch: "main", allowedPaths: ["a.txt"] }]);
     assert.deepEqual(loadFixerGrants(root, "agent-b", [root]), []);
+    await writeFile(templateFile, "changed template\n");
+    assert.deepEqual(loadFixerGrants(root, "agent-a", [root]), [], "a changed stored template denies the grant despite the earlier receipt");
   });
 });
