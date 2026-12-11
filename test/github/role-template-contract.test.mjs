@@ -471,6 +471,82 @@ test("a fresh coordinator context carries the route flags as a typed startup fie
   });
 });
 
+const emitStart = (root, args) => run(EMIT_COORDINATOR, ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", ...args, "--tmp-root", path.join(root, "tmp")], root);
+const VALIDATE_HANDBACK = path.join(REPO_ROOT, "scripts/loop/validate-coordinator-handback.mjs");
+
+test("a fresh spike, plan-file or issue-less lightweight start emits a keyed context, pulls its context and template and is accepted (A8, A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const starts = [
+      { args: ["--spike", "docs/s1.md"], startup: { spike: path.join(root, "docs/s1.md") }, key: "spike", line: "--spike <startup.spike>" },
+      { args: ["--plan-file", "docs/p1.md"], startup: { planFile: path.join(root, "docs/p1.md") }, key: "plan", line: "--plan-file <startup.planFile>" },
+      { args: ["--lightweight", "--lightweight-text", "  rename the flag  "], startup: { lightweight: true, lightweightText: "rename the flag" }, key: "light", line: "`startup.lightweightText`" },
+    ];
+    for (const { args, startup, key, line } of starts) {
+      const emitted = emitStart(root, args);
+      assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+      const unit = JSON.parse(emitted.stdout);
+      assert.match(unit.workOrderRef, new RegExp(`^coordinator:o/r#${key}-[0-9a-f]{16}:fresh:[0-9a-f]{12}$`));
+      const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
+      assert.deepEqual({ target: workOrder.target, startup: workOrder.startup, handoff: workOrder.handoff }, { target: { repo: "o/r" }, startup, handoff: undefined });
+      const context = contextPull(root, unit);
+      assert.equal(context.status, 0, context.stdout + context.stderr);
+      assert.ok(context.stdout.includes(Object.keys(startup)[Object.keys(startup).length - 1]), "the context prints its startup field");
+      const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+      assert.equal(template.status, 0, template.stdout + template.stderr);
+      assert.ok(template.stdout.includes(line), `the template names ${line}`);
+      const packet = path.join(root, `packet-${key}.json`);
+      await writeFile(packet, JSON.stringify({ pr: 7, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
+      // No issue and no pull request in the target: the default check compares nothing and accepts the unit.
+      assert.equal(run(VALIDATE_HANDBACK, ["--packet", packet, "--execution", unit.executionIdentity], root).status, 0, key);
+    }
+  });
+});
+
+test("the same fresh spike start emitted again with changed authority supersedes the earlier execution, and another path is another unit (A11)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const emit = (args) => { const emitted = emitStart(root, args); assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout); return JSON.parse(emitted.stdout); };
+    const first = emit(["--spike", "docs/s1.md"]);
+    const again = emit(["--spike", "docs/../docs/s1.md"]);
+    assert.equal(again.workOrderRef, first.workOrderRef, "a path is normalized before it is hashed");
+    const changed = emit(["--spike", "docs/s1.md", "--auto"]);
+    assert.notEqual(changed.workOrderRef, first.workOrderRef);
+    assert.equal(path.dirname(path.dirname(changed.planPath)), path.dirname(path.dirname(first.planPath)), "one unit key, one current record");
+    const body = refusalOf(run(PULL, [first.executionIdentity], root));
+    assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
+    assert.equal(contextPull(root, changed).status, 0);
+    const other = emit(["--spike", "docs/s2.md"]);
+    assert.notEqual(path.dirname(path.dirname(other.planPath)), path.dirname(path.dirname(first.planPath)), "two spike paths are two units");
+    assert.equal(contextPull(root, other).status, 0);
+    assert.equal(contextPull(root, changed).status, 0, "the other unit supersedes nothing");
+    const plan = emit(["--plan-file", "docs/s1.md"]);
+    assert.notEqual(path.dirname(path.dirname(plan.planPath)), path.dirname(path.dirname(first.planPath)), "a plan file and a spike of one path are two units");
+    const text = emit(["--lightweight", "--lightweight-text", "one"]);
+    const textAgain = emit(["--lightweight", "--lightweight-text", " one "]);
+    assert.equal(textAgain.workOrderRef, text.workOrderRef, "the text is trimmed before it is hashed");
+    assert.notEqual(emit(["--lightweight", "--lightweight-text", "two"]).workOrderRef, text.workOrderRef);
+  });
+});
+
+test("a fresh start that mixes identities, or misuses --lightweight-text, refuses with a recovery before any write (A8)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    for (const args of [
+      ["--issue", "7", "--spike", "a.md"], ["--pr", "7", "--plan-file", "p.md"], ["--spike", "a.md", "--plan-file", "p.md"], ["--issue", "7", "--pr", "7"],
+      ["--spike", "a.md", "--lightweight"], ["--pr", "7", "--lightweight", "--lightweight-text", "t"], ["--plan-file", "p.md", "--lightweight", "--lightweight-text", "t"],
+      ["--spike", "a.md", "--review"], ["--spike", "a.md", "--lightweight-text", "t"], ["--issue", "7", "--lightweight", "--lightweight-text", "t"],
+      ["--lightweight"], ["--lightweight", "--lightweight-text", ""], ["--lightweight", "--lightweight-text", "  "], ["--lightweight-text", "t"], ["--spike", ""], ["--plan-file", " "], [],
+    ]) {
+      const body = refusalOf(emitStart(root, args));
+      assert.deepEqual({ ok: body.ok, recovery: typeof body.recovery }, { ok: false, recovery: "string" }, args.join(" "));
+    }
+    assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
+    const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
+    assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");
+  });
+});
+
 test("a fresh coordinator entry emits a context with a target and no handoff, and its hand-back is accepted only with both receipts (A8)", async () => {
   await withRoot(async (root) => {
     initGitFixture(root, { branch: "main" });

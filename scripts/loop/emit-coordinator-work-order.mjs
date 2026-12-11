@@ -24,10 +24,10 @@ import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateAr
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
-       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review]) [--auto] [--tmp-root <path>]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto] [--tmp-root <path>]
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
-A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. A start from --plan-file or --spike names no issue or pull request, so it has no fresh emission.
+A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) and the start values as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. The start is exactly one of --issue, --pr, --spike, --plan-file or an issue-less --lightweight, the same exclusions as loop startup. A --spike or --plan-file start carries its path (resolved against the working directory) as startup.spike or startup.planFile. An issue-less --lightweight start needs --lightweight-text <text>, an input of this emitter only because loop startup takes no text: the context carries it as startup.lightweightText, the task of the coordinator, and the text is required and refused anywhere else. The unit of such a start is keyed by spike-, plan- or light- and 16 hex of the sha256 of the path or the trimmed text, in place of the number: the same start emitted again supersedes the earlier unit and another path or text is another unit. Every refusal carries a recovery.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
 With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
@@ -44,10 +44,20 @@ Stdout: {ok:true,workOrder,workOrderDigest} on success, {ok:false,refusal?,error
 A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
-// ref = coordinator:<owner/repo>#<issueOrPr>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
-const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(queue|direct|fresh):([0-9a-f]{12})$/;
+// ref = coordinator:<owner/repo>#<unit key>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
+// The unit key is the issue or PR number, or spike-|plan-|light- and 16 hex of the sha256 of the start (see unitKey).
+const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+|(?:spike|plan|light)-[0-9a-f]{16}):(queue|direct|fresh):([0-9a-f]{12})$/;
 const ENTRIES = ["queue", "direct", "fresh"];
+const FRESH_ONLY_OPTIONS = ["issue", "pr", "spike", "plan-file", "review", "ui-review", "lightweight", "lightweight-text", "auto"];
+const HELP_RECOVERY = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --help` and re-run the emitter with one of its forms";
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
+
+/** The unit key of a work order: its issue or PR number, or, for a start with neither, a hash of the spike path, the plan-file path or the trimmed issue-less lightweight text (never a number, always filesystem-safe). */
+function unitKey({ target, startup = {} }) {
+  if (target.issue ?? target.pr) return String(target.issue ?? target.pr);
+  const [kind, value] = startup.spike !== undefined ? ["spike", startup.spike] : startup.planFile !== undefined ? ["plan", startup.planFile] : ["light", startup.lightweightText?.trim() ?? ""];
+  return `${kind}-${materializationHash(value).slice("sha256:".length, "sha256:".length + 16)}`;
+}
 
 const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
 const orderPath = (dir, executionIdentity) => path.join(dir, `order-${executionIdentity}.md`);
@@ -99,8 +109,8 @@ function codexBootstrap(cwd) {
 /** Materialize one coordinator order under `tmpRoot` and index a fresh execution identity for it. */
 export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry, tmpRoot, executionIdentity = `c${Date.now()}-${randomBytes(4).toString("hex")}` }) {
   if (!ENTRIES.includes(entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${entry}`);
-  const { repo, issue, pr } = workOrder.target;
-  const n = issue ?? pr;
+  const { repo } = workOrder.target;
+  const n = unitKey(workOrder);
   const hex = workOrderDigest.slice("sha256:".length, "sha256:".length + 12);
   const dir = unitDir(tmpRoot, repo, n, entry, hex);
   // The context names the bound template pull line with this execution's identity (ADR 2482), so each execution of one unit has its own order file.
@@ -153,7 +163,7 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
     }
     return {
       workOrder: plan.workOrder, workOrderDigest: plan.workOrderDigest, executionIdentity: indexed?.workOrderRef === ref ? execution : null,
-      materializationPath: orderPath(unitDir(tmpRoot, repo, n, entry, hex), execution), materializationHash: rendered, subject: { repo, target: Number(n), entry },
+      materializationPath: orderPath(unitDir(tmpRoot, repo, n, entry, hex), execution), materializationHash: rendered, subject: { repo, target: /^\d+$/.test(n) ? Number(n) : n, entry },
     };
   }
   return null;
@@ -173,14 +183,15 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
     harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
     review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
+    spike: { type: "string" }, "plan-file": { type: "string" }, "lightweight-text": { type: "string" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
-  // One failure shape: {ok:false,refusal?,error} on stdout unless --silent; --fields and --jq never apply to a failure.
-  const fail = (error, stderrText, refusal, detail) => {
+  // One failure shape: {ok:false,refusal?,error,recovery?} on stdout unless --silent; --fields and --jq never apply to a failure.
+  const fail = (error, stderrText, refusal, detail, recovery) => {
     // Without parsed values, scan argv itself: a missing option value would make a non-strict parse swallow --silent.
     const terminator = argv.indexOf("--");
     const silent = values?.silent ?? argv.slice(0, terminator < 0 ? undefined : terminator).some((a) => a === "--silent" || a === "-s");
-    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}) })}\n`);
+    if (!silent) stdout.write(`${JSON.stringify({ ok: false, ...(refusal ? { refusal } : {}), error, ...(detail ? { detail } : {}), recovery })}\n`);
     stderr.write(`${stderrText}\n`);
     return 1;
   };
@@ -192,21 +203,26 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     const fresh = values.entry === "fresh";
     if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
-      return fail(fresh ? "--entry fresh takes --harness and a target (--repo with --issue or --pr), and no --input or --allowed-file" : "--input is required", USAGE);
+      return fail(fresh ? "--entry fresh takes --harness and one start (--repo with --issue, --pr, --spike, --plan-file or an issue-less --lightweight), and no --input or --allowed-file" : "--input is required", USAGE, undefined, undefined, HELP_RECOVERY);
     }
-    if (!fresh && (values.issue || values.pr || values.review || values["ui-review"] || values.lightweight || values.auto)) return fail("--issue, --pr, --review, --ui-review, --lightweight and --auto apply only to --entry fresh", USAGE);
-    if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE);
+    if (!fresh && FRESH_ONLY_OPTIONS.some((option) => values[option] !== undefined)) return fail("--issue, --pr, --spike, --plan-file, --review, --ui-review, --lightweight, --lightweight-text and --auto apply only to --entry fresh", USAGE, undefined, undefined, HELP_RECOVERY);
+    if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE, undefined, undefined, HELP_RECOVERY);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`);
     const dispatchConfig = values.harness === "codex" || values.harness === "claude"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
     const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
+    const absolute = (p) => (p === undefined || p.trim() === "" ? p : path.resolve(cwd, p)); // a blank path stays blank: the builder refuses it
     const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
     const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
-      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([["review", values.review], ["uiReview", values["ui-review"]], ["lightweight", values.lightweight], ["auto", values.auto]].filter(([, on]) => on)) })
+      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([
+        ["review", values.review], ["uiReview", values["ui-review"]], ["lightweight", values.lightweight], ["auto", values.auto],
+        // `loop startup` resolves a path against its cwd (path.resolve); the context carries the absolute path so the coordinator's cwd cannot change the start.
+        ["spike", absolute(values.spike)], ["planFile", absolute(values["plan-file"])], ["lightweightText", values["lightweight-text"]?.trim()],
+      ].filter(([, value]) => value !== undefined && value !== false)) })
       : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
     let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
@@ -232,7 +248,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     }
     return emitResult(out, { jq: values.jq, silent: values.silent, fields: values.fields, stdout, stderr });
   } catch (err) {
-    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal ?? err?.reason, err?.detail);
+    return fail(err instanceof Error ? err.message : String(err), formatCliError(err), err?.refusal ?? err?.reason, err?.detail, err?.recovery);
   }
 }
 

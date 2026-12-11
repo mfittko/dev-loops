@@ -29,7 +29,9 @@ export const RULE_REFERENCES = {
   guardFailure: { onFailure: "stop_and_report", rules: [`${WORKTREE_DOC}#WORKTREE-COMMIT-MSG-GUARD`, `${WORKTREE_DOC}#WORKTREE-DEFAULT-BRANCH-GUARD`, `${WORKTREE_DOC}#WORKTREE-WRONG-CHECKOUT-GUARD`] },
 };
 
-export class CoordinatorWorkOrderRefusal extends Error {}
+export class CoordinatorWorkOrderRefusal extends Error {
+  constructor(message, recovery) { super(message); this.recovery = recovery; }
+}
 
 /** `changes/<n>-*.md`: n is the unit's issue number; the PR number only for a lightweight (specSource pr_body) unit. */
 export function changesFragmentGlob(target, specSource) {
@@ -40,22 +42,36 @@ export function changesFragmentGlob(target, specSource) {
 
 /** The route flags a fresh entry carries as `startup`: `review`, `uiReview` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
 export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "lightweight", "auto"];
+/** The start identities that are a value, not a flag: `spike` and `planFile` are the `--spike` and `--plan-file` paths; `lightweightText` is the emitter-only text of an issue-less `--lightweight` start (`loop startup` takes none). */
+export const FRESH_STARTUP_VALUES = ["spike", "planFile", "lightweightText"];
+
+const FRESH_FORMS = "exactly one of --issue <n> [--lightweight], --pr <n> [--review | --ui-review], --spike <path>, --plan-file <path>, or --lightweight --lightweight-text <text> (an issue-less start)";
 
 /**
  * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
- * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). Throws CoordinatorWorkOrderRefusal
- * for a target that is not one repository with exactly one issue or pull request number, or for route flags that `loop startup`
- * rejects: `review` and `uiReview` need `pr` and exclude each other, `lightweight` needs `issue`.
+ * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). The start identity is one of
+ * `issue`, `pr`, `startup.spike`, `startup.planFile` or the issue-less `startup.lightweight` with its `startup.lightweightText`
+ * (the target then names the repository only). Throws CoordinatorWorkOrderRefusal, with a recovery, for a start that `loop startup`
+ * rejects: two identities, `review` and `uiReview` without `pr` or together, `lightweight` with anything but `issue` or the
+ * issue-less start, and for a missing or blank text of an issue-less start or a text anywhere else.
  */
 export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
   const positive = (n) => Number.isInteger(n) && n > 0;
-  if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs --repo <owner/name>");
-  if (positive(issue) === positive(pr)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs exactly one of --issue and --pr, each a positive integer");
-  const badFlag = Object.entries(startup).find(([flag, value]) => !FRESH_STARTUP_FLAGS.includes(flag) || value !== true);
-  if (badFlag) throw new CoordinatorWorkOrderRefusal(`a fresh coordinator startup flag is one of ${FRESH_STARTUP_FLAGS.join(", ")}, set to true; refused: ${badFlag[0]}`);
-  if ((startup.review || startup.uiReview) && (!positive(pr) || (startup.review && startup.uiReview))) throw new CoordinatorWorkOrderRefusal("--review and --ui-review take a pull request target and exclude each other");
-  if (startup.lightweight && !positive(issue)) throw new CoordinatorWorkOrderRefusal("--lightweight takes an issue target");
-  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(positive(issue) ? { issue } : { pr }) }, ...(Object.keys(startup).length > 0 ? { startup } : {}), ruleReferences: RULE_REFERENCES };
+  const refuse = (message) => new CoordinatorWorkOrderRefusal(message, `re-run the emitter with ${FRESH_FORMS}`);
+  if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw refuse("a fresh coordinator target needs --repo <owner/name>");
+  if ((issue !== undefined && !positive(issue)) || (pr !== undefined && !positive(pr))) throw refuse("--issue and --pr take a positive integer");
+  const badField = Object.entries(startup).find(([key, value]) => FRESH_STARTUP_VALUES.includes(key) ? typeof value !== "string" || value.trim() === "" : !FRESH_STARTUP_FLAGS.includes(key) || value !== true);
+  if (badField) throw refuse(`a fresh coordinator startup field is one of ${FRESH_STARTUP_FLAGS.join(", ")} (set to true) or ${FRESH_STARTUP_VALUES.join(", ")} (a non-empty string); refused: ${badField[0]}`);
+  const identities = [issue, pr, startup.spike, startup.planFile].filter((value) => value !== undefined).length;
+  if (identities > 1) throw refuse("--issue, --pr, --spike and --plan-file are mutually exclusive; provide exactly one");
+  if ((startup.review || startup.uiReview) && (pr === undefined || (startup.review && startup.uiReview))) throw refuse("--review and --ui-review take a pull request target and exclude each other");
+  if (startup.lightweight && startup.planFile !== undefined) throw refuse("--lightweight and --plan-file are opposites; provide only one");
+  if (startup.lightweight && identities > 0 && issue === undefined) throw refuse("--lightweight is a modifier for --issue, or stands alone with --lightweight-text for an issue-less start");
+  const issueless = identities === 0;
+  if (issueless && !startup.lightweight) throw refuse("a fresh coordinator target needs a start identity");
+  if (issueless && startup.lightweightText === undefined) throw refuse("an issue-less --lightweight start needs --lightweight-text <text>: loop startup takes no text, so the context carries the task");
+  if (!issueless && startup.lightweightText !== undefined) throw refuse("--lightweight-text applies only to an issue-less --lightweight start");
+  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(issue !== undefined ? { issue } : pr !== undefined ? { pr } : {}) }, ...(Object.keys(startup).length > 0 ? { startup } : {}), ruleReferences: RULE_REFERENCES };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
 }
 

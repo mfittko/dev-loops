@@ -154,7 +154,7 @@ concrete settings cannot supply Codex model or effort. Observed telemetry stays
 separate from requested settings (see Generic Codex dispatch); child self-report is
 not proof of an effective model.
 
-For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>`), emit with `--harness codex` and dispatch the printed
+For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>|--spike <path>|--plan-file <path>|--lightweight --lightweight-text <text>`), emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
 `{task_name: "coordinator_<executionIdentity with hyphens replaced by underscores>",
 message: dispatchPrompt, fork_turns: "none"}`, plus non-null native `model` and
@@ -298,7 +298,7 @@ The rule binds the coordinator on every harness, so it stays outside the section
 `MAIN-CLAUDE-DISPATCH-MODEL`: On the Claude harness a dispatching agent resolves the model at dispatch time with
 `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness claude`, which prints
 `{ok, role, harness: "claude", model, configErrors}`, and passes `model` as the Agent `model` parameter
-**only when non-null**. Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch and reports the `configErrors`. The main session does this for the initial `dev-loops:dev-loop` dispatch (`gate resolve-role --role dev-loop --harness claude`). The main session dispatches the `dev-loop` coordinator only as the printed `dispatchPayload` of `scripts/loop/emit-coordinator-work-order.mjs`, unchanged (ADR 2482): a fresh entry runs `--entry fresh --harness claude --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review]) [--auto]`, and a resumed entry runs `--entry queue or direct --input <startup-output path>`. A `dev-loop` dispatch with a prose brief is denied with the emitter command to run. The fixer and coordinator (`dev-loop`) emitters add it to the printed
+**only when non-null**. Only exit 0 permits dispatch; exit 1 or 2 stops the dispatch and reports the `configErrors`. The main session does this for the initial `dev-loops:dev-loop` dispatch (`gate resolve-role --role dev-loop --harness claude`). The main session dispatches the `dev-loop` coordinator only as the printed `dispatchPayload` of `scripts/loop/emit-coordinator-work-order.mjs`, unchanged (ADR 2482): a fresh entry runs `--entry fresh --harness claude --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]`, and a resumed entry runs `--entry queue or direct --input <startup-output path>`. A `dev-loop` dispatch with a prose brief is denied with the emitter command to run. The fixer and coordinator (`dev-loop`) emitters add it to the printed
 `dispatchPayload`; every other Claude dispatch (`developer`, `docs`, `quality`, `refiner`,
 `gate-coordinator`, `review`, `judge`, the pre-push reviewer) passes it from the dispatching
 agent: the `dev-loop` agent for its own sub-delegates, the `gate-coordinator` for its review and

@@ -45,7 +45,6 @@
   "scripts/loop/detect-pr-gate-coordination-state.mjs": 2,
   "scripts/loop/detect-tracker-first-loop-state.mjs": 2,
   "scripts/loop/docs-grill-contract.mjs": 1,
-  "scripts/loop/emit-coordinator-work-order.mjs": 1,
   "scripts/loop/emit-fixer-work-order.mjs": 1,
   "scripts/loop/emit-judge-work-order.mjs": 2,
   "scripts/loop/ensure-worktree.mjs": 2,

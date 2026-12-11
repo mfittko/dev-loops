@@ -219,7 +219,7 @@ test("direct slash commands are generated and map to the public dev-loop entrypo
   // #988 P2: /loop-start-spike wraps the shipped --spike intake — scaffold the inline
   // question, then hand off to `loop startup --spike <path>`; no new spike behavior.
   assert.match(byTarget.get(".claude/commands/loop-start-spike.md"), /scaffold-spike-file\.mjs/);
-  assert.match(byTarget.get(".claude/commands/loop-start-spike.md"), /resolve-dev-loop-startup\.mjs --spike/);
+  assert.match(byTarget.get(".claude/commands/loop-start-spike.md"), /emit-coordinator-work-order\.mjs --entry fresh --harness claude --repo <owner\/name> --spike <path>/);
   // Commands are thin wrappers: they must not name internal strategies or invent routing.
   // Guard every canonical strategy id, in both underscore (strategy id) and hyphenated
   // (skill-dir) form, so an accidental `copilot-pr-followup` reference also fails.
