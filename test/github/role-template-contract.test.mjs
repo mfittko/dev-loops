@@ -3,7 +3,7 @@
 // and acceptance (verifyPullReceipt) needs both receipts. Rows A1 to A7, A10 and A11 and row E5 of the issue.
 import assert from "node:assert/strict";
 import { execFileSync, spawnSync } from "node:child_process";
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -252,6 +252,22 @@ test("a template holds no run value; a changed source or rule text changes its d
     const built = buildSourceTemplate("review", { docsDir: path.join(one, "skills/docs") });
     assert.ok(built.text.includes("### TEST-ROLE-RULE-ONE") && built.text.includes("the first text"), "the full text of a named rule is inlined");
   }))));
+});
+
+// A2: the bytes a bound template pull prints for a mode selection are committed per role. A fixture that is missing is written
+// from the current build (delete it to regenerate after an intended template change); an existing one must match byte for byte.
+const KEYED_SELECTIONS = { review: ["mode:full-pr"], judge: ["harness:codex"], fixer: ["mode:gate-fix"], coordinator: ["entry:fresh", "harness:pi"] };
+test("the keyed-section selection of each role template prints bytes identical to its committed fixture (A2)", () => {
+  assert.deepEqual(Object.keys(KEYED_SELECTIONS).sort(), Object.keys(emitters).sort());
+  const dir = path.join(REPO_ROOT, "test/fixtures/role-templates");
+  for (const [role, keys] of Object.entries(KEYED_SELECTIONS)) {
+    const built = roleTemplateBuilder(role)().text;
+    const printed = filterTemplateSections(built, keys);
+    assert.equal(filterTemplateSections(roleTemplateBuilder(role)().text, keys), printed, `${role}: the build is deterministic`);
+    const fixture = path.join(dir, `${role}.${keys.join("+").replace(/:/g, "-")}.txt`);
+    if (!existsSync(fixture)) { mkdirSync(dir, { recursive: true }); writeFileSync(fixture, printed); }
+    assert.equal(printed, readFileSync(fixture, "utf8"), `${role}: ${keys.join(", ")}`);
+  }
 });
 
 test("one adapter table serves claude, pi and codex for every role with an agent definition; any other pair refuses with unsupported_adapter (A10)", () => {
