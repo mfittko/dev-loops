@@ -71,12 +71,12 @@ One row per refusal site (line numbers drift; the baseline counts per file). The
 | `scripts/github/emit-fanout-dispatch.mjs:830` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:840` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:854` | MISSING |
-| `scripts/github/emit-fanout-dispatch.mjs:877` | MISSING |
+| `scripts/github/emit-fanout-dispatch.mjs:877` | present |
 | `scripts/github/emit-fanout-dispatch.mjs:897` | present |
 | `scripts/github/emit-fanout-dispatch.mjs:922` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:928` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:935` | MISSING |
-| `scripts/github/emit-fanout-dispatch.mjs:948` | MISSING |
+| `scripts/github/emit-fanout-dispatch.mjs:948` | present |
 | `scripts/github/emit-fanout-dispatch.mjs:970` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:977` | MISSING |
 | `scripts/github/emit-fanout-dispatch.mjs:980` | MISSING |

@@ -874,7 +874,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot });
   } catch (err) {
     if (!(err instanceof WorkOrderRefusal)) throw err;
-    return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, ...(err.recovery ? { recovery: err.recovery } : {}) }, false);
+    return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: err.recovery ?? "rebuild the review role template (scripts/github/_role-template.mjs), then run the emission again" }, false);
   }
   let bodyOnlyRetired = null;
   // Issue 3416: a full emission mints a new round, so the undispatched or partial round at this head is retired first
@@ -945,7 +945,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       assertPinnedKeys(unitTemplate); // the pin checked no keys, so each unit's keys get the same check
     } catch (err) {
       if (!(err instanceof WorkOrderRefusal)) throw err;
-      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, ...(err.recovery ? { recovery: err.recovery } : {}) }, false);
+      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: err.recovery ?? "operator: fix the review role template section keys in the role template source, then run the emission again" }, false);
     }
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {

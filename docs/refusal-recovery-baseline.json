@@ -9,7 +9,7 @@
   "scripts/github/detect-checkpoint-evidence.mjs": 6,
   "scripts/github/edit-comment.mjs": 1,
   "scripts/github/edit-pr.mjs": 1,
-  "scripts/github/emit-fanout-dispatch.mjs": 17,
+  "scripts/github/emit-fanout-dispatch.mjs": 16,
   "scripts/github/emit-reviewer-blocked.mjs": 1,
   "scripts/github/merge-pr.mjs": 12,
   "scripts/github/observe-head-ci.mjs": 2,
