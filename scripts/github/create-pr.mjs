@@ -22,7 +22,6 @@ import { assertGithubWriteStubbedInTestMode } from "@dev-loops/core/github/test-
 import { detectLinkedIssuePr } from "./detect-linked-issue-pr.mjs";
 import { evaluateCommentDiscipline } from "../loop/check-comment-discipline.mjs";
 import { evaluateEarlySurface } from "../loop/early-surface-checks.mjs";
-import { evaluatePrSizeBudget } from "../loop/check-size-budget.mjs";
 import { PRE_PR_REVIEW_MISSING, validatePrePrReview } from "../loop/_pre-pr-review-record.mjs";
 import { waiverLineChangeRefusal } from "../loop/adr-waiver-markers.mjs";
 import { validateTrackerBackedPrBodySpec } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -83,8 +82,7 @@ Behavior:
   - refuses an empty, whitespace-only or literal \`null\` \`--body\`/\`--body-file\` (a failed read written back); \`--allow-empty-body\` (boolean: bare or \`=value\`, never a space-separated value; consumed here, never forwarded to \`gh\`) overrides all of these refusals
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
-  - refuses with \`size_split_required_before_pr\` before creating when the local \`origin/<base>...<head>\` whole-PR logic LOC is at or above the resolved default-tier \`waiverLoc\` (PRE-PR-SIZE-CHECK); no override flag; an unknown size does not refuse
-  - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) skips that refusal, stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
+  - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
   - fetches only \`origin <base>\` before size and changelog checks; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
   - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) after size checks against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
@@ -104,7 +102,6 @@ Exit codes:
   1  wrapper validation failed or \`gh\` could not be spawned
   N  same non-zero exit code returned by \`gh pr create\``.trim();
 const parseError = buildParseError(USAGE);
-const SIZE_SPLIT_REQUIRED_BEFORE_PR = "size_split_required_before_pr";
 const BASE_FETCH_FAILED_BEFORE_PR = "base_fetch_failed_before_pr";
 const CHANGELOG_INCOMPLETE_BEFORE_PR = "changelog_incomplete_before_pr";
 const READY_FLAG_PATTERN = /^--ready(?:$|=)/u;
@@ -708,21 +705,6 @@ export async function main(argv = process.argv.slice(2), runtime = {}) {
       if (commentDiscipline.outcome === "block") {
         throw parseError(`comment discipline blocked before PR creation (LOCAL-COMMENT-DISCIPLINE): ${commentDiscipline.reasons.join("; ")}`);
       }
-      // PRE-PR-SIZE-CHECK: the one pre-creation size refusal. An evaluation failure
-      // (unknown) never refuses; the draft gate stays the authority.
-      let size = null;
-      try {
-        size = await (runtime.evaluatePrSizeBudget ?? evaluatePrSizeBudget)({ base: `origin/${bareBase}`, head: resolvedHead, repoRoot: resolveRepoRoot(diffCwd) });
-      } catch {
-        size = null;
-      }
-      const sizeWaiverLoc = size?.thresholds?.default?.waiverLoc;
-      if (spikeFile === null && typeof size?.wholeLogicLoc === "number" && typeof sizeWaiverLoc === "number" && size.wholeLogicLoc >= sizeWaiverLoc) {
-        throw Object.assign(
-          parseError(`${SIZE_SPLIT_REQUIRED_BEFORE_PR}: whole-PR logic LOC (${size.wholeLogicLoc}) is at or above default.waiverLoc (${sizeWaiverLoc}); split the local branch before any PR exists (PRE-PR-SIZE-CHECK)`),
-          { code: SIZE_SPLIT_REQUIRED_BEFORE_PR },
-        );
-      }
       const oid = (ref) => execFileSync("git", ["rev-parse", "--verify", `${ref}^{commit}`], {
         cwd: diffCwd, env: diffEnv, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"],
       }).trim();
@@ -836,7 +818,7 @@ if (isDirectCliRun(import.meta.url)) {
   } catch (error) {
     // Preserve typed preflight refusals; formatCliError forwards config_load_failed alone.
     const envelope = JSON.parse(formatCliError(error));
-    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, SIZE_SPLIT_REQUIRED_BEFORE_PR, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
+    if ([PRE_PR_REVIEW_MISSING, HEAD_UNRESOLVABLE, BASE_FETCH_FAILED_BEFORE_PR, CHANGELOG_INCOMPLETE_BEFORE_PR].includes(error?.code)) envelope.code = error.code;
     process.stderr.write(`${JSON.stringify(envelope)}\n`);
     process.exitCode = 1;
   }

@@ -91,7 +91,7 @@
   "packages/core/src/loop/main-checkout-ff.mjs": 2,
   "packages/core/src/loop/merge-approval.mjs": 4,
   "packages/core/src/loop/plan-file-promote-contract.mjs": 1,
-  "packages/core/src/loop/plan-file-refine-contract.mjs": 17,
+  "packages/core/src/loop/plan-file-refine-contract.mjs": 12,
   "packages/core/src/loop/queue-board-ordering.mjs": 3,
   "packages/core/src/loop/queue-driver.mjs": 5,
   "packages/core/src/loop/reviewer-unit-bound.mjs": 1,

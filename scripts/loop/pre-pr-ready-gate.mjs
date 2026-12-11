@@ -194,9 +194,8 @@ export async function prePrReadyGate(options, { env = process.env, ghCommand = "
 
   // Fail-closed PR size budget (gates.size): the same computation
   // readyForReview() runs, via the shared evaluatePrSizeBudget code path in
-  // check-size-budget.mjs — but with no waiver surface. A raw `gh pr ready`
-  // intercepted by this guard can never be waived; only ready-for-review.mjs's
-  // --waive-size-budget can grant one.
+  // check-size-budget.mjs. Only a `block` (evidence failure) refuses; an
+  // `escalate` proceeds and is cleared by the merge approval.
   if (!prState.baseRefName) throw new Error(`Could not resolve PR #${options.pr} base branch`);
   const sizeBudget = await evaluatePrSizeBudget({
     base: `origin/${prState.baseRefName}`,

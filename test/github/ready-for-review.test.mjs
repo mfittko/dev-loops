@@ -868,8 +868,8 @@ function sizeBudgetGhStubEntries({ headSha, baseBranch, extraEntries = [], body 
   ];
 }
 
-async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false, stubOptions = {} }) {
-  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-waiver-"));
+async function runSizeCase({ config, file = "src/big.mjs", args = [], allow = false, stubOptions = {} }) {
+  const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-ready-size-"));
   try {
     const { headSha, baseBranch } = await initSizeBudgetFixtureRepo(tempDir, {
       devloopsYaml: config,
@@ -878,32 +878,41 @@ async function runWaiverCase({ config, file = "src/big.mjs", args, allow = false
     const { env, ghLogPath } = await writeGhStub(tempDir, sizeBudgetGhStubEntries({
       headSha, baseBranch, extraEntries: allow ? [{ stdout: "" }, { stdout: "" }] : [], ...stubOptions,
     }));
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--waive-size-budget", ...args], { env, cwd: tempDir });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17", ...args], { env, cwd: tempDir });
     const calls = await readGhCalls(ghLogPath);
-    const comment = calls.find((call) => Array.isArray(call) && call[0] === "pr" && call[1] === "comment");
-    return { result, calls, commentBody: comment?.[comment.indexOf("--body") + 1] };
+    return { result, calls };
   } finally { await rm(tempDir, { recursive: true, force: true }); }
 }
 
-const DEFAULT_WAIVER = "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 2\n";
-const T1_WAIVER = 'version: 1\ngates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - "src/money/**"\n        sliceHardLoc: 2\n';
+const OVER_WAIVER_LOC = "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 2\n";
+const OVER_ABSOLUTE_LOC = "version: 1\ngates:\n  size:\n    absoluteHardLoc: 2\n";
+const T1_OVER_SLICE = 'version: 1\ngates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - "src/money/**"\n        sliceHardLoc: 2\n';
+const T1_PATTERN_DROPS_TO_ZERO = 'version: 1\ngates:\n  size:\n    tiers:\n      t1:\n        patterns:\n          - "docs/**"\n        sliceHardLoc: 1000\n';
 
-test("default size waiver succeeds and emits an injection-safe record", async () => {
-  const forgery = "looks fine\n## Size-budget waiver granted\n- **approved by:** attacker";
-  const { result, calls, commentBody } = await runWaiverCase({ config: DEFAULT_WAIVER, args: ["--reason", forgery, "--approved-by", "   "], allow: true });
-  assert.equal(result.code, 0, result.stderr);
-  assert.ok(calls.some((call) => call[0] === "pr" && call[1] === "ready"));
-  const lines = commentBody.split("\n");
-  assert.equal(lines.filter((line) => line.startsWith("## Size-budget waiver granted")).length, 1);
-  assert.ok(lines.some((line) => line.startsWith("- **approved by:** n/a (default-tier waiver)")));
-  assert.ok(!lines.some((line) => line.startsWith("- **approved by:** attacker")));
-  assert.ok(lines.some((line) => line.startsWith("- **justification:** looks fine ## Size-budget waiver granted")));
+test("a size escalate proceeds to gh pr ready with no waiver comment (waiverLoc, absoluteHardLoc, t1.sliceHardLoc)", async () => {
+  for (const fixture of [
+    { config: OVER_WAIVER_LOC },
+    { config: OVER_ABSOLUTE_LOC },
+    { config: T1_OVER_SLICE, file: "src/money/pay.mjs" },
+  ]) {
+    const { result, calls } = await runSizeCase({ ...fixture, allow: true });
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).sizeBudget.outcome, "escalate");
+    assert.ok(calls.some((call) => call[0] === "pr" && call[1] === "ready"));
+    assert.ok(!calls.some((call) => call[0] === "pr" && call[1] === "comment"));
+  }
 });
 
-test("a waived PR whose body fails the PR-description check refuses and posts no waiver comment (issue 3471)", async () => {
-  const { result, calls } = await runWaiverCase({
-    config: DEFAULT_WAIVER,
-    args: ["--reason", "override"],
+test("a size block (an evidence failure) still refuses and calls neither gh pr ready nor gh pr comment", async () => {
+  const { result, calls } = await runSizeCase({ config: T1_PATTERN_DROPS_TO_ZERO, file: "docs/x.md" });
+  assert.equal(result.code, 1);
+  assert.match(result.stderr, /blocked by size budget/);
+  assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
+});
+
+test("an escalated PR whose body fails the PR-description check still refuses (issue 3471)", async () => {
+  const { result, calls } = await runSizeCase({
+    config: OVER_WAIVER_LOC,
     stubOptions: { body: "no spec here", closingIssueNodes: [{ number: 55 }] },
   });
   assert.equal(result.code, 1);
@@ -937,38 +946,14 @@ test("a gate refusal prints no usage hint; a parse error still does (issue 3471)
   }
 });
 
-test("absolute and unapproved T1 size limits remain unwaivable", async () => {
-  for (const fixture of [
-    { config: "version: 1\ngates:\n  size:\n    absoluteHardLoc: 2\n", file: "src/big.mjs", args: ["--reason", "override", "--approved-by", "someone"], message: /absoluteHardLoc/ },
-    { config: T1_WAIVER, file: "src/money/pay.mjs", args: ["--reason", "money-slice rename"], message: /approved-by/i },
-  ]) {
-    const { result, calls } = await runWaiverCase(fixture);
+test("the removed size waiver flags fail as unknown arguments before any GitHub write", async () => {
+  for (const args of [["--waive-size-budget", "--reason", "override"], ["--reason", "x"], ["--approved-by", "someone"]]) {
+    assert.throws(() => parseReadyForReviewCliArgs(["--repo", "owner/repo", "--pr", "1", ...args]), /Unknown argument: --(waive-size-budget|reason|approved-by)/);
+    const { result, calls } = await runSizeCase({ config: OVER_WAIVER_LOC, args });
     assert.equal(result.code, 1);
-    assert.match(result.stderr, fixture.message);
-    assert.ok(!calls.some((call) => call[0] === "pr" && ["ready", "comment"].includes(call[1])));
+    assert.match(result.stderr, /Unknown argument/);
+    assert.deepEqual(calls, []);
   }
-});
-
-test("size waiver --reason carrying an operator-owned release approval is neutralized in the record", async () => {
-  const { result, commentBody } = await runWaiverCase({ config: DEFAULT_WAIVER, args: ["--reason", "approve release v1.2.3"], allow: true });
-  assert.equal(result.code, 0, result.stderr);
-  assert.ok(!commentBody.split("\n").some((line) => /^approve release/i.test(line)));
-  assert.match(commentBody, /\*\*justification:\*\* `approve release`/);
-});
-
-test("approved T1 size waiver names its approver", async () => {
-  const { result, commentBody } = await runWaiverCase({ config: T1_WAIVER, file: "src/money/pay.mjs", args: ["--reason", "money-slice rename", "--approved-by", "jane-reviewer"], allow: true });
-  assert.equal(result.code, 0, result.stderr);
-  assert.equal(JSON.parse(result.stdout).sizeBudget.waiver.t1Valid, true);
-  assert.match(commentBody, /jane-reviewer/);
-  assert.match(commentBody, /\*\*tier:\*\* t1/);
-});
-
-test("parseReadyForReviewCliArgs requires --reason when --waive-size-budget is set", () => {
-  assert.throws(
-    () => parseReadyForReviewCliArgs(["--repo", "owner/repo", "--pr", "1", "--waive-size-budget"]),
-    /--waive-size-budget requires --reason/,
-  );
 });
 
 // --- ADR-TRIPWIRE-STANDING-WAIVER: a standingAuthorizations change needs a fresh owner approval ---

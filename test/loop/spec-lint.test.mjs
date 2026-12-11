@@ -304,19 +304,19 @@ test("the CLI route prints help and rejects bad input", async () => {
 const forecastLine = (slice, wloc) => `- forecast: slice=${slice} wloc=${wloc} files=a.mjs,b.mjs`;
 const sizeKinds = (findings) => findings.filter((f) => f.kind.startsWith("size_forecast_")).map(({ kind, id }) => `${kind}:${id}`);
 
-test("size forecast: no line gives size_forecast_missing", async () => {
+test("size forecast: an absent forecast is unknown, never a finding", async () => {
   const root = await fixtureRepo();
   for (const body of ["no forecast here", "## Size forecast\n\nprose only", `${forecastLine(1, 100)}\n(outside the section)`, `## Size forecast\n\n~~~\n${forecastLine(1, 100)}\n~~~`]) {
-    assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), ["size_forecast_missing:size-forecast"]);
+    assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), []);
   }
 });
 
-test("size forecast: two lines under waiverLoc pass; a line at or above it gives size_forecast_split_required", async () => {
+test("size forecast: lines at any wloc pass without a split finding, for the four planning shapes", async () => {
   const root = await fixtureRepo();
   const run = (...lines) => lintSpec({ body: `## Size forecast\n\n${lines.join("\n")}\n\nwLOC: note`, repoRoot: root });
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 240), forecastLine(2, 235))).findings), []);
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1499))).findings), []);
-  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1500), forecastLine("b", 1501), forecastLine(3, 10))).findings), ["size_forecast_split_required:1", "size_forecast_split_required:b"]);
+  // mixed-purpose small change, coherent cross-file change, staged migration, mechanical change
+  assert.deepEqual(sizeKinds((await run(forecastLine(1, 30), forecastLine(2, 900), forecastLine(3, 40), forecastLine(4, 2500))).findings), []);
+  assert.deepEqual(sizeKinds((await run(forecastLine(1, 1500), forecastLine("b", 1501))).findings), []);
 });
 
 test("size forecast: a malformed forecast bullet next to a valid one is a size_forecast_malformed finding, not dropped", async () => {
@@ -352,12 +352,13 @@ test("size forecast: a malformed forecast bullet next to a valid one is a size_f
     assert.deepEqual(findings.find((f) => f.kind === "size_forecast_malformed").detail, { line }, line);
   }
   // Accepted forms stay clean, including a comma-joined files list.
-  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800 files=a.mjs,b.mjs")).findings), ["size_forecast_split_required:2"]);
+  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800 files=a.mjs,b.mjs")).findings), []);
+  assert.deepEqual(sizeKinds((await run(valid, "- forecast: slice=2 wloc=1800")).findings), []);
   assert.deepEqual(sizeKinds((await run(valid)).findings), []);
   // Non-list lines are never claimed, even when they look like a forecast.
   assert.deepEqual(sizeKinds((await run(valid, "wLOC = source + 0.25 × test: 130 + 440 and 85 + 600.", "Each slice = one PR.", "Forecast: two slices, both under budget.", "Forecast is below", "The forecast for slice 2 is below.", "forecast: slice=2 wloc=1800 files=b.mjs", "slice=2 wloc=1800 files=b.mjs")).findings), []);
-  // A malformed bullet with no valid line still reports the missing forecast too.
-  assert.deepEqual(sizeKinds((await run("- forecast: slice=2 wloc=1800 files=a.mjs, b.mjs")).findings), ["size_forecast_missing:size-forecast", "size_forecast_malformed:size-forecast"]);
+  // A malformed bullet with no valid line reports only the malformed bullet.
+  assert.deepEqual(sizeKinds((await run("- forecast: slice=2 wloc=1800 files=a.mjs, b.mjs")).findings), ["size_forecast_malformed:size-forecast"]);
 });
 
 test("simplest design: a Size forecast body without the section gives simplest_design_missing; the section, a fenced heading, or no forecast section behave as stated", () => {
@@ -461,36 +462,6 @@ test("the loop-grill skill schedules the simplicity review after synthesis and d
   assert.equal(detectSimplicityReview(results(line.replace("<n> findings", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
 });
 
-test("size forecast: a null waiverLoc never reports size_forecast_split_required", () => {
-  assert.deepEqual(lintSizeForecast("## Size forecast\n\n- forecast: slice=1 wloc=10 files=a.mjs", { waiverLoc: null }), []);
-  assert.deepEqual(lintSizeForecast("## Size forecast\n\n- forecast: slice=1 wloc=1800 files=a.mjs", { waiverLoc: 1500 }).map((f) => f.kind), ["size_forecast_split_required"]);
-});
-
-test("size forecast: a waiverLoc below minLoc gives only the split finding at or above the waiver bound", () => {
-  const body = "## Size forecast\n\n- forecast: slice=1 wloc=100 files=a.mjs";
-  assert.deepEqual(lintSizeForecast(body, { softLoc: 40, waiverLoc: 75, minLoc: 150 }).map((f) => f.kind), ["size_forecast_split_required"]);
-});
-
-test("size forecast: the split bound moves with a .devloops waiverLoc override", async () => {
-  const root = await fixtureRepo();
-  const body = `## Size forecast\n\n${forecastLine(1, 600)}`;
-  assert.deepEqual(sizeKinds((await lintSpec({ body, repoRoot: root })).findings), []);
-  await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: 400\n        waiverLoc: 600\n");
-  const { findings } = await lintSpec({ body, repoRoot: root });
-  assert.deepEqual(sizeKinds(findings), ["size_forecast_split_required:1"]);
-  assert.deepEqual(findings.find((f) => f.kind === "size_forecast_split_required").detail, { wloc: 600, waiverLoc: 600 });
-});
-
-test("a broken .devloops exits 2 instead of falling back to the default bounds", async () => {
-  const root = await fixtureRepo();
-  await writeFile(path.join(root, ".devloops"), "gates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 100\n");
-  const bodyFile = path.join(root, "body.md");
-  await writeFile(bodyFile, `## Size forecast\n\n${forecastLine(1, 500)}`);
-  const stdout = buffer();
-  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 2);
-  assert.equal(stdout.read(), "");
-});
-
 test("a rule citation with a one-character later segment is read whole", async () => {
   const root = await fixtureRepo({ rules: { requiredRules: [{ id: "LOCAL-PHASE-ONE-AT-A-TIME" }], optOutRules: [] } });
   const result = await lint({ body: "Cites LOCAL-PHASE-ONE-AT-A-TIME.", repoRoot: root });
@@ -544,53 +515,34 @@ test("contract_doc_not_in_matrix: a forecast contract doc must be named in a mat
 });
 
 const forecastBody = (wloc) => `## Size forecast\n\n${forecastLine(1, wloc)}`;
-const bandOf = (config) => ({ softLoc: 400, waiverLoc: 1500, minLoc: 150, ...config });
 
-test("size band: a forecast between softLoc and waiverLoc reports size_band_above_soft_loc with the bound", () => {
-  assert.deepEqual(lintSizeForecast(forecastBody(500), bandOf()), [
-    { kind: "size_band_above_soft_loc", id: "1", detail: { wloc: 500, softLoc: 400, message: "split assessment required in the results comment (softLoc 400)" } },
-  ]);
-});
-
-test("size band: a forecast below minLoc reports size_band_below_min_loc with the bound", () => {
-  assert.deepEqual(lintSizeForecast(forecastBody(45), bandOf()), [
-    { kind: "size_band_below_min_loc", id: "1", detail: { wloc: 45, minLoc: 150, message: "merge assessment required in the results comment (minLoc 150)" } },
-  ]);
-});
-
-test("size band: waiver line, in-band line, minLoc 0 and null softLoc report no size_band finding", () => {
-  const kinds = (wloc, band) => lintSizeForecast(forecastBody(wloc), bandOf(band)).map((f) => f.kind);
-  assert.deepEqual(kinds(1500), ["size_forecast_split_required"]);
-  assert.deepEqual(kinds(400), []);
-  assert.deepEqual(kinds(150), []);
-  assert.deepEqual(kinds(10, { minLoc: 0 }), []);
-  assert.deepEqual(kinds(900, { softLoc: null }), []);
-  assert.deepEqual(lintSizeForecast(forecastBody(5000), bandOf({ waiverLoc: null })), [
-    { kind: "size_band_above_soft_loc", id: "1", detail: { wloc: 5000, softLoc: 400, message: "split assessment required in the results comment (softLoc 400)" } },
-  ]);
-});
-
-test("size band: three slices report per-slice ids, split_required first then informational in forecast order", () => {
-  const body = `## Size forecast\n\n${[45, 500, 1600].map((wloc, i) => forecastLine(i + 1, wloc)).join("\n")}`;
-  assert.deepEqual(lintSizeForecast(body, bandOf()).map((f) => [f.kind, f.id]), [
-    ["size_forecast_split_required", "3"],
-    ["size_band_below_min_loc", "1"],
-    ["size_band_above_soft_loc", "2"],
-  ]);
-});
-
-test("size band: spec-lint prints the resolved band, shipped fallbacks and .devloops overrides", async () => {
+test("size band: no wloc, in or out of any former band, gives a finding, and the output carries no band", async () => {
+  for (const wloc of [0, 45, 150, 400, 500, 1500, 5000]) assert.deepEqual(lintSizeForecast(forecastBody(wloc)), [], String(wloc));
   const root = await fixtureRepo();
   const bodyFile = path.join(root, "body.md");
-  await writeFile(bodyFile, forecastBody(200));
-  const bandFor = async () => {
-    const stdout = buffer();
-    assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 0);
-    return JSON.parse(stdout.read()).checks.sizeForecast.band;
-  };
-  assert.deepEqual(await bandFor(), { minLoc: 150, softLoc: 400, waiverLoc: 1500, absoluteHardLoc: 2000 });
-  await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  size:\n    absoluteHardLoc: 900\n    planningBand:\n      minLoc: 20\n    tiers:\n      default:\n        softLoc: 300\n        waiverLoc: 600\n");
-  assert.deepEqual(await bandFor(), { minLoc: 20, softLoc: 300, waiverLoc: 600, absoluteHardLoc: 900 });
+  await writeFile(bodyFile, forecastBody(5000));
+  const stdout = buffer();
+  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 0);
+  const parsed = JSON.parse(stdout.read());
+  assert.deepEqual(parsed.checks.sizeForecast, { status: "ran" });
+  assert.deepEqual(parsed.findings.filter((f) => f.kind.startsWith("size_")), []);
+});
+
+test("a broken .devloops still exits 2 (CONFIG-LOAD-FAIL-CLOSED)", async () => {
+  const root = await fixtureRepo();
+  await writeFile(path.join(root, ".devloops"), "gates:\n  size:\n    tiers:\n      default:\n        waiverLoc: 100\n");
+  const bodyFile = path.join(root, "body.md");
+  await writeFile(bodyFile, `## Size forecast\n\n${forecastLine(1, 500)}`);
+  const stdout = buffer();
+  assert.equal(await main(["--body-file", bodyFile, "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream }), 2);
+  assert.equal(stdout.read(), "");
+});
+
+test("size forecast: files= is optional, a line without it feeds forecastWlocs and a files-less claimed line is not malformed", () => {
+  const body = "## Size forecast\n\n- forecast: slice=A wloc=120\n- forecast: slice=B wloc=80 files=a.mjs";
+  assert.deepEqual(forecastWlocs(body), [120, 80]);
+  assert.deepEqual(lintSizeForecast(body), []);
+  assert.deepEqual(lintContractDocsInMatrix(`${body}\n`), []);
 });
 
 const ruleMatrix = (row) => `## AC / DoD matrix\n\n| Acceptance criterion | Completion evidence |\n| --- | --- |\n| Row. | ${row} |\n`;

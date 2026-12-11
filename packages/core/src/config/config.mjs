@@ -557,15 +557,15 @@ const SizeTiersConfig = z.strictObject({
 });
 
 const SizePlanningBandConfig = z.strictObject({
-  minLoc: z.number().int().min(0).default(150).describe("Lower edge of the planning band (PLAN-SIZE-BAND): a slice forecast under this many logic LOC is a merge candidate; 0 turns the merge rule off. The upper edge is tiers.default.softLoc."),
+  minLoc: z.number().int().min(0).default(150).describe("Has no effect: PLAN-SIZE-BAND no longer merges or splits a slice by its forecast LOC. The key still loads so an existing .devloops stays valid."),
 });
 
 const SizeConfig = z.strictObject({
   testDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to test LOC when computing logicLoc = addedCode + deletionDiscount * removedCode + testDiscount * test."),
   deletionDiscount: z.number().min(0).max(1).default(0.25).describe("Weight applied to removed code lines when computing logicLoc (added lines weigh 1)."),
-  absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; blocks with no waiver possible above this, for any tier."),
+  absoluteHardLoc: z.number().int().positive().default(2000).describe("Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier."),
   tiers: SizeTiersConfig.default({}).describe("Per-tier soft/waiver/slice thresholds and path patterns."),
-  planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc up to tiers.default.softLoc."),
+  planningBand: SizePlanningBandConfig.default({}).describe("Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect."),
 });
 
 const GatesConfig = z.strictObject({

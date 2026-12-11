@@ -128,7 +128,7 @@ test("the predicate flags a typed result with its remedy stripped", () => {
 const titleInput = (prTitle, extra = {}) => ({ pr: 7, repo: "o/r", currentHeadSha: HEAD, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, prTitle, draftGate: CLEAN, draftGateMarker: CLEAN, ciStatus: "success", maxCopilotRounds: 0, ...extra });
 
 test("early-surface stops are typed across sizeBudget and adrTripwire", () => {
-  const sizes = [null, { outcome: "unknown" }, { outcome: "block", waivable: false }, { outcome: "block", waivable: true }];
+  const sizes = [null, { outcome: "unknown" }, { outcome: "block", wholeLogicLoc: 1, reasons: ["evidence missing"] }];
   const adrs = [null, { outcome: "unknown" }];
   let stuckSeen = 0;
   for (const sizeBudget of sizes) {
@@ -143,7 +143,7 @@ test("early-surface stops are typed across sizeBudget and adrTripwire", () => {
         if (result.nextAction !== PR_CHECKPOINT_ACTION.REPORT_BLOCKED) continue;
         stuckSeen += 1;
         assert.ok(isTypedOrKnownGap(input, result), JSON.stringify({ sizeBudget, adrTripwire, ids }));
-        if (sizeBudget?.waivable === false) assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
+        if (sizeBudget?.outcome === "block") assert.equal(result.blockedOn, BLOCKED_ON.OPERATOR_DECISION);
         else if (ids.pr) assert.match(result.agentRemedy.command, /^git fetch origin && node <dev-loops-package-root>\/cli\/index\.mjs loop startup --pr 7$/);
       }
     }

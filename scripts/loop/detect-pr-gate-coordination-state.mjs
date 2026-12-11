@@ -79,7 +79,6 @@ export const TERMINAL_RUNNER_RELEASE_ACTIONS = new Set([
   PR_CHECKPOINT_ACTION.REPORT_DONE,
   PR_CHECKPOINT_ACTION.REPORT_BLOCKED,
   PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE,
-  PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET,
 ]);
 const UNMERGED_GIT_STATUS_CODES = new Set(["DD", "AU", "UD", "UA", "DU", "AA", "UU"]);
 const USAGE = `Usage: detect-pr-gate-coordination-state.mjs --repo <owner/name> --pr <number>

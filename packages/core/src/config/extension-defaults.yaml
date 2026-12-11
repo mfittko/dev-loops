@@ -246,6 +246,7 @@ gates:
       default:
         softLoc: 400
         waiverLoc: 1500
+    # minLoc has no effect; the key still loads (PLAN-SIZE-BAND).
     planningBand:
       minLoc: 150
   # The gate round's verdict review already carries every finding, so the

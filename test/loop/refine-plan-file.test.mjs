@@ -29,7 +29,7 @@ const PAYLOAD = {
   acceptanceCriteria: "- The thing works.",
   definitionOfDone: "- Tests pass; CHANGELOG updated.",
   coverageMatrix: "| Item | Type | Status | Evidence | Notes |\n|---|---|---|---|---|\n| The thing works | AC | Met | test | |",
-  sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 90, tier: "default", mergeAssessment: "no sibling shares a file" },
+  sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 90, tier: "default" },
   grillFindings: [{ kind: "drift", docOnly: false, summary: "claim contradicts contract" }],
 };
 
@@ -68,7 +68,7 @@ describe("refine-plan-file CLI", () => {
       assert.match(written, /^## Coverage matrix$/mu);
       assert.match(written, /^## Docs-grill findings$/mu);
       assert.match(written, /\[record_finding\] \(drift\) claim contradicts contract/u);
-      assert.equal(parsed.sizeEstimate.overBudget, false);
+      assert.equal("overBudget" in parsed.sizeEstimate, false);
 
       // Zero tracker mutation: the gh call log is empty.
       const ghLog = await readFile(ghStub.ghLogPath, "utf8");
@@ -160,57 +160,20 @@ describe("refine-plan-file CLI", () => {
     }
   });
 
-  test("fail closed: an over-softLoc size estimate with no oversizeJustification prompts a seam search", async () => {
-    // No .devloops in the temp dir, so gates.size.tiers.default.softLoc falls back to
-    // check-size-budget.mjs's own default of 400 — 900 is over it.
-    const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, {
-      ...PAYLOAD,
-      sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 900, tier: "default" },
-    });
+  test("fail closed: an invalid present size estimate exits 1 without writing", async () => {
+    const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, { ...PAYLOAD, sizeEstimate: { logicLoc: -3, tier: "default" } });
     try {
       const before = await readFile(planPath, "utf8");
-      const result = await runNode(cliPath, ["--plan-file", planPath, "--payload", payloadPath, "--json"], {
-        cwd: tempDir,
-        env: ghStub.env,
-      });
+      const result = await runNode(cliPath, ["--plan-file", planPath, "--payload", payloadPath, "--json"], { cwd: tempDir, env: ghStub.env });
       assert.equal(result.code, 1);
-      const parsed = JSON.parse(result.stdout);
-      assert.equal(parsed.ok, false);
-      assert.equal(parsed.reason, "size_estimate_oversize_not_justified");
-      const after = await readFile(planPath, "utf8");
-      assert.equal(after, before, "plan file must be untouched on fail-closed");
+      assert.equal(JSON.parse(result.stdout).reason, "invalid_size_estimate_loc");
+      assert.equal(await readFile(planPath, "utf8"), before, "plan file must be untouched on fail-closed");
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
   });
 
-  test("a cohesive over-softLoc size estimate with oversizeJustification proceeds and the note flows into the file", async () => {
-    const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, {
-      ...PAYLOAD,
-      sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 900, tier: "default", oversizeJustification: "one cohesive migration; no clean seam" },
-    });
-    try {
-      const result = await runNode(cliPath, ["--plan-file", planPath, "--payload", payloadPath, "--json"], {
-        cwd: tempDir,
-        env: ghStub.env,
-      });
-      assert.equal(result.code, 0, result.stderr);
-      const parsed = JSON.parse(result.stdout);
-      assert.equal(parsed.ok, true);
-      assert.equal(parsed.sizeEstimate.overBudget, true);
-      assert.equal(parsed.sizeEstimate.oversizeNote, "one cohesive migration; no clean seam");
-      const written = await readFile(planPath, "utf8");
-      assert.match(written, /- Oversize: justified — one cohesive migration; no clean seam/u);
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  });
-
-  test("a repo-configured gates.size.tiers.default.softLoc wins over the fallback at plan time", async () => {
-    // logicLoc 900 is over check-size-budget.mjs's fallback softLoc (400) but
-    // under a repo-configured 1000, so with the config in play it is NOT over
-    // budget and needs no justification. This exercises the config-override arm
-    // (the plan-time threshold must match the post-hoc gate's configured one).
+  test("a repo-configured gates.size.tiers.default.softLoc is the softLoc the result carries", async () => {
     const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, {
       ...PAYLOAD,
       sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 900, tier: "default" },
@@ -228,7 +191,7 @@ describe("refine-plan-file CLI", () => {
       assert.equal(result.code, 0, result.stderr);
       const parsed = JSON.parse(result.stdout);
       assert.equal(parsed.ok, true);
-      assert.equal(parsed.sizeEstimate.overBudget, false, "900 is under the configured softLoc of 1000");
+      assert.equal(parsed.sizeEstimate.softLoc, 1000);
     } finally {
       await rm(tempDir, { recursive: true, force: true });
     }
@@ -240,7 +203,7 @@ describe("refine-plan-file CLI", () => {
     // plan-time threshold falls back to the default, matching the post-hoc gate.
     const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, {
       ...PAYLOAD,
-      sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 90, tier: "default", mergeAssessment: "no sibling shares a file" },
+      sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc: 90, tier: "default" },
     });
     try {
       // Missing `version: 1` — the config schema rejects it.
@@ -262,12 +225,9 @@ describe("refine-plan-file CLI", () => {
     }
   });
 
-  test("PLAN-SIZE-BAND bounds come from resolved config: waiverLoc and minLoc overrides move the verdict", async () => {
-    const run = async (logicLoc, devloops) => {
-      const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, {
-        ...PAYLOAD,
-        sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc, tier: "default", oversizeJustification: "cohesive", mergeAssessment: "no sibling shares a file" },
-      });
+  test("PLAN-SIZE-BAND: no config bound moves the verdict, and a missing or oversize estimate refines", async () => {
+    const run = async (sizeEstimate, devloops) => {
+      const { tempDir, planPath, payloadPath, ghStub } = await setup(BASE_PLAN, { ...PAYLOAD, sizeEstimate });
       try {
         if (devloops) await writeFile(path.join(tempDir, ".devloops"), devloops, "utf8");
         const result = await runNode(cliPath, ["--plan-file", planPath, "--payload", payloadPath, "--json"], { cwd: tempDir, env: ghStub.env });
@@ -276,14 +236,12 @@ describe("refine-plan-file CLI", () => {
         await rm(tempDir, { recursive: true, force: true });
       }
     };
-    // 600 passes under today's defaults (waiverLoc 1500) and fails under a waiverLoc override of 500.
-    assert.equal((await run(600)).parsed.ok, true);
-    const split = await run(600, "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: 400\n        waiverLoc: 500\n");
-    assert.deepEqual([split.code, split.parsed.reason], [1, "size_estimate_split_required"]);
-    // 100 is a merge candidate under today's minLoc, and not under minLoc 50 or 0.
-    assert.equal((await run(100)).parsed.sizeEstimate.mergeCandidate, true);
-    assert.equal((await run(100, "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 50\n")).parsed.sizeEstimate.mergeCandidate, false);
-    assert.equal((await run(100, "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 0\n")).parsed.sizeEstimate.mergeCandidate, false);
+    const strict = "version: 1\ngates:\n  size:\n    tiers:\n      default:\n        softLoc: 400\n        waiverLoc: 500\n    planningBand:\n      minLoc: 50\n";
+    for (const [estimate, devloops] of [[{ logicLoc: 600 }], [{ logicLoc: 600 }, strict], [{ logicLoc: 100 }, strict], [undefined, strict], [{ logicLoc: 9000 }]]) {
+      const outcome = await run(estimate, devloops);
+      assert.deepEqual([outcome.code, outcome.parsed.ok], [0, true], JSON.stringify(estimate));
+    }
+    assert.equal((await run(undefined)).parsed.sizeEstimate.logicLoc, null);
   });
 
   test("rejects missing --plan-file / --payload", async () => {

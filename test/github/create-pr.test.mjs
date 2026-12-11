@@ -202,12 +202,6 @@ for (const { name, args, fragment = false, fragmentOnBase = false, allowed = fal
           checks.push("review");
           return { ok: true };
         },
-        evaluatePrSizeBudget: async ({ head, base }) => {
-          assert.equal(head, defaultHead ? "HEAD" : "refs/heads/feature");
-          assert.equal(base, "origin/main");
-          checks.push("size");
-          return {};
-        },
         evaluateEarlySurface: async ({ head, baseRefName }) => {
           assert.equal(head, "refs/heads/feature");
           assert.equal(baseRefName, "main");
@@ -218,11 +212,11 @@ for (const { name, args, fragment = false, fragmentOnBase = false, allowed = fal
       if (allowed) {
         assert.equal(await createPrMain(argv, runtime), 0);
         assert.deepEqual((await readGhCalls(ghLogPath))[0], ["pr", "create", ...argv, "--assignee", "@me", "--draft"]);
-        assert.deepEqual(checks, ["review", "size", "early"]);
+        assert.deepEqual(checks, ["review", "early"]);
       } else {
         await assert.rejects(createPrMain(argv, runtime), (error) => error.code === "changelog_incomplete_before_pr");
         assert.deepEqual(await readGhCalls(ghLogPath), []);
-        assert.deepEqual(checks, ["review", "size"]);
+        assert.deepEqual(checks, ["review"]);
       }
       assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/main:refs/remotes/origin/main\n");
     } finally { await rm(cwd, { recursive: true, force: true }); }
@@ -303,17 +297,9 @@ for (const tracking of ["missing", "stale"]) {
       runGitFixture(cwd, ["remote", "add", "origin", remote]);
       if (tracking === "stale") runGitFixture(cwd, ["update-ref", "refs/remotes/origin/+main", main]);
       const { env, fetchLog, ghLogPath } = await writeGhStub(cwd, [{}], { realFetch: true });
-      let sizeCalls = 0;
       await assert.rejects(createPrMain(["--base=+main", "--title", "fix(docs): note", "--body", "notes"], {
         cwd, env, validatePrePrReview: async () => ({ ok: true }),
-        evaluatePrSizeBudget: async ({ base }) => {
-          sizeCalls++;
-          assert.equal(base, "origin/+main");
-          assert.equal(runGitFixture(cwd, ["rev-parse", base]), selected);
-          return {};
-        },
       }), (error) => error.code === "changelog_incomplete_before_pr");
-      assert.equal(sizeCalls, 1);
       assert.equal(runGitFixture(cwd, ["rev-parse", "origin/+main"]), selected);
       assert.equal(runGitFixture(cwd, ["rev-parse", "refs/heads/main"]), main);
       assert.equal(runGitFixture(cwd, ["rev-parse", "origin/main"]), selected);
@@ -347,7 +333,7 @@ test("create-pr isolates fetch, OID and changelog Git calls from decoy overrides
   }
 });
 
-test("create-pr fetches only the base before size/changelog, and fails closed on fetch errors", async () => {
+test("create-pr fetches only the base before the changelog check, and fails closed on fetch errors", async () => {
   const cwd = await mkdtemp(path.join(os.tmpdir(), "create-base-fetch-"));
   try {
     await initSizeBudgetFixtureRepo(cwd, { headFiles: [{ path: "scripts/upstream.mjs", content: repeatedLinesContent(1600) },
@@ -362,20 +348,10 @@ test("create-pr fetches only the base before size/changelog, and fails closed on
     runGitFixture(cwd, ["add", "changes"]);
     runGitFixture(cwd, ["commit", "-qm", "fix(local): feature"]);
     const { env, fetchLog, ghLogPath } = await writeGhStub(cwd, [{}], { realFetch: true });
-    let sizeCalls = 0;
-    const runtime = { cwd, env, validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}),
-      evaluatePrSizeBudget: async ({ base }) => {
-        sizeCalls++;
-        assert.equal(base, "origin/main");
-        assert.equal(runGitFixture(cwd, ["rev-parse", base]), fetched);
-        const { evaluatePrSizeBudget } = await import("../../scripts/loop/check-size-budget.mjs");
-        const result = await evaluatePrSizeBudget({ base, repoRoot: cwd });
-        assert.equal(result.wholeLogicLoc, 0);
-        return result;
-      } };
+    const runtime = { cwd, env, validatePrePrReview: async () => ({ ok: true }), evaluateEarlySurface: async () => ({}) };
     assert.notEqual(stale, fetched);
     assert.equal(await createPrMain(["--base", "main", "--title", "fix(local): feature", "--body", "notes"], runtime), 0);
-    assert.equal(sizeCalls, 1);
+    assert.equal(runGitFixture(cwd, ["rev-parse", "origin/main"]), fetched);
     assert.equal(await readFile(fetchLog, "utf8"), "fetch -- origin +refs/heads/main:refs/remotes/origin/main\n");
     runGitFixture(cwd, ["rm", "changes/feature.md"]);
     runGitFixture(cwd, ["commit", "-qm", "fix(local): remove note"]);
@@ -2415,60 +2391,22 @@ async function createPrAtWaiverLoc(waiverLoc, { branchLines = 300, harnessEnv = 
   }
 }
 
-test("create-pr refuses with size_split_required_before_pr at and above waiverLoc and creates nothing", async () => {
-  // Claude Code (CLAUDECODE) and the neutral run-id (DEVLOOPS_RUN_ID, as Pi injects) rows: the refusal does not branch by harness.
-  for (const [waiverLoc, harnessEnv] of [[300, {}], [250, {}], [300, { CLAUDECODE: "1" }], [300, { DEVLOOPS_RUN_ID: "run-1" }]]) {
+test("create-pr creates at, above and below the resolved waiverLoc: no size value refuses it", async () => {
+  // Claude Code (CLAUDECODE) and the neutral run-id (DEVLOOPS_RUN_ID, as Pi injects) rows: creation does not branch by harness.
+  for (const [waiverLoc, harnessEnv] of [[300, {}], [250, {}], [300, { CLAUDECODE: "1" }], [300, { DEVLOOPS_RUN_ID: "run-1" }], [301, {}], [1500, {}], [null, {}]]) {
     const { result, ghCalls } = await createPrAtWaiverLoc(waiverLoc, { harnessEnv });
-    assert.equal(result.code, 1, result.stderr);
-    const envelope = JSON.parse(result.stderr);
-    assert.equal(envelope.code, "size_split_required_before_pr");
-    assert.match(envelope.error, /PRE-PR-SIZE-CHECK/u);
-    assert.deepEqual(ghCalls, []);
+    assert.equal(result.code, 0, result.stderr);
+    assert.ok(!result.stderr.includes("size_split_required_before_pr"));
+    assert.equal(ghCalls.length, 1);
   }
 });
 
-for (const waiverLoc of [301, 1500, null]) {
-  test(`create-pr creates when the branch is below the resolved waiverLoc ${waiverLoc ?? "default"}, with no override needed`, async () => {
-    const { result, ghCalls } = await createPrAtWaiverLoc(waiverLoc);
-    assert.equal(result.code, 0, result.stderr);
-    assert.equal(ghCalls.length, 1);
-  });
-}
-
-test("create-pr creates when the size cannot be evaluated (unknown does not refuse)", async () => {
-  for (const result of [() => { throw new Error("no ref"); }, () => null]) {
-    let calls = 0;
-    const evaluatePrSizeBudget = async () => { calls += 1; return result(); };
-    const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-create-pr-size-unknown-"));
-    try {
-      await initSizeBudgetFixtureRepo(tempDir, { headFiles: [{ path: "notes.txt", content: "x\n" }] });
-      runGitFixture(tempDir, ["branch", "feature"]);
-      const { env } = await writeGhStub(tempDir, []);
-      const code = await (async () => {
-        const stdoutWrite = process.stdout.write;
-        process.stdout.write = () => true;
-        try {
-          return await createPrMain([
-            "--repo", "owner/repo", "--assignee", "@me", "--base", "main", "--head", "feature",
-            "--title", "T", "--body", "no closing keyword", "--lightweight",
-          ], {
-            cwd: tempDir,
-            env,
-            evaluatePrSizeBudget,
-            validatePrePrReview: async () => ({ ok: true }),
-            evaluateEarlySurface: async () => ({}),
-            runChild: async () => ({ code: 0, stdout: "", stderr: "" }),
-          });
-        } finally {
-          process.stdout.write = stdoutWrite;
-        }
-      })();
-      assert.equal(code, 0);
-      assert.equal(calls, 1, "the size evaluator must be called exactly once");
-    } finally {
-      await rm(tempDir, { recursive: true, force: true });
-    }
-  }
+test("create-pr prints the sizeBudget line with an escalate outcome and proceeds for a branch above waiverLoc", async () => {
+  const { result, ghCalls } = await createPrAtWaiverLoc(250);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(ghCalls.length, 1);
+  const line = result.stdout.split("\n").map((l) => { try { return JSON.parse(l); } catch { return null; } }).find((parsed) => parsed?.sizeBudget);
+  assert.equal(line.sizeBudget.outcome, "escalate");
 });
 
 test("create-pr refuses with pre_pr_review_missing when --head does not resolve to a commit", async () => {

@@ -8161,6 +8161,20 @@ describe("gates.size.planningBand", () => {
     assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, gates: { size: { planningBand: { minLoc: -1 } } } }).success);
     assert.ok(!DevLoopConfigSchema.safeParse({ version: 1, gates: { size: { planningBand: { maxLoc: 400 } } } }).success);
   });
+
+  test("a .devloops that sets minLoc still loads with no error, and its description says it has no effect", async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-planning-band-"));
+    try {
+      await writeFile(path.join(dir, ".devloops"), "version: 1\ngates:\n  size:\n    planningBand:\n      minLoc: 90\n", "utf8");
+      const { config, errors } = await loadDevLoopConfig({ repoRoot: dir });
+      assert.deepEqual(errors, []);
+      assert.equal(config.gates.size.planningBand.minLoc, 90);
+      const description = DevLoopConfigSchema.shape.gates.unwrap().shape.size.unwrap().shape.planningBand.unwrap().shape.minLoc.description;
+      assert.match(description, /no effect/u);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
 });
 
 test("lightModeCapState: weighted LOC or non-doc file count decides over; invalid LOC is reported, never over", () => {
