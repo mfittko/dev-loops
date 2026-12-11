@@ -291,17 +291,17 @@ test("the command drops an incoming --human-opener-file and --confirmed-preview 
   assert.equal(command, ["dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review --require-pending --submit comment --human-opener-file /o/opener.md --interactive-confirm"].join(" "));
 });
 
-test("the command keeps every flag but the dropped ones and makes the eight path values absolute and quoted", () => {
+test("the command keeps every flag but the dropped ones and makes the seven path values absolute and quoted", () => {
   const argv = [
     "--repo", "owner/repo", "--pr", "7", "--gate", "review", "--submit", "pending", "--auto", "--jq", ".", "--fields", "ok", "--silent", "-s",
     "--findings-file", "rel dir/f.md", "--findings-json", "fj.json", "--findings-ledger", "l.json", "--operator-focus-file", "of.json",
-    "--converged-json", "c.json", "--size-budget-json", "s.json", "--spec-authority=sa.json", "--context-tmp-root", "tmpx",
+    "--converged-json", "c.json", "--spec-authority=sa.json", "--context-tmp-root", "tmpx",
   ];
   const command = buildReviewSubmitCommand(argv, { cwd: "/work/dir", mainRoot: "/main", openerPath: undefined });
   assert.equal(command, [
     "dev-loops-run --repo-root /main", SCRIPT, "--repo owner/repo --pr 7 --gate review",
     "--findings-file '/work/dir/rel dir/f.md' --findings-json /work/dir/fj.json --findings-ledger /work/dir/l.json",
-    "--operator-focus-file /work/dir/of.json --converged-json /work/dir/c.json --size-budget-json /work/dir/s.json",
+    "--operator-focus-file /work/dir/of.json --converged-json /work/dir/c.json",
     "--spec-authority /work/dir/sa.json --context-tmp-root /work/dir/tmpx --require-pending --submit comment",
   ].join(" "));
 });

@@ -279,7 +279,7 @@ test("escalate: whole-PR logic LOC over softLoc but within waiverLoc", () => {
   assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
 });
 
-test("escalate: whole-PR logic LOC over absoluteHardLoc and waiverLoc, with the waiver object kept false", () => {
+test("escalate: whole-PR logic LOC over absoluteHardLoc and waiverLoc, and emits no waiver object", () => {
   const result = computeSizeBudget({
     nameStatusOutput: MIXED_NAME_STATUS,
     diffOutput: MIXED_DIFF,
@@ -291,7 +291,7 @@ test("escalate: whole-PR logic LOC over absoluteHardLoc and waiverLoc, with the 
   assert.ok(result.reasons.some((r) => r.includes("default.waiverLoc") && r.includes("escalating")));
   assert.ok(result.reasons.some((r) => r.includes("default.softLoc")));
   assert.equal("waivable" in result, false);
-  assert.deepEqual(result.waiver, { requested: false, approvedBy: null, t1Valid: false, defaultValid: false });
+  assert.equal("waiver" in result, false);
 });
 
 test("block: config errors present", () => {

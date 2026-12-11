@@ -365,27 +365,24 @@ A clean `pre_approval_gate` comment does **not** retroactively replace the requi
 ## Optional size-budget fields
 
 <!-- rule: GATE-COMMENT-SIZE-BUDGET-FIELDS -->
-`GATE-COMMENT-SIZE-BUDGET-FIELDS`: A `pre_approval_gate` verdict MUST render the three size-budget
+`GATE-COMMENT-SIZE-BUDGET-FIELDS`: A `pre_approval_gate` verdict MUST render the two size-budget
 fields below. The [Size-budget merge gate](./merge-preconditions.md#size-budget-merge-gate-issue-1480)
-adds them beyond `GATE-COMMENT-REQUIRED-FIELDS`, and they are OPTIONAL at the CLI layer
-(`upsert-checkpoint-verdict.mjs` never requires `--size-budget-json`). A `pre_approval_gate`
-verdict renders them whether `--size-budget-json` is supplied or omitted. Omitting it
-auto-derives the size budget in-process (`evaluatePrSizeBudget` against the PR's base ref) and
-fails closed with an actionable error, naming `--size-budget-json` as the escape hatch, if the
-base ref or diff cannot be resolved. The standard `pre_approval_gate` procedure
-([Copilot PR Followup](../copilot-pr-followup/SKILL.md)) supplies the precomputed JSON explicitly
-as the preferred path. `draft_gate` and `review` verdicts do not auto-derive: they render the
-fields only when `--size-budget-json` is supplied.
+adds them beyond `GATE-COMMENT-REQUIRED-FIELDS`. The poster derives them in-process
+(`evaluatePrSizeBudget` against the PR's base ref) and takes no size input: `--size-budget-json`
+is removed and the poster refuses it. When the base ref or the diff cannot be read, the poster
+refuses before publishing; the recovery is `git fetch origin <baseRefName>` and a re-post.
+`draft_gate` and `review` verdicts do not derive the fields and render none.
 
 | Field | Rendered line | Values |
 |---|---|---|
 | **Size-budget outcome** | `**Size-budget outcome:** <outcome>` | The recorded `gates.size` outcome, e.g. `pass`, `escalate`, `block` |
 | **Size-budget T1 slice** | `**Size-budget T1 slice:** touched` or `**Size-budget T1 slice:** not touched` | Whether the diff touches the T1 tier |
-| **Size-budget waiver** | `**Size-budget waiver:** none`, `**Size-budget waiver:** granted`, or `**Size-budget waiver:** granted by <approver>` | Whether a size-budget waiver was granted, and by whom if known |
 
-All three fields are rendered together or not at all, and only when the outcome is supplied. A
-body without them reads back as `null` (not a parse failure) and stays valid evidence for every
-other rule in this document. All three `null` is absent size evidence. The size-budget merge gate,
+Both fields are rendered together or not at all, and only when the outcome is supplied. The
+parser still reads a `**Size-budget waiver:**` line on a verdict posted before the waiver was
+removed and ignores it for every decision. A
+body without the fields reads back as `null` (not a parse failure) and stays valid evidence for every
+other rule in this document. Both `null` is absent size evidence. The size-budget merge gate,
 consulted live by `buildPreMergeGateCheck` (`scripts/github/detect-checkpoint-evidence.mjs`) on
 the authoritative pre-merge path in addition to `evaluateMergePreconditions`/the lifecycle state
 machine, reads absent size evidence as "human approval required", never as a silent pass.
