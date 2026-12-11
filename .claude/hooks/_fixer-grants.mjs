@@ -129,12 +129,12 @@ const boundTo = (mainRoot, receipt, agentId, template = false) => {
   }
 };
 
-// An order that pins a template (ADR 2482) grants only after the same agent's template pull: the template binding names the agent
-// and the template receipt the pull wrote names the pinned digest. An order that pins none (absent or null, as in the pull) needs neither.
+// A fixer order grants only after the same agent's template pull (ADR 2482, the contract step): the template binding names the agent
+// and the template receipt the pull wrote names the pinned digest. An order that pins no template (absent or null) grants nothing, as acceptance refuses it.
 // A pin that is not `{ role: "fixer", path: <absolute>, digest: <string> }` is malformed and grants nothing (A7, S1).
 // The template receipt has the context receipt's file name under `templates/`.
 export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName) => {
-  if (order.roleTemplate == null) return true;
+  if (order.roleTemplate == null) return false;
   try {
     // Re-hash the stored template on every call, as the context materialization is: a refused re-pull cannot ride an older receipt.
     const { role, path: templatePath, digest } = order.roleTemplate;

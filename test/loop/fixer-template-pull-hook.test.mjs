@@ -70,7 +70,7 @@ test("parseFixerPullCommand marks only the plain bound template line and ignores
   });
 });
 
-test("a grant requires the template binding and receipt only for an order that pins a template", async () => {
+test("a grant requires the template binding and receipt, and an order that pins no template grants nothing (S1 strict acceptance)", async () => {
   await withRepo(async (root) => {
     const receipt = { ...ENTRY, role: "fixer" };
     const templateFile = path.join(root, "template.md");
@@ -79,8 +79,8 @@ test("a grant requires the template binding and receipt only for an order that p
     const receiptName = "receipt.json";
     const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, role: "fixer", templateDigest: pin.digest, ...over }));
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
-    assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), true, "no pin, no requirement");
-    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: null }, "agent-a", receiptName), true, "a null pin is no pin, as in the pull");
+    assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), false, "no pin grants nothing: acceptance refuses a context that pins no template");
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: null }, "agent-a", receiptName), false, "a null pin is no pin");
     for (const malformed of [{ role: "fixer" }, { ...pin, digest: undefined }, { ...pin, role: "review" }, { ...pin, path: "template.md" }, "pin", 7]) {
       assert.equal(templateRequirementMet(root, receipt, { roleTemplate: malformed }, "agent-a", receiptName), false, `a malformed pin ${JSON.stringify(malformed)} is rejected`);
     }

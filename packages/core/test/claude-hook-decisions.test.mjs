@@ -1849,7 +1849,7 @@ const PRE_PR_PROSE_PROMPTS = [
   "",
   null,
 ];
-const MAIN_SESSION_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
+const MAIN_SESSION_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 
 test("decideAgentDispatch denies gate-pointer review and judge dispatches from the dev-loop coordinator", () => {
   for (const caller of ["dev-loop", "dev-loops:dev-loop"]) {
@@ -1941,10 +1941,10 @@ test("decideAgentDispatch denies a main-session review or judge dispatch that ca
         assert.equal(d.decision, "deny", label);
         assert.match(d.reason, /^GATE_COORDINATOR_REQUIRED/, label);
         assert.match(d.reason, /from the main session/, label);
-        assert.ok(d.reason.includes("`loop startup --pr <n> --review`"), label);
-        // `loop startup` rejects `--auto`; the reason routes it through the dispatch prompt.
-        assert.ok(d.reason.includes("state `--auto` in the dispatch prompt"), label);
-        assert.ok(!d.reason.includes("(add `--auto`"), label);
+        // The recovery is the emitter, whose typed startup field carries the route flags; a prose dispatch is no recovery.
+        assert.ok(d.reason.includes("scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review"), label);
+        assert.ok(d.reason.includes("(plus `--auto` when the operator gave it)"), label);
+        assert.ok(!d.reason.includes("state `--auto` in the dispatch prompt"), label);
         const lines = d.reason.split("\n");
         assert.equal(lines.at(-1), expectedLast, label);
         assert.equal(lines.filter((l) => /^(?:policy-hook|stop):/.test(l)).length, 1, label);
@@ -2090,6 +2090,20 @@ test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is 
       assert.equal(dispatch(caller, target, pointerOf("dev-loop")).decision, "allow");
     }
   }
+});
+
+test("the review-route recovery chain ends in an allow: the denied prose dispatch names the emitter, and the pointer it prints is allowed from the main session", () => {
+  const denied = dispatch(null, "review", WRAPPED_PULL_PROMPTS[0]);
+  assert.equal(denied.decision, "deny");
+  const command = /Run `(dev-loops-run scripts\/loop\/emit-coordinator-work-order\.mjs [^`]+)`/.exec(denied.reason)?.[1];
+  assert.ok(command, denied.reason);
+  // The named command is the fresh-entry form with the review route; it takes the flags the emitter validates.
+  assert.match(command, /^dev-loops-run scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh --harness <claude\|pi\|codex> --repo <owner\/name> --pr <n> --review$/);
+  // The prose dispatch it replaces is denied with the same emitter in the coordinator denial, and the emitted pointer passes.
+  const prose = dispatch(null, "dev-loop", "Run `loop startup --pr 7 --review`, and --auto.");
+  assert.equal(prose.decision, "deny");
+  assert.ok(prose.reason.includes("(--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]"), prose.reason);
+  for (const target of ["dev-loop", "dev-loops:dev-loop"]) assert.equal(dispatch(null, target, pointerOf("dev-loop")).decision, "allow", target);
 });
 
 test("decideAgentDispatch names the fixer emitter when the dev-loop coordinator dispatches a prose fixer", () => {

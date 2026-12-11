@@ -721,7 +721,7 @@ export function decideFixerWriteGuard({ agentType = null, targetPath = null, sym
 }
 
 const GATE_ROUND_CHILD_ROLES = new Set(["review", "judge"]);
-const MAIN_SESSION_REVIEW_FORM = "dispatch the `dev-loop` coordinator with `loop startup --pr <n> --review`";
+const MAIN_SESSION_REVIEW_FORM = "run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` and dispatch its printed `dispatchPayload` unchanged to the `dev-loop` coordinator";
 // A gate unit is reachable only through its work-order ref or execution identity, so a dev-loop or main-session `review` or `judge` prompt
 // that names `pull-work-order` and carries either token marks a gate dispatch, whatever the flag order, `=` form,
 // quoting or wrapping. A prose pre-PR brief may quote a token but runs no pull. ponytail: a shape gate; a ref or identity assembled from
@@ -799,8 +799,8 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
       decision: "deny",
       reason: withHookMarker("GATE_COORDINATOR_REQUIRED",
         `GATE_COORDINATOR_REQUIRED: GATE-EXEC-GATE-COORDINATOR denied this \`${target}\` dispatch from the main session: its prompt pulls a gate work order. ` +
-        "Dispatch the `dev-loop` coordinator for `loop startup --pr <n> --review`, and state `--auto` in the dispatch prompt when the operator gave it; " +
-        "it runs the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
+        "Run `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> --pr <n> --review` (plus `--auto` when the operator gave it) and dispatch its printed `dispatchPayload` to the `dev-loop` coordinator unchanged; " +
+        "from that context the coordinator runs `loop startup --pr <n> --review` and the review round and, on an interactive run, hands back the review URL, the opener path and the submit command. " +
         "A prose brief that only quotes a work-order ref or execution identity is denied too: pass the text by file path or remove the token.",
         MAIN_SESSION_REVIEW_FORM),
     };
@@ -820,7 +820,7 @@ export function decideAgentDispatch({ callerAgentType = null, targetAgentType = 
   const pointerRole = !callerAgentType && target === DEV_LOOP_AGENT_TYPE ? "coordinator" : caller === DEV_LOOP_AGENT_TYPE && target === FIXER_AGENT_TYPE ? "fixer" : null;
   if (pointerRole && !isDispatchPointer(prompt, pointerRole)) {
     const emitter = pointerRole === "coordinator"
-      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n>)` for a fresh entry, or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
+      ? "`dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review] | --spike <path> | --plan-file <path> | --lightweight --lightweight-text <text>) [--auto]` for a fresh entry (the route flags are typed fields of its context), or `dev-loops-run scripts/loop/emit-coordinator-work-order.mjs --entry queue|direct --input <startup-output path> --harness <claude|pi|codex>` for a resumed one"
       : "`dev-loops-run scripts/loop/emit-fixer-work-order.mjs` with `--act-list-file <path> --gate <gate>`, `--threads-file <path>`, `--review-id <review node id>` or `--ci-file <path>`";
     return {
       decision: "deny",
