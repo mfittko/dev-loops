@@ -2,12 +2,11 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, test } from "bun:test";
+import { test } from "bun:test";
 
 import { unaddressedStaleSurfaceHits } from "../../packages/core/src/loop/stale-surface-hits.mjs";
 import { validatePrePrReview } from "../../scripts/loop/_pre-pr-review-record.mjs";
 import { runCli } from "../../scripts/loop/record-pre-pr-review.mjs";
-import { requiredSelfCheckIds } from "../../scripts/loop/_self-check-items.mjs";
 import { runGitFixture } from "../_helpers.mjs";
 
 const git = (cwd, ...args) => runGitFixture(cwd, args);
@@ -45,12 +44,7 @@ async function run(dir, argv, extra = {}) {
   return { code, out: out ? JSON.parse(out) : null, err: err ? JSON.parse(err.trim().split("\n").pop()) : null };
 }
 
-const selfCheckDir = mkdtempSync(path.join(os.tmpdir(), "issue-3395-self-check-"));
-afterAll(() => rmSync(selfCheckDir, { recursive: true, force: true }));
-const selfCheckPath = path.join(selfCheckDir, "self-check.json");
-const IDS = await (async () => { const dir = staleRepo(); try { return await requiredSelfCheckIds(dir, "main"); } finally { rmSync(dir, { recursive: true, force: true }); } })();
-writeFileSync(selfCheckPath, JSON.stringify(IDS.map((id) => ({ id, status: "done", evidence: "e" }))));
-const record = ["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue", "--self-check-file", selfCheckPath];
+const record = ["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue"];
 const withRepo = (fn) => async () => {
   const dir = staleRepo();
   try { await fn(dir); } finally { rmSync(dir, { recursive: true, force: true }); }

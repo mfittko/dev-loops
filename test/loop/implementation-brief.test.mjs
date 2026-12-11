@@ -1286,7 +1286,7 @@ test("the brief carries selfCheck with the config-sourced checklist items of the
   }
 });
 
-test("selfCheck angle ids come from the declared --paths only, equal to the record writer's ids for the same paths", async () => {
+test("selfCheck angle ids come from the declared --paths only, equal to resolveSelfCheckAngles for the same paths", async () => {
   const root = await fixtureRepo();
   await mkdir(path.join(root, "skills/docs"), { recursive: true });
   await writeFile(path.join(root, "skills/docs/untouched.md"), "# untouched\n");
