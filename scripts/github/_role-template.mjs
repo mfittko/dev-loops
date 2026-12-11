@@ -105,6 +105,25 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
 // The four roles of the contract step (S1). Later slices register theirs here.
 for (const role of ["review", "judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
 
+/** The named steps of each role: the values a required read's `before` takes (ADR 2482, item 6). */
+export const ROLE_STEPS = Object.freeze({ review: ["review"], judge: ["judgment"], fixer: ["edit", "push"], coordinator: ["coordinate"] });
+
+/**
+ * The emitter-side read rule (ADR 2482, item 6): every required read names the step it must be read before, no path sits in both
+ * lists and every suggested path resolves against `root`. Throws a WorkOrderRefusal named `invalid_context_reads`.
+ */
+export function assertContextReads(role, { requiredReads = [], suggestedReads = [] }, root = process.cwd()) {
+  const steps = ROLE_STEPS[role] ?? [];
+  const refuse = (message) => { throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`); };
+  const unplaced = requiredReads.find((read) => !steps.includes(read?.before));
+  if (unplaced) refuse(`required read ${JSON.stringify(unplaced.path)} needs a \`before\` step of ${steps.join(", ")}`);
+  const required = new Set(requiredReads.map((read) => read.path));
+  const both = suggestedReads.find((read) => required.has(read.path));
+  if (both) refuse(`path ${JSON.stringify(both.path)} is in both the required and the suggested reads`);
+  const unresolved = suggestedReads.find((read) => !existsSync(path.resolve(root, read.path)));
+  if (unresolved) refuse(`suggested read ${JSON.stringify(unresolved.path)} does not resolve`);
+}
+
 /**
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
  * pin for the context: `{ role, path, digest, keys?, root? }` (ADR 2482). `keys` name the keyed sections the context selects;

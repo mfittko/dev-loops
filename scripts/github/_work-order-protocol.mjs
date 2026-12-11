@@ -77,9 +77,9 @@ Before any other read or step, run \`${templatePullLine(pin, executionIdentity)}
 
 ` : "");
 
-/** A keyed template section (ADR 2482): `<!-- section: KEY -->` to `<!-- /section -->`, printed only when the context names KEY. */
+/** A keyed template section (ADR 2482): `<!-- section: KEY -->` to `<!-- /section -->`, printed only when the context names KEY. `KEY` may list alternatives joined by `|`. */
 const SECTION_RE = /<!-- section: (\S+) -->\n([\s\S]*?)<!-- \/section -->\n?/g;
-export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_RE, (_, key, body) => (keys.includes(key) ? body : ""));
+export const filterTemplateSections = (text, keys = []) => text.replace(SECTION_RE, (_, key, body) => (key.split("|").some((alternative) => keys.includes(alternative)) ? body : ""));
 
 /**
  * Publish one emitted unit (the last step of an emission, after its context is on disk): write its execution index entry

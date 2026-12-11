@@ -87,8 +87,7 @@ registerWorkOrderRole("review", {
   validate: (order) => (
     !Array.isArray(order.assignedAngles) || order.assignedAngles.length === 0 ? "reviewer work order names no assignedAngles"
       : !Array.isArray(order.requiredReads) ? "reviewer work order carries no requiredReads"
-        : typeof order.executionRules?.widening !== "string" ? "reviewer work order states no widening rule"
-          : null
+        : null
   ),
 });
 

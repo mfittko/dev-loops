@@ -7,7 +7,7 @@ import path from "node:path";
 import { test } from "bun:test";
 import { parse as parseYaml } from "yaml";
 import { REVIEWER_WORK_ORDER_MAX_BYTES, buildAngleNamingSuffix } from "../../scripts/github/emit-fanout-dispatch.mjs";
-import { WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
+import { TEMPLATE_WORKER_RULES, WORKER_RULE_BLOCK } from "../../scripts/github/_work-order-protocol.mjs";
 import {
   buildGateBriefingPrefixPath,
   buildGateDiffPath,
@@ -123,7 +123,8 @@ test("work order: every reviewer prompt carries the worker rule block and stays 
     await writeRound(repoRoot);
     for (const unit of runEmit(repoRoot).units) {
       const prompt = await readFile(unit.promptPath, "utf8");
-      assert.ok(prompt.includes(WORKER_RULE_BLOCK));
+      assert.equal(prompt.includes(WORKER_RULE_BLOCK), false, "the context holds no worker rule block");
+      assert.ok((await readFile(unit.workOrder.roleTemplate.path, "utf8")).includes(TEMPLATE_WORKER_RULES));
       assert.ok(Buffer.byteLength(prompt) < REVIEWER_WORK_ORDER_MAX_BYTES);
     }
   });
@@ -301,11 +302,13 @@ test("work order: a unit whose angles share a scoped variant reads the builder-h
     const payload = runEmit(repoRoot);
     const scoped = payload.units.find((u) => u.angles.includes("dry"));
     const extra = scoped.workOrder.requiredReads.filter((r) => r.kind === "scoped-evidence");
-    assert.deepEqual(extra, [{ ...recorded, required: true }]);
+    assert.deepEqual(extra, [{ ...recorded, required: true, before: "review" }]);
     assert.ok(!scoped.workOrder.requiredReads.some((r) => r.kind === "evidence"), "the variant replaces the shared evidence read");
     const prompt = await readFile(scoped.promptPath, "utf8");
     assert.ok(prompt.includes(path.resolve(repoRoot, recorded.path)) && prompt.includes(recorded.sha256));
-    assert.match(prompt, /REPLACES the shared `evidence` read/);
+    assert.match(prompt, /Unit required read:/);
+    assert.deepEqual(scoped.workOrder.roleTemplate.keys, ["unit-read"]);
+    assert.match(await readFile(scoped.workOrder.roleTemplate.path, "utf8"), /REPLACES the shared `evidence` read/);
     for (const unit of payload.units.filter((u) => u !== scoped)) {
       assert.ok(!unit.workOrder.requiredReads.some((r) => r.kind === "scoped-evidence"));
       assert.ok(unit.workOrder.requiredReads.some((r) => r.kind === "evidence"));

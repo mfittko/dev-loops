@@ -12,8 +12,8 @@ import { parseCliTokens } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
-import { pinRoleTemplate } from "./_role-template.mjs";
+import { WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
+import { assertContextReads, pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -22,7 +22,7 @@ import { retireStaleRound } from "./_stale-round-retirement.mjs";
 import { resolveGateArtifactTmpRoot } from "../loop/_repo-root-resolver.mjs";
 import { composeAndRecordReviewerPrompt } from "./compose-reviewer-prompt.mjs";
 import { loadDevLoopConfigStrict, resolveClassifyRules, resolveGateConfig, resolveFanoutEffectiveConcurrency, resolveFanoutSequential, resolveGateAngleContract, resolveReviewerRole } from "@dev-loops/core/config";
-import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
+import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES, computeReviewerUnitBudget, resolveReviewerUnitBound } from "@dev-loops/core/loop/reviewer-unit-bound";
 import { preFanoutCiObservation } from "../loop/_coordinator-handback.mjs";
 import { OperatorFocusRefusal, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "../loop/_operator-focus.mjs";
 import { configuredFanoutGroupNames, dispatchUnitScope, expandDispatchUnits, normalizeUnitAngles, sanitizeScopeSegment } from "./_dispatch-units.mjs";
@@ -195,21 +195,6 @@ Exit codes:
 
 const parseError = buildParseError(USAGE);
 
-// Human phrasing for each PROHIBITED_REVIEWER_OPERATIONS kind. The RENDERED
-// SET is still driven off the array (buildAngleNamingSuffix below maps over
-// it), so an unmapped kind still renders (via the fallback) rather than
-// silently vanishing from the prompt — this dict only supplies wording, never
-// which kinds appear.
-const PROHIBITED_OPERATION_INSTRUCTIONS = {
-  poll_pr_state: "do not poll PR state",
-  poll_ci_state: "do not poll CI state",
-  poll_copilot_state: "do not poll Copilot state",
-  network_status_probe: "do not invoke network status probes",
-  rerun_validation: "do not rerun validation",
-  inspect_orchestration_runtime: "do not inspect orchestration runtime internals",
-  review_unassigned_angle: "do not review unassigned angles",
-};
-
 /**
  * Hard ceiling (bytes) for one emitted reviewer work order: prefix + volatile
  * tail + angle suffix. Bulk evidence is referenced through requiredReads, so a
@@ -217,49 +202,14 @@ const PROHIBITED_OPERATION_INSTRUCTIONS = {
  */
 export const REVIEWER_WORK_ORDER_MAX_BYTES = 30 * 1024;
 
-/** The reviewer widening rule, stated in every work order's execution rules. */
-export const REVIEWER_WIDENING_RULE = "requiredReads are the default context, not a ceiling. You MAY read further code, spec, contracts or prior findings when a concrete dependency or ambiguity requires it, and record in the `contextWidened` result field only the widened reads that moved your judgment";
-
 /**
- * The fixed `verifiedItems` instruction appended to the suffix of any unit that
- * carries the acceptance-criteria or pr-checklist angle (keyed on angle
- * membership, never on the unit name or shape). Independent of the configured
- * focus prompt. upsert-checkpoint-verdict ticks exactly these labels.
- */
-export const REVIEWER_VERIFIED_ITEMS_INSTRUCTION = "Verified items: in the findings artifact of each `acceptance-criteria` or `pr-checklist` angle you review, list in the optional `verifiedItems` string array the exact trimmed label of every PR-body Acceptance criteria or Definition of done checklist item, and every item of the linked issue's Acceptance criteria checklist when one exists, that you verified at this head. Copy each label verbatim from its checklist line. Omit every item you did not verify: the pre_approval_gate ticks only the listed labels, and an unlisted item stays unchecked and blocks. Never put `verifiedItems` on any other angle's artifact";
-
-/**
- * The deterministic angle-suffix for a dispatch unit: it NAMES the unit's
- * angle(s), carries each angle's resolved persona and focus prompt
- * (`angleInstructions`, resolved by the emitter via resolveReviewerRole), any
- * unit-scoped required read (a scoped evidence variant), and the bounded
- * reviewer contract (the unit's computed budget, assigned-angles-only scope,
- * PROHIBITED_REVIEWER_OPERATIONS, and the escape hatch for BOTH ways a unit
- * can fail its bound — budget exhaustion or incomplete angle coverage,
- * mirroring enforceReviewerUnitBound's own two REVOKE conditions in
- * reviewer-unit-bound.mjs) so a reviewer never has to consult the primitive
- * directly to learn its own bound. The budget/prohibited numbers are read
- * from the primitive, never hard-coded, so this text can't drift from
- * reviewer-unit-bound.mjs. Pure: generates no new unit/scope names, only
- * references unit.angles/unit.name. The escape-hatch invocation it names is
- * described with PLACEHOLDERS the reviewer fills from values it already has
- * (self-reported coverage/consumption, and the head SHA / findings directory
- * named earlier in the briefing) — it never interpolates a concrete angle
- * name (or any other free-form value) into the shell-command text, since an
- * angle name is only required to be a non-empty string and could otherwise
- * carry shell metacharacters into a copy-pasted command. The only literals it
- * interpolates are the unit budget's integer limits. It also states the
- * unit's own emitted `scope` (from dispatchUnitScope) as the exact `--scope`
- * value for the mandatory verify-fresh-review-context.mjs sentinel named in
- * the invariant prefix, verbatim — the reviewer never derives it from the
- * unit name, which for an auto-chunk unit would carry `:`/`+` that
- * VALID_SCOPE_RE rejects. The caller MUST pass a scope already validated
- * against VALID_SCOPE_RE — main validates the emitted scope before calling
- * this — so this function does not itself re-validate the scope shape, but
- * it DOES fail closed if `scope` is missing entirely (not a non-empty
- * string): omitting it would otherwise render the literal string `undefined`
- * into the `--scope` instruction handed to the reviewer, which would then be
- * silently wrong rather than caught.
+ * The unit context of a dispatch unit (ADR 2482): it NAMES the unit's angle(s), states the unit's own emitted `scope` (from
+ * dispatchUnitScope) and computed budget, any unit-scoped required read (a scoped evidence variant), the resolution scope of a
+ * base-merge round and each angle's resolved persona and focus prompt (`angleInstructions`, resolved by the emitter via
+ * resolveReviewerRole). The procedure, the bounded reviewer contract and the worker rules live in the review role template.
+ * Pure: generates no new unit/scope names. The caller MUST pass a scope already validated against VALID_SCOPE_RE, so this
+ * function does not re-validate the scope shape, but it DOES fail closed if `scope` is missing entirely (not a non-empty
+ * string): omitting it would otherwise render the literal string `undefined` into the unit context.
  * @param {{ name: string, angles: string[] }} unit
  * @param {string} scope this unit's emitted dispatchUnitScope value, already
  *   validated against VALID_SCOPE_RE by the caller
@@ -281,35 +231,31 @@ export function buildAngleNamingSuffix(unit, scope, angleInstructions = [], unit
   const header = single
     ? `## Your review angle: ${list}`
     : `## Your review angles (dispatch unit "${unit?.name}"): ${list}`;
-  const scopeLine = `Dispatch scope: pass \`--scope ${scope}\` verbatim to the mandatory \`verify-fresh-review-context.mjs\` sentinel named in the briefing prefix above — this is your dispatch unit's exact emitted scope, never composed from the unit name.${sameHeadRetry ? " This is a redispatch of an unfinished unit: also pass `--same-head-retry` to that check, so a sentinel left by a crashed earlier run of this unit at the same briefing is replaced (a rebuilt briefing still refuses and names retirement)." : ""}`;
-  const reads = unitReads.length > 0
-    ? `Unit required read. It REPLACES the shared \`evidence\` read of the prefix's \`## Required reads\` for this unit: read this scoped evidence IN FULL instead of the shared evidence file, and verify its sha256 before judgment. Every other prefix read still applies:\n${unitReads.map((read) => renderRequiredReadLine(read, process.cwd())).join("\n")}\n\n`
-    : "";
-  // resolution_delta (issue 3284): the merge hand-resolved these files, so review their resolution hunks, not the whole diff of the carried surface.
-  const resolutionCommand = resolutionMerges.map((m) => `git diff-tree --cc --no-ext-diff -p ${m}`).join("; ");
-  const resolutionScope = resolutionPaths.length > 0
-    ? `Resolution scope: this round re-reviews a base merge that hand-resolved conflicts. Review the resolution hunks of these files (${resolutionPaths.map((p) => JSON.stringify(p)).join(", ")}) first and report findings in them.${resolutionCommand ? ` The resolving merge commits are ${resolutionMerges.join(", ")}; read the resolution hunks with \`${resolutionCommand}\`. Findings outside those hunks are out of scope for the resolution files.` : ""}${fullReviewPaths.length > 0 ? ` Also review the PR hunks of these re-run files in full (${fullReviewPaths.map((p) => JSON.stringify(p)).join(", ")}); the resolution-hunk limit does not apply to them.` : ""} Widen only per the Widening rule below.\n\n`
-    : "";
-  const writeTool = "with the file-write tool (the `write` builtin, `Write` on Claude Code), never a shell write (redirect, heredoc, `tee`, or an inline script)";
-  const body = single
-    ? `Review this angle adversarially per your scoped angle-review mode, using the persona and focus prompt below. Write one findings artifact for this angle at its per-angle path ${writeTool}.`
-    : `Review EACH angle below adversarially per your scoped angle-review mode, using its persona and focus prompt. Write one findings artifact PER ANGLE at its per-angle path, each ${writeTool}, never one merged artifact for the unit.`;
+  // resolution_delta (issue 3284): the merge hand-resolved these files, so the unit reviews their resolution hunks, not the whole diff of the carried surface.
+  const jsonList = (items) => items.map((item) => JSON.stringify(item)).join(", ");
+  const unitContext = [
+    "## Unit context",
+    `Dispatch scope: \`${scope}\``,
+    `Budget: ${budget.maxModelTurns} model turns, ${budget.maxToolCalls} tool calls`,
+    ...(unitBound !== REVIEWER_UNIT_MAX_ANGLES ? [`Unit bound: ${unitBound}`] : []),
+    ...(sameHeadRetry ? ["Same-head retry: yes"] : []),
+    ...(resolutionPaths.length > 0 ? [`Resolution files: ${jsonList(resolutionPaths)}`, ...(resolutionMerges.length > 0 ? [`Resolution merges: ${resolutionMerges.join(", ")}`] : []), ...(fullReviewPaths.length > 0 ? [`Full-review files: ${jsonList(fullReviewPaths)}`] : [])] : []),
+    ...(unitReads.length > 0 ? ["Unit required read:", ...unitReads.map((read) => renderRequiredReadLine(read, process.cwd()))] : []),
+  ].join("\n");
   const instructions = angleInstructions
     .map(({ angle, persona, prompt }) => `### Angle: ${angle} (persona: ${persona})\n${prompt}`)
     .join("\n\n");
-  const prohibited = PROHIBITED_REVIEWER_OPERATIONS
-    .map((kind) => PROHIBITED_OPERATION_INSTRUCTIONS[kind] ?? `do not perform ${kind}`)
-    .join("; ");
-  const verifiedItemsLine = angles.some((angle) => VERIFIED_ITEMS_ANGLES.has(baseAngleName(String(angle).trim())))
-    ? `${REVIEWER_VERIFIED_ITEMS_INSTRUCTION}.\n`
-    : "";
-  const contract = `## Bounded reviewer contract
-Budget: at most ${budget.maxModelTurns} model turns and ${budget.maxToolCalls} tool calls for this unit, computed from the size of the diff blocks in this unit's scope (doc and unparsed-path blocks for a docs-only unit, every block otherwise), plus ${REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE.maxModelTurns} model turns and ${REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE.maxToolCalls} tool calls for each angle above ${REVIEWER_UNIT_MAX_ANGLES}, clamped at ${REVIEWER_UNIT_BUDGET_CAP.maxModelTurns} and ${REVIEWER_UNIT_BUDGET_CAP.maxToolCalls}.
-Scope: review ONLY the angle(s) named above — reviewing an unassigned angle is prohibited. The one exception: also apply the Secret leaks check of the review agent's Review Focus (a prefixless secret in the diff, or a secret value written to a log, a file or a workflow output); it is never an unassigned angle.
-Prohibited: ${prohibited}.
-Widening: ${REVIEWER_WIDENING_RULE}.
-${verifiedItemsLine}If you exceed this budget (more than ${budget.maxModelTurns} model turns or ${budget.maxToolCalls} tool calls) OR cannot finish reviewing every assigned angle within it, do NOT report clean — emit a durable blocked result via: dev-loops-run scripts/github/emit-reviewer-blocked.mjs --run <reviewed head sha> --head-sha <reviewed head sha> --angles <your assigned angles, comma-separated> --completed-angles <angles you finished> --model-turns <model turns you used> --tool-calls <tool calls you used> --max-model-turns ${budget.maxModelTurns} --max-tool-calls ${budget.maxToolCalls}${unitBound !== REVIEWER_UNIT_MAX_ANGLES ? ` --unit-bound ${unitBound}` : ""} --findings-dir <the per-angle findings directory named in the briefing prefix above>.`;
-  return `${templatePullRead}${header}\n\n${scopeLine}\n\n${renderOperatorFocusSection(operatorFocus)}${resolutionScope}${reads}${body}\n\n${instructions}\n\n${WORKER_RULE_BLOCK}\n\n${contract}\n`;
+  return `${templatePullRead}${header}\n\n${unitContext}\n\n${renderOperatorFocusSection(operatorFocus)}${instructions}\n`;
+}
+
+/** The template section keys a dispatch unit's context names (ADR 2482): each optional section of the review template prints only for a unit that needs it. */
+export function unitTemplateKeys({ angles = [], unitReads = [], resolutionPaths = [], sameHeadRetry = false }) {
+  return [
+    ...(sameHeadRetry ? ["same-head-retry"] : []),
+    ...(unitReads.length > 0 ? ["unit-read"] : []),
+    ...(resolutionPaths.length > 0 ? ["resolution-scope"] : []),
+    ...(angles.some((angle) => VERIFIED_ITEMS_ANGLES.has(baseAngleName(String(angle).trim()))) ? ["verified-items"] : []),
+  ];
 }
 
 /**
@@ -993,10 +939,12 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     const unitReads = resolveUnitScopedReads(artifact, angles);
     const budgetBasis = unitBudgetBasis(artifact, angles, diffBlocks, resolveClassifyRules(config));
     const budget = computeReviewerUnitBudget({ ...budgetBasis, angles: angles.length, unitBound });
+    // The stored template is the round's one file; each unit's context names the keyed sections it needs.
+    const unitTemplate = { ...roleTemplate, keys: unitTemplateKeys({ angles, unitReads, resolutionPaths: resolutionDeltaPaths, sameHeadRetry: retryEmitted.has(unit) }) };
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {
       await mkdir(path.dirname(suffixPath), { recursive: true });
-      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, angleInstructions, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(roleTemplate, `${roundId}-u${emitted.length}`)), "utf8");
+      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, angleInstructions, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(unitTemplate, `${roundId}-u${emitted.length}`)), "utf8");
     } catch (err) {
       return failAfterRetirement(err);
     }
@@ -1027,7 +975,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
     const workOrder = {
       role: "review",
-      roleTemplate,
+      roleTemplate: unitTemplate,
       target: { repo, pr },
       operation: "gate",
       roundIdentity: { gate, headSha, prefixSha256 },
@@ -1035,11 +983,18 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       configSha256,
       assignedAngles: angles,
       angleInstructions,
-      requiredReads: unitReads.length > 0 ? [...sharedReads.filter((read) => read.kind !== "evidence"), ...unitReads] : sharedReads,
+      requiredReads: (unitReads.length > 0 ? [...sharedReads.filter((read) => read.kind !== "evidence"), ...unitReads] : sharedReads).map((read) => ({ ...read, before: "review" })),
+      suggestedReads: [],
       outputRefs: angles.map((angle) => path.join(findingsDir, `${sanitizeScopeSegment(angle) || "angle"}.json`)),
-      executionRules: { budget, prohibited: PROHIBITED_REVIEWER_OPERATIONS, widening: REVIEWER_WIDENING_RULE },
+      executionRules: { budget, prohibited: PROHIBITED_REVIEWER_OPERATIONS },
       ...(operatorFocus ? { operatorFocus, ...operatorFocusDigestEntry(operatorFocus) } : {}),
     };
+    try {
+      assertContextReads("review", workOrder, process.cwd());
+    } catch (err) {
+      if (!(err instanceof WorkOrderRefusal)) throw err;
+      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}` }, false);
+    }
     // Pull transport (ADR 0106): the coordinator relays only this compact
     // envelope; the reviewer pulls and verifies its work order itself.
     const identity = {

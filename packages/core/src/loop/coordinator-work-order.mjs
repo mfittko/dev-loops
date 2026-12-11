@@ -39,6 +39,19 @@ export function changesFragmentGlob(target, specSource) {
 }
 
 /**
+ * The context of a fresh coordinator entry (ADR 2482): a target and no handoff envelope. The coordinator resolves state with
+ * `loop startup` itself (the fresh entry of its role template). Throws CoordinatorWorkOrderRefusal for a target that is not
+ * one repository with exactly one issue or pull request number.
+ */
+export function buildFreshCoordinatorWorkOrder({ repo, issue, pr } = {}) {
+  const positive = (n) => Number.isInteger(n) && n > 0;
+  if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs --repo <owner/name>");
+  if (positive(issue) === positive(pr)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs exactly one of --issue and --pr, each a positive integer");
+  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(positive(issue) ? { issue } : { pr }) }, ruleReferences: RULE_REFERENCES };
+  return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
+}
+
+/**
  * Build the coordinator work order and its digest. Throws CoordinatorWorkOrderRefusal
  * for an unknown input, an invalid envelope or an envelope carrying overrides.
  */

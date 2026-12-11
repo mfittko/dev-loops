@@ -9,8 +9,9 @@ import os from "node:os";
 import path from "node:path";
 import { test } from "bun:test";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
+import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
-  DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
+  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
 } from "../../scripts/github/_work-order-protocol.mjs";
 import { buildSourceTemplate, pinRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
 import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
@@ -226,11 +227,12 @@ test("a mode key selects exactly its keyed section; a section without a key alwa
 
 test("a template holds no run value; a changed source or rule text changes its digest and a changed checkout root does not (A2)", async () => {
   for (const role of Object.keys(emitters)) {
-    const { text } = roleTemplateBuilder(role)();
+    // The scan covers the template source and the worker rules, not the inlined text of the rules the source names.
+    const text = roleTemplateBuilder(role)().text.split("\n## Rules\n")[0];
     assert.doesNotMatch(text, /(?:^|[\s`"'(])\/(?:Users|home|private|var|tmp|opt|usr|etc|mnt|Volumes)\//m, `${role}: no absolute path`);
     assert.doesNotMatch(text, /\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b/, `${role}: no SHA`);
     assert.doesNotMatch(text, /(?:#|\bpr-|\bissue-|\bPR |\bissue )\d+/i, `${role}: no PR or issue number`);
-    assert.doesNotMatch(text, /refs\/heads\//, `${role}: no branch name`);
+    assert.doesNotMatch(text, /refs\/heads\/[\w.-]/, `${role}: no branch name`);
   }
   const build = async (root, { source = "Review the angles of the context.", rule = "the first text" } = {}) => {
     await mkdir(path.join(root, "skills/docs"), { recursive: true });
@@ -287,5 +289,18 @@ test("the installed package ships the role template sources, and no emitter outs
   for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs"]) {
     const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
     assert.doesNotMatch(source, /DISPATCH_ADAPTERS|buildDispatchPointer\(|\bpullReceiptPath\b|\btemplateReceiptPath\b|subagent_type:|AgentType\(/, file);
+    // No procedure string: the worker rule block and each moved procedure sentence render once, in the template (A1).
+    assert.doesNotMatch(source, /WORKER_RULE_BLOCK|Do these steps in this order|Bounded reviewer contract|Codex after-pull setup\n|After a successful pull, before reading|Treat the handoff|default context, not a ceiling|Dispose each cluster once|Review each angle|ONLY the angle/, file);
   }
+});
+
+test("the review template names the budget constants and prohibited operations the code defines, and the fixer template names the delivery wait (A1)", () => {
+  const review = readFileSync(path.join(REPO_ROOT, "agents/templates/review.md"), "utf8");
+  const fixer = readFileSync(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
+  assert.ok(review.includes(`plus ${REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE.maxModelTurns} model turns and ${REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE.maxToolCalls} tool calls for each angle above ${REVIEWER_UNIT_MAX_ANGLES}, clamped at ${REVIEWER_UNIT_BUDGET_CAP.maxModelTurns} and ${REVIEWER_UNIT_BUDGET_CAP.maxToolCalls}`));
+  const phrases = { poll_pr_state: "do not poll PR state", poll_ci_state: "do not poll CI state", poll_copilot_state: "do not poll Copilot state", network_status_probe: "do not invoke network status probes", rerun_validation: "do not rerun validation", inspect_orchestration_runtime: "do not inspect orchestration runtime internals", review_unassigned_angle: "do not review unassigned angles" };
+  assert.deepEqual(Object.keys(phrases), [...PROHIBITED_REVIEWER_OPERATIONS]);
+  for (const phrase of Object.values(phrases)) assert.ok(review.includes(phrase), phrase);
+  assert.ok(fixer.includes(`--timeout ${DELIVERY_WAIT_SECONDS}`));
+  assert.ok(fixer.includes("scripts/run-bun-test.mjs <file>"), "the fixer names the targeted test form");
 });

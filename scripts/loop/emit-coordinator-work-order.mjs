@@ -11,21 +11,23 @@ import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { fileURLToPath } from "node:url";
-import { buildCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
+import { buildCoordinatorWorkOrder, buildFreshCoordinatorWorkOrder } from "@dev-loops/core/loop/coordinator-work-order";
 import { assertConfigLoaded, loadDevLoopConfig, resolveConductorDispatch, resolveRoleModel } from "@dev-loops/core/config";
 import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-order-digest";
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
-import { pinRoleTemplate } from "../github/_role-template.mjs";
+import { WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
+import { assertContextReads, pinRoleTemplate } from "../github/_role-template.mjs";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n>) [--tmp-root <path>]
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
+A fresh entry (--entry fresh) has no startup output: its context holds the target and no handoff, and the role template tells the coordinator to run loop startup itself.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
 With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
@@ -43,8 +45,8 @@ A failure ignores --fields and --jq.
 Exit codes: 0 emitted, 1 refused or runtime failure, 2 invalid --jq/--fields usage on success output.`;
 
 // ref = coordinator:<owner/repo>#<issueOrPr>:<entry>:<12 hex of the digest>; executionIdentity = c<emit ms>-<8 hex>.
-const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(queue|direct):([0-9a-f]{12})$/;
-const ENTRIES = ["queue", "direct"];
+const COORDINATOR_REF_RE = /^coordinator:([^/\s#]+\/[^/\s#]+)#(\d+):(queue|direct|fresh):([0-9a-f]{12})$/;
+const ENTRIES = ["queue", "direct", "fresh"];
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
 const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
@@ -53,11 +55,7 @@ const orderPath = (dir, executionIdentity) => path.join(dir, `order-${executionI
 export function renderCoordinatorWorkOrder(workOrder, executionIdentity) {
   return `# Coordinator work order (ADR 0106)
 
-${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.
-
-${WORKER_RULE_BLOCK}
-
-\`\`\`json
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}\`\`\`json
 ${JSON.stringify(workOrder, null, 2)}
 \`\`\`
 `;
@@ -74,7 +72,7 @@ async function pinHandoffReads(paths) {
   return Promise.all(paths.map(async (rel) => {
     const bytes = await readFile(path.join(TOOLCHAIN_ROOT, rel)).catch(() => null);
     if (bytes === null) throw new WorkOrderRefusal("required_read_unreadable", `handoff required read ${rel} is not readable under the emitting toolchain ${TOOLCHAIN_ROOT}`);
-    return { kind: "handoff-read", path: rel, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true };
+    return { kind: "handoff-read", path: rel, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true, before: "coordinate" };
   }));
 }
 
@@ -92,14 +90,6 @@ function codexBootstrap(cwd) {
   const repositoryRoot = realpathSync(git("rev-parse", "--show-toplevel"));
   return {
     version: 1, toolchainRoot: TOOLCHAIN_ROOT, contracts,
-    instructions: [
-      "Qualify shasum with command -v shasum before verification; stop if unavailable.",
-      "Verify every required contract's fixed relative/absolute path and authoritative digest (exact lowercase SHA-256 hash) with shasum -a 256; stop on missing, unreadable, malformed or mismatched metadata/bytes. digest is semantic authority; never substitute an excluded sha256 field.",
-      "Then fully read all contracts in order (dev-loop role, Codex runtime setup, main-agent baseline) before scoped artifact writes, Git writes or targeted verification; this grants no Claude hooks or new authority.",
-      "Resolve handoff.requiredReads in order relative to toolchainRoot and fully read them; these reads have no individual byte-hash claim.",
-      "Check actual cwd and branch with git rev-parse --show-toplevel and git branch --show-current. cwd below records emission facts only; native dispatch has no cwd argument. Verify handoff.cwd and branch authority before continuation, use its valid isolated root as explicit cwd, and stop on invalid/conflicting/uncertain facts; never acquire a worktree from these facts.",
-      "Preserve handoff.nextAction, stopRules, allowedFiles, outputRefs and authority; record actual parent/child identities and CODEX_THREAD_ID or absence per Codex runtime setup. Report a precise blocker and stop when setup cannot be verified.",
-    ],
     cwd: { processCwd, repositoryRoot, branch: git("branch", "--show-current") },
   };
 }
@@ -159,14 +149,15 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
 registerWorkOrderRole("coordinator", {
   locate: locateCoordinatorUnit,
   validate: (order) => order.operation !== "coordinate" ? "coordinator work order operation must be coordinate"
-    : typeof order.handoff?.target !== "object" || typeof order.handoff?.nextAction !== "string" || !order.handoff.nextAction ? "coordinator work order has no handoff target and nextAction"
-      : null,
+    : order.entry === "fresh" ? (typeof order.target?.repo !== "string" ? "fresh coordinator work order names no target repo" : null)
+      : typeof order.handoff?.target !== "object" || typeof order.handoff?.nextAction !== "string" || !order.handoff.nextAction ? "coordinator work order has no handoff target and nextAction"
+        : null,
 });
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd() } = {}) {
   let values;
   const options = {
-    input: { type: "string" }, repo: { type: "string" }, "allowed-file": { type: "string", multiple: true },
+    input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
     harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
@@ -185,9 +176,11 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    if (!values.input) {
-      return fail("--input is required", USAGE);
+    const fresh = values.entry === "fresh";
+    if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
+      return fail(fresh ? "--entry fresh takes --harness and a target (--repo with --issue or --pr), and no --input or --allowed-file" : "--input is required", USAGE);
     }
+    if (!fresh && (values.issue || values.pr)) return fail("--issue and --pr apply only to --entry fresh", USAGE);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`);
@@ -195,11 +188,12 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
     const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
-    const envelope = await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
+    const asCount = (text) => (text === undefined ? undefined : /^[1-9]\d*$/.test(text) ? Number(text) : Number.NaN);
+    const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
-    const built = buildCoordinatorWorkOrder({
-      envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads),
-    });
+    const built = fresh
+      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr) })
+      : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
     let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };
@@ -213,7 +207,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new Error(`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`);
       }
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      workOrder = { ...workOrder, roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot }) };
+      const keys = [...(fresh ? ["entry:fresh"] : []), ...(values.harness === "codex" ? ["harness:codex"] : [])];
+      workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
+      assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));
       workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });
       const { workOrderRef, executionIdentity, dispatchPrompt, planPath } = unit;

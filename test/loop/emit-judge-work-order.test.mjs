@@ -6,7 +6,7 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, executionIndexPath, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, TEMPLATE_WORKER_RULES, buildDispatchPointer, executionIndexPath, filterTemplateSections, pullReceiptPath, pullWorkOrder, verifyPullReceipt, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { copilotBodyJudgePath } from "../../scripts/github/_copilot-body-disposition.mjs";
 import { buildGateContextPath, buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { renderPrBodyRead } from "../../scripts/github/write-gate-context.mjs";
@@ -28,19 +28,23 @@ const ghEnv = async (dir, body = "Declared scope: fix the finding.\n") => (await
 const pull = (plan, cwd, over = {}) => node("scripts/github/pull-work-order.mjs", [over.execution ?? plan.executionIdentity], cwd);
 const refusal = (result) => (assert.equal(result.status, 1, result.stderr), JSON.parse(result.stdout).refusal);
 const seed = (root, over = {}) => seedJudgeSources(root, { headSha: HEAD, ...over });
+// What the bound template pull prints for a context: the stored template without the keyed sections the context does not name.
+const templateText = async (workOrder) => filterTemplateSections(await readFile(workOrder.roleTemplate.path, "utf8"), workOrder.roleTemplate.keys);
 
-test("grounded optional discovery is delivered, root-bound and digest-bound", async () => {
+test("grounded optional discovery is delivered by the template, root-bound and digest-bound", async () => {
   await withDir(async (root) => {
     const sources = await seed(root);
     const plan = await emitJudgeWorkOrder(sources);
     const result = pull(plan, root);
     assert.equal(result.status, 0, result.stderr);
     const delivered = JSON.parse(await readFile(plan.planPath, "utf8")).workOrder;
-    assert.match(delivered.executionRules.widening, /GATE-EXEC-JUDGE-GROUNDED-DISCOVERY/);
-    for (const locator of ["executionRules.contract", "worktree:"]) assert.ok(delivered.executionRules.widening.includes(locator));
-    assert.ok(result.stdout.includes(`Widening: ${delivered.executionRules.widening}.\n`));
+    const template = await templateText(delivered);
+    assert.match(template, /Widening: required reads are the default context, not a ceiling\. `GATE-EXEC-JUDGE-GROUNDED-DISCOVERY` governs widening/);
+    for (const locator of ["executionRules.contract", "worktree:"]) assert.ok(template.includes(locator));
+    assert.equal(delivered.executionRules.widening, undefined);
+    assert.equal(result.stdout.includes("GATE-EXEC-JUDGE-GROUNDED-DISCOVERY"), false, "the context prints no procedure");
     const changed = structuredClone(delivered);
-    changed.executionRules.widening = "";
+    changed.roleTemplate.digest = `sha256:${"0".repeat(64)}`;
     assert.notEqual(workOrderDigest(changed), plan.workOrderDigest);
     await rm(path.join(root, sources.specFile));
     assert.equal(refusal(pull(plan, root)), "stale_dispatch");
@@ -61,7 +65,7 @@ test("grounded discovery uses the pinned reviewed worktree across pull cwd and r
     assert.ok(evidence.includes(`worktree: ${appRoot}\n`));
     assert.notEqual(appRoot, pullRoot);
     assert.notEqual(appRoot, path.dirname(path.join(artifactRoot, "tmp")));
-    assert.ok(result.workOrderText.includes(`Widening: ${plan.workOrder.executionRules.widening}`));
+    assert.ok((await templateText(plan.workOrder)).includes("the absolute worktree: line in the header block of the hash-bound evidence read"));
     await writeFile(evidenceRead.path, evidence.replace(appRoot, pullRoot));
     await assert.rejects(pullWorkOrder({ execution: plan.executionIdentity, cwd: pullRoot,
       tmpRoots: [path.join(artifactRoot, "tmp")], receiptTmpRoot: path.join(pullRoot, "tmp") }),
@@ -88,7 +92,7 @@ test("grounded discovery grounds a present optional candidate and never supplies
     await assert.rejects(readFile(path.join(root, "docs", "absent-optional.md"), "utf8"), { code: "ENOENT" });
     assert.ok(!plan.workOrder.requiredReads.some((read) => [present, absent].includes(read.path)));
     assert.ok(!result.workOrderText.includes("absent-optional.md"));
-    assert.match(result.workOrderText, /GATE-EXEC-JUDGE-GROUNDED-DISCOVERY/);
+    assert.match(await templateText(plan.workOrder), /GATE-EXEC-JUDGE-GROUNDED-DISCOVERY/);
   })));
 });
 
@@ -103,7 +107,7 @@ test("grounded discovery preserves the neutral and Claude judge tool boundaries"
 test("the work order states the judge's allowed search commands and the Read offset and limit (issue 3092)", async () => {
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder({ ...(await seed(root)), harness: "codex" });
-    const text = await readFile(plan.promptPath, "utf8");
+    const text = await templateText(plan.workOrder);
     assert.match(text, /Search with read-only `grep -n`, `rg -n`, `git show` and `git diff`/);
     assert.match(text, /`git diff` only as a range such as `origin\/main\.\.\.<headSha>` or two revisions/);
     assert.match(text, /glob characters only inside single quotes/);
@@ -117,20 +121,20 @@ test("the work order states the judge's allowed search commands and the Read off
   });
 });
 
-test("the judge work order carries the worker rule block for every harness (issue 3098)", async () => {
+test("the judge template carries the worker rule block for every harness (issue 3098)", async () => {
   await withDir(async (root) => {
     for (const harness of ["claude", "codex"]) {
-      const text = await readFile((await emitJudgeWorkOrder({ ...(await seed(root)), harness })).promptPath, "utf8");
-      assert.ok(text.includes(WORKER_RULE_BLOCK), harness);
-      // The block yields to a command the order spells out, so the bare check line stays beside it.
-      assert.ok(text.includes("Validate with: `dev-loops-run scripts/loop/check-judge-decision.mjs --file "), harness);
+      const text = await templateText((await emitJudgeWorkOrder({ ...(await seed(root)), harness })).workOrder);
+      assert.ok(text.includes(TEMPLATE_WORKER_RULES), harness);
+      // The block yields to a command the template spells out, so the bare check line stays beside it.
+      assert.ok(text.includes("Validate with: `dev-loops-run scripts/loop/check-judge-decision.mjs --file <outputRefs[1]>`"), harness);
     }
   });
 });
 
 test("the work-order search line names both harnesses (issue 3092, #1086)", async () => {
   await withDir(async (root) => {
-    const text = await readFile((await emitJudgeWorkOrder(await seed(root))).promptPath, "utf8");
+    const text = await templateText((await emitJudgeWorkOrder(await seed(root))).workOrder);
     assert.match(text, /On Claude Code, Bash search/);
     assert.match(text, /On Pi, use the native read, grep and find tools/);
   });
@@ -164,10 +168,11 @@ test("Codex bootstrap precedes every pinned read and binds contracts to the emit
     const plan = await emitJudgeWorkOrder({ ...(await seed(root)), harness: "codex" });
     const result = pull(plan, root);
     assert.equal(result.status, 0, result.stderr);
-    const setup = result.stdout.indexOf("## Codex after-pull setup");
-    assert.ok(setup >= 0 && setup < result.stdout.indexOf("Read every `required`"));
-    assert.match(result.stdout, /command -v shasum/);
-    assert.match(result.stdout, /No inline Python or Node/);
+    const template = await templateText(plan.workOrder);
+    const setup = template.indexOf("## Codex after-pull setup");
+    assert.ok(setup >= 0 && setup < template.indexOf("Read every `required`"));
+    assert.match(template, /command -v shasum/);
+    assert.match(template, /No inline Python or Node/);
     assert.equal(plan.workOrder.executionRules.contract, path.resolve("agents/judge.agent.md"));
     for (const contract of plan.workOrder.contracts) {
       assert.equal(contract.digest, createHash("sha256").update(await readFile(path.resolve(contract.path))).digest("hex"));
@@ -489,7 +494,7 @@ test("the work order carries the round and the medium fix window as judge inputs
     const plan = await emitJudgeWorkOrder({ ...sources, round: 4 });
     assert.equal(plan.workOrder.round, 4);
     assert.equal(plan.workOrder.mediumFixWindow, 3);
-    const text = await readFile(plan.promptPath, "utf8");
+    const text = await templateText(plan.workOrder);
     assert.match(text, /Dispose each cluster once/);
     assert.match(text, /No rule defers a finding from severity or round alone/);
     assert.match(text, /GATE-EXEC-LOW-ROUND-FLOOR/);
@@ -534,7 +539,7 @@ test("the work order gives the judge the closed prior rounds' act items with fil
       { file: "src/a.mjs", line: 12, title: "Guard is missing" },
     ]);
     assert.equal(plan.workOrder.round, 2);
-    assert.match(await readFile(plan.promptPath, "utf8"), /set `resurfaces` on its disposition/);
+    assert.match(await templateText(plan.workOrder), /set `resurfaces` on its disposition/);
   });
 });
 
@@ -590,7 +595,7 @@ test("GATE-EXEC-COPILOT-BODY-TO-JUDGE: the detector's derived file is pinned wit
     await writeFile(derived, JSON.stringify({ angle: "copilot-body", findings: [{ severity: "medium", summary: "s", recommendation: "r" }] }));
     const plan = await emitJudgeWorkOrder(sources);
     assert.equal(plan.workOrder.requiredReads.find((read) => read.kind === "copilot-body-feedback")?.path, derived);
-    assert.match(await readFile(plan.promptPath, "utf8"), /A `copilot-body-feedback` read holds a Copilot review body/);
+    assert.match(await templateText(plan.workOrder), /has a `copilot-body-feedback` read, it holds a Copilot review body/);
   });
 });
 
@@ -645,12 +650,11 @@ test("operator focus: the round renders before the required reads and is pinned;
     const plain = await emitJudgeWorkOrder({ ...sources, roundId });
     const plainText = await readFile(plain.promptPath, "utf8");
     assert.ok(!plainText.includes("Operator focus") && !("operatorFocus" in plain.workOrder));
-    // Absent focus leaves the worker rule block (after the Widening line) followed directly by one blank line and the required reads.
-    assert.match(plainText, /\nWidening: [^\n]*\n\n## Worker rules\n/);
-    assert.ok(plainText.includes(`${WORKER_RULE_BLOCK}\n\n## Required reads\n`));
+    // Absent focus leaves the first required read followed directly by one blank line and the work order.
+    assert.match(plainText, /once and follow the role template it prints together with this context\.\n\n## Work order\n/);
     const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000001-bbbbbbbb" });
     const text = await readFile(plan.promptPath, "utf8");
-    assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Required reads"));
+    assert.ok(text.indexOf("## Operator focus") > 0 && text.indexOf("## Operator focus") < text.indexOf("## Work order"));
     assert.match(text, /Round: Round 8: no churn on docs lows/);
     // The two emits use different roundIds, so a digest inequality is vacuous; assert the pinned content.
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: no churn on docs lows" });
@@ -675,7 +679,7 @@ test("3577: the work order lists the operator-deferred and operator-rejected fin
     const plan = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000010-aaaaaaaa" });
     assert.deepEqual(plan.workOrder.operatorDeferred, ["aa", "bb"]);
     assert.deepEqual(plan.workOrder.operatorRejected, ["cc"]);
-    assert.match(await readFile(plan.promptPath, "utf8"), /or the same defect in other words\), set `resurfaces`/);
+    assert.match(await templateText(plan.workOrder), /or the same defect in other words\), set `resurfaces`/);
     await writeFile(focusFile, JSON.stringify({ items: [{ fingerprint: "dd", decision: "d" }] }));
     const noDecision = await emitJudgeWorkOrder({ ...sources, operatorFocusFile: focusFile, roundId: "j1790000000011-bbbbbbbb" });
     const noFocus = await emitJudgeWorkOrder({ ...sources, roundId: "j1790000000012-cccccccc" });
@@ -751,7 +755,7 @@ test("a PR body Non-goals reopen line puts the slice-linkage sentence and issue 
     assert.match(plan.workOrder.sliceLinkage, /^SPEC-SLICE-PR-KEEPS-CLOSING-REF: a slice PR that closes its issue keeps its closing reference/);
     assert.deepEqual(plan.workOrder.sliceLinkageIssues, [2883]);
     const text = await readFile(plan.promptPath, "utf8");
-    assert.match(text, /## Slice linkage\n\nThe `sliceLinkage` and `sliceLinkageIssues` fields in the work order JSON below state the rule\./);
+    assert.match(await templateText(plan.workOrder), /When your execution context has a `sliceLinkage` field, the `sliceLinkage` and `sliceLinkageIssues` fields state the rule\./);
     assert.equal(text.split(plan.workOrder.sliceLinkage).length - 1, 1, "the sentence is stated once, in the JSON");
     assert.equal((await armedBy(root, sources, "Closes #2883\n\n## Non-goals\n\n- no build changes\n")).sliceLinkage, undefined);
   });
@@ -867,8 +871,8 @@ test("2678: the work order carries outputSchemas and a verdict built from them v
 test("2678: the Judgment section leaves the digest check to the pull", async () => {
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder({ ...(await seed(root)), harness: "codex" });
-    const result = pull(plan, root);
-    const judgment = result.stdout.slice(result.stdout.indexOf("## Judgment"), result.stdout.indexOf("## Required reads"));
+    const template = await templateText(plan.workOrder);
+    const judgment = template.slice(template.indexOf("## Judgment"), template.indexOf("\n## Rules\n"));
     assert.doesNotMatch(judgment, /sha256 differs/);
     assert.match(judgment, /pull refusal, so Pi and Claude judges compute no digest of a required read/);
     assert.match(judgment, /the Codex after-pull setup above still governs Codex/);
@@ -885,8 +889,8 @@ test("issue 3080 AC11: the work order stamps copilotBodyClusterId as the finding
     await writeFile(derived, JSON.stringify({ angle: "copilot-body", findings: [{ severity: "medium", summary: "s", recommendation: "r" }] }));
     const plan = await emitJudgeWorkOrder(sources);
     assert.equal(plan.workOrder.copilotBodyClusterId, 2);
-    const text = await readFile(plan.promptPath, "utf8");
-    assert.match(text, /It is cluster 2 of this round: you MUST dispose it with a disposition whose `index` is 2/);
+    const text = await templateText(plan.workOrder);
+    assert.match(text, /It is the cluster numbered `copilotBodyClusterId` of your execution context: you MUST dispose it with a disposition whose `index` is that number/);
     assert.match(text, /Leave it out of the spec-authority verdict: that verdict covers the findings you read only, and a decision at that index is dropped/);
     assert.ok(!text.includes("note it in the scopeDrift rationale"));
     await writeFile(path.join(root, sources.findingsFile), JSON.stringify({ overallVerdict: "clean", findings: [] }));
@@ -942,9 +946,9 @@ const renderedJson = (text) => JSON.parse(/```json\n([\s\S]*?)\n```\n$/.exec(tex
 test("issue 3093 AC1: the work order names the checker command, the outputRef it validates and the success output", async () => {
   await withDir(async (root) => {
     const plan = await emitJudgeWorkOrder(await seed(root));
-    const text = await readFile(plan.promptPath, "utf8");
-    const specRef = plan.workOrder.outputRefs.find((ref) => ref.endsWith("spec-authority-verdict.json"));
-    assert.ok(text.includes(`Validate with: \`dev-loops-run scripts/loop/check-judge-decision.mjs --file ${specRef}\``));
+    const text = await templateText(plan.workOrder);
+    assert.ok(plan.workOrder.outputRefs[1].endsWith("spec-authority-verdict.json"));
+    assert.ok(text.includes("Validate with: `dev-loops-run scripts/loop/check-judge-decision.mjs --file <outputRefs[1]>`"));
     assert.ok(text.includes('prints `{"ok":true,"checked":N}` on success'));
     assert.match(text, /validates the spec-authority verdict only/);
   });
@@ -997,22 +1001,18 @@ test("issue 3093 AC5: the Codex setup paragraph is omitted for Claude and Pi and
   await withDir(async (root) => {
     const sources = await seed(root);
     for (const harness of ["claude", "pi"]) {
-      const text = await readFile((await emitJudgeWorkOrder({ ...sources, harness })).promptPath, "utf8");
+      const text = await templateText((await emitJudgeWorkOrder({ ...sources, harness })).workOrder);
       assert.doesNotMatch(text, /## Codex after-pull setup|command -v shasum|shasum -a 256/);
       assert.match(text, /## Output schemas/);
     }
-    // A legacy work order without a harness field keeps the paragraph (fail safe).
-    const { workOrder } = await emitJudgeWorkOrder({ ...sources, harness: "pi" });
-    const { harness: _dropped, ...legacy } = workOrder;
-    assert.match(renderWorkOrder(legacy), /## Codex after-pull setup/);
-    const codexText = await readFile((await emitJudgeWorkOrder({ ...sources, harness: "codex" })).promptPath, "utf8");
+    const codexText = await templateText((await emitJudgeWorkOrder({ ...sources, harness: "codex" })).workOrder);
     assert.match(codexText, /## Codex after-pull setup[\s\S]*command -v shasum[\s\S]*## Output schemas/);
     assert.match(codexText, /the Codex after-pull setup above still governs Codex/);
     assert.match(codexText, /replace their specDigest, headSha, contentDigest, index and checkedCriteria/);
     // No flag: the harness resolves from the environment (finding 1).
-    const claudeEnv = await readFile((await emitJudgeWorkOrder({ ...sources, env: { CLAUDECODE: "1" } })).promptPath, "utf8");
-    assert.doesNotMatch(claudeEnv, /Codex after-pull setup/);
-    const codexEnv = await readFile((await emitJudgeWorkOrder({ ...sources, env: { CODEX_THREAD_ID: "t-1" } })).promptPath, "utf8");
+    const claudeEnv = await templateText((await emitJudgeWorkOrder({ ...sources, env: { CLAUDECODE: "1" } })).workOrder);
+    assert.doesNotMatch(claudeEnv, /## Codex after-pull setup/);
+    const codexEnv = await templateText((await emitJudgeWorkOrder({ ...sources, env: { CODEX_THREAD_ID: "t-1" } })).workOrder);
     assert.match(codexEnv, /## Codex after-pull setup/);
     await assert.rejects(emitJudgeWorkOrder({ ...sources, harness: "emacs" }), /--harness must be claude, pi or codex/);
   });

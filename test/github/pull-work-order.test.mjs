@@ -60,8 +60,9 @@ test("pull returns exactly the emitted work order, carrying the widening rule, a
     const result = pull(unit, root);
     assert.equal(result.status, 0, result.stdout + result.stderr);
     assert.equal(result.stdout, await readFile(unit.promptPath, "utf8"));
-    assert.match(result.stdout, /Widening: .*MAY read further code, spec, contracts or prior findings.*`contextWidened`/);
-    assert.match(unit.workOrder.executionRules.widening, /contextWidened/);
+    assert.equal(result.stdout.includes("Widening:"), false, "the context prints no procedure");
+    assert.match(await readFile(unit.workOrder.roleTemplate.path, "utf8"), /Widening: required reads are the default context, not a ceiling\. You MAY read further code, spec, contracts or prior findings.*`contextWidened`/);
+    assert.equal(unit.workOrder.executionRules.widening, undefined);
     const receipt = JSON.parse(await readFile(pullReceiptPath(path.join(root, "tmp"), unit.workOrderRef), "utf8"));
     assert.deepEqual(
       { ...receipt, pulledAt: undefined },
@@ -182,9 +183,9 @@ test("semantic mutation refuses as semantic_identity_mismatch; a materialization
     await rm(unit.promptPath);
     assert.equal(refusal(pull(unit, root)).refusal, "local_materialization_integrity_failure");
     assert.equal(refusal(pullShort(unit.executionIdentity, root)).refusal, "local_materialization_integrity_failure");
-    // A self-consistent work order without the widening rule fails the review adapter.
+    // A self-consistent work order without assigned angles fails the review adapter.
     const [invalid] = plan.units;
-    delete invalid.workOrder.executionRules.widening;
+    invalid.workOrder.assignedAngles = [];
     invalid.workOrderDigest = workOrderDigest(invalid.workOrder);
     await writeFile(planPath, JSON.stringify(plan), "utf8");
     const entry = JSON.parse(await readFile(indexPath(root, unit), "utf8"));
@@ -595,9 +596,8 @@ test("historical judge pull delegates to the index-owning new renderer and its p
       const pulled = spawnSync("node", [path.join(old, "scripts/github/pull-work-order.mjs"), plan.executionIdentity], { cwd: old, encoding: "utf8", env: { ...process.env, NODE_V8_COVERAGE: coverage } });
       assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
       assert.equal(pulled.stdout, await readFile(plan.promptPath, "utf8"));
-      assert.ok(pulled.stdout.includes("## Codex after-pull setup"));
+      assert.deepEqual(plan.workOrder.roleTemplate.keys, ["harness:codex"], "the Codex setup section moved into the template");
       assert.equal(process.cwd(), checkout, "delegation never changes the judge's native cwd");
-      assert.ok(pulled.stdout.includes(`Widening: ${plan.workOrder.executionRules.widening}`));
       const evidence = plan.workOrder.requiredReads.find((read) => read.kind === "evidence");
       assert.ok((await readFile(evidence.path, "utf8")).includes(`worktree: ${current}\n`));
       const loaded = (await Promise.all((await readdir(coverage)).map(async (file) => JSON.parse(await readFile(path.join(coverage, file), "utf8")).result.map((entry) => entry.url)))).flat();
