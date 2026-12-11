@@ -6,7 +6,7 @@ Accepted — 2026-09-07 ([issue #2017](https://github.com/mfittko/dev-loops/issu
 
 Amends the eligibility half of [0030](./0030-angle-carry-forward-fail-closed.md): it keeps that decision's fail-closed seam and surface-mapping model unchanged and only widens which prior verdict may be carried, from clean-only to `clean` or `findings_present`.
 
-Amended by [3947](./3947-carry-forward-clean-angles-only.md): only a `clean` angle carries forward again, and the findings-carry plumbing is gone.
+Amended by [3959](./3959-carry-forward-clean-angles-only.md): only a `clean` angle carries forward again, and the findings-carry plumbing is gone.
 
 ## Context
 

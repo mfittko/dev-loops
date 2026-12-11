@@ -1171,7 +1171,7 @@ test("CLI leaves NO marker on a prior-log INTEGRITY failure (corrupt ledger is n
   }
 });
 
-test("CLI re-runs a findings-present code angle on a narrow doc-only delta and carries only the clean one (issue #2251 AC4, ADR 3947)", async () => {
+test("CLI re-runs a findings-present code angle on a narrow doc-only delta and carries only the clean one (issue #2251 AC4, ADR 3959)", async () => {
   const finding = { angle: "correctness", severity: "high", summary: "open defect", recommendation: "fix" };
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     mandatoryAngles: [],
@@ -1251,10 +1251,10 @@ test("carrying exempts the CARRIED entry from the reviewer-pairing floor, and no
   );
 });
 
-// ADR 3947: an angle with a prior finding re-runs even when the delta provably does not touch
+// ADR 3959: an angle with a prior finding re-runs even when the delta provably does not touch
 // its declared review surface ("coverage" maps to the test/code surface, so a docs-only delta
 // never touches it); only the clean angle of the same round carries.
-test("buildCarryForwardPlan re-runs a findings-present angle when the delta does not touch its surface and carries the clean one (ADR 3947)", () => {
+test("buildCarryForwardPlan re-runs a findings-present angle when the delta does not touch its surface and carries the clean one (ADR 3959)", () => {
   const plan = buildCarryForwardPlan({
     log: {
       headSha: "aaaaaaa",
@@ -1345,7 +1345,7 @@ test("a prior finding attributes to its angle case-insensitively and re-runs it"
   assert.ok(plan.mustRerun.some((m) => m.angle === "coverage"));
 });
 
-// ADR 3947: a findings log written before the upgrade records carriedVerdict "findings_present" on a
+// ADR 3959: a findings log written before the upgrade records carriedVerdict "findings_present" on a
 // carried row. It still reads, and the next round re-runs that angle.
 test("a pre-upgrade findings log with carriedVerdict findings_present still reads and its angle re-runs", () => {
   const plan = buildCarryForwardPlan({

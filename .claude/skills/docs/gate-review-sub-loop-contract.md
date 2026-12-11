@@ -99,7 +99,7 @@ run the carry-forward decision procedure by default. Carry a prior `clean`
 angle ONLY when the delta provably leaves its review surface
 untouched and every guard below passes. An angle with any recorded finding
 (`findings_present`) never carries, on a fix push or a `partial_carry` or
-`resolution_delta` base merge alike: it re-runs at the new head and re-checks its findings there (ADR 3947, amends ADR 0064). A validated `partial_carry` or `resolution_delta` record from `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` replaces the delta with its `rerunPaths`. Without proof, `carryForward` remains false.
+`resolution_delta` base merge alike: it re-runs at the new head and re-checks its findings there (ADR 3959, amends ADR 0064). A validated `partial_carry` or `resolution_delta` record from `GATE-EXEC-BASE-MERGE-VERDICT-CARRY` replaces the delta with its `rerunPaths`. Without proof, `carryForward` remains false.
 Dispatch the current resolved set minus proven carries; touched, mandatory/always-run
 and findings-bearing angles re-run. No prior head, an ineligible prior-log verdict
 or any whole-plan refusal means full re-dispatch. Context-builder and consolidation

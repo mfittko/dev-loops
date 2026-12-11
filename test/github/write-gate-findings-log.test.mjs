@@ -1488,7 +1488,7 @@ test("parseProvenanceJson rejects a malformed carriedFromHead (not a hex SHA)", 
   );
 });
 
-// ADR 3947: only a clean angle carries, so carriedVerdict accepts "clean" and nothing else.
+// ADR 3959: only a clean angle carries, so carriedVerdict accepts "clean" and nothing else.
 test("parseProvenanceJson rejects a findings_present carried angle (carriedVerdict)", () => {
   assert.throws(
     () => parseProvenanceJson(JSON.stringify({

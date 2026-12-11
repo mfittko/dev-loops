@@ -2057,7 +2057,7 @@ test("consolidateGateFanin upserts a carriedFromHead-marked clean entry for ever
 });
 
 // ---------------------------------------------------------------------------
-// ADR 3947: only a clean angle carries. A plan entry that carries a
+// ADR 3959: only a clean angle carries. A plan entry that carries a
 // findings_present verdict or findings is refused, so the round re-runs it.
 // ---------------------------------------------------------------------------
 
