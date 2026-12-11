@@ -4,7 +4,9 @@
 
 Accepted, 2026-12-11 ([issue 3783](https://github.com/mfittko/dev-loops/issues/3783)).
 
-Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md), [ADR 0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md), [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md), [ADR 0263](./0263-runtime-pin-size-accounting.md) and [ADR 0212](./0212-lightweight-startup-uses-shared-light-mode-cap.md) and [ADR 0281](./0281-regrill-on-spec-change.md) for the rule that every counted comment forces a re-grill. Every other decision of these records stays in force. Removing the waiver flags follows ADR 0015 (no bypass flags on helper CLIs).
+Amended by [3962](./3962-loop-comment-marker.md): slice B1 is recorded there.
+
+Amends [ADR 0154](./0154-pr-create-refuses-oversize-before-creation.md), [ADR 0293](./0293-spike-pr-skips-the-pre-creation-size-refusal.md), [ADR 3210](./3210-stand-in-delivery-path-tier-and-t3-thresholds.md), [ADR 0263](./0263-runtime-pin-size-accounting.md) and [ADR 0212](./0212-lightweight-startup-uses-shared-light-mode-cap.md). Every other decision of these records stays in force. Removing the waiver flags follows ADR 0015 (no bypass flags on helper CLIs).
 
 ## Context
 
@@ -22,7 +24,6 @@ Source: [issue 3783](https://github.com/mfittko/dev-loops/issues/3783), slice A.
 6. `LOCAL-DEV-SIZE-STOP` is a growth stop with no LOC number: the developer stops and hands back when the change touches files outside the planned phase or delivers outcomes beyond it. `PRE-PR-SIZE-CHECK` drops the developer's size run.
 7. The stand-in gate plan reads the class of each slice from `Class per slice` alone, and the `Size per class` field leaves the required list (amends ADR 3210).
 8. `gates.size.planningBand.minLoc` still loads and its description says it has no effect.
-9. Slice B1: `comment-issue.mjs` prepends the loop comment marker unless the first non-empty line already opens with a dev-loops marker or is the grill results heading. The detector `detectSpecChangedSinceGrill` is unchanged and already exempts the marker. This amends the ADR 0281 consequence that every counted comment, including a milestone-move note, forces a re-grill, for comments posted through `comment-issue.mjs`. A comment a human types and a body edit still count.
 
 ## Rejected alternatives
 
@@ -32,4 +33,4 @@ Source: [issue 3783](https://github.com/mfittko/dev-loops/issues/3783), slice A.
 
 ## Consequences
 
-A coherent change of any size passes planning, `pr create` and the ready flip, and merges only with a fresh head-pinned operator approval. The operator sees the gate evidence before approving and can ask for a smaller phase. A gate deferral or follow-up note appended to an issue through `comment-issue.mjs` no longer sends that issue back to the grill, and the release retro decides to file, fold or drop it. Later slices of issue 3783 extend this record.
+A coherent change of any size passes planning, `pr create` and the ready flip, and merges only with a fresh head-pinned operator approval. The operator sees the gate evidence before approving and can ask for a smaller phase. Later slices of issue 3783 extend this record.
