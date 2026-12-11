@@ -505,7 +505,7 @@ function expectSkipped(launcher, dir, tree) {
   const r = runLauncher(launcher, ["--repo-root", tree, "scripts/probe.mjs"], dir);
   assert.equal(r.status, 0, r.stderr);
   assert.match(r.stdout, /^FROM_INSTALLED /);
-  assert.ok(r.stderr.includes(`skipping ${realpathSync(tree)}${SKIP_REASON}`), r.stderr);
+  assert.ok(r.stderr.includes(`skipping ${JSON.stringify(realpathSync(tree))}${SKIP_REASON}`), r.stderr);
 }
 
 function withInstalledLauncher(fn) {
@@ -530,7 +530,7 @@ test("trust rule: a linked worktree of another repository that imitates a checko
     const [label, cwd] = r.stdout.trim().split(" ");
     assert.equal(label, "FROM_INSTALLED");
     assert.equal(realpathSync(cwd), realpathSync(wt));
-    assert.ok(r.stderr.includes(`skipping ${realpathSync(wt)}${SKIP_REASON}`), r.stderr);
+    assert.ok(r.stderr.includes(`skipping ${JSON.stringify(realpathSync(wt))}${SKIP_REASON}`), r.stderr);
   });
 });
 
@@ -542,7 +542,7 @@ test("trust rule: an imitating subdirectory of a worktree of another repository 
     const r = runLauncher(launcher, ["--repo-root", sub, "scripts/probe.mjs"], dir);
     assert.equal(r.status, 0, r.stderr);
     assert.match(r.stdout, /^FROM_INSTALLED /);
-    assert.match(r.stderr, /skipping .*sub:/);
+    assert.match(r.stderr, /skipping ".*sub":/);
   });
 });
 
@@ -558,7 +558,16 @@ test("trust rule: an imitating subdirectory of a linked worktree of a dev-loops 
     const [label, cwd] = r.stdout.trim().split(" ");
     assert.equal(label, "FROM_TREE");
     assert.equal(realpathSync(cwd), realpathSync(sub));
-    assert.match(r.stderr, /skipping .*sub:/);
+    assert.match(r.stderr, /skipping ".*sub":/);
+  });
+});
+
+test("trust rule: a skipped directory whose name holds a newline prints as one quoted stderr line", () => {
+  withInstalledLauncher((dir, launcher) => {
+    const tree = path.join(dir, "one\ntwo");
+    writeImitation(tree);
+    expectSkipped(launcher, dir, tree);
+    assert.equal(runLauncher(launcher, ["--repo-root", tree, "scripts/probe.mjs"], dir).stderr.trimEnd().split("\n").length, 1);
   });
 });
 
