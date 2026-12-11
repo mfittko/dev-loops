@@ -221,10 +221,10 @@ models:
   tiers:
     low:
       claude: sonnet
-      pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash
+      pi: openai-codex/gpt-6.2-sol
     high:
       claude: opus
-      pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017
+      pi: openai-codex/gpt-6.2-astra
     pre-pr-strong:
       claude: opus
       pi: baseten/deepseek-ai/DeepSeek-V4.1-Flash-1017
