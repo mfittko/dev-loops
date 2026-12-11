@@ -14607,7 +14607,7 @@ test("human mode: a question the judge moved from act to defer is listed with th
 });
 
 test("human mode: the rejected group lists every finding with its judge reason in the collapsed block only", async () => {
-  // The question counts as visible by severity, so it takes the body-only track instead of the fold.
+  // The rejected question goes into the collapsed block with the other rejected findings, not into the visible part.
   const rejectedQuestion = humanAt({ severity: "question", summary: "Is the cache needed here?", judgeDisposition: "reject", judgeReason: "not for this change" });
   const rejected = [...["The name is odd.", "The loop is slow.", "The import is unused."].map((summary) => humanAt({ summary, judgeDisposition: "reject", judgeReason: "not for this change" })), rejectedQuestion];
   const findings = [humanAt({ severity: "high", summary: "The query skips the limit.", judgeDisposition: "act" }), ...rejected];
