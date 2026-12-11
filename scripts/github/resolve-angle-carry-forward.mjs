@@ -3,22 +3,18 @@
  * resolve-angle-carry-forward.mjs — the gate carry-forward decision CLI.
  *
  * Given a PRIOR gate findings-log (verdict `clean` or `findings_present`, at
- * head A) and the delta A..B, decide per angle whether its prior verdict may
- * be CARRIED FORWARD to head B or the angle MUST re-run. A `findings_present`
- * angle whose surface the delta provably did not touch carries
- * forward WITH its prior open findings unchanged: carry-forward only skips
- * re-running a reviewer, it never converts an open finding into an approval.
+ * head A) and the delta A..B, decide per angle whether its prior clean verdict
+ * may be CARRIED FORWARD to head B or the angle MUST re-run. An angle with any
+ * recorded finding always re-runs and re-checks its findings at the new head.
  * The decision itself is the pure, fail-closed
  * `resolveAngleCarryForward`/`angleReviewSurface` seam in
  * @dev-loops/core/loop/gate-carry-forward; this CLI supplies its inputs and
  * shapes the output for the fan-out orchestrator (skip re-fanning carried
  * angles; write carried provenance pointing at the PRIOR head's reviewer).
  *
- * FAIL-CLOSED: only `clean`/`findings_present` prior verdicts can carry
- * forward; any uncertainty (other verdict, empty/unclassifiable delta,
- * unmapped angle, always-run angle, or an AMBIGUOUS angle attribution — a
- * finding matching more than one provenance.perAngle row) resolves to
- * must-re-run. See skills/docs/gate-review-sub-loop-contract.md.
+ * FAIL-CLOSED: only a `clean` prior angle verdict can carry forward; any
+ * uncertainty (other verdict, empty/unclassifiable delta, unmapped angle,
+ * always-run angle) resolves to must-re-run. See skills/docs/gate-review-sub-loop-contract.md.
  *
  * Also emits a Copilot convergence-carry-forward decision (AC2): whether a
  * post-convergence head bump is a pure doc/prose bump, so it need not force a
@@ -67,10 +63,9 @@ import {
 import { loadCommentTrustConfigOrExit } from "./_comment-trust-config.mjs";
 
 const USAGE = `Usage: resolve-angle-carry-forward.mjs --repo <owner/name> --pr <number> --gate <draft_gate|pre_approval_gate> --prev-head <sha> --head-sha <sha> [--tmp-root <path>] [--rerun-angle <angle>]...
-Decide, per angle, whether a prior gate verdict (clean OR findings_present, recorded
-at --prev-head) may be carried forward to the current head, using the fail-closed
-delta<->review-surface rule. A carried findings_present angle also carries its prior
-open findings, unchanged (issue #2017) — the gate still blocks on them.
+Decide, per angle, whether a prior clean angle verdict (recorded at --prev-head) may be
+carried forward to the current head, using the fail-closed delta<->review-surface rule.
+An angle with recorded findings always re-runs.
 Required:
   --repo <owner/name>
   --pr <number>
@@ -204,12 +199,8 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
  * prior verdict to reuse. Carried angles are annotated with the prior head's
  * reviewer identity (every recorded reviewer/dispatchId/model field from the
  * log's provenance) and `carriedFromHead` so the caller can write honest,
- * non-fabricated carried provenance. A carried angle whose prior verdict was
- * findings_present ALSO carries `prevVerdict: "findings_present"` and its
- * prior open `findings` — the caller must write these findings
- * through unchanged, never dropped and never converted into a pass, so the
- * gate still blocks on them exactly as if freshly reviewed. A carried clean
- * angle carries `prevVerdict: "clean"` and an empty `findings` array.
+ * non-fabricated carried provenance. Only a clean angle carries: an angle
+ * with any recorded finding re-runs (GATE-EXEC-ANGLE-CARRY-FORWARD).
  *
  * @param {object} input
  * @param {object|null} input.log — the prior findings-log JSON (verdict must be
@@ -228,7 +219,7 @@ export function parseResolveAngleCarryForwardCliArgs(argv) {
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [input.rules] — repository `classify` rules from resolveClassifyRules
  * @param {string[]} [input.freshAngles] — the angles this head resolves (the context builder's resolution: live gate:full label, size budget, base diff); one with no prior row is a re-run member of its base unit
  * @param {string[][]} [input.baseUnits] — the base units over the set the writer will see (the head-resolved and always-re-run angles plus the prior angles that carry; the writer's `resolveFanoutGroups` derivation, see {@link planOverWriterUnits}); a carried angle whose unit has a re-run member re-runs with reason `base_unit_rerun`
- * @returns {{ prevHead: string, carried: Array<{angle: string, carriedFromHead: string, reviewer?: string, dispatchId?: string, model?: string, prevVerdict: "clean"|"findings_present", findings: Array<object>, reason: string}>, mustRerun: Array<{angle: string, reason: string}> }}
+ * @returns {{ prevHead: string, carried: Array<{angle: string, carriedFromHead: string, reviewer?: string, dispatchId?: string, model?: string, reason: string}>, mustRerun: Array<{angle: string, reason: string}> }}
  */
 export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = [], alwaysRerun = [], deltaComplete = false, rules = null, rerunAngles = [], baseUnits = [], freshAngles = [] }) {
   if (!log || typeof log !== "object") {
@@ -311,8 +302,8 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // findings, never from the log's overall verdict — a clean/findings_present
   // overall log can still carry a per-angle non-blocking finding. ANY recorded
   // finding against an angle makes it "findings_present" for carry-forward, so
-  // carrying it forward (below) is how the problem stays visible instead of
-  // silently vanishing because a later delta left its surface untouched.
+  // that angle re-runs at the new head and re-checks the finding there; only a
+  // clean angle carries.
   //
   // Attribution: `log.findings` must be an array, and each finding is matched
   // to a prevAngles entry via {@link baseAngleName} (a `<angle>-delta-at-...`
@@ -337,15 +328,9 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     if (bucket) bucket.push(angle);
     else prevAnglesByLowerBase.set(key, [angle]);
   }
-  // A finding's angle attribution is UNAMBIGUOUS only when it matches EXACTLY
-  // ONE provenance.perAngle row. A match against more than one (a base angle
-  // plus its `-delta-at-...` sibling, or a case-drifted duplicate) makes it
-  // impossible to say which row owns the finding, so carrying it onto only one
-  // risks dropping it off the other or double-counting it. FAIL-CLOSED:
-  // every row in an ambiguous bucket always re-runs; only an unambiguous
-  // single-row match is eligible for carry-with-findings below.
-  const ambiguousAngles = new Set();
-  const priorFindingsByAngle = new Map();
+  // An angle with any recorded finding re-runs (only a clean angle carries). A finding that matches
+  // more than one row (a base angle plus its `-delta-at-...` sibling) marks every matching row.
+  const anglesWithFindings = new Set();
   for (const finding of Array.isArray(log.findings) ? log.findings : []) {
     const rawAngle = finding && typeof finding.angle === "string" ? finding.angle.trim() : "";
     if (rawAngle.length === 0) {
@@ -355,13 +340,7 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
     if (rawAngle === COPILOT_BODY_ANGLE && !prevAnglesByLowerBase.has(COPILOT_BODY_ANGLE)) continue;
     const matches = prevAnglesByLowerBase.get(baseAngleName(rawAngle).toLowerCase());
     if (!matches || matches.length === 0) continue;
-    if (matches.length > 1) {
-      for (const angle of matches) ambiguousAngles.add(angle);
-      continue;
-    }
-    const [angle] = matches;
-    if (!priorFindingsByAngle.has(angle)) priorFindingsByAngle.set(angle, []);
-    priorFindingsByAngle.get(angle).push(finding);
+    for (const angle of matches) anglesWithFindings.add(angle);
   }
 
   const orphanRerun = [...orphanAngles].map((angle) => ({
@@ -382,18 +361,12 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
 
   const carried = [];
   const mustRerun = [...orphanRerun];
-  const AMBIGUOUS_FINDING_REASON = "angle returned a finding at the prior head that matches more than one provenance.perAngle entry — attribution is ambiguous, so it never carries forward regardless of the delta (fail-closed)";
   for (const angle of prevAngles) {
     if (rerunAngles.includes(angle)) {
       mustRerun.push({ angle, reason: "operator_rerun" });
       continue;
     }
-    if (ambiguousAngles.has(angle)) {
-      mustRerun.push({ angle, reason: AMBIGUOUS_FINDING_REASON });
-      continue;
-    }
-    const priorFindings = priorFindingsByAngle.get(angle);
-    const prevVerdict = priorFindings ? "findings_present" : "clean";
+    const prevVerdict = anglesWithFindings.has(angle) ? "findings_present" : "clean";
     const angleSurface = angleReviewSurface(angle, { alwaysRerun });
     const decision = resolveAngleCarryForward({ angle, angleSurface, changedFiles, prevVerdict, deltaComplete, rules });
     if (decision.carryForward) {
@@ -401,8 +374,6 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
         angle,
         carriedFromHead: headSha,
         ...(identityByAngle.get(angle) ?? {}),
-        prevVerdict,
-        findings: priorFindings ?? [],
         reason: decision.reason,
       });
     } else {

@@ -12,7 +12,7 @@ import { OUT_OF_BAND_WRITE, writeSealed } from "../../scripts/github/_gate-artif
 import { buildLogPath } from "../../scripts/github/_gate-artifact-paths.mjs";
 import { loadDevLoopConfig, resolveReviewerRole } from "@dev-loops/core/config";
 import { buildCarryForwardPlan } from "../../scripts/github/resolve-angle-carry-forward.mjs";
-import { countFreshDispatchUnits, toFindingsLogShape } from "@dev-loops/core/loop/gate-fanin";
+import { countFreshDispatchUnits } from "@dev-loops/core/loop/gate-fanin";
 import { consolidateGateFanin, parseConsolidateFaninCliArgs } from "../../scripts/loop/consolidate-fanin.mjs";
 import { verifyEmitPlanProvenance, writeGateFindingsLog as writeGateFindingsLogRaw } from "../../scripts/github/write-gate-findings-log.mjs";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
@@ -288,9 +288,8 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     await writeFile(path.join(repoRoot, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
     const { config, errors } = await loadDevLoopConfig({ repoRoot });
     assert.deepEqual(errors, []);
-    const findings = [{ angle: "coverage", severity: "high", summary: "Prior coverage defect remains open", recommendation: "Cover the omitted path", files: ["src/a.mjs", "src/b.mjs"], line: 7 }];
     const plan = buildCarryForwardPlan({
-      log: { headSha: "b".repeat(40), verdict: "findings_present", findings,
+      log: { headSha: "b".repeat(40), verdict: "clean", findings: [],
         provenance: { perAngle: ["coverage", "correctness"].map((angle) => ({ angle, reviewer: "prior-reviewer", model: "review-model" })) } },
       changedFiles: ["docs/readme.md"],
     });
@@ -348,28 +347,19 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
     assert.equal(parsedRound.repo, REPO);
     assert.equal(parsedRound.pr, PR);
     const fanin = await consolidateGateFanin(faninOptions);
-    assert.equal(fanin.overallVerdict, "findings_present");
-    assert.equal(fanin.findingsJson[0].angle, "coverage");
-    const consolidatedFindings = toFindingsLogShape(fanin.findings);
-    assert.deepEqual(consolidatedFindings[0], { ...findings[0], disposition: "unjudged" });
-    const provenance = { distinctReviewers: 1, perAngle: plan.carried.map(({ angle, reviewer, model, carriedFromHead, prevVerdict }) =>
-      ({ angle, reviewer, model, carriedFromHead, carriedVerdict: prevVerdict })) };
+    assert.equal(fanin.overallVerdict, "clean");
+    assert.deepEqual(fanin.findings, []);
+    const provenance = { distinctReviewers: 1, perAngle: plan.carried.map(({ angle, reviewer, model, carriedFromHead }) =>
+      ({ angle, reviewer, model, carriedFromHead, carriedVerdict: "clean" })) };
     const writeOptions = { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA,
-      verdict: fanin.overallVerdict, findings: JSON.stringify(consolidatedFindings), executionMode: "fanout_fanin",
+      verdict: fanin.overallVerdict, findings: "[]", executionMode: "fanout_fanin",
       provenance: JSON.stringify(provenance), emitPlan, tmpRoot: path.join(repoRoot, "tmp") };
     const written = await writeGateFindingsLog(writeOptions, { repoRoot });
-    assert.deepEqual(written.log.findings, consolidatedFindings);
+    assert.deepEqual(written.log.findings, []);
     assert.deepEqual(written.log.provenance.perAngle, provenance.perAngle);
-    const newFinding = { ...consolidatedFindings[0], summary: "New High without a fresh review" };
-    for (const extra of [newFinding, consolidatedFindings[0]]) {
-      await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-        findings: JSON.stringify([...consolidatedFindings, extra]) }, { repoRoot }), /unproven findings/);
-    }
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, findings: "[]" }, { repoRoot }), /preserved findings/);
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      findings: JSON.stringify(consolidatedFindings.map((finding) => ({ ...finding, recommendation: "changed" }))) }, { repoRoot }), /preserved findings/);
-    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions,
-      findings: JSON.stringify(consolidatedFindings.map((finding) => ({ ...finding, files: ["src/foreign.mjs"] }))) }, { repoRoot }), /preserved findings/);
+    // An all-carried round carries clean angles only, so a finding with no fresh review is refused.
+    const newFinding = { angle: "coverage", severity: "high", summary: "New High without a fresh review", disposition: "unjudged" };
+    await assert.rejects(() => writeGateFindingsLog({ ...writeOptions, findings: JSON.stringify([newFinding]) }, { repoRoot }), /unproven findings/);
     for (const identity of [{ repo: "foreign/repo" }, { pr: Number(PR) + 1 }, { repo: undefined }, { pr: undefined }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions, ...identity }), /round identities/);
     }
@@ -384,7 +374,7 @@ test("all-carried rounds consume the real emitter's keyed zero-unit plan through
         { repo: REPO, pr: Number(PR), gate, headSha: HEAD_SHA }, { repoRoot }), expected, name);
     }
     await assert.rejects(() => consolidateGateFanin({ ...faninOptions, carryForwardPlan: [] }), /zero-unit carry proof must cover exactly every resolved angle/);
-    for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }, { findings: [{ ...findings[0], summary: "altered finding" }] }]) {
+    for (const replacement of [{ carriedFromHead: "e".repeat(40) }, { reviewer: "unreviewed-identity" }]) {
       await assert.rejects(() => consolidateGateFanin({ ...faninOptions,
         carryForwardPlan: [{ ...plan.carried[0], ...replacement }, plan.carried[1]] }), /zero-unit carry proof differs from the emitted round's carry-forward plan/);
     }
@@ -1213,6 +1203,22 @@ test("--pending with pending units refuses a malformed --carry-forward-plan-file
     const out = result.stdout + result.stderr;
     assert.match(out, /--carry-forward-plan-file must have a .{1,3}carried.{1,3} array/);
     assert.doesNotMatch(out, /"units"/);
+  });
+});
+
+test("--pending refuses a pre-upgrade --carry-forward-plan-file whose carried entry holds prevVerdict findings_present, with a recovery", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const staleFile = path.join(tmpDir, "carry-plan-stale.json");
+    await writeFile(staleFile, JSON.stringify({ carried: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present" }] }), "utf8");
+    const result = runEmitCli(
+      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", staleFile],
+      { cwd: tmpDir },
+    );
+    assert.notEqual(result.status, 0);
+    const payload = JSON.parse(result.stdout);
+    assert.match(payload.error, /prevVerdict must be "clean"/);
+    assert.match(payload.recovery, /--carry-forward-plan-file/);
   });
 });
 
