@@ -440,6 +440,8 @@ dev-loops-run cli/index.mjs gate offer-human-handoff --repo <owner/name> --pr <n
 which runs `gh pr edit --add-assignee` / `--add-reviewer` for the confirmed
 human(s).
 
+The `--request-review` apply form runs whether or not `approval.enabled` is set. The orchestrator runs it after operator confirmation, and a subagent hands back the login.
+
 ## Post-merge
 
 After a confirmed merge, `merge-pr.mjs` runs three steps itself and reports them under `postMerge`: the main-checkout fast-forward below, the branch-keyed worktree removal below, and the repo's `postMerge.actions`. Each step is fail-soft. All three skip with a reason when the main checkout's `origin` is not `--repo`. Run a step manually only as the fallback when its result reports a skip or an error. The actions step can run for up to `POST_MERGE_ACTIONS_TIMEOUT_MS` (900s). Give the command the highest tool timeout the harness allows; the Claude Code Bash tool maximum is 600s. `merge-pr.mjs` writes the stderr line `merge-pr: merged <repo>#<n> ...` before the steps run. A tool timeout after that line means the PR is merged. Rerun the actions step by hand with `scripts/loop/run-post-merge-actions.mjs --repo-root <main checkout> --pr <n>`.

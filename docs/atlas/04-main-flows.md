@@ -295,24 +295,27 @@ sequenceDiagram
 
 Type: `flowchart`
 
-The decision `validateCoordinatorHandback` makes on one packet. The insight is that a packet with a running worker is refused even when every field is valid, so a coordinator cannot hand back mid-round. A packet with a `verdictRefusal` is refused unless it carries `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure`. A packet with a round-boundary or missing `status`, a routine `nextAction` and `routineBoundaries` below the cap is refused as `routine_boundary`. Derived from `FIELD_CHECKS` and `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` and the exit-code rule in `scripts/loop/validate-coordinator-handback.mjs`.
+The decision `validateCoordinatorHandback` makes on one packet. The insight is that a packet with a running worker is refused even when every field is valid, so a coordinator cannot hand back mid-round. A packet with a `verdictRefusal` is refused unless it carries `reason: "ci_red"`, a non-empty `actListPath` and `nextAction` `fix_ci_failure`. A packet whose `openQuestions` is present but is not an array of `{ question, scope }` with a non-empty question and a listed scope is refused as `question_not_operator_scope`. A packet with a round-boundary or missing `status`, a routine `nextAction` and `routineBoundaries` below the cap is refused as `routine_boundary`. Derived from `FIELD_CHECKS` and `validateCoordinatorHandback` in `scripts/loop/_coordinator-handback.mjs` and the exit-code rule in `scripts/loop/validate-coordinator-handback.mjs`.
 
 ```mermaid
 flowchart TD
-  P["hand-back packet"] --> F{"pr positive integer, head is a 40 or 64 hex SHA, nextAction non-empty, workerRunning boolean?"}
-  F -->|any field fails| R1["refusal: missing_fields (lists the fields)"]
+  P["hand-back packet"] --> F{"pr positive integer, head is a 40 or 64 hex SHA, nextAction non-empty, workerRunning boolean? (a pre-PR decision stop skips pr and head)"}
+  F -->|any field fails| R1["refusal: missing_fields (lists the fields, with recovery)"]
   F -->|all pass| W{"workerRunning true?"}
   W -->|yes| R2["refusal: worker_running"]
   W -->|no| VR{"verdictRefusal present?"}
-  VR -->|no| RB{"status gate_round_end, fix_pass_end or missing, routine nextAction, routineBoundaries below the cap?"}
+  VR -->|no| QS{"openQuestions present and invalid?"}
+  VR -->|"ci_red, actListPath and fix_ci_failure"| QS
+  VR -->|any other form| R3["refusal: verdict_refusal_route (with recovery)"]
+  QS -->|yes| R5["refusal: question_not_operator_scope (with recovery)"]
+  QS -->|no| RB{"status gate_round_end, fix_pass_end, gate_verdict_posted or missing, routine nextAction, routineBoundaries below the cap?"}
   RB -->|yes| R4["refusal: routine_boundary (with recovery)"]
   RB -->|no| OK["ok: true, exit 0"]
-  VR -->|"ci_red, actListPath and fix_ci_failure"| OK
-  VR -->|any other form| R3["refusal: verdict_refusal_route (with recovery)"]
   R1 --> X["exit 1, fix and re-run"]
   R2 --> X
   R3 --> X
   R4 --> X
+  R5 --> X
 ```
 
 <a id="d55"></a>
