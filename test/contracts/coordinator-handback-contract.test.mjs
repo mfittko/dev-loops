@@ -108,7 +108,7 @@ test("issue 3778 ac:3 every missing_fields refusal carries a recovery naming the
     assert.ok(result.recovery.startsWith(`Set ${result.missing.join(", ")} in the packet.`), result.recovery);
     assert.match(result.recovery, /pre-PR decision stop omits both pr and head/);
     assert.match(result.recovery, /non-round-boundary status/);
-    assert.match(result.recovery, /`dev-loops-run scripts\/loop\/validate-coordinator-handback\.mjs --packet <path>` again\.$/);
+    assert.match(result.recovery, /`dev-loops-run scripts\/loop\/validate-coordinator-handback\.mjs --packet <path> --execution <executionIdentity>` again\.$/);
   }
 });
 

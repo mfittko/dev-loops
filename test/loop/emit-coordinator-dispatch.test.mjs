@@ -265,12 +265,15 @@ test("Codex contract-only changes get a new reference and preserve the original 
     assert.equal(JSON.parse(await readFile(second.planPath, "utf8")).workOrder.codexBootstrap.contracts[0].digest, changedDigest);
     assert.equal(await readFile(first.planPath, "utf8"), originalPlan);
     assert.equal(await readFile(orderFile(first), "utf8"), originalOrder);
-    assert.equal((await pullWorkOrder({ ref: first.workOrderRef, digest: first.workOrderDigest, execution: first.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir })).workOrderText, originalOrder);
-    // Changing the materialized pin to bless different bytes cannot reuse the old semantic authority.
-    plan.workOrder.codexBootstrap.contracts[0].digest = changedDigest;
-    await writeFile(first.planPath, JSON.stringify(plan));
-    await writeFile(orderFile(first), renderCoordinatorWorkOrder(plan.workOrder, first.executionIdentity));
-    await assert.rejects(pullWorkOrder({ ref: first.workOrderRef, digest: first.workOrderDigest, execution: first.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir }), { refusal: "semantic_identity_mismatch" });
+    // The later emission for the target supersedes the original pointer (A11): it refuses, and the original bytes stay on disk.
+    await assert.rejects(pullWorkOrder({ ref: first.workOrderRef, digest: first.workOrderDigest, execution: first.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir }), { refusal: "dispatch_reference_mismatch" });
+    assert.equal((await pullWorkOrder({ ref: second.workOrderRef, digest: second.workOrderDigest, execution: second.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir })).receipt.executionIdentity, second.executionIdentity);
+    // Changing the materialized pin to bless different bytes cannot reuse the semantic authority of the current unit.
+    const secondPlan = JSON.parse(await readFile(second.planPath, "utf8"));
+    secondPlan.workOrder.codexBootstrap.contracts[0].digest = contract.digest;
+    await writeFile(second.planPath, JSON.stringify(secondPlan));
+    await writeFile(orderFile(second), renderCoordinatorWorkOrder(secondPlan.workOrder, second.executionIdentity));
+    await assert.rejects(pullWorkOrder({ ref: second.workOrderRef, digest: second.workOrderDigest, execution: second.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir }), { refusal: "semantic_identity_mismatch" });
   });
 });
 

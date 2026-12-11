@@ -36,8 +36,11 @@ async function seedReceipt(root, identity, role = "review", seconds = 100) {
   const file = pullReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
   // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
   await writeJson(file, { ...identity, role, templateDigest: "sha256:template" });
-  await writeJson(templateReceiptPath(path.join(root, "tmp"), identity.workOrderRef), { ...identity, role, templateDigest: "sha256:template" });
+  const templateFile = templateReceiptPath(path.join(root, "tmp"), identity.workOrderRef);
+  await writeJson(templateFile, { ...identity, role, templateDigest: "sha256:template" });
+  // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await setMtime(file, seconds);
+  await setMtime(templateFile, seconds);
 }
 
 async function seedResult(file, seconds = 200) {

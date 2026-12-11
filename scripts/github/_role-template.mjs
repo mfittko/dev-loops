@@ -8,10 +8,11 @@
  * form of `pull-work-order.mjs --role <role>` runs it from the checkout it runs in.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
-import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
+import { mkdir, readFile, rename, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
+import { TOOLCHAIN_ROOT } from "../loop/_repo-root-resolver.mjs";
 import { TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
@@ -124,9 +125,23 @@ export function assertContextReads(role, { requiredReads = [], suggestedReads = 
   if (unresolved) refuse(`suggested read ${JSON.stringify(unresolved.path)} does not resolve`);
 }
 
+/** Refuse a template whose section markers are unbalanced or nested, or a key that no section defines (the filter would drop it silently). */
+function assertSectionMarkers(role, text, keys = []) {
+  let depth = 0;
+  for (const [marker] of text.matchAll(/<!-- (?:section: \S+|\/section) -->/g)) {
+    depth += marker.startsWith("<!-- section") ? 1 : -1;
+    if (depth < 0 || depth > 1) break;
+  }
+  if (depth !== 0) throw new WorkOrderRefusal("role_template_markers_invalid", `the ${role} template has an unbalanced or nested section marker`, false, `fix agents/templates/${role}.md so each \`<!-- section: KEY -->\` closes with \`<!-- /section -->\` before the next opens, then re-run the emitter`);
+  const defined = new Set([...text.matchAll(/<!-- section: (\S+) -->/g)].flatMap(([, key]) => key.split("|")));
+  const unknown = keys.find((key) => !defined.has(key));
+  if (unknown !== undefined) throw new WorkOrderRefusal("role_template_key_unknown", `the ${role} template defines no section keyed ${JSON.stringify(unknown)}; defined: ${[...defined].sort().join(", ") || "none"}`, false, `pass a key that agents/templates/${role}.md defines, then re-run the emitter`);
+}
+
 /**
  * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
- * pin for the context: `{ role, path, digest, keys?, root? }` (ADR 2482). `keys` name the keyed sections the context selects;
+ * pin for the context: `{ role, path, digest, toolchainRoot, keys?, root? }` (ADR 2482). `keys` name the keyed sections the
+ * context selects; `toolchainRoot` is the emitting toolchain, which the template's worker rules resolve contracts against;
  * `rooted: false` makes the first-read line use the plain launcher. A refusal of the builder throws as a WorkOrderRefusal.
  */
 export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
@@ -134,15 +149,21 @@ export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
   if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`);
   const built = build();
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
+  assertSectionMarkers(role, built.text, keys);
   const digest = materializationHash(built.text);
   tmpRoot = path.resolve(tmpRoot);
   const file = path.join(tmpRoot, "role-templates", `${role}-${digest.replace(/^sha256:/, "")}.md`);
   if ((await readFile(file, "utf8").catch(() => null)) !== built.text) {
-    await mkdir(path.dirname(file), { recursive: true });
     const temp = `${file}.tmp-${process.pid}`;
-    await writeFile(temp, built.text, "utf8");
-    await rename(temp, file);
+    try {
+      await mkdir(path.dirname(file), { recursive: true });
+      await writeFile(temp, built.text, "utf8");
+      await rename(temp, file);
+    } catch (err) {
+      await rm(temp, { force: true }).catch(() => {}); // best effort: the refusal below names the store failure
+      throw new WorkOrderRefusal("role_template_store_failed", `the ${role} template cannot be stored at ${file}: ${err?.code ?? err}`, false, `make ${path.dirname(file)} writable (free space, no file in its place), then re-run the emitter`);
+    }
   }
   const root = rooted ? pointerRoot(tmpRoot) : null;
-  return { role, path: file, digest, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
+  return { role, path: file, digest, toolchainRoot: TOOLCHAIN_ROOT, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
 }

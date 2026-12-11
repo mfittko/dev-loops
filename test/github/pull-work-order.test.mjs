@@ -85,6 +85,7 @@ test("a re-pull keeps the first receipt, so a result written after the first pul
     assert.equal(pull(unit, root).status, 0);
     assert.equal(pullTemplate(unit, root).status, 0);
     await utimes(receiptPath, secondsAgo(10), secondsAgo(10));
+    await utimes(templateReceiptPath(query.receiptTmpRoot, unit.workOrderRef), secondsAgo(10), secondsAgo(10)); // the result must postdate the later of the two receipts
     await writeFile(late, "{}", "utf8");
     await utimes(late, secondsAgo(5), secondsAgo(5));
     const before = { bytes: await readFile(receiptPath, "utf8"), mtimeMs: (await stat(receiptPath)).mtimeMs };

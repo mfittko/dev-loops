@@ -1057,8 +1057,11 @@ async function writeEmitPlanReceipt(receiptTmpRoot, unit = matchingEmitPlan().un
   const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef);
   // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
   await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
-  await writeJson(templateReceiptPath(receiptTmpRoot, unit.workOrderRef), { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
+  const templatePath = templateReceiptPath(receiptTmpRoot, unit.workOrderRef);
+  await writeJson(templatePath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
+  // A result counts when it postdates the later of the two receipts, so both carry the pull time.
   await utimes(receiptPath, pulledAt, pulledAt);
+  await utimes(templatePath, pulledAt, pulledAt);
 }
 
 // The dispatch-prompt record the emitter leaves for a plan unit (records-floor, #2526).

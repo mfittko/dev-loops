@@ -24,10 +24,10 @@ import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateAr
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
-       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> | --pr <n>) [--tmp-root <path>]
+       emit-coordinator-work-order.mjs --entry fresh --harness <claude|pi|codex> --repo <owner/name> (--issue <n> [--lightweight] | --pr <n> [--review | --ui-review]) [--auto] [--tmp-root <path>]
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
-A fresh entry (--entry fresh) has no startup output: its context holds the target and no handoff, and the role template tells the coordinator to run loop startup itself.
+A fresh entry (--entry fresh) has no startup output: its context holds the target, the route flags (--review, --ui-review, --lightweight, --auto) as the typed startup field and no handoff, and the role template tells the coordinator to run loop startup itself with those flags. A start from --plan-file or --spike names no issue or pull request, so it has no fresh emission.
 The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
 With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
@@ -51,6 +51,8 @@ const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.
 
 const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
 const orderPath = (dir, executionIdentity) => path.join(dir, `order-${executionIdentity}.md`);
+// One record per target names the unit its latest emission published (ADR 2482, A11): an execution of another unit of the target refuses as superseded.
+const currentPath = (tmpRoot, repo, n) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), "current.json");
 
 export function renderCoordinatorWorkOrder(workOrder, executionIdentity) {
   return `# Coordinator work order (ADR 0106)
@@ -116,6 +118,7 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   await writeAtomic(promptPath, text);
   // The plan holds no execution identity: a resume re-emits identical bytes.
   await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
+  await writeAtomic(currentPath(tmpRoot, repo, n), `${JSON.stringify({ workOrderRef: identity.workOrderRef })}\n`);
   const dispatchPrompt = await publishExecution({ tmpRoot, identity });
   return { ...identity, dispatchPrompt, planPath };
 }
@@ -132,6 +135,9 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} is unreadable; re-emit the coordinator work order`);
     });
     if (!plan || plan.workOrderRef !== ref) continue;
+    // A later emission for the target with another ref superseded this unit; a target without a record (an older emission) stays valid.
+    const current = await readFile(currentPath(tmpRoot, repo, n), "utf8").then(JSON.parse).catch(() => null);
+    if (current && current.workOrderRef !== ref) continue;
     const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
     // A plan that kept its reference but lost its order cannot render: refuse by name, not with a TypeError.
     let rendered;
@@ -159,6 +165,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
   const options = {
     input: { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, pr: { type: "string" }, "allowed-file": { type: "string", multiple: true },
     harness: { type: "string" }, entry: { type: "string" }, "tmp-root": { type: "string" },
+    review: { type: "boolean" }, "ui-review": { type: "boolean" }, lightweight: { type: "boolean" }, auto: { type: "boolean" },
     help: { type: "boolean", short: "h" }, ...JQ_OUTPUT_PARSE_OPTIONS,
   };
   // One failure shape: {ok:false,refusal?,error} on stdout unless --silent; --fields and --jq never apply to a failure.
@@ -180,7 +187,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     if (fresh ? values.input || values["allowed-file"] || !values.harness : !values.input) {
       return fail(fresh ? "--entry fresh takes --harness and a target (--repo with --issue or --pr), and no --input or --allowed-file" : "--input is required", USAGE);
     }
-    if (!fresh && (values.issue || values.pr)) return fail("--issue and --pr apply only to --entry fresh", USAGE);
+    if (!fresh && (values.issue || values.pr || values.review || values["ui-review"] || values.lightweight || values.auto)) return fail("--issue, --pr, --review, --ui-review, --lightweight and --auto apply only to --entry fresh", USAGE);
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE);
     if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`);
@@ -192,7 +199,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const envelope = fresh ? null : await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
     const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = fresh
-      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr) })
+      ? buildFreshCoordinatorWorkOrder({ repo: values.repo, issue: asCount(values.issue), pr: asCount(values.pr), startup: Object.fromEntries([["review", values.review], ["uiReview", values["ui-review"]], ["lightweight", values.lightweight], ["auto", values.auto]].filter(([, on]) => on)) })
       : buildCoordinatorWorkOrder({ envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads) });
     let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
     let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
@@ -207,7 +214,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new Error(`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`);
       }
       // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
-      const keys = [...(fresh ? ["entry:fresh"] : []), ...(values.harness === "codex" || values.harness === "pi" ? [`harness:${values.harness}`] : [])];
+      const keys = [...(fresh ? ["entry:fresh"] : []), `harness:${values.harness}`];
       workOrder = { ...workOrder, suggestedReads: [], roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot, keys }) };
       assertContextReads("coordinator", { requiredReads: workOrder.handoff?.requiredReads ?? [], suggestedReads: workOrder.suggestedReads }, resolveRepoRoot(cwd));
       workOrderDigest = digestWorkOrder(workOrder);

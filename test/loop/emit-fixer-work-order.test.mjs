@@ -686,7 +686,8 @@ test("the fixer template names the targeted test form for every harness and the 
       assert.equal(unit.workOrder.executionRules.validation, undefined);
       assert.equal(unit.workOrder.executionRules.mutation, undefined);
       const template = await templateOf(unit.workOrder);
-      assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `dev-loops-run --repo-root <checkout> scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
+      assert.match(template, /When the repository holds `scripts\/run-bun-test\.mjs`, test files run only through `node <dev-loops-package-root>\/scripts\/run-bun-test\.mjs <file> \[<file> \.\.\.\]`, never `bun test`/);
+      assert.match(template, /Under Claude Code, run each `node <dev-loops-package-root>\/<path> <args>` form of this template as `dev-loops-run --repo-root <checkout> <path> <args>`/);
       assert.match(template, /Before your first edit, read `PRE-PR-DEVELOPER-SELF-CHECK`/);
     }
   });
@@ -1793,7 +1794,7 @@ test("F8: the work order routes validation through the canonical policy and carr
     const unit = await (await prepareFull()).full();
     const template = await templateOf(unit.workOrder);
     assert.match(template, /VALIDATE-TARGETED-FIRST/);
-    assert.match(template, /dev-loops-run --repo-root <checkout> cli\/index\.mjs gate resolve-validation/);
+    assert.match(template, /node <dev-loops-package-root>\/cli\/index\.mjs gate resolve-validation/);
     const strings = [];
     const walk = (value) => (typeof value === "string" ? strings.push(value) : value && typeof value === "object" && Object.values(value).forEach(walk));
     walk(unit.workOrder);
@@ -1827,13 +1828,13 @@ async function addGenerator(wt) {
   await writeFile(path.join(wt, GENERATOR), "");
 }
 
-test("regenerate: the fixer template names the mirror trees, the launcher form and the same-commit rule; the context holds no rule", async () => {
+test("regenerate: the fixer template names the mirror trees, the harness-neutral generator command and the same-commit rule; the context holds no rule", async () => {
   await withFixture(async ({ root, wt, emit }) => {
     await addGenerator(wt);
     const unit = await emit({});
     assert.equal(unit.workOrder.executionRules.regenerate, undefined);
     const rule = (await templateOf(unit.workOrder)).split("\n").find((line) => line.startsWith("Regenerate:"));
-    for (const part of ["`skills/`", "`agents/`", "`commands/`", `dev-loops-run --repo-root <checkout> ${GENERATOR}`, "same commit", "bun run assets:check", "never hand-edit"]) assert.ok(rule.includes(part), part);
+    for (const part of ["`skills/`", "`agents/`", "`commands/`", `node <dev-loops-package-root>/${GENERATOR}`, "same commit", "bun run assets:check", "never hand-edit"]) assert.ok(rule.includes(part), part);
     assert.deepEqual([...new Set(rule.match(/\.claude\/[\w.]+\/?/g))].sort(), [".claude/agents/", ".claude/commands/", ".claude/skills/"]);
     const located = await locateFixerUnit({ ref: unit.workOrderRef, cwd: wt, tmpRoots: [path.join(root, "tmp")] });
     assert.equal(located.materializationHash, unit.materializationHash, "the materialization hash still recomputes");
@@ -2505,8 +2506,8 @@ test("3098: the fixer template carries the worker rule block and states validati
     assert.ok(!text.split("\n## Rules\n")[0].includes("resolveTargetedValidation("));
     assert.ok(text.includes("read the `validation.paths` map of the first existing `.devloops` family file (`.devloops`, `.devloops.yaml`, `.devloops.yml` or `.devloops.json`; a file read) and run the commands of the first rule that matches each changed path"));
     assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
-    assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`"));
-    assert.ok(text.includes("only through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`"));
+    assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation`"));
+    assert.ok(text.includes("only through `node <dev-loops-package-root>/cli/index.mjs gate resolve-validation`"));
   });
 });
 

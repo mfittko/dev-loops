@@ -41,8 +41,8 @@ test("delegated authors in Pi and Claude can open the contract in their own inst
   }
 });
 
-test("a reviewer with a pulled role template receives the package-relative authoring contract; the unit context holds no procedure", () => {
-  assert.ok(TEMPLATE_WORKER_RULES.includes(`GitHub prose contract at \`${guide}\``));
+test("a reviewer with a pulled role template receives the authoring contract resolved against the toolchain root of its context; the unit context holds no procedure", () => {
+  assert.ok(TEMPLATE_WORKER_RULES.includes(`GitHub prose contract at \`<toolchainRoot>/${guide}\``));
   const prompt = buildAngleNamingSuffix({ angles: ["correctness"] }, "correctness", []);
   assert.equal(prompt.includes("GitHub prose contract"), false);
 });

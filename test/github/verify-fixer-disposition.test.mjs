@@ -267,6 +267,7 @@ async function deliver(repoRoot, dispositions, {
   if (writeHandoff) await writeFile(outputRef, handoffText ?? JSON.stringify({ headSha: handoffHead, dispositions }));
   if (receiptMtime) {
     await utimes(pullReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
+    if (writeReceipt) await utimes(templateReceiptPath(path.join(repoRoot, "tmp"), REF), receiptMtime, receiptMtime);
     if (writeHandoff) await utimes(outputRef, 1, 1);
   }
   return planPath;
@@ -292,7 +293,11 @@ async function boundFixture(root, writeHandoff = false, setup = {}) {
   const subject = { repo: REPO, pr: PR, headSha: HEAD_SHA, branch: "issue-1", phase: "full", planPath };
   await writeFile(receiptPath, JSON.stringify({ ...plan, role: "fixer", subject, templateDigest: TEMPLATE_DIGEST }));
   await writeTemplateReceipt(root, plan);
-  if (writeHandoff) await utimes(receiptPath, 1, 1);
+  if (writeHandoff) {
+    // The handoff must postdate the later of the two receipts, so both are dated before it.
+    await utimes(receiptPath, 1, 1);
+    await utimes(templateReceiptPath(path.join(root, "tmp"), plan.workOrderRef), 1, 1);
+  }
   return { plan, planPath, receiptPath, subject };
 }
 
@@ -1136,6 +1141,7 @@ test("F6: a handoff written in the same clock tick as the pull (equal mtimes) pa
     const receiptTmpRoot = path.join(repoRoot, "tmp");
     const tick = new Date(Date.now() - 5000);
     await utimes(pullReceiptPath(receiptTmpRoot, REF), tick, tick);
+    await utimes(templateReceiptPath(receiptTmpRoot, REF), tick, tick);
     await utimes(plan.workOrder.outputRefs[0], tick, tick);
     const check = await verifyPulledResult({
       resultPath: plan.workOrder.outputRefs[0], receiptTmpRoot, role: "fixer", workOrderRef: REF, workOrderDigest: plan.workOrderDigest, executionIdentity: plan.executionIdentity,

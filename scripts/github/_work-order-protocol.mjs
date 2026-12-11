@@ -24,18 +24,18 @@ export { DISPATCH_POINTER_MAX_BYTES, EXECUTION_IDENTITY_RE, canonicalizeWorkOrde
 export const materializationHash = sha256Hex;
 
 // The one source of the worker rule block (issue 3098): the fixer, judge, reviewer and coordinator work orders and the implementation brief render it verbatim.
-const workerRules = (proseContract) => `## Worker rules
+const workerRules = (proseContract, packageRoot = "the dev-loops package root") => `## Worker rules
 
 - Before drafting or revising GitHub prose, including findings or replies someone else will post, read and apply the GitHub prose contract at \`${proseContract}\`.
 - Parse JSON with \`jq\` (when your role's Bash allowlist permits it) or a tool's \`--jq\` flag. Never run an inline interpreter (\`node -e\`, \`python3 -c\`, a heredoc interpreter). A scratch \`.mjs\`, \`.py\` or \`.sh\` script run in place of a denied command counts as an inline interpreter (\`OPS-NO-INLINE-INTERPRETER\`).
 - Write repository files and JSON outputs only with the file-write and file-edit tools, and only when your role writes files; a coordinator delegates edits. Never write a repository file with a redirect, \`tee\`, \`sed -i\` or \`perl -i\` (\`OPS-EDITOR-TOOL-WRITES\`).
 - Never run \`git stash\` (\`WORKTREE-NO-STASH\`).
 - Never wait with \`sleep\`, a poll loop or a backgrounded probe. Use the bounded foreground probe, or a harness background command awaited through its exit notification (\`COPILOT-FOLLOWUP-WAIT-TOOLS\`).
-- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of the dev-loops package root. Never search for them with \`find /\`.
+- Run repository scripts as \`dev-loops-run --repo-root <checkout> <path>\` with no \`cd\` prefix (\`WORKTREE-SCRIPT-LAUNCHER-CWD\`). A command that this work order spells out runs exactly as written. The contracts live under \`skills/docs/\` of ${packageRoot}. Never search for them with \`find /\`.
 - On a denial whose text ends with a \`policy-hook:\` line, run the named compliant form once, only when your role permits that action. On any other denial, stop and report the denial verbatim. The stop applies to an optional check as well (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`).`;
 export const WORKER_RULE_BLOCK = workerRules(path.join(TOOLCHAIN_ROOT, "skills/docs/github-prose.md"));
-// The role template holds no checkout path (ADR 2482): the same rules, with the contract named by repository-relative path.
-export const TEMPLATE_WORKER_RULES = workerRules("skills/docs/github-prose.md");
+// The role template holds no checkout path (ADR 2482): the same rules, with the contracts resolved against the `roleTemplate.toolchainRoot` of the execution context (an absolute path outside the digest).
+export const TEMPLATE_WORKER_RULES = workerRules("<toolchainRoot>/skills/docs/github-prose.md", "the `roleTemplate.toolchainRoot` of your execution context (`<toolchainRoot>`)");
 
 // Under the 600 s DEV-LOOP-PROBE-TIMEOUT-CEILING; wait-pr-checks caps each call at WAIT_CAP_MS and returns `pending` (issue 3099).
 export const DELIVERY_WAIT_SECONDS = 540;
@@ -249,9 +249,10 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
   const invalid = adapter.validate(unit.workOrder);
   if (invalid) throw new WorkOrderRefusal("invalid_work_order", invalid);
   const pin = unit.workOrder.roleTemplate;
-  if (templateRole !== undefined) return pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot });
+  // The integrity check of the context bytes runs for the template pull too, before it prints anything.
   const workOrderText = await readFile(unit.materializationPath, "utf8").catch(() => null);
   if (workOrderText === null || materializationHash(workOrderText) !== unit.materializationHash) throw new WorkOrderRefusal("local_materialization_integrity_failure", `local work order ${unit.materializationPath} is missing or no longer matches materializationHash while workOrderDigest still reproduces; never re-dispatch a different work order`);
+  if (templateRole !== undefined) return pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot });
   const receiptPath = pullReceiptPath(receiptTmpRoot, ref);
   // A re-pull of the same execution keeps the first receipt, so its mtime stays the first pull.
   // The keep needs an ok receipt, an equal materializationHash and an equal subject: consumers read receipt.subject (the fixer planPath), so a stale subject must be rewritten.
@@ -320,13 +321,16 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
  */
 export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role = IDENTITY_ROLES[String(execution)[0]] }) {
   const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
-  return verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
+  const check = await verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
+  // A verified hand-back also names the target of its work order, so the caller can tie the packet to it (a superseded unit has none).
+  const unit = check.ok ? await WORK_ORDER_ROLES.get(role)?.locate({ ref: workOrderRef, digest, execution, cwd, tmpRoots }) : null;
+  return unit?.workOrder?.target ? { ...check, target: unit.workOrder.target } : check;
 }
 
 /**
  * verifyPullReceipt plus result binding: the result at `resultPath` counts only
- * when its mtime is at or after the matching receipt file's mtime (the first pull of the execution;
- * a re-pull keeps the receipt). A missing result, or one
+ * when its mtime is at or after the later of the context receipt's and the template receipt's mtime (the first pull of the
+ * execution; a re-pull keeps the receipt). A missing result, or one
  * older than the pull (a replayed or prior-execution result), is reason
  * result_missing / result_predates_pull; those two failures still carry the verified receipt.
  */
@@ -336,6 +340,10 @@ export async function verifyPulledResult({ resultPath, ...receiptQuery }) {
   const writtenMs = await stat(resultPath).then((stats) => stats.mtimeMs, () => null);
   if (writtenMs === null) return { ok: false, reason: "result_missing", receipt: check.receipt };
   // Both mtimes come from the same filesystem clock, so a coarse mtime never refuses a post-pull result.
-  const pulledMs = await stat(pullReceiptPath(receiptQuery.receiptTmpRoot, receiptQuery.workOrderRef)).then((stats) => stats.mtimeMs, () => null);
+  // The execution is pulled once both receipts exist, so the result must postdate the later of the two.
+  const mtimeOf = (file) => stat(file).then((stats) => stats.mtimeMs, () => null);
+  const { receiptTmpRoot, workOrderRef } = receiptQuery;
+  const contextMs = await mtimeOf(pullReceiptPath(receiptTmpRoot, workOrderRef));
+  const pulledMs = contextMs === null ? null : Math.max(contextMs, await mtimeOf(templateReceiptPath(receiptTmpRoot, workOrderRef)) ?? 0);
   return pulledMs !== null && writtenMs >= pulledMs ? check : { ok: false, reason: "result_predates_pull", receipt: check.receipt };
 }

@@ -87,9 +87,9 @@ test("an order that pins a template passes acceptance only with a matching templ
     assert.equal((await pull()).receipt.pulledAt, first.pulledAt);
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
     const result = path.join(root, "result.json");
-    await writeFile(result, "{}", "utf8");
     assert.equal((await verifyPulledResult({ ...query, resultPath: result })).reason, "template_receipt_missing");
     await pull({ templateRole: "quality" });
+    await writeFile(result, "{}", "utf8"); // the result postdates both pulls
     assert.equal((await verifyPullReceipt(query)).ok, true);
     assert.equal((await verifyPulledResult({ ...query, resultPath: result })).ok, true);
     const stored = JSON.parse(await readFile(templateReceiptPath(tmp, REF), "utf8"));

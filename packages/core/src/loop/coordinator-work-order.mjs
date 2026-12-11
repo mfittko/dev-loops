@@ -38,16 +38,24 @@ export function changesFragmentGlob(target, specSource) {
   return `changes/${n}-*.md`;
 }
 
+/** The route flags a fresh entry carries as `startup`: `review`, `uiReview` and `lightweight` are `loop startup` flags; `auto` is the operator's autonomy request (`loop startup` has no `--auto`). */
+export const FRESH_STARTUP_FLAGS = ["review", "uiReview", "lightweight", "auto"];
+
 /**
- * The context of a fresh coordinator entry (ADR 2482): a target and no handoff envelope. The coordinator resolves state with
- * `loop startup` itself (the fresh entry of its role template). Throws CoordinatorWorkOrderRefusal for a target that is not
- * one repository with exactly one issue or pull request number.
+ * The context of a fresh coordinator entry (ADR 2482): a target, the route flags of `startup` and no handoff envelope. The
+ * coordinator resolves state with `loop startup` itself (the fresh entry of its role template). Throws CoordinatorWorkOrderRefusal
+ * for a target that is not one repository with exactly one issue or pull request number, or for route flags that `loop startup`
+ * rejects: `review` and `uiReview` need `pr` and exclude each other, `lightweight` needs `issue`.
  */
-export function buildFreshCoordinatorWorkOrder({ repo, issue, pr } = {}) {
+export function buildFreshCoordinatorWorkOrder({ repo, issue, pr, startup = {} } = {}) {
   const positive = (n) => Number.isInteger(n) && n > 0;
   if (typeof repo !== "string" || !/^[^/\s#]+\/[^/\s#]+$/.test(repo)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs --repo <owner/name>");
   if (positive(issue) === positive(pr)) throw new CoordinatorWorkOrderRefusal("a fresh coordinator target needs exactly one of --issue and --pr, each a positive integer");
-  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(positive(issue) ? { issue } : { pr }) }, ruleReferences: RULE_REFERENCES };
+  const badFlag = Object.entries(startup).find(([flag, value]) => !FRESH_STARTUP_FLAGS.includes(flag) || value !== true);
+  if (badFlag) throw new CoordinatorWorkOrderRefusal(`a fresh coordinator startup flag is one of ${FRESH_STARTUP_FLAGS.join(", ")}, set to true; refused: ${badFlag[0]}`);
+  if ((startup.review || startup.uiReview) && (!positive(pr) || (startup.review && startup.uiReview))) throw new CoordinatorWorkOrderRefusal("--review and --ui-review take a pull request target and exclude each other");
+  if (startup.lightweight && !positive(issue)) throw new CoordinatorWorkOrderRefusal("--lightweight takes an issue target");
+  const workOrder = { role: "coordinator", operation: "coordinate", entry: "fresh", target: { repo, ...(positive(issue) ? { issue } : { pr }) }, ...(Object.keys(startup).length > 0 ? { startup } : {}), ruleReferences: RULE_REFERENCES };
   return { workOrder, workOrderDigest: workOrderDigest(workOrder) };
 }
 
