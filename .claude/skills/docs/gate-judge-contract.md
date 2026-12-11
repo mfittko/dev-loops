@@ -172,7 +172,7 @@ unretired emitted judge invocation with a matching judge pull receipt, both verd
 the plan's `outputRefs` and were written after that pull, the plan is the current emission and
 reproduces the pulled work order, and the ledger the work order pinned is `--findings-file`
 (with `--spec-file`, the spec and content digests must also equal the pinned ones), applies the dispositions via `applyJudgeDispositions`, and
-emits the findings the judge marked `act`, except escalated items and their cluster siblings (`--out`), plus the enriched ledger
+emits the findings the judge marked `act` (`--out`), plus the enriched ledger
 (`--ledger-out`). Every invocation ALSO carries the spec-authority flags derived above —
 `--spec-file <spec-path> --content-digest "$content_digest" --spec-authority-verdict
 <spec-authority-verdict-path>` — plus `--prior-approvals`/`--approvals-out` across re-entry
@@ -274,30 +274,3 @@ site for every `statedSurfaces[]` entry. A matcher item needs one
 reason, and `ruleCitations[]` entries MUST be rule IDs in the dev-loops registry `skills/docs/required-rules.json` (no consumer registry is consulted). A fixer that finds a remedy in conflict
 with a registered rule applies the compliant form and cites the rule ID in `ruleCitations[]`.
 An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. Query-site and form accounting remain required.
-
-<!-- rule: GATE-EXEC-RECURRENCE-ESCALATION -->
-`GATE-EXEC-RECURRENCE-ESCALATION`: `judge-pass.mjs` counts, for each act item, the gate rounds
-that flagged the same surface. It computes the count at judge time from the current round's
-judge-enriched findings and the closed prior-round ledgers of the same gate and PR (the
-`readClosedPriorRoundLogs` set), and it persists no counter. Only rounds whose
-`specAuthority.specDigest` equals the current digest count; a ledger without one never counts.
-The surface key is `(file, symbol)`: `file` is the finding's resolved file, and `symbol` is a
-backticked summary identifier that the file defines at the current head, so one finding can carry several keys and any match counts a round (a `function`, `class`,
-`const`, `let` or `var` declaration, or a `<!-- rule: <ID> -->` marker in a markdown file). A
-finding whose summary names no defined symbol gets no key and is not counted. Copilot threads never count, and `draft_gate` and `pre_approval_gate` rounds count
-separately. When one key appears in act items of 3 or more counted rounds, the act item keeps
-its `act` disposition, leaves the fixer act list together with the other members of its
-finding cluster, and lands in the optional `escalations[]` array
-of the round result and of the enriched ledger that `judge-pass --ledger-out` writes (the escalation
-ledger; the earlier durable `write-gate-findings-log` record and the consolidate-fanin ledger never carry it),
-as `{ surfaceKey, rounds, heads, fingerprint, summary, clusterFingerprints }`, where `clusterFingerprints[]` holds the fingerprints of the withheld cluster siblings and is empty when there are none. The round's other
-act items proceed to the fixer. The gate coordinator returns the escalation in its round result,
-and the dev-loop coordinator stops at the human checkpoint for one of three outcomes. The first
-outcome is a design decision recorded in the spec: it changes `specDigest` and resets the count.
-The second outcome is a split into its own issue: the orchestrator files that issue, and the
-item becomes a `defer` that links it. The third outcome, at the cap round, is the operator decision to fix the item in this PR: an operator focus item with a `decision` binds it by fingerprint and the fixer emitter adds it to the act list (`GATE-EXEC-OPERATOR-FOCUS`). When every act item escalates, the fixer act list is
-empty, `actCount` still counts the escalated items, no fixer is dispatched, and the dev-loop
-coordinator still stops at the human checkpoint. `judge-pass` reads each keyed source from the round head's
-commit object, so the keying is a pure function of the head. It evaluates escalation only when that commit is in the repository, and otherwise returns `escalationsSkipped` with the reason;
-the gate coordinator carries it in the round result and the dev-loop coordinator reports it.
-The threshold is fixed.

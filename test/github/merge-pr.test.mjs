@@ -35,9 +35,6 @@ function makeRuntime({
   // Default: Copilot gate disabled, so a head without a current-head Copilot
   // review converges via copilot_gate_disabled.
   maxCopilotRounds = 0,
-  // refinement.requireCopilotConvergenceAtLatestHead: false (default) selects
-  // the converged-once rule; true restores the strict docs-only carry.
-  strict = false,
   compareFiles = null,
   compare = {},
   configExtra = {},
@@ -131,7 +128,7 @@ function makeRuntime({
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
       detectInternalOnlyPr: async () => (prFilesCode ? { ok: false, error: "files read failed" } : { ok: true, internalOnly: detectorInternalOnly, files: prFiles }),
-      loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds, requireCopilotConvergenceAtLatestHead: strict }, ...configExtra }, errors: [] }),
+      loadConfig: async () => ({ config: { autonomy: { humanMergeOnly }, refinement: { maxCopilotRounds }, ...configExtra }, errors: [] }),
       cwd: process.cwd(),
       // Recording no-op post-merge steps: the real ones would fast-forward and
       // prune the checkout running the tests.
@@ -434,49 +431,46 @@ const copilotAt = (commit, body, submittedAt) => ({ user: { login: "copilot-pull
 
 // Latest review wins: a clean current-head review does not hold against a
 // LATER Copilot review on an older commit that is not converged.
-for (const strict of [false, true]) {
-  const mode = strict ? "strict" : "converged-once";
-  const laterOnOlder = (body) => [
-    { ...copilotAt(HEAD, "### 🟢 Approval recommended", "2026-01-02T00:00:00Z"), node_id: "PRR_head" },
-    { ...copilotAt(OLD_HEAD, body, "2026-01-03T00:00:00Z"), node_id: "PRR_later" },
-  ];
+const laterOnOlder = (body) => [
+  { ...copilotAt(HEAD, "### 🟢 Approval recommended", "2026-01-02T00:00:00Z"), node_id: "PRR_head" },
+  { ...copilotAt(OLD_HEAD, body, "2026-01-03T00:00:00Z"), node_id: "PRR_later" },
+];
 
-  test(`${mode}: a later body-only 🟡 review on an older commit refuses despite a clean current-head review`, async () => {
-    const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, strict, reviews: laterOnOlder("### 🟡 Changes recommended\n\nfix it.") });
+test("converged-once: a later body-only 🟡 review on an older commit refuses despite a clean current-head review", async () => {
+  const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟡 Changes recommended\n\nfix it.") });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.ok(threw, "a later non-converged review must refuse");
+  const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
+  assert.ok(failure, JSON.stringify(threw.mergePrFailure.failures));
+  assert.match(failure.reason, /later Copilot review PRR_later on an earlier commit \(0{40}\) is not converged and supersedes the current-head review: the prior Copilot review is body-only/);
+  assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
+});
+
+test("converged-once: a later clean review on an older commit keeps the clean current-head merge", async () => {
+  const { runtime } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended") });
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+  assert.equal(result.copilotConvergenceState, "current_head_clean");
+});
+
+test("converged-once: a later clean review on an older commit refuses while a Copilot review is outstanding on the current head", async () => {
+  const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
+  for (const [label, extra] of [
+    ["Copilot requested", { requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } }],
+    ["pending current-head review", { reviews: [...laterOnOlder("### 🟢 Approval recommended"), pending] }],
+    ["requested-reviewers read failure", { requestedReviewers: new Error("gh failed") }],
+  ]) {
+    const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended"), ...extra });
     let threw = null;
     try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-    assert.ok(threw, "a later non-converged review must refuse");
+    assert.ok(threw, `${label}: an outstanding current-head request must refuse`);
     const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
-    assert.ok(failure, JSON.stringify(threw.mergePrFailure.failures));
-    assert.match(failure.reason, /later Copilot review PRR_later on an earlier commit \(0{40}\) is not converged and supersedes the current-head review: the prior Copilot review is body-only/);
+    assert.ok(failure, `${label}: ${JSON.stringify(threw.mergePrFailure.failures)}`);
+    assert.match(failure.reason, /Copilot review is outstanding on the current head/);
     assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
-  });
-
-  test(`${mode}: a later clean review on an older commit keeps the clean current-head merge`, async () => {
-    const { runtime } = makeRuntime({ maxCopilotRounds: 5, strict, reviews: laterOnOlder("### 🟢 Approval recommended") });
-    const result = await mergePr(baseOptions(), runtime);
-    assert.equal(result.merged, true);
-    assert.equal(result.copilotConvergenceState, "current_head_clean");
-  });
-
-  test(`${mode}: a later clean review on an older commit refuses while a Copilot review is outstanding on the current head`, async () => {
-    const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
-    for (const [label, extra] of [
-      ["Copilot requested", { requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } }],
-      ["pending current-head review", { reviews: [...laterOnOlder("### 🟢 Approval recommended"), pending] }],
-      ["requested-reviewers read failure", { requestedReviewers: new Error("gh failed") }],
-    ]) {
-      const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, strict, reviews: laterOnOlder("### 🟢 Approval recommended"), ...extra });
-      let threw = null;
-      try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-      assert.ok(threw, `${label}: an outstanding current-head request must refuse`);
-      const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
-      assert.ok(failure, `${label}: ${JSON.stringify(threw.mergePrFailure.failures)}`);
-      assert.match(failure.reason, /Copilot review is outstanding on the current head/);
-      assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
-    }
-  });
-}
+  }
+});
 
 test("no current-head Copilot review with the Copilot gate disabled merges via copilot_gate_disabled", async () => {
   const { runtime } = makeRuntime({ maxCopilotRounds: 0 });
@@ -535,24 +529,9 @@ test("an unobservable-request record refuses via copilot_convergence below the t
   }
 });
 
-test("no current-head Copilot review after a clean review and a docs-only delta merges via docs_only_suppression", async () => {
-  const { runtime, calls } = makeRuntime({
-    strict: true,
-    maxCopilotRounds: 3,
-    compareFiles: ["docs/guide.md"],
-    reviews: [copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z")],
-  });
-  const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.copilotConvergenceState, "no_current_head_review");
-  assert.equal(result.copilotDisposition, "docs_only_suppression");
-  assert.ok(calls.runChild[0].args[1].includes(`/compare/${OLD_HEAD}...${HEAD}`));
-  assert.ok(calls.runChild.some((c) => c.args[0] === "api" && c.args[1] === "graphql"), "the GraphQL outstanding-review probe ran");
-});
-
 test("no current-head Copilot review and no sanctioned disposition refuses via copilot_convergence", async () => {
   for (const [label, overrides] of [
     ["stale findings below the cap", { maxCopilotRounds: 3, reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")] }],
-    ["strict mode: clean review then a code delta", { strict: true, maxCopilotRounds: 3, compareFiles: ["scripts/x.mjs"], reviews: [copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z")] }],
     ["never reviewed with the gate enabled", { maxCopilotRounds: 3 }],
   ]) {
     const { runtime, calls } = makeRuntime(overrides);
@@ -637,63 +616,16 @@ test("--lightweight composes the round cap: the composed cap drives the round-ca
 const MID_HEAD = "1".repeat(40);
 const CONVERGED_AT_CAP = [copilotAt(MID_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z"), copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-02T00:00:00Z")];
 
-test("at the round cap a significant change after a converged review opens a new cycle and refuses", async () => {
-  await expectCopilotRefusal("converged then code push", { strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compareFiles: ["src/a.mjs", "src/b.mjs"] });
-});
-
-test("at the round cap an integrate-only base move after a converged review merges via docs_only_suppression", async () => {
-  const { runtime } = makeRuntime({
-    strict: true,
+test("at the round cap a converged review merges via converged_once whatever the delta, with no compare call", async () => {
+  const { runtime, calls } = makeRuntime({
     maxCopilotRounds: 2,
     reviews: CONVERGED_AT_CAP.map((r, i) => withNodeId(r, `PRR_${i}`)),
     compareFiles: ["src/a.mjs", "src/b.mjs"],
-    baseRefName: "main",
-    prOwnFiles: ["docs/guide.md"],
   });
   const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.copilotDisposition, "docs_only_suppression");
-  assert.deepEqual(result.copilotCarriedConvergence, { source: "carried", sourceReviewId: "PRR_1", sourceHeadSha: OLD_HEAD, bodyDisposition: null });
-});
-
-test("at the round cap a compare failure after a converged review fails closed", async () => {
-  await expectCopilotRefusal("compare failure", { strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compare: { code: 1 } });
-});
-
-test("at the round cap a readable compare payload without a files array fails closed", async () => {
-  for (const stdout of [JSON.stringify({ status: "ahead" }), JSON.stringify("ahead"), "42"]) {
-    await expectCopilotRefusal(`compare payload ${stdout}`, { strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compare: { stdout } });
-  }
-});
-
-test("at the round cap a compare file entry without a filename fails closed", async () => {
-  for (const files of [[{ status: "modified" }], [{ filename: "", status: "modified" }], [{ filename: "docs/guide.md", status: "modified" }, { status: "modified" }]]) {
-    const stdout = JSON.stringify({ status: "ahead", files });
-    await expectCopilotRefusal(`compare payload ${stdout}`, { strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compare: { stdout } });
-  }
-});
-
-test("at the round cap an empty compare delta after a converged review keeps round_cap_clean_fallback", async () => {
-  const { runtime } = makeRuntime({ strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compare: { stdout: JSON.stringify({ status: "ahead", files: [] }) } });
-  const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.copilotDisposition, "round_cap_clean_fallback");
-});
-
-test("at the round cap an untrusted compare (not ahead, rename/copy, page cap) fails closed", async () => {
-  const docs = (n) => Array.from({ length: n }, (_, i) => ({ filename: `docs/g${i}.md`, status: "modified" }));
-  for (const [label, payload] of [
-    ["diverged, no files", { status: "diverged", files: [] }],
-    ["renamed entry", { status: "ahead", files: [{ filename: "docs/moved.md", status: "renamed", previous_filename: "src/a.mjs" }] }],
-    ["copied entry", { status: "ahead", files: [{ filename: "docs/copy.md", status: "copied" }] }],
-    ["300-file page cap", { status: "ahead", files: docs(300) }],
-  ]) {
-    await expectCopilotRefusal(label, { strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compare: { stdout: JSON.stringify(payload) } });
-  }
-});
-
-test("at the round cap a trivial change after a converged review keeps round_cap_clean_fallback", async () => {
-  const { runtime } = makeRuntime({ strict: true, maxCopilotRounds: 2, reviews: CONVERGED_AT_CAP, compareFiles: ["docs/guide.md"] });
-  const result = await mergePr(baseOptions(), runtime);
-  assert.equal(result.copilotDisposition, "round_cap_clean_fallback");
+  assert.equal(result.copilotDisposition, "converged_once");
+  assert.deepEqual(result.copilotCarriedConvergence, { source: "converged_once", sourceReviewId: "PRR_1", sourceHeadSha: OLD_HEAD, bodyDisposition: null });
+  assert.ok(!calls.runChild.some((c) => String(c.args[1]).includes("/compare/")), "no compare call");
 });
 
 test("at the round cap a fix pushed after a 🟡 review keeps round_cap_clean_fallback without a compare", async () => {
@@ -707,32 +639,56 @@ test("at the round cap a fix pushed after a 🟡 review keeps round_cap_clean_fa
   assert.ok(!calls.runChild.some((c) => String(c.args[1]).includes("/compare/")));
 });
 
-test("docs_only_suppression refuses while a Copilot review is outstanding on the current head", async () => {
-  const docsOnly = { strict: true, maxCopilotRounds: 3, compareFiles: ["docs/guide.md"] };
-  const clean = copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z");
-  const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
-  await expectCopilotRefusal("pending current-head review", { ...docsOnly, reviews: [clean, pending] });
-  await expectCopilotRefusal("Copilot requested", { ...docsOnly, reviews: [clean], requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } });
-  await expectCopilotRefusal("requested-reviewers read failure", { ...docsOnly, reviews: [clean], requestedReviewers: new Error("gh failed") });
-  await expectCopilotRefusal("requested-reviewers users not an array", { ...docsOnly, reviews: [clean], requestedReviewers: {} });
-  const copilotBot = { __typename: "Bot", login: "copilot-pull-request-reviewer" };
-  await expectCopilotRefusal("GraphQL review request", { ...docsOnly, reviews: [clean], graphql: { reviewRequests: { nodes: [{ requestedReviewer: copilotBot }] }, reviews: { nodes: [] } } });
-  await expectCopilotRefusal("GraphQL PENDING current-head review", { ...docsOnly, reviews: [clean], graphql: { reviewRequests: { nodes: [] }, reviews: { nodes: [{ state: "PENDING", author: { login: "copilot-pull-request-reviewer" }, commit: { oid: HEAD } }] } } });
-  await expectCopilotRefusal("GraphQL read throws", { ...docsOnly, reviews: [clean], graphql: new Error("gh graphql failed") });
-  await expectCopilotRefusal("GraphQL non-zero exit", { ...docsOnly, reviews: [clean], graphql: { code: 1, stdout: "" } });
-  await expectCopilotRefusal("GraphQL state unobservable", { ...docsOnly, reviews: [clean], graphql: { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: null } } }) } });
+// At the cap, a converged review with an unresolved thread does not carry, so the
+// ADR 0012 significance check runs over the compare of OLD_HEAD...HEAD. An untrusted
+// or unreadable delta counts as significant (fail closed).
+test("at the round cap the significance check refuses an untrusted compare and an actual significant change, and keeps the fallback for a trivial delta", async () => {
+  const atCap = (extra) => ({
+    maxCopilotRounds: 2,
+    reviews: CONVERGED_AT_CAP.map((r, i) => withNodeId(r, `PRR_${i}`)),
+    reviewThreads: [reviewThread({ reviewId: "PRR_1", isResolved: false })],
+    ...extra,
+  });
+  const entries = (list) => ({ stdout: JSON.stringify({ status: "ahead", files: list }) });
+  const compareCalled = (calls) => calls.runChild.some((c) => String(c.args[1]).endsWith(`/compare/${OLD_HEAD}...${HEAD}`));
+  for (const [label, extra] of [
+    ["compare exits non-zero", { compare: { code: 1 } }],
+    ["compare status is not ahead", { compare: { status: "diverged" }, compareFiles: ["docs/a.md"] }],
+    ["payload without a files array", { compare: { stdout: JSON.stringify({ status: "ahead" }) } }],
+    ["an entry without a filename", { compare: entries([{ status: "modified" }]) }],
+    ["a renamed entry", { compare: entries([{ filename: "docs/a.md", status: "renamed" }]) }],
+    ["a significant change", { compareFiles: ["src/a.mjs", "src/b.mjs"] }],
+  ]) {
+    const { runtime, calls } = makeRuntime(atCap(extra));
+    let threw = null;
+    try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+    assert.ok(threw, `${label}: must refuse`);
+    assert.deepEqual(threw.mergePrFailure.failures.map((f) => f.precondition), ["copilot_convergence"], label);
+    assert.ok(compareCalled(calls), `${label}: compare used`);
+    assert.ok(!calls.runChild.some((c) => c.args[0] === "pr" && c.args[1] === "merge"), `${label}: no merge`);
+  }
+  for (const [label, compareFiles] of [["an empty delta", []], ["a trivial change", ["src/a.mjs"]], ["a doc-only change", ["docs/a.md"]]]) {
+    const { runtime, calls } = makeRuntime(atCap({ compareFiles }));
+    const result = await mergePr(baseOptions(), runtime);
+    assert.equal(result.copilotDisposition, "round_cap_clean_fallback", label);
+    assert.ok(compareCalled(calls), `${label}: compare used`);
+  }
 });
 
-test("docs_only_suppression refuses on an unproven or findings-bearing baseline", async () => {
-  const clean = [copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z")];
-  await expectCopilotRefusal("compare non-zero exit", { strict: true, maxCopilotRounds: 3, reviews: clean, compareFiles: ["docs/guide.md"], compare: { code: 1 } });
-  await expectCopilotRefusal("compare not ahead", { strict: true, maxCopilotRounds: 3, reviews: clean, compareFiles: ["docs/guide.md"], compare: { status: "diverged" } });
-  await expectCopilotRefusal("last reviewed head had findings", {
-    strict: true,
-    maxCopilotRounds: 3,
-    compareFiles: ["docs/guide.md"],
-    reviews: [copilotAt(OLD_HEAD, "### 🟡 Changes recommended", "2026-01-01T00:00:00Z")],
-  });
+test("converged_once refuses while a Copilot review is outstanding on the current head", async () => {
+  const belowCap = { maxCopilotRounds: 3 };
+  const clean = copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z");
+  const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
+  await expectCopilotRefusal("pending current-head review", { ...belowCap, reviews: [clean, pending] });
+  await expectCopilotRefusal("Copilot requested", { ...belowCap, reviews: [clean], requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } });
+  await expectCopilotRefusal("requested-reviewers read failure", { ...belowCap, reviews: [clean], requestedReviewers: new Error("gh failed") });
+  await expectCopilotRefusal("requested-reviewers users not an array", { ...belowCap, reviews: [clean], requestedReviewers: {} });
+  const copilotBot = { __typename: "Bot", login: "copilot-pull-request-reviewer" };
+  await expectCopilotRefusal("GraphQL review request", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [{ requestedReviewer: copilotBot }] }, reviews: { nodes: [] } } });
+  await expectCopilotRefusal("GraphQL PENDING current-head review", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [] }, reviews: { nodes: [{ state: "PENDING", author: { login: "copilot-pull-request-reviewer" }, commit: { oid: HEAD } }] } } });
+  await expectCopilotRefusal("GraphQL read throws", { ...belowCap, reviews: [clean], graphql: new Error("gh graphql failed") });
+  await expectCopilotRefusal("GraphQL non-zero exit", { ...belowCap, reviews: [clean], graphql: { code: 1, stdout: "" } });
+  await expectCopilotRefusal("GraphQL state unobservable", { ...belowCap, reviews: [clean], graphql: { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: null } } }) } });
 });
 
 // The loop's copilot-body-disposition record, as a trusted issue comment.
@@ -745,22 +701,22 @@ const dispositionRecord = ({ reviewId, head = HEAD, association = "OWNER" }) => 
 const withNodeId = (review, nodeId) => ({ ...review, node_id: nodeId });
 const YELLOW_BODY = "### 🟡 Changes recommended";
 
-test("docs_only_suppression through the loop's carried convergence names the source review and its commit", async () => {
-  const docsOnly = { strict: true, maxCopilotRounds: 3, compareFiles: ["docs/guide.md"] };
-  const clean = await mergePr(baseOptions(), makeRuntime({ ...docsOnly, reviews: [withNodeId(copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z"), "PRR_prior")] }).runtime);
-  assert.equal(clean.copilotDisposition, "docs_only_suppression");
-  assert.deepEqual(clean.copilotCarriedConvergence, { source: "carried", sourceReviewId: "PRR_prior", sourceHeadSha: OLD_HEAD, bodyDisposition: null });
+test("converged_once through the loop's carried convergence names the source review and its commit", async () => {
+  const belowCap = { maxCopilotRounds: 3 };
+  const clean = await mergePr(baseOptions(), makeRuntime({ ...belowCap, reviews: [withNodeId(copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z"), "PRR_prior")] }).runtime);
+  assert.equal(clean.copilotDisposition, "converged_once");
+  assert.deepEqual(clean.copilotCarriedConvergence, { source: "converged_once", sourceReviewId: "PRR_prior", sourceHeadSha: OLD_HEAD, bodyDisposition: null });
 
   // A body-only changes-recommended prior review carries only through a trusted record naming it.
   const yellow = [withNodeId(copilotAt(OLD_HEAD, YELLOW_BODY, "2026-01-01T00:00:00Z"), "PRR_prior")];
-  const recorded = await mergePr(baseOptions(), makeRuntime({ ...docsOnly, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior" })] }).runtime);
-  assert.equal(recorded.copilotDisposition, "docs_only_suppression");
+  const recorded = await mergePr(baseOptions(), makeRuntime({ ...belowCap, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior" })] }).runtime);
+  assert.equal(recorded.copilotDisposition, "converged_once");
   assert.equal(recorded.copilotCarriedConvergence.sourceReviewId, "PRR_prior");
   assert.equal(recorded.copilotCarriedConvergence.sourceHeadSha, OLD_HEAD);
   assert.equal(recorded.copilotCarriedConvergence.bodyDisposition.reviewId, "PRR_prior");
   assert.equal(recorded.copilotCarriedConvergence.bodyDisposition.headSha, HEAD);
 
-  const refused = await expectCopilotRefusal("untrusted record", { ...docsOnly, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior", association: "CONTRIBUTOR" })] });
+  const refused = await expectCopilotRefusal("untrusted record", { ...belowCap, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior", association: "CONTRIBUTOR" })] });
   assert.equal(refused.mergePrFailure.copilotCarriedConvergence, null);
 });
 
@@ -1116,7 +1072,7 @@ test("main honors --jq and --silent identically to the sibling wrappers", async 
   assert.equal(silentOut.get(), "");
 });
 
-// ── Converged-once default (refinement.requireCopilotConvergenceAtLatestHead: false) ──
+// ── Converged-once ──
 
 // A review thread the named review opened (parseReviewThreads attributes it
 // through the root comment's pullRequestReview).
@@ -1248,15 +1204,6 @@ test("converged-once: a later Copilot review wins over an earlier convergence un
   assert.equal(resolved.copilotDisposition, "converged_once");
   assert.equal(resolved.copilotCarriedConvergence.sourceReviewId, "PRR_later");
   assert.equal(resolved.copilotCarriedConvergence.sourceHeadSha, MID_HEAD);
-});
-
-test("strict mode: a significant change after convergence refuses round_cap_clean_fallback and a docs-only change merges via docs_only_suppression", async () => {
-  const reviews = CONVERGED_AT_CAP.map((r, i) => withNodeId(r, `PRR_${i}`));
-  await expectCopilotRefusal("strict: converged then code push at the cap", { strict: true, maxCopilotRounds: 2, reviews, compareFiles: ["src/a.mjs", "src/b.mjs"] });
-  await expectCopilotRefusal("strict: converged then code push below the cap", { strict: true, maxCopilotRounds: 3, reviews: [cleanAt(OLD_HEAD, "PRR_a")], compareFiles: ["src/a.mjs"] });
-  const docsOnly = await mergePr(baseOptions(), makeRuntime({ strict: true, maxCopilotRounds: 3, reviews: [cleanAt(OLD_HEAD, "PRR_a")], compareFiles: ["docs/guide.md"] }).runtime);
-  assert.equal(docsOnly.copilotDisposition, "docs_only_suppression");
-  assert.equal(docsOnly.copilotCarriedConvergence.source, "carried");
 });
 
 test("a record naming a later older-commit review does not clear a current-head finding, and the resolver reads the unreset review list", async () => {

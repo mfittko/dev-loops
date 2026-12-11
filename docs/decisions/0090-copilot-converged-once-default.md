@@ -4,6 +4,8 @@
 
 Accepted — 2026-09-24 ([issue 2427](https://github.com/mfittko/dev-loops/issues/2427))
 
+Amended by [ADR 3784](./3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md): the strict opt-in (`refinement.requireCopilotConvergenceAtLatestHead`) is deleted, and converged-once is the only rule.
+
 Amends [ADR 0012](./0012-copilot-round-cap.md): that record opens a new Copilot cycle when a significant change lands after a converged review, even when the round cap is spent. This record replaces that clause with the converged-once default and a strict opt-in. It also changes the merge rule from issue 2392 (PR 2400), which enforces the ADR 0012 clause at merge, by adding the `converged_once` disposition.
 
 ## Context

@@ -62,7 +62,6 @@ import {
   CLAUDE_MAX_EFFECTIVE_CONCURRENT,
   resolveGateAngleScope,
   resolveEffectiveCopilotRoundCap,
-  resolveRequireCopilotConvergenceAtLatestHead,
   GATE_FULL_LABEL,
   resolveRequireFanoutEvidence,
   resolveRequireFanoutProvenance,
@@ -8071,23 +8070,16 @@ describe("resolvePostMergeActions (#1457)", () => {
   });
 });
 
-// ── Copilot convergence mode: converged-once default, strict opt-in ─────────
+// ── Copilot convergence: converged-once only; the strict key was removed ────
 
-test("refinement.requireCopilotConvergenceAtLatestHead defaults to false (converged-once) and parses true", () => {
+test("refinement.requireCopilotConvergenceAtLatestHead is removed: a config that sets it fails validation naming the key", () => {
   const parsed = DevLoopConfigSchema.parse({ version: 1, refinement: { fanOut: 3, mode: "parallel" } });
-  assert.equal(parsed.refinement.requireCopilotConvergenceAtLatestHead, false);
-  const strict = DevLoopConfigSchema.parse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: true } });
-  assert.equal(strict.refinement.requireCopilotConvergenceAtLatestHead, true);
-  assert.equal(DevLoopConfigSchema.safeParse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: "yes" } }).success, false);
-});
-
-test("resolveRequireCopilotConvergenceAtLatestHead: true only for an explicit true", () => {
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead(undefined), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1 }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead(BUILT_IN_DEFAULTS), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: false } }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: "true" } }), false);
-  assert.equal(resolveRequireCopilotConvergenceAtLatestHead({ version: 1, refinement: { requireCopilotConvergenceAtLatestHead: true } }), true);
+  assert.equal("requireCopilotConvergenceAtLatestHead" in parsed.refinement, false);
+  for (const value of [true, false]) {
+    const removed = DevLoopConfigSchema.safeParse({ version: 1, refinement: { fanOut: 3, mode: "parallel", requireCopilotConvergenceAtLatestHead: value } });
+    assert.equal(removed.success, false);
+    assert.match(removed.error.issues.map((issue) => issue.message).join("\n"), /requireCopilotConvergenceAtLatestHead/);
+  }
 });
 
 describe("classify config", () => {

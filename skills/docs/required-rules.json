@@ -532,11 +532,6 @@
       "enforcementNote": "buildExecutionUnitRecord (packages/core/src/loop/execution-record.mjs) throws on a malformed or dishonest execution-unit record; scripts/loop/run-watch-cycle.mjs buildWatchCycleExecutionRecord is the one live producer. enforceExecutionUnitRecord has no production caller today"
     },
     {
-      "id": "GATE-EXEC-RECURRENCE-ESCALATION",
-      "enforcement": "runtime",
-      "enforcementNote": "scripts/loop/judge-pass.mjs withholds an act item from the fixer act list and records it in escalations[] when packages/core/src/loop/gate-recurrence.mjs finds its (file, symbol) surface in act items of 3 counted rounds"
-    },
-    {
       "id": "GATE-EXEC-REGATE-MANDATORY"
     },
     {
