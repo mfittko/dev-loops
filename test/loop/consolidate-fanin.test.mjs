@@ -2187,27 +2187,27 @@ test("parseConsolidateFaninCliArgs rejects a findings_present prevVerdict on --c
   });
 });
 
-test("consolidateGateFanin never replaces a REAL artifact's findings with a --carried-angles upsert for the same angle", async () => {
+test("consolidateGateFanin refuses to relabel a prior-head findings artifact as carried for a declared carried angle", async () => {
   await withMinimalConfigRepoRoot(async (repoRoot) => {
     await withFindingsDir(
       {
         "correctness.json": {
           angle: "correctness",
           verdict: "findings_present",
-          findings: [{ severity: "must-fix", summary: "real finding, not carried" }],
+          findings: [{ severity: "must-fix", summary: "stale finding, not carried" }],
         },
       },
       async (dir) => {
-        const result = await consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: JSON.parse(carryForwardPlanJson(["correctness"])).carried,
-        });
-        assert.equal(result.angles.length, 1);
-        assert.equal(result.angles[0].findingCount, 1, "the real artifact's finding must survive, not be replaced by the synthetic clean upsert");
-        assert.equal(result.angles[0].carriedFromHead, "a".repeat(40), "a declared carried angle's artifact takes provenance from the validated carry proof");
+        await assert.rejects(
+          consolidateGateFanin({
+            findingsDir: dir,
+            gate: "draft_gate",
+            repoRoot,
+            carriedAngles: ["correctness"],
+            carryForwardPlan: JSON.parse(carryForwardPlanJson(["correctness"])).carried,
+          }),
+          /prior-head artifact is not clean.*only a clean angle carries/,
+        );
       },
     );
   });

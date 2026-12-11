@@ -162,8 +162,7 @@ Optional:
                                  the carry-forward plan's own "carried" list — refusing to manufacture
                                  GitHub-visible "reviewed at this head" evidence for an angle nothing
                                  actually proved was carried.
-  --carry-forward-plan-file <absolute path>  a file (the keyed <gate>-<headSha>.carry-forward-plan.json), so carried finding
-                                 text stays off the command line, holding resolve-angle-carry-forward.mjs's own JSON result, any object with its
+  --carry-forward-plan-file <absolute path>  a file (the keyed <gate>-<headSha>.carry-forward-plan.json) holding resolve-angle-carry-forward.mjs's own JSON result, any object with its
                                  "carried" field, or a bare JSON array of carried entries:
                                  [{ angle, carriedFromHead, reason?, reviewer?, dispatchId?, model? }] — the
                                  proof --carried-angles is checked against. A carry is always clean: an entry
@@ -538,7 +537,7 @@ export function deriveFaninProvenance(rawArtifacts, emitPlan, headSha, carryForw
     for (const key of ["reviewer", "dispatchId", "model"]) {
       if (typeof prior[key] === "string" && prior[key].trim()) identity[key] = prior[key].trim();
     }
-    perAngle.push({ angle, ...identity, carriedFromHead: a.carriedFromHead, carriedVerdict: a.verdict.trim() });
+    perAngle.push({ angle, ...identity, carriedFromHead: a.carriedFromHead, carriedVerdict: "clean" });
   }
   return { distinctReviewers: countDistinctReviewers(perAngle), perAngle };
 }
@@ -1426,11 +1425,17 @@ export async function consolidateGateFanin(options) {
         throw new Error(`--carried-angles names "${angle}", which is not present in the carry-forward plan's (--carry-forward-plan-file) "carried" list — refusing to mint a carried entry with no proof it was ever carried (fail-closed)`);
       }
       if (realAngleKeys.has(key) || seenCarriedNames.has(trimmedAngle)) {
-        // A declared carried angle that already has a prior-head artifact keeps that artifact's
-        // findings, but its provenance comes from the validated carry proof, never a fresh stamp.
+        // A declared carried angle that already has a prior-head artifact is relabeled carried only
+        // when that artifact is clean with no findings: a carry is always clean, so a stale
+        // findings artifact is refused here rather than reaching the writer as an unclear failure.
         const existing = rawArtifacts.find((a) => a.angle.trim() === trimmedAngle && typeof a.carriedFromHead !== "string");
         // An artifact already stamped with the current head is a fresh review, never relabeled carried.
-        if (existing && (options.headSha === undefined || normalizeHeadShaValue(existing.headSha) !== options.headSha)) existing.carriedFromHead = planEntry.carriedFromHead;
+        if (existing && (options.headSha === undefined || normalizeHeadShaValue(existing.headSha) !== options.headSha)) {
+          if (existing.verdict.trim() !== "clean" || (Array.isArray(existing.findings) && existing.findings.length > 0)) {
+            throw new Error(`--carried-angles names "${angle}", but its prior-head artifact is not clean (verdict ${JSON.stringify(existing.verdict)}, ${Array.isArray(existing.findings) ? existing.findings.length : 0} findings); only a clean angle carries (GATE-EXEC-ANGLE-CARRY-FORWARD), so re-run the angle instead (fail-closed)`);
+          }
+          existing.carriedFromHead = planEntry.carriedFromHead;
+        }
         continue;
       }
       seenCarriedNames.add(trimmedAngle);

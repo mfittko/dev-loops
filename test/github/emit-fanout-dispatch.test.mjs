@@ -1206,6 +1206,22 @@ test("--pending with pending units refuses a malformed --carry-forward-plan-file
   });
 });
 
+test("--pending refuses a pre-upgrade --carry-forward-plan-file whose carried entry holds prevVerdict findings_present, with a recovery", async () => {
+  await withTmpDir(async (tmpDir) => {
+    await seedBundle(tmpDir);
+    const staleFile = path.join(tmpDir, "carry-plan-stale.json");
+    await writeFile(staleFile, JSON.stringify({ carried: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present" }] }), "utf8");
+    const result = runEmitCli(
+      ["--repo", REPO, "--pr", PR, "--gate", GATE, "--head-sha", HEAD_SHA, "--pending", "--carry-forward-plan-file", staleFile],
+      { cwd: tmpDir },
+    );
+    assert.notEqual(result.status, 0);
+    const payload = JSON.parse(result.stdout);
+    assert.match(payload.error, /prevVerdict must be "clean"/);
+    assert.match(payload.recovery, /--carry-forward-plan-file/);
+  });
+});
+
 // AC1 (issue 2175): end-to-end pipeline pin — write-gate-context.mjs's own
 // --carried-angles narrows fanout.pendingGroups (resolveFanoutDispatch), and
 // --pending here emits ONLY the changed-input angles' units into the

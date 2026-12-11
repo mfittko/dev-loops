@@ -136,14 +136,14 @@ prior head, then run the emitter with `--pending --carry-forward-plan-file <abso
 resolver's complete carry plan, even when every angle is carried. It writes
 a keyed plan with `count: 0` and `units: []` only when its original non-empty groups are
 entirely covered by the context preflight's carried angles and valid carry proof. The keyed
-plan retains that proof, including prior findings and identities, and emits no reviewer prompts.
+plan retains that proof, including identities, and emits no reviewer prompts.
 Pass that plan to both fan-in and the findings-log writer; supply fan-in's `--repo <owner/name>
 --pr <n>` to bind its full round key. Retain complete carry proof,
-prior findings and reviewer identities, resolved-angle coverage, and spec-authority evidence.
+reviewer identities, resolved-angle coverage, and spec-authority evidence.
 Fan-in independently checks carry eligibility and complete proof against the emitted plan;
-the writer checks exact carried coverage, prior-head/reviewer/model/dispatch/verdict identity,
-and exact carried finding contents and multiplicities, including recommendations; added or
-duplicate findings fail closed because no fresh reviewer ran.
+the writer checks exact carried coverage and prior-head/reviewer/model/dispatch/verdict identity.
+An all-carried round records no findings, and the writer refuses any finding in it because no
+fresh reviewer ran.
 Missing, altered or fresh provenance fails closed. Same-head completed-only resumes do not qualify.
 Omit `--expected-dispatch-units` at zero, as required by the existing consumer contract.
 

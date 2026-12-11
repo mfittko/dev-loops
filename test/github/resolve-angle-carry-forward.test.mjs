@@ -1701,7 +1701,7 @@ test("buildCarryForwardPlan: duplicate rerun names are idempotent; case mismatch
 });
 
 // Issue 3284: a same-file base merge or a resolved conflict reaches the plan through computeBaseMergeCarry.
-async function sameFileBaseMergeRepo({ conflict, ownEdit = false, ownFooEdit = false }) {
+async function sameFileBaseMergeRepo({ conflict, ownEdit = false, ownFooEdit = false, priorFindingAngle }) {
   const lines = Array.from({ length: 30 }, (_, i) => `line${i}\n`).join("");
   const repoRoot = await mkdtemp(path.join(os.tmpdir(), "carry-forward-samefile-"));
   git(repoRoot, ["init", "-q", "-b", "main"]);
@@ -1748,9 +1748,11 @@ async function sameFileBaseMergeRepo({ conflict, ownEdit = false, ownFooEdit = f
   }
   const headSha = git(repoRoot, ["rev-parse", "HEAD"]).trim().toLowerCase();
   const perAngle = [{ angle: "correctness", reviewer: "review-a" }, { angle: "docs", reviewer: "review-c" }];
+  if (priorFindingAngle) perAngle.push({ angle: priorFindingAngle, reviewer: "review-d" });
+  const findings = priorFindingAngle ? [{ angle: priorFindingAngle, severity: "must-fix", summary: "open finding" }] : undefined;
   const logPath = path.join(repoRoot, buildLogPath({ repo: "o/n", pr: 7, gate: "draft_gate", headSha: prevHead, tmpRoot: "tmp" }));
   await mkdir(path.dirname(logPath), { recursive: true });
-  await writeFile(logPath, JSON.stringify({ headSha: prevHead, verdict: "clean", provenance: { distinctReviewers: 2, perAngle } }), "utf8");
+  await writeFile(logPath, JSON.stringify({ headSha: prevHead, verdict: findings ? "findings_present" : "clean", ...(findings ? { findings } : {}), provenance: { distinctReviewers: perAngle.length, perAngle } }), "utf8");
   return { repoRoot, prevHead, headSha };
 }
 
@@ -1772,6 +1774,18 @@ for (const [name, conflict, decision] of [["same-file line shift", false, "parti
     }
   });
 }
+
+test("CLI base merge re-runs an angle with a prior open finding even when no rerun path touches it", async () => {
+  const { repoRoot, prevHead, headSha } = await sameFileBaseMergeRepo({ conflict: false, priorFindingAngle: "ci-guard" });
+  try {
+    const result = await runMain(["--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha], { repoRoot });
+    assert.deepEqual(result.rerunPaths, ["src/foo.mjs"]);
+    assert.ok(result.mustRerun.some((m) => m.angle === "ci-guard"), "the angle with a prior finding must re-run");
+    assert.ok(!result.carried.some((c) => c.angle === "ci-guard"));
+  } finally {
+    await rm(repoRoot, { recursive: true, force: true });
+  }
+});
 
 test("CLI plans a resolution_delta window with a PR-own edit: the edited file is listed for full review, not as a resolution file", async () => {
   const { repoRoot, prevHead, headSha } = await sameFileBaseMergeRepo({ conflict: true, ownEdit: true });
