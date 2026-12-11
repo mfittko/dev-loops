@@ -139,22 +139,18 @@ Optional:
                                  be re-read as an artifact.
   --pr-checklist clean    When no pr-checklist angle artifact was found, upsert
                                  { angle: "pr-checklist", verdict: "clean", findings: [] }
-  --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean OR
-                                 findings_present head (the "angle" field of each entry in
+  --carried-angles <json>        JSON array of angle-name strings CARRIED FORWARD from a prior clean
+                                 verdict (the "angle" field of each entry in
                                  resolve-angle-carry-forward.mjs's plan.carried) rather than freshly reviewed
                                  this round — Phase 2 dispatches no artifact for them, so without this flag
                                  they are invisible to findingsJson/checkFanoutAngleCoverage and the posted
                                  verdict comment reads as a truncated fan-out instead of a full one. REQUIRES
                                  --gate and the carry-forward plan (below) — this CLI never mints a carried
                                  entry from a bare name alone. For any named angle with no real per-angle
-                                 artifact, upserts { angle, verdict, findings, carriedFromHead } (a real
+                                 artifact, upserts { angle, verdict: "clean", findings: [], carriedFromHead } (a real
                                  artifact for that angle, if present — matched by base name and
                                  case-insensitively, same rule resolve-angle-carry-forward.mjs uses — always
-                                 wins; this never overrides one). "verdict"/"findings" are the plan entry's own
-                                 "prevVerdict"/"findings" (issue #2017: a findings_present carry preserves its
-                                 real prior open findings unchanged, so the gate still blocks on them exactly
-                                 as if freshly reviewed) — a plan entry with no "prevVerdict" (a shape that
-                                 predates #2017) upserts { verdict: "clean", findings: [] } as before. Same
+                                 wins; this never overrides one). Same
                                  upsert semantics as --pr-checklist, generalized, plus the two guards below.
                                  FAILS CLOSED (exit 1) on any named angle whose angleReviewSurface(...).kind
                                  !== "kinds" (@dev-loops/core/loop/gate-carry-forward) — the SAME predicate
@@ -169,14 +165,10 @@ Optional:
   --carry-forward-plan-file <absolute path>  a file (the keyed <gate>-<headSha>.carry-forward-plan.json), so carried finding
                                  text stays off the command line, holding resolve-angle-carry-forward.mjs's own JSON result, any object with its
                                  "carried" field, or a bare JSON array of carried entries:
-                                 [{ angle, carriedFromHead, reason?, reviewer?, dispatchId?, model?,
-                                 prevVerdict?, findings? }] — the proof --carried-angles is checked against.
-                                 prevVerdict ("clean"|"findings_present") and findings are OPTIONAL (backward
-                                 compatible with a pre-#2017 plan shape); when prevVerdict is
-                                 "findings_present", findings must be a non-empty array of well-formed
-                                 { severity, summary, ... } objects — a findings_present entry with no
-                                 findings, or a "clean" entry carrying non-empty findings, FAILS CLOSED at
-                                 parse time (both directions would either drop or fabricate findings). Each
+                                 [{ angle, carriedFromHead, reason?, reviewer?, dispatchId?, model? }] — the
+                                 proof --carried-angles is checked against. A carry is always clean: an entry
+                                 with a prevVerdict other than "clean" or a non-empty findings array FAILS
+                                 CLOSED at parse time (an older plan that carried findings is refused). Each
                                  entry's carriedFromHead must
                                  be a 7-64 char hex SHA (write-gate-findings-log.mjs's own provenance bound;
                                  normalized trim+lowercase). Required together with --carried-angles (given
@@ -345,9 +337,7 @@ Exit codes:
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
        unknown angle) or that is absent from the plan's "carried" list; a plan entry
        (either flag) with a malformed "carriedFromHead" (not a 7-64 char hex SHA), a
-       malformed "prevVerdict" (not "clean"/"findings_present"), a "findings_present"
-       entry with no non-empty well-formed "findings" array, or a "clean" entry carrying
-       non-empty "findings" (issue #2017); (with --resolved-angles and a "clean" verdict)
+       "prevVerdict" other than "clean", or a non-empty "findings" array; (with --resolved-angles and a "clean" verdict)
        a resolved angle with neither a per-angle artifact nor a proven carried-forward entry.
      - Render budget: a round still over the render budget at minimum summary length with
        neither --ledger-out nor --emit-plan given.
@@ -1444,17 +1434,8 @@ export async function consolidateGateFanin(options) {
         continue;
       }
       seenCarriedNames.add(trimmedAngle);
-      // A carried angle is not unconditionally upserted clean — when the plan
-      // proves it was carrying an open findings_present verdict
-      // (validateCarryForwardPlanEntries above already required a non-empty,
-      // well-formed "findings" array for that case), upsert the real prior
-      // verdict and findings, so the angle stays findings_present here too
-      // and consolidateFanin's own blocking computation still blocks on those
-      // findings exactly as if freshly reviewed. Absent prevVerdict entirely
-      // (an older plan shape), default to clean with no findings.
-      const carriedVerdict = planEntry.prevVerdict === "findings_present" ? "findings_present" : "clean";
-      const carriedFindings = carriedVerdict === "findings_present" ? planEntry.findings : [];
-      rawArtifacts.push({ angle: trimmedAngle, verdict: carriedVerdict, findings: carriedFindings, carriedFromHead: planEntry.carriedFromHead });
+      // Only a clean angle carries (GATE-EXEC-ANGLE-CARRY-FORWARD); the plan parse refuses any other entry.
+      rawArtifacts.push({ angle: trimmedAngle, verdict: "clean", findings: [], carriedFromHead: planEntry.carriedFromHead });
     }
   }
   const angles = rawArtifacts.map((a) => ({

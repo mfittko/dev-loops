@@ -1488,20 +1488,20 @@ test("parseProvenanceJson rejects a malformed carriedFromHead (not a hex SHA)", 
   );
 });
 
-// issue #2017: carriedVerdict distinguishes a findings-present carry (its
-// prior open findings preserved — recorded separately in --findings) from an
-// ordinary clean carry, directly on the provenance row.
-test("parseProvenanceJson accepts and normalizes a findings_present carried angle (carriedVerdict)", () => {
-  const prov = parseProvenanceJson(JSON.stringify({
-    distinctReviewers: 1,
-    perAngle: [
-      { angle: "coverage", reviewer: "review-b", carriedFromHead: "ABC1234", carriedVerdict: "findings_present" },
-    ],
-  }));
-  assert.deepEqual(prov.perAngle[0], { angle: "coverage", reviewer: "review-b", carriedFromHead: "abc1234", carriedVerdict: "findings_present" });
+// ADR 3947: only a clean angle carries, so carriedVerdict accepts "clean" and nothing else.
+test("parseProvenanceJson rejects a findings_present carried angle (carriedVerdict)", () => {
+  assert.throws(
+    () => parseProvenanceJson(JSON.stringify({
+      distinctReviewers: 1,
+      perAngle: [
+        { angle: "coverage", reviewer: "review-b", carriedFromHead: "ABC1234", carriedVerdict: "findings_present" },
+      ],
+    })),
+    /carriedVerdict must be "clean" \(only a clean angle carries forward\)/,
+  );
 });
 
-test("parseProvenanceJson accepts a clean carriedVerdict, distinct from a findings_present carry", () => {
+test("parseProvenanceJson accepts and normalizes a clean carriedVerdict", () => {
   const prov = parseProvenanceJson(JSON.stringify({
     distinctReviewers: 1,
     perAngle: [
@@ -1517,7 +1517,7 @@ test("parseProvenanceJson rejects a malformed carriedVerdict", () => {
       distinctReviewers: 1,
       perAngle: [{ angle: "correctness", reviewer: "review-a", carriedFromHead: "abc1234", carriedVerdict: "somehow-clean" }],
     })),
-    /carriedVerdict must be "clean" or "findings_present"/,
+    /carriedVerdict must be "clean"/,
   );
 });
 
@@ -1531,13 +1531,9 @@ test("parseProvenanceJson rejects carriedVerdict on a FRESH (non-carried) angle"
   );
 });
 
-// End-to-end (issue #2017): the durable ledger records a carried
-// findings_present angle's provenance distinctly from a clean carry, AND its
-// prior open findings (via --findings, unchanged from a fresh round's shape)
-// — so the gate still blocks on them exactly as if the angle were freshly
-// reviewed.
-test("writeGateFindingsLog records a findings_present carried angle's provenance distinctly, with its findings intact", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-carried-findings-present-"));
+// End-to-end: the durable ledger records a clean carried angle's provenance next to a fresh angle's finding.
+test("writeGateFindingsLog records a clean carried angle's provenance in a findings_present round", async () => {
+  const dir = await mkdtemp(path.join(os.tmpdir(), "wgfl-carried-clean-"));
   try {
     const result = await writeGateFindingsLog({
       repo: "a/b",
@@ -1545,11 +1541,11 @@ test("writeGateFindingsLog records a findings_present carried angle's provenance
       gate: "draft_gate",
       headSha: "abc1234500000000000000000000000000000000",
       verdict: "findings_present",
-      findings: JSON.stringify([{ severity: "high", angle: "coverage", summary: "still open from a prior round" }]),
+      findings: JSON.stringify([{ severity: "high", angle: "pr-description", summary: "open at this head" }]),
       provenance: JSON.stringify({
         distinctReviewers: 2,
         perAngle: [
-          { angle: "coverage", reviewer: "review-b", carriedFromHead: "b".repeat(40), carriedVerdict: "findings_present" },
+          { angle: "coverage", reviewer: "review-b", carriedFromHead: "b".repeat(40), carriedVerdict: "clean" },
           { angle: "pr-description", reviewer: "review-c" },
           { angle: "holistic", reviewer: "review-d" }, { angle: "kiss", reviewer: "review-d-k" }, { angle: "yagni", reviewer: "review-d-y" },
         ],
@@ -1559,13 +1555,9 @@ test("writeGateFindingsLog records a findings_present carried angle's provenance
     const written = JSON.parse(await readFile(result.path, "utf8"));
     assert.equal(written.verdict, "findings_present");
     assert.equal(written.provenance.perAngle[0].carriedFromHead, "b".repeat(40));
-    assert.equal(written.provenance.perAngle[0].carriedVerdict, "findings_present");
-    // The carried finding itself is recorded, unchanged, in the flat ledger —
-    // never dropped and never replaced by an approval.
+    assert.equal(written.provenance.perAngle[0].carriedVerdict, "clean");
     assert.equal(written.findings.length, 1);
-    assert.equal(written.findings[0].angle, "coverage");
-    assert.equal(written.findings[0].severity, "high");
-    assert.equal(written.findings[0].summary, "still open from a prior round");
+    assert.equal(written.findings[0].angle, "pr-description");
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

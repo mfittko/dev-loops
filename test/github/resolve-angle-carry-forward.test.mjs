@@ -191,13 +191,13 @@ test("buildCarryForwardPlan skips the synthetic copilot-body finding and leaves 
   const plan = buildCarryForwardPlan({ log: withFindings(cleanLog, [bodyFinding("copilot-body")]), changedFiles: ["docs/guide.md"] });
   assert.deepEqual(plan.carried.map((c) => c.angle).sort(), ["correctness", "coverage"]);
   for (const entry of plan.carried) {
-    assert.equal(entry.prevVerdict, "clean");
-    assert.equal(entry.findings.length, 0);
+    assert.equal(entry.prevVerdict, undefined);
+    assert.equal(entry.findings, undefined);
   }
   assert.deepEqual(plan.mustRerun.map((m) => m.angle), ["docs"]);
 });
 
-test("buildCarryForwardPlan attributes copilot-body to configured perAngle rows of that name and re-runs them as ambiguous", () => {
+test("buildCarryForwardPlan attributes copilot-body to configured perAngle rows of that name and re-runs them", () => {
   const log = withFindings({
     ...cleanLog,
     provenance: {
@@ -211,7 +211,7 @@ test("buildCarryForwardPlan attributes copilot-body to configured perAngle rows 
   const plan = buildCarryForwardPlan({ log, changedFiles: ["docs/guide.md"] });
   assert.deepEqual(plan.carried, []);
   assert.deepEqual(plan.mustRerun.map((m) => m.angle).sort(), ["copilot-body", "copilot-body-delta-at-abc1234"]);
-  for (const entry of plan.mustRerun) assert.match(entry.reason, /attribution is ambiguous/);
+  for (const entry of plan.mustRerun) assert.match(entry.reason, /not carry-forward-eligible/);
 });
 
 test("buildCarryForwardPlan re-runs non-synthetic or case-drifted copilot-body angles", () => {
@@ -644,7 +644,7 @@ test("CLI forces the RENAME_ONLY angles to re-run when the delta contains a rena
   // prior verdict (issue #2017): the rename guard must force RENAME_ONLY
   // angles to re-run regardless of whether the prior round was clean or
   // findings_present, and an unrelated angle's carried open finding must
-  // survive the carry unchanged.
+  // re-run.
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     mandatoryAngles: [],
     perAngle: [
@@ -669,12 +669,9 @@ test("CLI forces the RENAME_ONLY angles to re-run when the delta contains a rena
     // though the prior round was findings_present, not clean.
     assert.ok(rerun.includes("scope"), "rename forces scope");
     assert.ok(rerun.includes("correctness"), "rename forces correctness");
-    // coverage is not RENAME_ONLY-mapped and its surface (test/code) is untouched → carries,
-    // bringing its open finding forward unchanged (never dropped, never converted to clean).
-    const carriedCoverage = result.carried.find((c) => c.angle === "coverage");
-    assert.ok(carriedCoverage, "coverage carries (not a rename angle, surface untouched)");
-    assert.equal(carriedCoverage.prevVerdict, "findings_present");
-    assert.deepEqual(carriedCoverage.findings, [{ angle: "coverage", severity: "nice-to-have", summary: "still open" }]);
+    // coverage carries no clean verdict (it has an open finding), so it re-runs although its surface is untouched.
+    assert.ok(!carried.includes("coverage"), "a findings_present angle never carries");
+    assert.ok(rerun.includes("coverage"), "coverage re-runs");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
   }
@@ -1174,12 +1171,13 @@ test("CLI leaves NO marker on a prior-log INTEGRITY failure (corrupt ledger is n
   }
 });
 
-test("CLI carries a findings-present code angle forward on a narrow doc-only delta, keeping its open finding (issue #2251 AC4)", async () => {
+test("CLI re-runs a findings-present code angle on a narrow doc-only delta and carries only the clean one (issue #2251 AC4, ADR 3947)", async () => {
   const finding = { angle: "correctness", severity: "high", summary: "open defect", recommendation: "fix" };
   const { repoRoot, prevHead, headSha } = await makeCarryForwardRepo({
     mandatoryAngles: [],
     perAngle: [
       { angle: "correctness", reviewer: "review-a" },
+      { angle: "coverage", reviewer: "review-b" },
       { angle: "docs", reviewer: "review-c" },
     ],
     verdict: "findings_present",
@@ -1191,11 +1189,9 @@ test("CLI carries a findings-present code angle forward on a narrow doc-only del
       "--repo", "o/n", "--pr", "7", "--gate", "draft_gate", "--prev-head", prevHead, "--head-sha", headSha,
     ], { repoRoot });
     assert.equal(result.ok, true);
-    const carried = result.carried.find((c) => c.angle === "correctness");
-    assert.ok(carried, "correctness carried forward, not re-dispatched");
-    assert.equal(carried.prevVerdict, "findings_present");
-    assert.deepEqual(carried.findings, [finding], "open finding carried unchanged, still blocking");
-    assert.ok(!result.mustRerun.some((m) => m.angle === "correctness"));
+    assert.ok(!result.carried.some((c) => c.angle === "correctness"), "a findings_present angle never carries");
+    assert.ok(result.mustRerun.some((m) => m.angle === "correctness"), "correctness re-runs and re-checks its finding");
+    assert.ok(result.carried.some((c) => c.angle === "coverage"), "a clean angle of the same round still carries");
     assert.ok(result.mustRerun.some((m) => m.angle === "docs"), "docs surface touched -> re-runs");
   } finally {
     await rm(repoRoot, { recursive: true, force: true });
@@ -1255,12 +1251,10 @@ test("carrying exempts the CARRIED entry from the reviewer-pairing floor, and no
   );
 });
 
-// issue #2017: an angle with an UNAMBIGUOUSLY-attributed prior finding is no
-// longer forced to always re-run — when the delta provably does not touch its
-// declared review surface, it CARRIES FORWARD with its finding(s) preserved,
-// still open, still findings_present. "coverage" maps to the test/code
-// surface (CATEGORY_ANGLE_MAP), so a docs-only delta never touches it.
-test("buildCarryForwardPlan carries a findings-present angle forward, preserving its finding, when the delta does not touch its surface (issue #2017)", () => {
+// ADR 3947: an angle with a prior finding re-runs even when the delta provably does not touch
+// its declared review surface ("coverage" maps to the test/code surface, so a docs-only delta
+// never touches it); only the clean angle of the same round carries.
+test("buildCarryForwardPlan re-runs a findings-present angle when the delta does not touch its surface and carries the clean one (ADR 3947)", () => {
   const plan = buildCarryForwardPlan({
     log: {
       headSha: "aaaaaaa",
@@ -1276,23 +1270,16 @@ test("buildCarryForwardPlan carries a findings-present angle forward, preserving
     },
     changedFiles: ["docs/guide.md"],
   });
-  assert.deepEqual(plan.carried.map((c) => c.angle).sort(), ["correctness", "coverage"]);
-  const coverage = plan.carried.find((c) => c.angle === "coverage");
-  assert.equal(coverage.prevVerdict, "findings_present");
-  // The carried finding is preserved VERBATIM — never dropped, never stripped
-  // down to an approval.
-  assert.deepEqual(coverage.findings, [{ angle: "coverage", severity: "nice-to-have", summary: "open nit" }]);
-  assert.equal(coverage.carriedFromHead, "aaaaaaa");
-  assert.equal(coverage.reviewer, "review-b");
-  // A carried CLEAN angle explicitly records prevVerdict "clean" and no findings.
-  const correctness = plan.carried.find((c) => c.angle === "correctness");
-  assert.equal(correctness.prevVerdict, "clean");
-  assert.deepEqual(correctness.findings, []);
+  assert.deepEqual(plan.carried.map((c) => c.angle), ["correctness"]);
+  assert.match(plan.mustRerun.find((m) => m.angle === "coverage").reason, /not carry-forward-eligible/);
+  const correctness = plan.carried[0];
+  assert.equal(correctness.carriedFromHead, "aaaaaaa");
+  assert.equal(correctness.reviewer, "review-a");
+  assert.equal(correctness.prevVerdict, undefined);
+  assert.equal(correctness.findings, undefined);
 });
 
-// The mirror case: the SAME findings-present angle re-runs (never carries)
-// once the delta touches its declared surface — the finding is never silently
-// carried across a delta that could have changed what caused it.
+// The mirror case: the SAME findings-present angle re-runs once the delta touches its declared surface.
 test("buildCarryForwardPlan re-runs a findings-present angle when the delta touches its surface (issue #2017)", () => {
   const plan = buildCarryForwardPlan({
     log: {
@@ -1312,14 +1299,13 @@ test("buildCarryForwardPlan re-runs a findings-present angle when the delta touc
   assert.ok(!plan.carried.some((c) => c.angle === "coverage"), "coverage must NOT carry — its surface (test/code) was touched");
   const coverageRerun = plan.mustRerun.find((m) => m.angle === "coverage");
   assert.ok(coverageRerun, "coverage must re-run");
-  assert.match(coverageRerun.reason, /delta touches the angle's review surface/);
+  assert.match(coverageRerun.reason, /not carry-forward-eligible/);
 });
 
 // gate-fanin's baseAngleName strips `-delta-at-...`; a finding recorded under
 // that suffixed name still attributes to the base angle's provenance row
-// (unambiguously here — the log's own provenance never lists the suffixed
-// sibling itself) and so still carries forward with it, preserved.
-test("a prior finding on a delta-suffixed re-review entry attributes to, and carries forward with, its BASE angle", () => {
+// and so still marks that angle for re-run.
+test("a prior finding on a delta-suffixed re-review entry attributes to, and re-runs, its BASE angle", () => {
   const plan = buildCarryForwardPlan({
     log: {
       headSha: "aaaaaaa",
@@ -1335,13 +1321,11 @@ test("a prior finding on a delta-suffixed re-review entry attributes to, and car
     },
     changedFiles: ["docs/guide.md"],
   });
-  assert.deepEqual(plan.carried.map((c) => c.angle).sort(), ["correctness", "coverage"]);
-  const coverage = plan.carried.find((c) => c.angle === "coverage");
-  assert.equal(coverage.prevVerdict, "findings_present");
-  assert.deepEqual(coverage.findings, [{ angle: "coverage-delta-at-deadbeef", severity: "nice-to-have", summary: "still open" }]);
+  assert.deepEqual(plan.carried.map((c) => c.angle), ["correctness"]);
+  assert.deepEqual(plan.mustRerun.map((m) => m.angle), ["coverage"]);
 });
 
-test("a prior finding attributes to its angle case-insensitively and carries forward with it", () => {
+test("a prior finding attributes to its angle case-insensitively and re-runs it", () => {
   const plan = buildCarryForwardPlan({
     log: {
       headSha: "aaaaaaa",
@@ -1357,10 +1341,30 @@ test("a prior finding attributes to its angle case-insensitively and carries for
     },
     changedFiles: ["docs/guide.md"],
   });
-  const coverage = plan.carried.find((c) => c.angle === "coverage");
-  assert.ok(coverage, "case drift between the two authored lists must still attribute, and carry");
-  assert.equal(coverage.prevVerdict, "findings_present");
-  assert.deepEqual(coverage.findings, [{ angle: "Coverage", severity: "nice-to-have", summary: "still open" }]);
+  assert.ok(!plan.carried.some((c) => c.angle === "coverage"), "case drift between the two authored lists must still attribute, so it must not carry");
+  assert.ok(plan.mustRerun.some((m) => m.angle === "coverage"));
+});
+
+// ADR 3947: a findings log written before the upgrade records carriedVerdict "findings_present" on a
+// carried row. It still reads, and the next round re-runs that angle.
+test("a pre-upgrade findings log with carriedVerdict findings_present still reads and its angle re-runs", () => {
+  const plan = buildCarryForwardPlan({
+    log: {
+      headSha: "aaaaaaa",
+      verdict: "findings_present",
+      findings: [{ angle: "coverage", severity: "nice-to-have", summary: "carried open finding" }],
+      provenance: {
+        distinctReviewers: 2,
+        perAngle: [
+          { angle: "correctness", reviewer: "review-a" },
+          { angle: "coverage", reviewer: "review-b", carriedFromHead: "bbbbbbb", carriedVerdict: "findings_present" },
+        ],
+      },
+    },
+    changedFiles: ["docs/guide.md"],
+  });
+  assert.deepEqual(plan.carried.map((c) => c.angle), ["correctness"]);
+  assert.deepEqual(plan.mustRerun.map((m) => m.angle), ["coverage"]);
 });
 
 // A base+lowercase key can legitimately collect MORE THAN ONE provenance.perAngle

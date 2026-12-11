@@ -6,6 +6,8 @@ Accepted — 2026-09-07 ([issue #2017](https://github.com/mfittko/dev-loops/issu
 
 Amends the eligibility half of [0030](./0030-angle-carry-forward-fail-closed.md): it keeps that decision's fail-closed seam and surface-mapping model unchanged and only widens which prior verdict may be carried, from clean-only to `clean` or `findings_present`.
 
+Amended by [3947](./3947-carry-forward-clean-angles-only.md): only a `clean` angle carries forward again, and the findings-carry plumbing is gone.
+
 ## Context
 
 ADR 0030 established the fail-closed carry-forward seam but carried only a previously-*clean* angle. Any prior finding, at any severity, forced every angle to re-run on the next head bump — so the moment a gate round was non-clean (the common iterative case), the seam stopped bounding cost and `GATE-EXEC-REGATE-MANDATORY` re-imposed a full re-fan on every retry until the round went clean. That is the exact unbounded iterative cost ADR 0030 set out to bound, still paid on precisely the PRs that iterate most. Issue #2017 / PR 2019 relaxes the eligibility check so an untouched-surface angle carries forward regardless of whether its prior verdict was clean or findings-present, while preserving every guard.
