@@ -295,6 +295,29 @@ test("the installed package ships the role template sources, and no emitter outs
   }
 });
 
+test("a consumer repo that is not the dev-loops source pulls the template built from the installed toolchain, and the pinned digest matches (A10)", async () => {
+  await withRoot(async (consumer) => {
+    initGitFixture(consumer, { branch: "main" });
+    await writeFile(path.join(consumer, ".devloops"), "version: 1\n", "utf8");
+    // The consumer carries no template source and no contract docs: the toolchain at REPO_ROOT owns both.
+    assert.equal(existsSync(path.join(consumer, "agents")) || existsSync(path.join(consumer, "skills")), false);
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(consumer, "tmp")], consumer);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const unit = JSON.parse(emitted.stdout);
+    const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
+    const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), consumer);
+    assert.equal(context.status, 0, context.stdout + context.stderr);
+    const template = run(PULL, argsOf(firstReadLine(context.stdout)), consumer);
+    assert.equal(template.status, 0, template.stdout + template.stderr);
+    const pin = workOrder.roleTemplate;
+    assert.equal(materializationHash(readFileSync(pin.path, "utf8")), pin.digest, "the stored bytes are the pinned template");
+    assert.equal(template.stdout, filterTemplateSections(readFileSync(pin.path, "utf8"), pin.keys), "the pull prints the pinned template, keyed sections selected");
+    assert.equal(workOrder.roleTemplate.digest, materializationHash(roleTemplateBuilder("coordinator")().text), "the pin equals the template the installed toolchain builds");
+    const query = { receiptTmpRoot: receiptRoot(consumer), role: "coordinator", workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
+    assert.equal((await verifyPullReceipt(query)).ok, true);
+  });
+});
+
 test("the review template names the budget constants and prohibited operations the code defines, and the fixer template names the delivery wait (A1)", () => {
   const review = readFileSync(path.join(REPO_ROOT, "agents/templates/review.md"), "utf8");
   const fixer = readFileSync(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
