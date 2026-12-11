@@ -4,7 +4,7 @@ import { assertGhSuccess, resolveBodyOrFile, runChild as defaultRunChild } from 
 import { parseJsonText } from "./review-threads.mjs";
 import { parseRepoSlug, repoSlugEquals } from "./repo-slug.mjs";
 import { guardCommentBodyNoIssuePrIds } from "./comment-id-guard.mjs";
-import { detectClosingKeyword, extractSliceRef } from "./closing-ref-guard.mjs";
+import { extractLoneRefsIssue } from "./closing-ref-guard.mjs";
 import { assertGithubWriteStubbedInTestMode } from "./test-mode-write-guard.mjs";
 
 /**
@@ -33,9 +33,7 @@ export function selectPrClosingIssue(pr, selected) {
   }
   if (numbers.length === 1) return numbers[0];
   // No closing link: a lone `Refs #N [slice: <id>]` line with no closing keyword names the unit, like the draft gate's linked-issue reader.
-  const body = typeof pr?.body === "string" ? pr.body : "";
-  const slice = extractSliceRef(body);
-  return slice?.keyword === "Refs" && !detectClosingKeyword(body) ? slice.issue : null;
+  return extractLoneRefsIssue(typeof pr?.body === "string" ? pr.body : "");
 }
 
 /**

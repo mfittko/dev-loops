@@ -1022,6 +1022,13 @@ export function extractSliceRef(body) {
   return { issue: Number(issue), keyword: keyword[0].toUpperCase() + keyword.slice(1).toLowerCase(), sliceId };
 }
 
+// The issue number of the body's `Refs` slice line when the body has no closing
+// keyword, else null: a lone `Refs` line is then the PR's closing reference.
+export function extractLoneRefsIssue(body) {
+  const slice = extractSliceRef(body);
+  return slice?.keyword === "Refs" && extractClosingIssueNumbers(body).length === 0 ? slice.issue : null;
+}
+
 function sectionHasBody(section) {
   // A real body needs >=1 non-whitespace line OUTSIDE any fenced code span —
   // a section whose only content is a ```fenced``` block is treated as empty so
@@ -1255,8 +1262,8 @@ export function validatePrBodySpec({ body = "", expectedIssue = null, issueLess 
 
   const closesIssues = extractClosingIssueNumbers(bodyText);
   // A `Refs #<n> [slice: <id>]` line is the closing reference of a slice PR body only when no closing keyword is present.
-  const slice = extractSliceRef(bodyText);
-  if (!issueLess && closesIssues.length === 0 && slice?.keyword === "Refs") closesIssues.push(slice.issue);
+  const loneRefsIssue = extractLoneRefsIssue(bodyText);
+  if (!issueLess && loneRefsIssue !== null) closesIssues.push(loneRefsIssue);
   if (issueLess) {
     if (closesIssues.length > 0) {
       errors.push({
