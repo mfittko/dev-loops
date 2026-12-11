@@ -149,8 +149,10 @@ Optional:
                                  entry from a bare name alone. For any named angle with no real per-angle
                                  artifact, upserts { angle, verdict: "clean", findings: [], carriedFromHead } (a real
                                  artifact for that angle, if present — matched by base name and
-                                 case-insensitively, same rule resolve-angle-carry-forward.mjs uses — always
-                                 wins; this never overrides one). Same
+                                 case-insensitively, same rule resolve-angle-carry-forward.mjs uses — is
+                                 kept and never overridden, but a named angle whose real artifact is not
+                                 clean (a verdict other than "clean" or any finding) FAILS CLOSED, since only
+                                 a clean angle carries and a non-clean one must re-run). Same
                                  upsert semantics as --pr-checklist, generalized, plus the two guards below.
                                  FAILS CLOSED (exit 1) on any named angle whose angleReviewSurface(...).kind
                                  !== "kinds" (@dev-loops/core/loop/gate-carry-forward) — the SAME predicate
@@ -334,7 +336,8 @@ Exit codes:
        non-carried angle.
      - Carry-forward: a --carried-angles entry whose angleReviewSurface(...).kind !== "kinds"
        (a configured mandatory angle, a hardcoded ALWAYS_INCLUDE angle, or an unmapped or
-       unknown angle) or that is absent from the plan's "carried" list; a plan entry
+       unknown angle) or that is absent from the plan's "carried" list; a named angle whose
+       prior-head artifact is not clean (a verdict other than "clean" or any finding); a plan entry
        (either flag) with a malformed "carriedFromHead" (not a 7-64 char hex SHA), a
        "prevVerdict" other than "clean", or a non-empty "findings" array; (with --resolved-angles and a "clean" verdict)
        a resolved angle with neither a per-angle artifact nor a proven carried-forward entry.
@@ -1359,8 +1362,9 @@ export async function consolidateGateFanin(options) {
   // A carried angle (Phase 1.2's plan.carried) got no Phase 2 artifact —
   // upsert its clean entry the same way --pr-checklist does, so it is not
   // invisible to findingsJson/checkFanoutAngleCoverage/the posted verdict
-  // comment. A real artifact for that angle always wins (this only fills a
-  // gap, never overrides). Matched by baseAngleName + lowercase — same
+  // comment. A clean real artifact for that angle wins (this only fills a
+  // gap, never overrides); a non-clean one refuses (only a clean angle
+  // carries, so it must re-run). Matched by baseAngleName + lowercase — same
   // normalization resolve-angle-carry-forward.mjs's own attribution uses —
   // so a real artifact named `<angle>-delta-at-...` or spelled with
   // different case still suppresses the synthetic upsert.

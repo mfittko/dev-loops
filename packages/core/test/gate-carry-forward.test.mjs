@@ -208,7 +208,7 @@ describe("resolveAngleCarryForward — fail-closed decision", () => {
     assert.match(decision.reason, /not carry-forward-eligible/);
   });
 
-  // ADR 3947: only a clean angle carries. A findings-present angle re-runs even when the delta
+  // ADR 3959: only a clean angle carries. A findings-present angle re-runs even when the delta
   // provably never touches its declared surface, or when the delta is proven complete and empty.
   test("findings-present angle never carries, even when its surface is untouched", () => {
     for (const input of [

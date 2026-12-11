@@ -302,8 +302,8 @@ export function buildCarryForwardPlan({ log, changedFiles, incrementalFiles = []
   // findings, never from the log's overall verdict — a clean/findings_present
   // overall log can still carry a per-angle non-blocking finding. ANY recorded
   // finding against an angle makes it "findings_present" for carry-forward, so
-  // carrying it forward (below) is how the problem stays visible instead of
-  // silently vanishing because a later delta left its surface untouched.
+  // that angle re-runs at the new head and re-checks the finding there; only a
+  // clean angle carries.
   //
   // Attribution: `log.findings` must be an array, and each finding is matched
   // to a prevAngles entry via {@link baseAngleName} (a `<angle>-delta-at-...`
