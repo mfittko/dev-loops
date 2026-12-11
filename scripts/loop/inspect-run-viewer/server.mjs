@@ -126,7 +126,8 @@ export async function runResolverForTarget(target, { repoRoot = process.cwd(), t
   } catch (err) {
     // A closed or merged PR has no coordinator envelope: startup refuses it with a typed pr_not_open reason.
     let reason;
-    try { reason = JSON.parse(err?.stderr ?? "").reason; } catch { /* untyped failure */ }
+    // The refusal JSON is the last non-empty stderr line; a runtime warning line may precede it.
+    try { reason = JSON.parse(String(err?.stderr ?? "").trim().split("\n").pop()).reason; } catch { /* untyped failure */ }
     if (reason === "pr_not_open") return null;
     throw err;
   }
