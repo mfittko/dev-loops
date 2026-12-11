@@ -2,8 +2,8 @@
 /**
  * spec-lint (GRILL-SPEC-LINT)
  *
- * Offline lint of an issue body against the rule registry and the decision
- * records. It reads only local files and makes no GitHub call. Semantic
+ * Lint of an issue body against the rule registry and the decision
+ * records. It reads local files; with --issue it makes one GitHub read. Semantic
  * contradiction between an AC row and a rule or ADR stays with the grill and
  * the spec-authority judge.
  */
@@ -12,6 +12,7 @@ import path from "node:path";
 import { parseArgs } from "node:util";
 
 import { loadDevLoopConfigStrict } from "@dev-loops/core/config";
+import { detectRepoSlug, parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-sections";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
@@ -29,12 +30,12 @@ import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../doc
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
 import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 
-const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --repo <owner/name> --issue <number>) [--repo-root <path>]
+const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --issue <number> [--repo <owner/name>]) [--repo-root <path>]
 
 Lint an issue body against skills/docs/required-rules.json and docs/decisions; a broken .devloops fails the lint.
 
   --body-file <path>   File that holds the issue body
-  --repo <owner/name>  With --issue: the repository whose issue body is fetched (the lint then reads GitHub once)
+  --repo <owner/name>  With --issue: the repository whose issue body is fetched (the lint then reads GitHub once); defaults to the origin remote of --repo-root
   --issue <number>     Fetch that issue's body instead of --body-file; the issue's own ADR (number padded to four digits) is not reported as unknown_adr
   --repo-root <path>   Repository root to lint against (default: cwd)
 
@@ -392,7 +393,8 @@ export async function lintSpec({ body, repoRoot, issue }) {
   const decisionsDir = path.join(repoRoot, "docs", "decisions");
   const records = await indexDecisionRecords(decisionsDir);
   if (records) {
-    findings.push(...lintAdrCitations(body, records, issue === undefined ? undefined : String(issue).padStart(4, "0")),...lintAdrRequiredReads(body, records, rules.ids));
+    const ownAdr = issue === undefined ? undefined : String(issue).padStart(4, "0");
+    findings.push(...lintAdrCitations(body, records, ownAdr), ...lintAdrRequiredReads(body, records, rules.ids));
     checks.adrs = { status: "ran" };
   } else {
     checks.adrs = { status: "skipped", reason: `no decision records directory at ${decisionsDir}` };
@@ -413,22 +415,38 @@ export function parseSpecLintArgs(argv) {
   }
   if (values.help) return { help: true };
   const fromIssue = values.issue !== undefined;
-  if (fromIssue === Boolean(values["body-file"]) || fromIssue !== (values.repo !== undefined)) {
-    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --repo <owner/name> --issue <number>"), { usage: USAGE, exitCode: 1 });
+  if (fromIssue === (values["body-file"] !== undefined) || (values.repo !== undefined && !fromIssue)) {
+    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number> [--repo <owner/name>]"), { usage: USAGE, exitCode: 1 });
   }
   if (fromIssue && !/^[1-9]\d*$/.test(values.issue)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
   return { help: false, bodyFile: values["body-file"], repo: values.repo, issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchBody = fetchIssueBody } = {}) {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchBody = fetchIssueBody, detectRepo = detectRepoSlug } = {}) {
   try {
     const options = parseSpecLintArgs(argv);
     if (options.help) {
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    const body = options.issue === undefined ? await readFile(options.bodyFile, "utf8") : await fetchBody({ repo: options.repo, issue: options.issue });
-    const result = await lintSpec({ body, repoRoot: path.resolve(options.repoRoot), issue: options.issue });
+    const repoRoot = path.resolve(options.repoRoot);
+    let body;
+    if (options.issue === undefined) {
+      body = await readFile(options.bodyFile, "utf8");
+    } else {
+      const repoError = "--repo must be owner/name (or run with --repo-root inside a GitHub checkout)";
+      const repoInput = options.repo ?? detectRepo(repoRoot);
+      if (!repoInput) throw Object.assign(new Error(repoError), { usage: USAGE, exitCode: 1 });
+      let repo;
+      try {
+        const { owner, name } = parseRepoSlug(repoInput, { errorMessage: repoError });
+        repo = `${owner}/${name}`;
+      } catch (error) {
+        throw Object.assign(new Error(error.message), { usage: USAGE, exitCode: 1 });
+      }
+      body = await fetchBody({ repo, issue: options.issue });
+    }
+    const result = await lintSpec({ body, repoRoot, issue: options.issue });
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error, { usage: error.exitCode === 1 ? USAGE : undefined })}\n`);

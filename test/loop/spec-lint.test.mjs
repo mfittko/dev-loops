@@ -796,8 +796,36 @@ test("--issue lints the fetched body like --body-file and exempts only the issue
   assert.deepEqual(viaIssue.out.checks, viaFile.out.checks);
 });
 
-test("--issue needs --repo and excludes --body-file", async () => {
-  for (const argv of [["--issue", "42"], ["--repo", "o/r"], ["--body-file", "b.md", "--repo", "o/r", "--issue", "42"], ["--repo", "o/r", "--issue", "x"]]) {
-    assert.equal(await main(argv, { stdout: buffer().stream, stderr: buffer().stream }), 1);
+test("--issue excludes --body-file, refuses a bad number or repo and fetches nothing", async () => {
+  const calls = [];
+  const fetchBody = async (target) => { calls.push(target); return ""; };
+  const bad = [["--repo", "o/r"], ["--body-file", "b.md", "--repo", "o/r", "--issue", "42"], ["--body-file", "b.md", "--repo", "o/r"], ["--body-file", "", "--issue", "42"],
+    ["--repo", "o/r", "--issue", "x"], ["--repo", "o/r", "--issue", "0"], ["--repo", "o/r", "--issue", "042"], ["--repo", "nope", "--issue", "42"]];
+  for (const argv of bad) {
+    const stderr = buffer();
+    assert.equal(await main(argv, { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => "d/r" }), 1, argv.join(" "));
+    assert.match(stderr.read(), /Provide exactly one|Invalid --issue|--repo must be owner\/name/);
   }
+  const stderr = buffer();
+  assert.equal(await main(["--issue", "42"], { stdout: buffer().stream, stderr: stderr.stream, fetchBody, detectRepo: () => undefined }), 1);
+  assert.match(stderr.read(), /--repo must be owner\/name/);
+  assert.deepEqual(calls, []);
+});
+
+test("--issue without --repo uses the repo detected from --repo-root", async () => {
+  const root = await fixtureRepo();
+  const calls = [];
+  const detected = [];
+  const fetchBody = async (target) => { calls.push(target); return ""; };
+  const detectRepo = (dir) => { detected.push(dir); return "d/r"; };
+  assert.equal(await main(["--issue", "42", "--repo-root", root], { stdout: buffer().stream, stderr: buffer().stream, fetchBody, detectRepo }), 0);
+  assert.deepEqual(calls, [{ repo: "d/r", issue: 42 }]);
+  assert.deepEqual(detected, [root]);
+});
+
+test("--issue exempts only a missing own ADR, not an existing one that is not accepted", async () => {
+  const root = await fixtureRepo({ decisions: { "0042-x.md": "Proposed" } });
+  const stdout = buffer();
+  assert.equal(await main(["--repo", "o/r", "--issue", "42", "--repo-root", root], { stdout: stdout.stream, stderr: buffer().stream, fetchBody: async () => "Cites ADR 0042." }), 0);
+  assert.deepEqual(JSON.parse(stdout.read()).findings.map(({ kind, id }) => `${kind}:${id}`), ["adr_not_accepted:0042"]);
 });
