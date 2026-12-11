@@ -1750,13 +1750,6 @@ function carryForwardPlanJson(angles, { carriedFromHead = "a".repeat(40) } = {})
   return JSON.stringify({ carried: angles.map((angle) => ({ angle, carriedFromHead, reason: "test fixture" })) });
 }
 
-// issue #2017: a carry-forward plan entry for an angle carried forward WITH
-// its prior open findings preserved (resolve-angle-carry-forward.mjs's own
-// buildCarryForwardPlan stamps this shape on every findings_present carry).
-function findingsPresentCarryForwardPlanJson(angle, findings, { carriedFromHead = "a".repeat(40) } = {}) {
-  return JSON.stringify({ carried: [{ angle, carriedFromHead, prevVerdict: "findings_present", findings, reason: "test fixture" }] });
-}
-
 // Issue 3436: --carry-forward-plan-file is the one carry-forward input; a test passes the plan through a file.
 async function withPlanFile(planJson, fn) {
   const dir = await mkdtemp(path.join(os.tmpdir(), "carry-plan-input-"));
@@ -1789,22 +1782,11 @@ test("parseConsolidateFaninCliArgs no longer accepts the inline --carry-forward-
   );
 });
 
-test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file with multi-finding carried text off the command line", async () => {
-  const dir = await mkdtemp(path.join(os.tmpdir(), "carry-plan-file-"));
-  try {
-    const findings = [
-      { severity: "low", summary: "Long `backtick` \"quoted\" text ".repeat(40) },
-      { severity: "high", summary: "Second finding with $(subshell) and {a,b} braces" },
-    ];
-    const planFile = path.join(dir, "plan.json");
-    await writeFile(planFile, findingsPresentCarryForwardPlanJson("config-drift", findings), "utf8");
-    const argv = ["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carried-angles", '["config-drift"]', "--carry-forward-plan-file", planFile];
-    assert.ok(!argv.join(" ").includes("backtick"));
-    const fromFile = parseConsolidateFaninCliArgs(argv);
-    assert.equal(fromFile.carryForwardPlan[0].findings.length, 2);
-  } finally {
-    await rm(dir, { recursive: true, force: true });
-  }
+test("parseConsolidateFaninCliArgs reads --carry-forward-plan-file off the command line", async () => {
+  await withPlanFile(carryForwardPlanJson(["config-drift"]), (planFile) => {
+    const fromFile = parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--gate", "draft_gate", "--carried-angles", '["config-drift"]', "--carry-forward-plan-file", planFile]);
+    assert.equal(fromFile.carryForwardPlan[0].angle, "config-drift");
+  });
 });
 
 test("parseConsolidateFaninCliArgs refuses an unreadable plan file, naming a recovery", () => {
@@ -2075,110 +2057,47 @@ test("consolidateGateFanin upserts a carriedFromHead-marked clean entry for ever
 });
 
 // ---------------------------------------------------------------------------
-// issue #2017: a --carry-forward-plan carried entry can now declare
-// prevVerdict "findings_present" + its real prior findings — this CLI must
-// upsert THAT verdict/findings (not the pre-#2017 hardcoded clean/[]), so the
-// carried angle stays findings_present and the round still blocks on it.
+// ADR 3959: only a clean angle carries. A plan entry that carries a
+// findings_present verdict or findings is refused, so the round re-runs it.
 // ---------------------------------------------------------------------------
 
-test("consolidateGateFanin upserts a findings_present carried entry with its prior findings preserved, and the round still blocks", async () => {
+test("consolidateGateFanin refuses a --carry-forward-plan entry that carries a findings_present angle with its findings", async () => {
+  await withMinimalConfigRepoRoot(async (repoRoot) => {
+    await withFindingsDir({}, async (dir) => {
+      await assert.rejects(
+        () => consolidateGateFanin({
+          findingsDir: dir,
+          gate: "draft_gate",
+          repoRoot,
+          carriedAngles: ["coverage"],
+          carryForwardPlan: [{ angle: "coverage", carriedFromHead: "b".repeat(40), prevVerdict: "findings_present", findings: [{ severity: "must-fix", summary: "still open from a prior round" }] }],
+        }),
+        /prevVerdict must be "clean" \(only a clean angle carries forward\)/,
+      );
+    });
+  });
+});
+
+test("consolidateGateFanin upserts every carried angle clean with no findings", async () => {
   await withMinimalConfigRepoRoot(async (repoRoot) => {
     await withFindingsDir(
       { "docs.json": { angle: "docs", verdict: "clean", findings: [] } },
       async (dir) => {
-        const priorFindings = [{ angle: "coverage", severity: "must-fix", summary: "still open from a prior round" }];
         const result = await consolidateGateFanin({
           findingsDir: dir,
           gate: "draft_gate",
           repoRoot,
           carriedAngles: ["coverage"],
-          carryForwardPlan: JSON.parse(findingsPresentCarryForwardPlanJson("coverage", priorFindings, { carriedFromHead: "b".repeat(40) })).carried,
+          carryForwardPlan: [{ angle: "coverage", carriedFromHead: "b".repeat(40), prevVerdict: "clean" }],
         });
-        const coverage = result.angles.find((a) => a.angle === "coverage");
-        assert.equal(coverage.findingCount, 1, "the carried finding must be visible, not silently dropped");
-        assert.equal(coverage.carriedFromHead, "b".repeat(40));
-        // The gate still blocks on the carried-forward finding, exactly as if
-        // the angle had been freshly reviewed with the same finding.
-        assert.equal(result.overallVerdict, "findings_present");
-        const coverageJson = result.findingsJson.find((a) => a.angle === "coverage");
-        assert.equal(coverageJson.verdict, "findings_present");
-        assert.equal(coverageJson.findings.length, 1);
-        assert.equal(coverageJson.findings[0].summary, "still open from a prior round");
-        assert.equal(coverageJson.carriedFromHead, "b".repeat(40));
-        // The flat ledger ("findings"/--ledger-out shape) also carries it, so
-        // write-gate-findings-log.mjs's --findings sees the same finding.
-        const flatCoverage = result.findings.find((f) => f.angle === "coverage");
-        assert.ok(flatCoverage, "the carried finding must reach the flat ledger shape too");
-        assert.equal(flatCoverage.severity, "high");
+        assert.deepEqual(result.findingsJson.find((a) => a.angle === "coverage"), { angle: "coverage", verdict: "clean", findings: [], carriedFromHead: "b".repeat(40) });
       },
     );
   });
 });
 
-test("consolidateGateFanin's carried findings_present entry never gets converted into a clean/approved entry", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir(
-      { "docs.json": { angle: "docs", verdict: "clean", findings: [] } },
-      async (dir) => {
-        const priorFindings = [{ angle: "correctness", severity: "nice-to-have", summary: "a low-severity carried finding" }];
-        const result = await consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: JSON.parse(findingsPresentCarryForwardPlanJson("correctness", priorFindings)).carried,
-        });
-        const correctness = result.angles.find((a) => a.angle === "correctness");
-        // A non-blocking severity does not flip the ROUND verdict, but the
-        // finding itself must still be present — never silently discarded
-        // because it happens not to block.
-        assert.equal(correctness.findingCount, 1);
-        assert.equal(result.findingsJson.find((a) => a.angle === "correctness").verdict, "findings_present");
-      },
-    );
-  });
-});
-
-// Fail-closed: a "findings_present" carry with no findings would either fail
-// gate-fanin's own validateAngleResult downstream, or — worse — silently
-// present as an empty-findings entry the blocking computation never sees.
-// Refuse it at the plan-validation seam instead.
-test("consolidateGateFanin refuses a --carry-forward-plan entry declaring findings_present with no findings", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present", findings: [] }],
-        }),
-        /declares prevVerdict "findings_present" but has no non-empty "findings" array/,
-      );
-    });
-  });
-});
-
-test("consolidateGateFanin refuses a --carry-forward-plan entry declaring findings_present with a malformed finding", async () => {
-  await withMinimalConfigRepoRoot(async (repoRoot) => {
-    await withFindingsDir({}, async (dir) => {
-      await assert.rejects(
-        () => consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present", findings: [{ severity: "not-a-real-severity", summary: "x" }] }],
-        }),
-        /findings\[0\] must be an object with a valid "severity"/,
-      );
-    });
-  });
-});
-
-// Fail-closed, the mirror defect: a "clean" carry must never smuggle findings
-// through — that would hide a real finding behind an approval-looking entry.
+// Fail-closed: a "clean" carry must never smuggle findings through — that would
+// hide a real finding behind an approval-looking entry.
 test("consolidateGateFanin refuses a --carry-forward-plan entry declaring clean with non-empty findings", async () => {
   await withMinimalConfigRepoRoot(async (repoRoot) => {
     await withFindingsDir({}, async (dir) => {
@@ -2190,7 +2109,7 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry declaring clean 
           carriedAngles: ["correctness"],
           carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "clean", findings: [{ severity: "must-fix", summary: "smuggled" }] }],
         }),
-        /declares prevVerdict "clean" but carries a non-empty "findings" array/,
+        /carries a "findings" payload \(non-empty array\)/,
       );
     });
   });
@@ -2212,7 +2131,7 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry with findings bu
           carriedAngles: ["correctness"],
           carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), findings: [{ severity: "must-fix", summary: "smuggled" }] }],
         }),
-        /carries a "findings" payload \(non-empty array\) but no "prevVerdict": "findings_present"/,
+        /carries a "findings" payload \(non-empty array\)/,
       );
     });
   });
@@ -2235,7 +2154,7 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry with malformed (
           carriedAngles: ["correctness"],
           carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), findings: "not-an-array" }],
         }),
-        /carried\[0\] carries a "findings" payload .* but no "prevVerdict": "findings_present"/,
+        /carried\[0\] carries a "findings" payload \(string\)/,
       );
     });
   });
@@ -2252,43 +2171,43 @@ test("consolidateGateFanin refuses a --carry-forward-plan entry with a malformed
           carriedAngles: ["correctness"],
           carryForwardPlan: [{ angle: "correctness", carriedFromHead: "a".repeat(40), prevVerdict: "somehow-clean" }],
         }),
-        /prevVerdict must be "clean" or "findings_present"/,
+        /prevVerdict must be "clean"/,
       );
     });
   });
 });
 
-test("parseConsolidateFaninCliArgs rejects a malformed prevVerdict/findings on --carry-forward-plan-file", async () => {
+test("parseConsolidateFaninCliArgs rejects a findings_present prevVerdict on --carry-forward-plan-file", async () => {
   const plan = JSON.stringify({ carried: [{ angle: "docs", carriedFromHead: "a".repeat(40), prevVerdict: "findings_present", findings: [] }] });
   await withPlanFile(plan, (planFile) => {
     assert.throws(
       () => parseConsolidateFaninCliArgs(["--findings-dir", "/tmp/x", "--carry-forward-plan-file", planFile]),
-      /declares prevVerdict "findings_present" but has no non-empty "findings" array/,
+      /prevVerdict must be "clean"/,
     );
   });
 });
 
-test("consolidateGateFanin never replaces a REAL artifact's findings with a --carried-angles upsert for the same angle", async () => {
+test("consolidateGateFanin refuses to relabel a prior-head findings artifact as carried for a declared carried angle", async () => {
   await withMinimalConfigRepoRoot(async (repoRoot) => {
     await withFindingsDir(
       {
         "correctness.json": {
           angle: "correctness",
           verdict: "findings_present",
-          findings: [{ severity: "must-fix", summary: "real finding, not carried" }],
+          findings: [{ severity: "must-fix", summary: "stale finding, not carried" }],
         },
       },
       async (dir) => {
-        const result = await consolidateGateFanin({
-          findingsDir: dir,
-          gate: "draft_gate",
-          repoRoot,
-          carriedAngles: ["correctness"],
-          carryForwardPlan: JSON.parse(carryForwardPlanJson(["correctness"])).carried,
-        });
-        assert.equal(result.angles.length, 1);
-        assert.equal(result.angles[0].findingCount, 1, "the real artifact's finding must survive, not be replaced by the synthetic clean upsert");
-        assert.equal(result.angles[0].carriedFromHead, "a".repeat(40), "a declared carried angle's artifact takes provenance from the validated carry proof");
+        await assert.rejects(
+          consolidateGateFanin({
+            findingsDir: dir,
+            gate: "draft_gate",
+            repoRoot,
+            carriedAngles: ["correctness"],
+            carryForwardPlan: JSON.parse(carryForwardPlanJson(["correctness"])).carried,
+          }),
+          /prior-head artifact is not clean.*only a clean angle carries/,
+        );
       },
     );
   });
@@ -4649,10 +4568,10 @@ test("deriveFaninProvenance: a cap-split unit with a one-angle tail keeps the gr
 });
 
 test("deriveFaninProvenance: a carried angle records the prior reviewer identity, carriedFromHead and carriedVerdict", () => {
-  const carried = { angle: "coverage", verdict: "findings_present", findings: [], carriedFromHead: PRIOR_HEAD };
+  const carried = { angle: "coverage", verdict: "clean", findings: [], carriedFromHead: PRIOR_HEAD };
   const plan = [{ angle: " coverage ", carriedFromHead: PRIOR_HEAD, reviewer: "rev-x", model: "m1", dispatchId: "  " }];
   const p = deriveFaninProvenance([fresh("scope"), carried], { units: [unitOf(["scope"], null, "e0")] }, PROV_HEAD, plan);
-  assert.deepEqual(p.perAngle[1], { angle: "coverage", reviewer: "rev-x", model: "m1", carriedFromHead: PRIOR_HEAD, carriedVerdict: "findings_present" });
+  assert.deepEqual(p.perAngle[1], { angle: "coverage", reviewer: "rev-x", model: "m1", carriedFromHead: PRIOR_HEAD, carriedVerdict: "clean" });
   assert.equal(p.distinctReviewers, 2);
 });
 
@@ -4903,20 +4822,16 @@ test("#2526: an over-budget --emit-plan round without --ledger-out succeeds with
   });
 });
 
-test("#2526: a declared carried angle with a prior-head artifact keeps its findings and derives carried provenance the writer accepts", async () => {
+test("#2526: a declared carried angle with a prior-head clean artifact derives carried provenance the writer accepts", async () => {
   await withTempDir(async (root) => {
     await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  draft:\n    angles:\n      - coverage\n      - name: pr-description\n        enabled: false\n      - name: holistic\n        enabled: false\n", "utf8");
     const { options, planPath } = await zeroUnitCarriedPlan(root);
-    const finding = { severity: "medium", summary: "prior open finding", disposition: "deferred" };
-    await writeFile(path.join(options.findingsDir, "coverage.json"), JSON.stringify({ angle: "coverage", verdict: "findings_present", findings: [finding], headSha: PRIOR_HEAD }), "utf8");
+    await writeFile(path.join(options.findingsDir, "coverage.json"), JSON.stringify({ angle: "coverage", verdict: "clean", findings: [], headSha: PRIOR_HEAD }), "utf8");
     const ledgerOut = path.join(root, "out", "ledger.json");
-    const carryForwardPlan = [{ ...options.carryForwardPlan[0], prevVerdict: "findings_present", findings: [finding] }];
-    await writeFile(planPath, JSON.stringify({ ...JSON.parse(await readFile(planPath, "utf8")), carried: carryForwardPlan }), "utf8");
-    const result = await consolidateGateFanin({ ...options, carryForwardPlan, ledgerOut });
+    const result = await consolidateGateFanin({ ...options, ledgerOut });
     assert.equal(result.angles[0].carriedFromHead, PRIOR_HEAD);
-    assert.equal(result.findings.length, 1);
     const ledger = JSON.parse(await readFile(ledgerOut, "utf8"));
-    assert.deepEqual(ledger.provenance.perAngle, [{ angle: "coverage", reviewer: "rev-x", carriedFromHead: PRIOR_HEAD, carriedVerdict: "findings_present" }]);
+    assert.deepEqual(ledger.provenance.perAngle, [{ angle: "coverage", reviewer: "rev-x", carriedFromHead: PRIOR_HEAD, carriedVerdict: "clean" }]);
     const written = await writeGateFindingsLog({
       repo: "owner/repo", pr: 42, gate: "draft_gate", headSha: PROV_HEAD, verdict: ledger.overallVerdict, executionMode: "fanout_fanin",
       findingsFile: ledgerOut, emitPlan: planPath, tmpRoot: path.join(root, "ledgers"),
