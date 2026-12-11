@@ -85,7 +85,7 @@ The `--body-file` mode computes the deterministic AC-presence signal via `detect
 
 Success output:
 
-- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "reason": "..."|null, "detail": { "line": "..." }|null, "bypass": true|false }`. `detail` is non-null only with `simplicity_review_counts_mismatch` or `simplicity_review_malformed`
+- `{ "ok": true, "snapshot": { ... }, "state": "...", "allowedTransitions": [...], "nextAction": "...", "reason": "..."|null, "detail": { "line": "..." }|null, "bypass": true|false }`. `detail` is non-null only with `simplicity_review_counts_mismatch` or `simplicity_review_malformed`.
 
 Failure output:
 
