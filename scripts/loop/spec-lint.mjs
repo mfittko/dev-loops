@@ -27,12 +27,15 @@ import {
 } from "../docs/validate-rule-ownership.mjs";
 import { firstMeaningfulLine, isAcceptedOrSuperseded, splitStatus } from "../docs/validate-decision-records.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
+import { fetchIssueBody } from "./detect-issue-refinement-artifact.mjs";
 
-const USAGE = `Usage: dev-loops loop spec-lint --body-file <path> [--repo-root <path>]
+const USAGE = `Usage: dev-loops loop spec-lint (--body-file <path> | --repo <owner/name> --issue <number>) [--repo-root <path>]
 
 Lint an issue body against skills/docs/required-rules.json and docs/decisions; a broken .devloops fails the lint.
 
-  --body-file <path>   File that holds the issue body (required)
+  --body-file <path>   File that holds the issue body
+  --repo <owner/name>  With --issue: the repository whose issue body is fetched (the lint then reads GitHub once)
+  --issue <number>     Fetch that issue's body instead of --body-file; the issue's own ADR (number padded to four digits) is not reported as unknown_adr
   --repo-root <path>   Repository root to lint against (default: cwd)
 
 Output (stdout, JSON):
@@ -201,12 +204,14 @@ export function inForceAmenders(id, record, records) {
   return [...record.amendedBy].filter((amender) => Number(amender) > Number(id) && records.get(amender).state === "accepted");
 }
 
-export function lintAdrCitations(body, records) {
+export function lintAdrCitations(body, records, ownAdr) {
   const cited = citedAdrNumbers(body);
   const findings = [];
   for (const id of cited) {
     const record = records.get(id);
     if (!record) {
+      // The issue's own ADR (ADR-PATH-NUMBERING) is written after the spec, so it cannot exist yet.
+      if (id === ownAdr) continue;
       findings.push({ kind: "unknown_adr", id, detail: { reason: `no docs/decisions/${id}-*.md record` } });
       continue;
     }
@@ -359,7 +364,7 @@ export async function lintRuleOwnerDocsInMatrix(body, repoRoot) {
   return missing.map((doc) => ({ kind: "contract_doc_not_in_matrix", id: doc, detail: { reason: `rule \`${byDoc.get(doc)}\` is cited in the AC / DoD matrix and owned by contract doc \`${doc}\`, but no matrix row names that doc in backticks` } }));
 }
 
-export async function lintSpec({ body, repoRoot }) {
+export async function lintSpec({ body, repoRoot, issue }) {
   const rootStat = await stat(repoRoot).catch((error) => {
     if (isMissing(error)) return null;
     throw error;
@@ -387,7 +392,7 @@ export async function lintSpec({ body, repoRoot }) {
   const decisionsDir = path.join(repoRoot, "docs", "decisions");
   const records = await indexDecisionRecords(decisionsDir);
   if (records) {
-    findings.push(...lintAdrCitations(body, records), ...lintAdrRequiredReads(body, records, rules.ids));
+    findings.push(...lintAdrCitations(body, records, issue === undefined ? undefined : String(issue).padStart(4, "0")),...lintAdrRequiredReads(body, records, rules.ids));
     checks.adrs = { status: "ran" };
   } else {
     checks.adrs = { status: "skipped", reason: `no decision records directory at ${decisionsDir}` };
@@ -400,26 +405,30 @@ export function parseSpecLintArgs(argv) {
   try {
     ({ values } = parseArgs({
       args: [...argv],
-      options: { help: { type: "boolean", short: "h" }, "body-file": { type: "string" }, "repo-root": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
+      options: { help: { type: "boolean", short: "h" }, "body-file": { type: "string" }, repo: { type: "string" }, issue: { type: "string" }, "repo-root": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS },
       strict: true,
     }));
   } catch (error) {
     throw Object.assign(new Error(error.message), { usage: USAGE, exitCode: 1 });
   }
   if (values.help) return { help: true };
-  if (!values["body-file"]) throw Object.assign(new Error("Missing required --body-file <path>"), { usage: USAGE, exitCode: 1 });
-  return { help: false, bodyFile: values["body-file"], repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
+  const fromIssue = values.issue !== undefined;
+  if (fromIssue === Boolean(values["body-file"]) || fromIssue !== (values.repo !== undefined)) {
+    throw Object.assign(new Error("Provide exactly one of --body-file <path> or --repo <owner/name> --issue <number>"), { usage: USAGE, exitCode: 1 });
+  }
+  if (fromIssue && !/^[1-9]\d*$/.test(values.issue)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
+  return { help: false, bodyFile: values["body-file"], repo: values.repo, issue: fromIssue ? Number(values.issue) : undefined, repoRoot: values["repo-root"] ?? process.cwd(), jq: values.jq, silent: values.silent, fields: values.fields };
 }
 
-export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr } = {}) {
+export async function main(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, fetchBody = fetchIssueBody } = {}) {
   try {
     const options = parseSpecLintArgs(argv);
     if (options.help) {
       stdout.write(`${USAGE}\n`);
       return 0;
     }
-    const body = await readFile(options.bodyFile, "utf8");
-    const result = await lintSpec({ body, repoRoot: path.resolve(options.repoRoot) });
+    const body = options.issue === undefined ? await readFile(options.bodyFile, "utf8") : await fetchBody({ repo: options.repo, issue: options.issue });
+    const result = await lintSpec({ body, repoRoot: path.resolve(options.repoRoot), issue: options.issue });
     return emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields, stdout, stderr });
   } catch (error) {
     stderr.write(`${formatCliError(error, { usage: error.exitCode === 1 ? USAGE : undefined })}\n`);
