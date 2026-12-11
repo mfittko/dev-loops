@@ -431,49 +431,46 @@ const copilotAt = (commit, body, submittedAt) => ({ user: { login: "copilot-pull
 
 // Latest review wins: a clean current-head review does not hold against a
 // LATER Copilot review on an older commit that is not converged.
-{
-  const mode = "converged-once";
-  const laterOnOlder = (body) => [
-    { ...copilotAt(HEAD, "### 🟢 Approval recommended", "2026-01-02T00:00:00Z"), node_id: "PRR_head" },
-    { ...copilotAt(OLD_HEAD, body, "2026-01-03T00:00:00Z"), node_id: "PRR_later" },
-  ];
+const laterOnOlder = (body) => [
+  { ...copilotAt(HEAD, "### 🟢 Approval recommended", "2026-01-02T00:00:00Z"), node_id: "PRR_head" },
+  { ...copilotAt(OLD_HEAD, body, "2026-01-03T00:00:00Z"), node_id: "PRR_later" },
+];
 
-  test(`${mode}: a later body-only 🟡 review on an older commit refuses despite a clean current-head review`, async () => {
-    const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟡 Changes recommended\n\nfix it.") });
+test("converged-once: a later body-only 🟡 review on an older commit refuses despite a clean current-head review", async () => {
+  const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟡 Changes recommended\n\nfix it.") });
+  let threw = null;
+  try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
+  assert.ok(threw, "a later non-converged review must refuse");
+  const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
+  assert.ok(failure, JSON.stringify(threw.mergePrFailure.failures));
+  assert.match(failure.reason, /later Copilot review PRR_later on an earlier commit \(0{40}\) is not converged and supersedes the current-head review: the prior Copilot review is body-only/);
+  assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
+});
+
+test("converged-once: a later clean review on an older commit keeps the clean current-head merge", async () => {
+  const { runtime } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended") });
+  const result = await mergePr(baseOptions(), runtime);
+  assert.equal(result.merged, true);
+  assert.equal(result.copilotConvergenceState, "current_head_clean");
+});
+
+test("converged-once: a later clean review on an older commit refuses while a Copilot review is outstanding on the current head", async () => {
+  const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
+  for (const [label, extra] of [
+    ["Copilot requested", { requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } }],
+    ["pending current-head review", { reviews: [...laterOnOlder("### 🟢 Approval recommended"), pending] }],
+    ["requested-reviewers read failure", { requestedReviewers: new Error("gh failed") }],
+  ]) {
+    const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended"), ...extra });
     let threw = null;
     try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-    assert.ok(threw, "a later non-converged review must refuse");
+    assert.ok(threw, `${label}: an outstanding current-head request must refuse`);
     const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
-    assert.ok(failure, JSON.stringify(threw.mergePrFailure.failures));
-    assert.match(failure.reason, /later Copilot review PRR_later on an earlier commit \(0{40}\) is not converged and supersedes the current-head review: the prior Copilot review is body-only/);
+    assert.ok(failure, `${label}: ${JSON.stringify(threw.mergePrFailure.failures)}`);
+    assert.match(failure.reason, /Copilot review is outstanding on the current head/);
     assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
-  });
-
-  test(`${mode}: a later clean review on an older commit keeps the clean current-head merge`, async () => {
-    const { runtime } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended") });
-    const result = await mergePr(baseOptions(), runtime);
-    assert.equal(result.merged, true);
-    assert.equal(result.copilotConvergenceState, "current_head_clean");
-  });
-
-  test(`${mode}: a later clean review on an older commit refuses while a Copilot review is outstanding on the current head`, async () => {
-    const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
-    for (const [label, extra] of [
-      ["Copilot requested", { requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } }],
-      ["pending current-head review", { reviews: [...laterOnOlder("### 🟢 Approval recommended"), pending] }],
-      ["requested-reviewers read failure", { requestedReviewers: new Error("gh failed") }],
-    ]) {
-      const { runtime, calls } = makeRuntime({ maxCopilotRounds: 5, reviews: laterOnOlder("### 🟢 Approval recommended"), ...extra });
-      let threw = null;
-      try { await mergePr(baseOptions(), runtime); } catch (e) { threw = e; }
-      assert.ok(threw, `${label}: an outstanding current-head request must refuse`);
-      const failure = threw.mergePrFailure.failures.find((f) => f.precondition === "copilot_convergence");
-      assert.ok(failure, `${label}: ${JSON.stringify(threw.mergePrFailure.failures)}`);
-      assert.match(failure.reason, /Copilot review is outstanding on the current head/);
-      assert.equal(calls.runChild.filter((c) => c.args[0] === "pr" && c.args[1] === "merge").length, 0);
-    }
-  });
-}
+  }
+});
 
 test("no current-head Copilot review with the Copilot gate disabled merges via copilot_gate_disabled", async () => {
   const { runtime } = makeRuntime({ maxCopilotRounds: 0 });
@@ -679,19 +676,19 @@ test("at the round cap the significance check refuses an untrusted compare and a
 });
 
 test("converged_once refuses while a Copilot review is outstanding on the current head", async () => {
-  const docsOnly = { maxCopilotRounds: 3 };
+  const belowCap = { maxCopilotRounds: 3 };
   const clean = copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z");
   const pending = { user: { login: "copilot-pull-request-reviewer[bot]" }, state: "PENDING", commit_id: HEAD, body: "", submitted_at: null };
-  await expectCopilotRefusal("pending current-head review", { ...docsOnly, reviews: [clean, pending] });
-  await expectCopilotRefusal("Copilot requested", { ...docsOnly, reviews: [clean], requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } });
-  await expectCopilotRefusal("requested-reviewers read failure", { ...docsOnly, reviews: [clean], requestedReviewers: new Error("gh failed") });
-  await expectCopilotRefusal("requested-reviewers users not an array", { ...docsOnly, reviews: [clean], requestedReviewers: {} });
+  await expectCopilotRefusal("pending current-head review", { ...belowCap, reviews: [clean, pending] });
+  await expectCopilotRefusal("Copilot requested", { ...belowCap, reviews: [clean], requestedReviewers: { users: [{ login: "Copilot" }], teams: [] } });
+  await expectCopilotRefusal("requested-reviewers read failure", { ...belowCap, reviews: [clean], requestedReviewers: new Error("gh failed") });
+  await expectCopilotRefusal("requested-reviewers users not an array", { ...belowCap, reviews: [clean], requestedReviewers: {} });
   const copilotBot = { __typename: "Bot", login: "copilot-pull-request-reviewer" };
-  await expectCopilotRefusal("GraphQL review request", { ...docsOnly, reviews: [clean], graphql: { reviewRequests: { nodes: [{ requestedReviewer: copilotBot }] }, reviews: { nodes: [] } } });
-  await expectCopilotRefusal("GraphQL PENDING current-head review", { ...docsOnly, reviews: [clean], graphql: { reviewRequests: { nodes: [] }, reviews: { nodes: [{ state: "PENDING", author: { login: "copilot-pull-request-reviewer" }, commit: { oid: HEAD } }] } } });
-  await expectCopilotRefusal("GraphQL read throws", { ...docsOnly, reviews: [clean], graphql: new Error("gh graphql failed") });
-  await expectCopilotRefusal("GraphQL non-zero exit", { ...docsOnly, reviews: [clean], graphql: { code: 1, stdout: "" } });
-  await expectCopilotRefusal("GraphQL state unobservable", { ...docsOnly, reviews: [clean], graphql: { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: null } } }) } });
+  await expectCopilotRefusal("GraphQL review request", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [{ requestedReviewer: copilotBot }] }, reviews: { nodes: [] } } });
+  await expectCopilotRefusal("GraphQL PENDING current-head review", { ...belowCap, reviews: [clean], graphql: { reviewRequests: { nodes: [] }, reviews: { nodes: [{ state: "PENDING", author: { login: "copilot-pull-request-reviewer" }, commit: { oid: HEAD } }] } } });
+  await expectCopilotRefusal("GraphQL read throws", { ...belowCap, reviews: [clean], graphql: new Error("gh graphql failed") });
+  await expectCopilotRefusal("GraphQL non-zero exit", { ...belowCap, reviews: [clean], graphql: { code: 1, stdout: "" } });
+  await expectCopilotRefusal("GraphQL state unobservable", { ...belowCap, reviews: [clean], graphql: { code: 0, stdout: JSON.stringify({ data: { repository: { pullRequest: null } } }) } });
 });
 
 // The loop's copilot-body-disposition record, as a trusted issue comment.
@@ -705,21 +702,21 @@ const withNodeId = (review, nodeId) => ({ ...review, node_id: nodeId });
 const YELLOW_BODY = "### 🟡 Changes recommended";
 
 test("converged_once through the loop's carried convergence names the source review and its commit", async () => {
-  const docsOnly = { maxCopilotRounds: 3 };
-  const clean = await mergePr(baseOptions(), makeRuntime({ ...docsOnly, reviews: [withNodeId(copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z"), "PRR_prior")] }).runtime);
+  const belowCap = { maxCopilotRounds: 3 };
+  const clean = await mergePr(baseOptions(), makeRuntime({ ...belowCap, reviews: [withNodeId(copilotAt(OLD_HEAD, "### 🟢 Approval recommended", "2026-01-01T00:00:00Z"), "PRR_prior")] }).runtime);
   assert.equal(clean.copilotDisposition, "converged_once");
   assert.deepEqual(clean.copilotCarriedConvergence, { source: "converged_once", sourceReviewId: "PRR_prior", sourceHeadSha: OLD_HEAD, bodyDisposition: null });
 
   // A body-only changes-recommended prior review carries only through a trusted record naming it.
   const yellow = [withNodeId(copilotAt(OLD_HEAD, YELLOW_BODY, "2026-01-01T00:00:00Z"), "PRR_prior")];
-  const recorded = await mergePr(baseOptions(), makeRuntime({ ...docsOnly, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior" })] }).runtime);
+  const recorded = await mergePr(baseOptions(), makeRuntime({ ...belowCap, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior" })] }).runtime);
   assert.equal(recorded.copilotDisposition, "converged_once");
   assert.equal(recorded.copilotCarriedConvergence.sourceReviewId, "PRR_prior");
   assert.equal(recorded.copilotCarriedConvergence.sourceHeadSha, OLD_HEAD);
   assert.equal(recorded.copilotCarriedConvergence.bodyDisposition.reviewId, "PRR_prior");
   assert.equal(recorded.copilotCarriedConvergence.bodyDisposition.headSha, HEAD);
 
-  const refused = await expectCopilotRefusal("untrusted record", { ...docsOnly, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior", association: "CONTRIBUTOR" })] });
+  const refused = await expectCopilotRefusal("untrusted record", { ...belowCap, reviews: yellow, dispositionComments: [dispositionRecord({ reviewId: "PRR_prior", association: "CONTRIBUTOR" })] });
   assert.equal(refused.mergePrFailure.copilotCarriedConvergence, null);
 });
 

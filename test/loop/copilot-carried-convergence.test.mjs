@@ -50,8 +50,6 @@ const SIGNIFICANT_CODE_DELTA = { status: "ahead", files: [{ filename: "scripts/l
 let capRoot = null;
 // Round cap 5: multi-round scenarios stay below the cap.
 let wideRoot = null;
-let convergedOnceCapRoot = null;
-let convergedOnceWideRoot = null;
 let checkpointDir = null;
 beforeAll(async () => {
   capRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-"));
@@ -59,8 +57,6 @@ beforeAll(async () => {
   const devloops = await readFile(path.resolve(".devloops"), "utf8");
   await writeFile(path.join(capRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
   await writeFile(path.join(wideRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 5"), "utf8");
-  convergedOnceCapRoot = capRoot;
-  convergedOnceWideRoot = wideRoot;
   checkpointDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-markers-"));
 });
 afterAll(async () => {
@@ -878,7 +874,7 @@ const MODE_CASES = [
 describe("loop and merge agree on the converged-once carry", () => {
   for (const { name, fixture, carried } of MODE_CASES) {
     it(name, async () => {
-      const root = convergedOnceWideRoot;
+      const root = wideRoot;
       const request = await runRequestTool(scenario(fixture), { root });
       const detected = await runDetector(scenario(fixture), { root });
       const merged = await runMerge(scenario(fixture), fixture);
@@ -930,7 +926,7 @@ describe("below the cap, the handoff, the detector, and merge agree on a post-co
   ];
   for (const { mode, fixture, status, flag } of ROWS) {
     it(`${mode}: the handoff routes to pre_approval_gate, never to a re-request`, async () => {
-      const root = convergedOnceWideRoot;
+      const root = wideRoot;
       const handoff = await runHandoffTool(scenario(fixture), { root });
       const detected = await runDetector(scenario(fixture), { root });
       const merged = await runMerge(scenario(fixture), fixture);
@@ -976,8 +972,8 @@ async function runHandoffReadback(fixture, { root, factsFail = false, factsThrow
 describe("readback: the handoff's advice agrees with the request tool", () => {
   it("converged once: the readback reports the suppression the request tool returns", async () => {
     const fixture = { delta: CODE_DELTA };
-    const readback = await runHandoffReadback(scenario(fixture), { root: convergedOnceWideRoot });
-    const request = await runRequestTool(scenario(fixture), { root: convergedOnceWideRoot });
+    const readback = await runHandoffReadback(scenario(fixture), { root: wideRoot });
+    const request = await runRequestTool(scenario(fixture), { root: wideRoot });
 
     assert.notEqual(readback.state, "ready_to_rerequest_review");
     assert.doesNotMatch(readback.nextAction, /Re-request/);
@@ -990,7 +986,7 @@ describe("readback: the handoff's advice agrees with the request tool", () => {
   });
 
   it("carry facts unavailable: the readback keeps the state and marks the advice unverified", async () => {
-    const readback = await runHandoffReadback(scenario({ delta: CODE_DELTA }), { root: convergedOnceWideRoot, factsFail: true });
+    const readback = await runHandoffReadback(scenario({ delta: CODE_DELTA }), { root: wideRoot, factsFail: true });
 
     assert.equal(readback.state, "ready_to_rerequest_review");
     assert.equal(readback.carriedConvergence, undefined);
@@ -998,7 +994,7 @@ describe("readback: the handoff's advice agrees with the request tool", () => {
   });
 
   it("carry facts spawn failure: the readback keeps the state and marks the advice unverified", async () => {
-    const readback = await runHandoffReadback(scenario({ delta: CODE_DELTA }), { root: convergedOnceWideRoot, factsThrow: true });
+    const readback = await runHandoffReadback(scenario({ delta: CODE_DELTA }), { root: wideRoot, factsThrow: true });
 
     assert.equal(readback.state, "ready_to_rerequest_review");
     assert.equal(readback.carriedConvergence, undefined);
@@ -1007,8 +1003,8 @@ describe("readback: the handoff's advice agrees with the request tool", () => {
 
   it("unconverged: the readback advises a re-request the request tool executes", async () => {
     const fixture = { priorBody: YELLOW, delta: CODE_DELTA, gatePassedRead: {} };
-    const readback = await runHandoffReadback(scenario(fixture), { root: convergedOnceWideRoot });
-    const request = await runRequestTool(scenario(fixture), { root: convergedOnceWideRoot });
+    const readback = await runHandoffReadback(scenario(fixture), { root: wideRoot });
+    const request = await runRequestTool(scenario(fixture), { root: wideRoot });
 
     assert.equal(readback.state, "ready_to_rerequest_review");
     assert.equal(readback.carriedConvergence, undefined);
@@ -1024,8 +1020,8 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
   const files = [{ path: "scripts/loop/foo.mjs" }];
 
   for (const [label, reviews, root] of [
-    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => convergedOnceWideRoot],
-    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => convergedOnceCapRoot],
+    ["below the cap", [clean("PRR_prior", "2026-09-22T10:00:00Z")], () => wideRoot],
+    ["at the cap", [clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")], () => capRoot],
   ]) {
     it(label, async () => {
       const detected = await runDetector(fixture(reviews), { root: root(), files });
@@ -1038,14 +1034,14 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
   }
 
   it("a ruleset auto-review with no formal Copilot request still routes to pre_approval_gate", async () => {
-    const detected = await runDetector(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")]), { root: convergedOnceWideRoot, files, formallyRequested: false });
+    const detected = await runDetector(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")]), { root: wideRoot, files, formallyRequested: false });
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
     assert.equal(detected.carriedConvergence.source, "converged_once");
   });
 
   it("the checkpoint-verdict gate-entry re-check accepts pre_approval_gate after a code change", async () => {
-    const { runtime } = runtimeFor(detectorEntries(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")])), { root: convergedOnceWideRoot });
+    const { runtime } = runtimeFor(detectorEntries(fixture([clean("PRR_prior", "2026-09-22T10:00:00Z")])), { root: wideRoot });
     const coordinationContext = await loadPrGateCoordinationContext({ repo: REPO, pr: PR }, runtime);
     assert.equal(coordinationContext.postConvergenceReviewSuppressed, true);
     const coordination = evaluatePrGateCoordination(buildCoordinationEvaluatorInput({
@@ -1065,7 +1061,7 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
   const later = (isResolved) => ({ olderReviews: [cleanOlder], priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved, reviewId: "PRR_prior" })], gatePassedRead: {} });
 
   it("the detector and merge refuse while the later review's thread is unresolved", async () => {
-    const detected = await runDetector(scenario(later(false)), { root: convergedOnceWideRoot });
+    const detected = await runDetector(scenario(later(false)), { root: wideRoot });
     assert.equal(detected.carriedConvergence, null);
     assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
     const merged = await runMerge(scenario(later(false)), later(false));
@@ -1074,9 +1070,9 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
   });
 
   it("below the cap, a resolved later-review thread is not converged: the request tool requests and the detector does not open pre_approval_gate", async () => {
-    const request = await runRequestTool(scenario(later(true)), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(scenario(later(true)), { root: wideRoot });
     assert.notEqual(request.status, "suppressed_post_convergence");
-    const detected = await runDetector(scenario(later(true)), { root: convergedOnceWideRoot });
+    const detected = await runDetector(scenario(later(true)), { root: wideRoot });
     assert.equal(detected.carriedConvergence, null);
     assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
@@ -1086,10 +1082,10 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
 
   it("a light-dispatched PR at the composed cap of 1 converges a fix-resolved own-thread review and routes to pre_approval_gate", async () => {
     const fixture = scenario({ priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })], gatePassedRead: {} });
-    const detected = await runDetector(fixture, { root: convergedOnceWideRoot, lightweight: true });
+    const detected = await runDetector(fixture, { root: wideRoot, lightweight: true });
     assert.equal(detected.carriedConvergence.source, "converged_once");
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
-    const notLight = await runDetector(scenario({ priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })], gatePassedRead: {} }), { root: convergedOnceWideRoot });
+    const notLight = await runDetector(scenario({ priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })], gatePassedRead: {} }), { root: wideRoot });
     assert.equal(notLight.carriedConvergence, null);
   });
 
@@ -1098,7 +1094,7 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     const laterYellow = { id: "PRR_prior", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" };
     const shape = (dispositions) => ({ reviews: [currentHeadClean, laterYellow], delta: CODE_DELTA, dispositions, gatePassedRead: {} });
 
-    const blocked = await runDetector(scenario(shape([])), { root: convergedOnceWideRoot });
+    const blocked = await runDetector(scenario(shape([])), { root: wideRoot });
     // Gate entry routes the finding to the judge (#2937); the merge below keeps the marker.
     assert.equal(blocked.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     assert.notEqual(blocked.copilotBodyJudgeFinding, null);
@@ -1110,7 +1106,7 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     assert.ok(refused.failures.some((failure) => failure.precondition === "copilot_convergence"));
 
     const recorded = shape([dispositionComment({ reviewId: "PRR_prior" })]);
-    const opened = await runDetector(scenario(recorded), { root: convergedOnceWideRoot });
+    const opened = await runDetector(scenario(recorded), { root: wideRoot });
     assert.equal(opened.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     const merged = await runMerge(scenario(recorded), recorded);
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
@@ -1221,17 +1217,17 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
 
   it("AC1b: the request tool requests and the detector reports no carry for a body-only review with a fix-form record below the cap", async () => {
     const fixture = () => scenario({ priorBody: YELLOW, delta: CODE_DELTA, dispositions: [dispositionComment({ reviewId: "PRR_prior", kind: FIX })], extraShared: [...FIX_AFTER_PRIOR, ...FIX_AFTER_PRIOR], gatePassedRead: {} });
-    const request = await runRequestTool(fixture(), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(fixture(), { root: wideRoot });
     assert.equal(request.status, "requested");
-    const detected = await runDetector(fixture(), { root: convergedOnceWideRoot });
+    const detected = await runDetector(fixture(), { root: wideRoot });
     assert.equal(detected.carriedConvergence, null);
   });
 
   it("AC4b: the request tool requests and the detector routes to a re-request for a mixed review with an operator record below the cap", async () => {
     const fixture = () => scenario({ priorBody: YELLOW, delta: CODE_DELTA, threads: own, dispositions: [dispositionComment({ reviewId: "PRR_prior" })], gatePassedRead: {} });
-    const request = await runRequestTool(fixture(), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(fixture(), { root: wideRoot });
     assert.equal(request.status, "requested");
-    const detected = await runDetector(fixture(), { root: convergedOnceWideRoot });
+    const detected = await runDetector(fixture(), { root: wideRoot });
     assert.equal(detected.carriedConvergence, null);
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
   });
@@ -1261,9 +1257,9 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
 
   it("AC4: with a pre_approval_gate marker on an earlier head, the request tool suppresses and the detector runs the gate on a new head", async () => {
     const fixture = () => scenario({ priorBody: YELLOW, delta: CODE_DELTA, threads: own, gatePassedRead: { issueComments: [gatePassed] } });
-    const request = await runRequestTool(fixture(), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(fixture(), { root: wideRoot });
     assert.equal(request.status, "suppressed_post_convergence");
-    const detected = await runDetector(fixture(), { root: convergedOnceWideRoot });
+    const detected = await runDetector(fixture(), { root: wideRoot });
     assert.equal(detected.carriedConvergence.source, "converged_once");
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
   });
@@ -1272,9 +1268,9 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     const onHead = (id, submittedAt) => ({ id, author: { login: COPILOT }, state: "COMMENTED", body: id === "PRR_head" ? YELLOW : "", commit: { oid: HEAD }, submittedAt });
     const reviews = [onHead("PRR_head0", "2026-09-22T10:00:00Z"), onHead("PRR_head", "2026-09-22T11:00:00Z")];
     const fixture = () => scenario({ reviews, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_head" })] });
-    const request = await runRequestTool(fixture(), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(fixture(), { root: wideRoot });
     assert.equal(request.status, "requested");
-    const detected = await runDetector(fixture(), { root: convergedOnceWideRoot });
+    const detected = await runDetector(fixture(), { root: wideRoot });
     assert.equal(detected.carriedConvergence, null);
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
   });
@@ -1336,7 +1332,7 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
     const refused = await carry({ gatePassedRead: {} }, below);
     assert.equal(refused.carried, false);
     assert.match(refused.reason, /no trusted disposition record naming it/);
-    const request = await runRequestTool(scenario({ priorBody: ZERO, delta: CODE_DELTA, gatePassedRead: {} }), { root: convergedOnceWideRoot });
+    const request = await runRequestTool(scenario({ priorBody: ZERO, delta: CODE_DELTA, gatePassedRead: {} }), { root: wideRoot });
     assert.equal(request.status, "requested");
   });
 

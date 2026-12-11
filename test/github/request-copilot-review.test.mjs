@@ -27,11 +27,9 @@ const UNRESOLVED_THREAD_GRAPHQL = '{"data":{"repository":{"pullRequest":{"review
 // test isolation). Assertions are
 // unchanged; the suite simply owns its cap instead of inheriting the shipped one.
 let capFixtureRepoRoot = null;
-let convergedOnceFixtureRepoRoot = null;
 beforeAll(async () => {
   capFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-cap-fixture-"));
   await writeFile(path.join(capFixtureRepoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 2\n", "utf8");
-  convergedOnceFixtureRepoRoot = capFixtureRepoRoot;
 });
 afterAll(async () => {
   if (capFixtureRepoRoot) await rm(capFixtureRepoRoot, { recursive: true, force: true });
@@ -2422,7 +2420,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
 // stands for the current head, whatever the delta. No compare call runs.
 describe("converged-once mode suppresses a post-convergence request as suppressed_post_convergence", () => {
   const convergedOnce = { repoRoot: null };
-  beforeAll(() => { convergedOnce.repoRoot = convergedOnceFixtureRepoRoot; });
+  beforeAll(() => { convergedOnce.repoRoot = capFixtureRepoRoot; });
   const REQUESTED_NONE_ENTRY = { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' };
   const isCompareCall = (call) => call.args.some((arg) => typeof arg === "string" && arg.includes("/compare/"));
 

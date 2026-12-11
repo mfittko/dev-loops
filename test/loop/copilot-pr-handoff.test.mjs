@@ -30,7 +30,6 @@ let gitStubDir = null;
 // the ambient .devloops (the fixture owns its cap for test
 // isolation). Assertions are unchanged.
 let capFixtureRepoRoot = null;
-let convergedOnceRepoRoot = null;
 before(async () => {
   gitStubDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-gitstub-"));
   const gitStubPath = path.join(gitStubDir, "git");
@@ -39,7 +38,6 @@ before(async () => {
   capFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-cap-fixture-"));
   const realDevloops = await readFile(path.resolve(".devloops"), "utf8");
   await writeFile(path.join(capFixtureRepoRoot, ".devloops"), realDevloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
-  convergedOnceRepoRoot = capFixtureRepoRoot;
 });
 after(async () => {
   if (gitStubDir) await rm(gitStubDir, { recursive: true, force: true });
@@ -1479,7 +1477,7 @@ test("copilot-pr-handoff stays at round_cap_reached (no re-request) when the pos
 });
 
 // #1126 fail-closed (integration): if the shared detector's gh compare exits
-// non-zero at the cap, significance is unknown → no re-request; clean fallback holds.
+// non-zero at the cap, significance is unknown → no re-request, and the state stays round_cap_reached.
 test("copilot-pr-handoff stays at round_cap_reached when the compare call fails (fail closed)", async () => {
   const tempDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-handoff-round-cap-compare-fail-"));
 
@@ -3093,7 +3091,7 @@ test("copilot-pr-handoff in converged-once mode does not reopen the cycle at the
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3141,7 +3139,7 @@ test("copilot-pr-handoff in converged-once mode still reopens the cycle at the c
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3183,7 +3181,7 @@ test("copilot-pr-handoff in converged-once mode places no request below the cap 
     ], { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: convergedOnceRepoRoot });
+    const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: capFixtureRepoRoot });
 
     assert.equal(result.code, 0);
     assert.equal(result.stderr, "");
@@ -3245,7 +3243,7 @@ async function runDraftGateResetScenario({ withDraftGate, factsFail = false, wat
     const { env, ghLogPath: logPath, claimsDir } = await writeGhStubHelper(tempDir, trustGhEntries(entries), { matchMode: "claims", logCalls: true });
     env.DEVLOOPS_RUN_ID = "";
 
-    const run = await runNode(["--repo", "owner/repo", "--pr", "17", ...(watchStatus ? ["--watch-status", watchStatus] : [])], { env, cwd: convergedOnceRepoRoot });
+    const run = await runNode(["--repo", "owner/repo", "--pr", "17", ...(watchStatus ? ["--watch-status", watchStatus] : [])], { env, cwd: capFixtureRepoRoot });
 
     const log = await readFile(logPath, "utf8");
     const claimed = (await readdir(claimsDir)).length;
