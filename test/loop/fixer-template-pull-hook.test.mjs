@@ -7,8 +7,8 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { parseFixerPullCommand, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
-import { writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { loadFixerGrants, parseFixerPullCommand, recordFixerAgentBinding, templateRequirementMet } from "../../.claude/hooks/_fixer-grants.mjs";
+import { workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
 import { runIdFreeEnv, withTempDir } from "../_helpers.mjs";
 
 const BASH_HOOK = path.resolve(".claude/hooks/pre-tool-use-bash-gate.mjs");
@@ -75,7 +75,7 @@ test("a grant requires the template binding and receipt only for an order that p
     const receipt = { ...ENTRY, role: "fixer" };
     const pin = { role: "fixer", digest: `sha256:${"c".repeat(64)}` };
     const receiptName = "receipt.json";
-    const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, templateDigest: pin.digest, ...over }));
+    const writeTemplateReceipt = (over = {}) => writeFile(path.join(root, "tmp", "work-order-receipts", "templates", receiptName), JSON.stringify({ ...ENTRY, role: "fixer", templateDigest: pin.digest, ...over }));
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
     assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), true, "no pin, no requirement");
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "no binding and no receipt");
@@ -88,5 +88,35 @@ test("a grant requires the template binding and receipt only for an order that p
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a receipt for another digest");
     await writeTemplateReceipt({ executionIdentity: "f1-deadbeef" });
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a receipt of another execution");
+    await writeTemplateReceipt({ workOrderDigest: `sha256:${"e".repeat(64)}` });
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a receipt of another work-order digest");
+    await writeTemplateReceipt({ role: "review" });
+    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a receipt of another role");
+  });
+});
+
+test("loadFixerGrants grants a pinned order only after the same agent's template pull, through the receipt's name", async () => {
+  await withRepo(async (root) => {
+    const git = (...args) => execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", ...args], { cwd: root, env: env(), encoding: "utf8" }).trim();
+    git("commit", "-q", "--allow-empty", "-m", "init");
+    const pin = { role: "fixer", digest: `sha256:${"c".repeat(64)}` };
+    const order = { role: "fixer", headSha: git("rev-parse", "HEAD"), requiredReads: [], mutationAuthority: { branch: "main", allowedPaths: ["a.txt"] }, roleTemplate: pin };
+    const entry = { ...ENTRY, workOrderDigest: workOrderDigest(order) };
+    const planDir = path.join(root, "tmp", "gate-fixer", "plan");
+    await mkdir(path.join(planDir, "work-orders"), { recursive: true });
+    const planPath = path.join(planDir, "fixer-emit-plan.json");
+    await writeFile(planPath, JSON.stringify({ ...entry, workOrder: order }));
+    const text = `# order\n\`\`\`json\n${JSON.stringify(order)}\n\`\`\`\n`;
+    await writeFile(path.join(planDir, "work-orders", `${ID}.md`), text);
+    const receiptsDir = path.join(root, "tmp", "work-order-receipts");
+    await mkdir(path.join(receiptsDir, "templates"), { recursive: true });
+    await writeFile(path.join(receiptsDir, "receipt.json"), JSON.stringify({ ...entry, role: "fixer", materializationHash: `sha256:${createHash("sha256").update(text).digest("hex")}`, subject: { planPath } }));
+    recordFixerAgentBinding(root, { agentId: "agent-a", ...entry });
+    assert.deepEqual(loadFixerGrants(root, "agent-a", [root]), [], "the context pull alone grants nothing for a pinned order");
+    recordFixerAgentBinding(root, { agentId: "agent-a", ...entry, template: true });
+    await writeFile(path.join(receiptsDir, "templates", "receipt.json"), JSON.stringify({ ...entry, role: "fixer", templateDigest: pin.digest }));
+    const grants = loadFixerGrants(root, "agent-a", [root]);
+    assert.deepEqual(grants.map(({ branch, allowedPaths }) => ({ branch, allowedPaths })), [{ branch: "main", allowedPaths: ["a.txt"] }]);
+    assert.deepEqual(loadFixerGrants(root, "agent-b", [root]), []);
   });
 });

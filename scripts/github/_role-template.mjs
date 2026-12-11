@@ -59,3 +59,6 @@ export const registerRoleTemplate = (role, build) => ROLE_TEMPLATES.set(role, bu
 
 /** The registered builder of `role`, or undefined when the role has no template source yet. */
 export const roleTemplateBuilder = (role) => ROLE_TEMPLATES.get(role);
+
+/** Drop the builder of `role`, so a test restores the registry it changed. */
+export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);

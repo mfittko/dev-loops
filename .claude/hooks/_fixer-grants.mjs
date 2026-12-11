@@ -136,7 +136,7 @@ export const templateRequirementMet = (mainRoot, receipt, order, agentId, receip
   if (order.roleTemplate === undefined) return true;
   try {
     const templateReceipt = JSON.parse(readFileSync(path.join(mainRoot, "tmp", "work-order-receipts", "templates", receiptName), "utf8"));
-    return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.templateDigest === order.roleTemplate.digest;
+    return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === "fixer" && templateReceipt.templateDigest === order.roleTemplate.digest;
   } catch {
     return false;
   }

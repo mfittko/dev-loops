@@ -159,7 +159,7 @@ export const isFixerPullAttempt = (command) => typeof command === "string" && co
 /**
  * Decide whether a PreToolUse Bash command must be blocked by a dev-loop gate boundary.
  *
- * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the decision check and the read-only search commands (ADR 0269);
+ * The `judge` agent (plugin-namespaced or bare) may run ONLY the plain or root-form sanctioned work-order pull, the plain or root template pull (`--role <role> <executionIdentity>`, `--role <role>`), the decision check and the read-only search commands (ADR 0269);
  * every other command, including test/build entrypoints, is denied fail-closed.
  *
  * The gated-command inventory — each command with its rationale inline at its check — lives in
@@ -232,8 +232,8 @@ export function decideBashGate({
     };
   }
   // The fixer's binding is recorded only for the exact pull line (ADR 0107), so a modified one denies with the fix.
-  // The template forms (ADR 2482) pass too: the plain ones and the root ones that hold the index entry.
-  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command) && !(parseRoleTemplatePullLine(command)?.root && isRootPullLineWithIndexEntry(command))) {
+  // The plain template forms (ADR 2482) pass too; the fixer rule stays plain-only (ADR 3887).
+  if (normalizeAgentType(agentType) === FIXER_AGENT_TYPE && isFixerPullAttempt(command) && !parseSanctionedPullLine(command) && !isPlainTemplatePullLine(command)) {
     const identity = command.match(FIXER_IDENTITY_TOKEN_RE)[0];
     return {
       decision: "deny",

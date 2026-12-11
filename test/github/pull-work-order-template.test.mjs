@@ -5,8 +5,8 @@ import { existsSync } from "node:fs";
 import { mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { test } from "bun:test";
-import { WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
-import { registerRoleTemplate } from "../../scripts/github/_role-template.mjs";
+import { WORK_ORDER_ROLES, WorkOrderRefusal, materializationHash, pullReceiptPath, pullWorkOrder, registerWorkOrderRole, templateReceiptPath, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../../scripts/github/_work-order-protocol.mjs";
+import { registerRoleTemplate, roleTemplateBuilder, unregisterRoleTemplate } from "../../scripts/github/_role-template.mjs";
 import { main as pullMain } from "../../scripts/github/pull-work-order.mjs";
 import { withTempDir } from "../_helpers.mjs";
 
@@ -14,7 +14,20 @@ const IDENTITY = "q1790000000000-abcdef12";
 const REF = "quality:o/r#1:fixture";
 const TEMPLATE = "# Quality template\n\nGeneric text.\n";
 const CONTEXT = "context of the order\n";
-const withDir = (fn) => withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-template-pull-" });
+// The tests register fixture roles and templates in process-global registries: each test restores what it found.
+async function withDir(fn) {
+  const roles = ["quality", "docs"];
+  const adapters = roles.map((role) => WORK_ORDER_ROLES.get(role));
+  const builders = roles.map((role) => roleTemplateBuilder(role));
+  try {
+    return await withTempDir(async (dir) => fn(await realpath(dir)), { prefix: "dev-loops-template-pull-" });
+  } finally {
+    roles.forEach((role, i) => {
+      if (adapters[i]) registerWorkOrderRole(role, adapters[i]); else WORK_ORDER_ROLES.delete(role);
+      if (builders[i]) registerRoleTemplate(role, builders[i]); else unregisterRoleTemplate(role);
+    });
+  }
+}
 
 // One emitted fixture unit: the context, its index entry and (when pinned) the stored template.
 async function seed(root, { pinned = true } = {}) {
@@ -113,7 +126,7 @@ test("a role other than the identity's role refuses with dispatch_identity_misma
   });
 });
 
-test("a stored template that changed or vanished refuses with local_materialization_integrity_failure, prints nothing and writes no receipt", async () => {
+test("a stored template that changed or vanished refuses with local_materialization_integrity_failure and writes no receipt", async () => {
   await withDir(async (root) => {
     const { tmp, templatePath, pull } = await seed(root);
     await writeFile(templatePath, `${TEMPLATE}tampered\n`, "utf8");
@@ -128,6 +141,20 @@ test("a stored template that changed or vanished refuses with local_materializat
     registerWorkOrderRole("quality", { locate: async () => ({ workOrder: malformed, workOrderDigest: workOrderDigest(malformed), executionIdentity: IDENTITY, materializationPath: path.join(tmp, "context.md"), materializationHash: materializationHash(CONTEXT), subject: {} }), validate: () => null });
     const bad = await refusalOf(pullWorkOrder({ ref: REF, digest: workOrderDigest(malformed), execution: IDENTITY, tmpRoots: [tmp], receiptTmpRoot: tmp, templateRole: "quality" }));
     assert.equal(bad.refusal, "local_materialization_integrity_failure");
+  });
+});
+
+test("a pin with a relative path, or with the role of another work order, refuses with local_materialization_integrity_failure and reads nothing", async () => {
+  await withDir(async (root) => {
+    const { tmp, templatePath, digest } = await seed(root);
+    const refuseWith = async (pin) => {
+      const order = { role: "quality", task: "fixture", roleTemplate: pin };
+      registerWorkOrderRole("quality", { locate: async () => ({ workOrder: order, workOrderDigest: workOrderDigest(order), executionIdentity: IDENTITY, materializationPath: path.join(tmp, "context.md"), materializationHash: materializationHash(CONTEXT), subject: {} }), validate: () => null });
+      return refusalOf(pullWorkOrder({ ref: REF, digest: workOrderDigest(order), execution: IDENTITY, tmpRoots: [tmp], receiptTmpRoot: tmp, templateRole: "quality" }));
+    };
+    assert.equal((await refuseWith({ role: "quality", path: path.relative(process.cwd(), templatePath), digest })).refusal, "local_materialization_integrity_failure");
+    assert.equal((await refuseWith({ role: "review", path: templatePath, digest })).refusal, "local_materialization_integrity_failure");
+    assert.equal(existsSync(templateReceiptPath(tmp, REF)), false);
   });
 });
 
@@ -164,7 +191,7 @@ test("the lookup form builds the registered template with its digest and writes 
 });
 
 test("an unknown role and every other argument shape exit 2 with the usage text", async () => {
-  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY], [], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"]]) {
+  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY], [], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"], ["--role", "quality", "--tmp-root", "tmp"]]) {
     const result = await runMain(argv, { cwd: process.cwd() }).catch((err) => ({ status: 2, stderr: String(err) }));
     assert.equal(result.status, 2, argv.join(" "));
     assert.match(result.stderr, /Usage: pull-work-order\.mjs|argument/i);

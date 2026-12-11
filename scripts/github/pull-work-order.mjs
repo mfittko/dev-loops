@@ -3,7 +3,7 @@
  * Sanctioned read-only work-order pull (ADR 0106). A
  * worker receives only a compact envelope that tells it to run this CLI with
  * its executionIdentity alone (ADR 0115), to fetch and verify its own immutable work order. The only
- * write is the pull receipt.
+ * writes are the pull receipt and, for the bound template pull, the template receipt (ADR 2482).
  */
 import { spawnSync } from "node:child_process";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
@@ -40,7 +40,8 @@ passed --tmp-root re-runs with no --tmp-root, otherwise re-dispatch the SAME uni
 with its canonical reference), dispatch_identity_mismatch,
 stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure, role_template_missing (the role has no template source yet),
-role_template_not_pinned (the context pins no template).
+role_template_not_pinned (the context pins no template). The lookup form also relays the template builder's
+refusals contract_missing, rule_unresolved and contract_drift. The lookup form takes no --tmp-root (exit 2).
 Exit codes: 0 pulled, 1 refused, 2 usage/IO error.`;
 
 // Gate reviewer adapter. ref = review:<owner/repo>#<pr>:<gate>:<headSha>:<scope>;
@@ -160,6 +161,10 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     process.stderr.write(`unknown --role ${JSON.stringify(values.role)}; the roles are ${Object.values(IDENTITY_ROLES).join(", ")}\n${USAGE}\n`);
     return 2;
   }
+  if (lookup && values["tmp-root"] !== undefined) {
+    process.stderr.write(`the lookup form --role <role> reads no executionIdentity and takes no --tmp-root\n${USAGE}\n`);
+    return 2;
+  }
   if (lookup) return lookupRoleTemplate(values.role);
   const tmpRoots = values["tmp-root"] ? [path.resolve(cwd, values["tmp-root"])] : resolveLedgerCheckouts(cwd).map((root) => path.join(root, "tmp"));
   // An injected receiptTmpRoot pins where the receipt lands, which the child cannot honor: pull locally.
@@ -173,7 +178,8 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     const r = spawnSync(process.execPath, [path.join(target, PULL_SCRIPT), ...childArgs], { cwd: target, stdio: ["inherit", "pipe", "inherit"], encoding: "utf8", maxBuffer: 64 * 1024 * 1024, env: { ...process.env, [PULL_DELEGATED_ENV]: "1" } });
     if (r.error) process.stderr.write(`pull-work-order: delegated pull failed to start: ${r.error.message}\n`);
     // An order emitted from the main checkout can differ from the worktree's renderer: pull locally once.
-    if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "")) {
+    // A worktree that predates `--role` rejects the unknown option with exit 2: pull locally once as well.
+    if (!shouldRetryFixerPullLocally(execution, r.status, r.stdout ?? "") && !(values.role !== undefined && r.status === 2)) {
       process.stdout.write(r.stdout ?? "");
       return r.status ?? 2;
     }

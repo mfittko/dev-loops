@@ -188,7 +188,8 @@ export async function pullWorkOrder({ ref, digest, execution, cwd, tmpRoots, rec
  */
 async function pullPinnedTemplate({ pin, ref, digest, execution, role, receiptTmpRoot }) {
   if (!pin) throw new WorkOrderRefusal("role_template_not_pinned", `the context of ${execution} pins no role template`, false, "no template pull is needed: follow the context printed by `dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>`");
-  const text = typeof pin.path === "string" ? await readFile(pin.path, "utf8").catch(() => null) : null;
+  // The digest leaves `path` out, so only an absolute path of the context's own role is read.
+  const text = typeof pin.path === "string" && path.isAbsolute(pin.path) && pin.role === role ? await readFile(pin.path, "utf8").catch(() => null) : null;
   if (text === null || typeof pin.digest !== "string" || materializationHash(text) !== pin.digest) {
     throw new WorkOrderRefusal("local_materialization_integrity_failure", `the stored role template ${JSON.stringify(pin.path)} is missing or no longer matches its pinned digest ${JSON.stringify(pin.digest)}; never rebuild it`, false, `re-emit the context of ${execution} with its emitter, then pull its new execution identity`);
   }
