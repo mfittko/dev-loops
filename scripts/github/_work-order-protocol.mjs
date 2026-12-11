@@ -219,8 +219,8 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
   if (receipt.workOrderDigest !== digest) return { ok: false, reason: "digest_mismatch" };
   if (requireTemplate && receipt.templateDigest !== undefined) {
     const template = await readFile(templateReceiptPath(receiptTmpRoot, workOrderRef), "utf8").then(JSON.parse).catch(() => undefined);
-    if (template === undefined) return { ok: false, reason: "template_receipt_missing" };
-    if (template?.workOrderRef !== workOrderRef || template.role !== role || template.executionIdentity !== executionIdentity || template.workOrderDigest !== digest || template.templateDigest !== receipt.templateDigest) return { ok: false, reason: "template_receipt_mismatch" };
+    if (template === undefined) return { ok: false, reason: "template_receipt_missing", recovery: `pull the role template of ${executionIdentity}: dev-loops-run scripts/github/pull-work-order.mjs --role ${role} ${executionIdentity}` };
+    if (template?.workOrderRef !== workOrderRef || template.role !== role || template.executionIdentity !== executionIdentity || template.workOrderDigest !== digest || template.templateDigest !== receipt.templateDigest) return { ok: false, reason: "template_receipt_mismatch", recovery: `re-emit the context of ${executionIdentity} with its emitter, then pull the role template of its new execution identity` };
   }
   return { ok: true, receipt };
 }
