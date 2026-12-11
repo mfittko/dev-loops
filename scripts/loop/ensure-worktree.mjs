@@ -410,7 +410,6 @@ function syncReusedBranchToBase(gitCommand, root, target, candidates, branch, ba
   try {
     // Resolve in `root`: a bare `HEAD` would name the reused branch itself inside `target`.
     const baseSha = revParseOrNull(gitCommand, base, root);
-    if (!baseSha) return report(false);
     runGit(gitCommand, ["merge", "--ff-only", "--no-autostash", baseSha], target);
     return report(true);
   } catch (err) {

@@ -652,6 +652,18 @@ test("a symlink planted between the path check and linkSync is refused, not adop
   assert.throws(() => ensureRunId({ env: {}, root: second, atomic: true, fs: racing }), { code: "RUN_CONTEXT_SYMLINK" });
 });
 
+test("ensureLaneRunContext reports the run-context path when a concurrent winner publishes first", () => {
+  const { root } = laneWorktree(null);
+  const racing = {
+    ...fs,
+    linkSync(src, dest) {
+      fs.writeFileSync(dest, JSON.stringify({ runId: "devloops-winner", mintedAt: "2026-11-16T00:00:00Z" }));
+      return fs.linkSync(src, dest); // EEXIST: the winner's file now occupies the path
+    },
+  };
+  assert.deepEqual(ensureLaneRunContext({ env: {}, cwd: root, fs: racing }), { runId: "devloops-winner", minted: false, statePath: runContextPath(root) });
+});
+
 test("refreshRunContextHeartbeat stamps lastHeartbeatAt, keeps runId and mintedAt, and leaves no temp file (issue 1963)", () => {
   const { root, nested } = laneWorktree();
   const now = new Date("2026-11-30T10:00:00.000Z");

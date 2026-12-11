@@ -8,13 +8,13 @@ import { claimRunnerOwnership, defaultRunnerCoordinationFilePathForTarget, loadR
 import { describeRunnerLiveness, resolveStaleRunnerMaxAgeMs } from "../../scripts/loop/_stale-runner-detection.mjs";
 
 // Facts consumed by planReconcile. An open linked PR with no live claim.
-const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: false };
+const READY_LINKED_PR = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", liveClaim: false };
 const LIVE_LINKED_PR = { ...READY_LINKED_PR, liveClaim: true };
 // Nothing to derive (no linked PR) → untouched.
-const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null };
-const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null };
+const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null };
+const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null };
 
-const READY_LINKED_PR_NO_DRAFT = { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: null };
+const OPEN_LINKED_PR_FACTS = { itemKind: "issue", issueState: "OPEN", prState: "OPEN" };
 
 // Batched-query alias payload helpers (detectLinkedIssuePrs).
 const batchTimeline = (nodes) => ({ timelineItems: { pageInfo: { hasNextPage: false }, nodes } });
@@ -65,7 +65,7 @@ describe("reconcile-queue main (#1069)", () => {
         { itemId: "I_issB", issueNumber: 5, prNumber: null, status: "Backlog" },
       ],
       facts: [
-        ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
+        ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED" }],
         ["I_issB", CLOSED_ISSUE],
       ],
       moveCalls,
@@ -105,11 +105,11 @@ describe("reconcile-queue main (#1069)", () => {
     assert.equal(moveCalls.length, 0);
   });
 
-  it("a Next Up item with an open draft linked PR stays in Next Up", async () => {
+  it("a Next Up item with an open linked PR stays in Next Up", async () => {
     const moveCalls = [];
     const result = await run({
       items: [{ itemId: "I_9", issueNumber: 9, prNumber: null, status: "Next Up" }],
-      facts: [["I_9", { ...READY_LINKED_PR, prIsDraft: true }]],
+      facts: [["I_9", READY_LINKED_PR]],
       moveCalls,
     });
     assert.equal(result.moved, 0);
@@ -147,9 +147,9 @@ describe("reconcile-queue main (#1069)", () => {
       { itemId: "N", issueNumber: 4, prNumber: null, status: "Backlog", contentState: "OPEN" },
     ];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
-    assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: null });
+    assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED" });
     assert.deepEqual(facts.get("C"), CLOSED_ISSUE);
-    assert.deepEqual(facts.get("L"), READY_LINKED_PR_NO_DRAFT);
+    assert.deepEqual(facts.get("L"), OPEN_LINKED_PR_FACTS);
     assert.deepEqual(facts.get("N"), UNTOUCHED);
   });
 
@@ -172,7 +172,7 @@ describe("reconcile-queue main (#1069)", () => {
     const runChild = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" });
     const items = [{ itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
-    assert.deepEqual(facts.get("I_done"), READY_LINKED_PR_NO_DRAFT);
+    assert.deepEqual(facts.get("I_done"), OPEN_LINKED_PR_FACTS);
   });
 
   it("a failed batch query or missing contentState is reported as a fact gap and never fails the run", async () => {

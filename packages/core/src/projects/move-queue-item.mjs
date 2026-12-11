@@ -69,12 +69,10 @@ async function main(args, { env = process.env, runChild, cwd = null } = {}) {
   // must pass the same refinement gate `queue add` applies — a guard at one
   // entry point but not its sibling is exactly the asymmetry this closes. Put
   // here (in core, not the script wrapper) so every caller routing through core
-  // is covered — reconcile-queue.mjs included. reconcile is unaffected because
-  // it passes no cwd and never derives the pickup column. The column name is
-  // only derivable when cwd/config is supplied: an interactive `queue move` from
-  // a worktree passes cwd (gate fires), while headless callers (e.g.
-  // reconcile-queue.mjs) omit it and are unaffected — we simply never derive
-  // the column.
+  // is covered — reconcile-queue.mjs included. reconcile-queue.mjs forwards its
+  // cwd, so the gate applies to a reconcile move of an issue into the pickup
+  // column. The column name is only derivable when cwd/config is supplied;
+  // a caller that omits cwd never derives the column and skips the gate.
   let refinement = null;
   if (issueNumber !== null && typeof cwd === "string" && cwd.length > 0) {
     const { columnNames, error: columnError } = loadStateColumnMap(cwd);

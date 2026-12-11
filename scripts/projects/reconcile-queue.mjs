@@ -149,7 +149,7 @@ export async function gatherLiveFacts(items, repo, { env, runChild, doneColumn, 
 
   return new Map(await Promise.all(eligible.map(async (item) => {
     const state = String(item.contentState ?? "").toUpperCase();
-    const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null, prIsDraft: null };
+    const base = { itemKind: item.prNumber != null ? "pr" : "issue", issueState: null, prState: null };
     if (!state) return [item.itemId, { ...base, gap: "item state missing from the board listing" }];
     if (item.prNumber != null) {
       const facts = { ...base, prState: state };

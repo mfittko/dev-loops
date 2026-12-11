@@ -81,7 +81,7 @@ function makeImitation() {
 function expectSkipped(tree) {
   const stderr = collector();
   assert.equal(findSkewedCheckout(tree, stderr), null);
-  assert.ok(stderr.text.includes(`skipping ${tree}${SKIP_REASON}`), stderr.text);
+  assert.ok(stderr.text.includes(`skipping ${JSON.stringify(tree)}${SKIP_REASON}`), stderr.text);
 }
 
 function collector() {
@@ -229,7 +229,18 @@ test("trust rule: an imitating subdirectory of a worktree of another repository 
   writeImitation(sub);
   const stderr = collector();
   assert.equal(findSkewedCheckout(sub, stderr), null);
-  assert.match(stderr.text, /skipping .*sub:/);
+  assert.match(stderr.text, /skipping ".*sub":/);
+});
+
+test("trust rule: a skipped directory whose name holds a newline prints as one quoted stderr line", () => {
+  const base = realpathSync(mkdtempSync(path.join(tmpdir(), "devloops-newline-")));
+  tmpRoots.push(base);
+  const tree = path.join(base, "one\ntwo");
+  writeImitation(tree);
+  const stderr = collector();
+  assert.equal(findSkewedCheckout(tree, stderr), null);
+  assert.ok(stderr.text.includes(`skipping ${JSON.stringify(tree)}${SKIP_REASON}`), stderr.text);
+  assert.equal(stderr.text.trimEnd().split("\n").length, 1, stderr.text);
 });
 
 test("trust rule: a subdirectory of a linked worktree of a dev-loops repository finds the worktree root", () => {
@@ -238,7 +249,7 @@ test("trust rule: a subdirectory of a linked worktree of a dev-loops repository 
   writeImitation(sub);
   const stderr = collector();
   assert.equal(findSkewedCheckout(sub, stderr)?.root, realpathSync(wt));
-  assert.match(stderr.text, /skipping .*sub:/);
+  assert.match(stderr.text, /skipping ".*sub":/);
 });
 
 test("trust rule: a tree whose .git is a symlink to a directory is skipped", () => {
