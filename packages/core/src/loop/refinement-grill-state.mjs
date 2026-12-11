@@ -327,11 +327,6 @@ export function readSimplicityReview(comments) {
   return { reason: "simplicity_review_missing", detail: null };
 }
 
-/** True when the latest results comment records a `simplicity-review:` line whose findings are all corrected or rejected. */
-export function detectSimplicityReview(comments) {
-  return readSimplicityReview(comments).reason === null;
-}
-
 /**
  * Canonicalize a raw grill snapshot into a deterministic shape.
  *

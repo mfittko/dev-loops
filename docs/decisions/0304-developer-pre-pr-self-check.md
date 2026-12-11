@@ -6,6 +6,8 @@ Accepted — 2026-11-21 ([issue 3395](https://github.com/mfittko/dev-loops/issue
 
 Extends: 0139 ([record](./0139-pr-create-pre-pr-review-record-guard.md)) and 0159 ([record](./0159-pre-pr-review-runs-stale-surface-sweep.md)). Both records stay unedited.
 
+Amended by [3966](./3966-pre-pr-record-takes-no-self-check-file.md): the self-check record step is removed.
+
 Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the developer's brief moves to the same pulled context and template (slices S2 and S3 of the issue).
 
 ## Context

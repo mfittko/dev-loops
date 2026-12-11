@@ -10,7 +10,7 @@ import { afterEach, test } from "bun:test";
 
 import { runCli } from "../../cli/index.mjs";
 import { pathsMissingFromMatrix } from "../../scripts/github/waive-adr-tripwire.mjs";
-import { detectSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
+import { readSimplicityReview } from "@dev-loops/core/loop/refinement-grill-state";
 import { forecastWlocs, indexDecisionRecords, lintContractDocsInMatrix, lintRuleOwnerDocsInMatrix, lintSimplestDesign, lintSizeForecast, lintMergeConditionRows, lintSpec, lintStateRecoveryRows, main } from "../../scripts/loop/spec-lint.mjs";
 
 const repoRoot = fileURLToPath(new URL("../..", import.meta.url));
@@ -464,7 +464,7 @@ test("the loop-grill skill schedules the simplicity review after synthesis and d
   const line = skill.match(/`(simplicity-review: <n> finding\(s\), <n> corrected, <n> rejected)`/)?.[1];
   assert.ok(line, "the documented line exists");
   const results = (text) => [{ body: `## 🔬 Grill / refinement results\n\n${text}`, createdAt: "2026-11-06T10:00:00Z" }];
-  assert.equal(detectSimplicityReview(results(line.replace("<n> finding(s)", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))), true);
+  assert.equal(readSimplicityReview(results(line.replace("<n> finding(s)", "3 findings").replace("<n> corrected", "2 corrected").replace("<n> rejected", "1 rejected"))).reason === null, true);
 });
 
 test("a rule citation with a one-character later segment is read whole", async () => {
