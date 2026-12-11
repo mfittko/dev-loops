@@ -130,14 +130,15 @@ const boundTo = (mainRoot, receipt, agentId, template = false) => {
 };
 
 // An order that pins a template (ADR 2482) grants only after the same agent's template pull: the template binding names the agent
-// and the template receipt the pull wrote names the pinned digest. An order that pins none needs neither.
+// and the template receipt the pull wrote names the pinned digest. An order that pins none (absent or null, as in the pull) needs neither.
+// A pin that is not `{ role: "fixer", path: <absolute>, digest: <string> }` is malformed and grants nothing (A7, S1).
 // The template receipt has the context receipt's file name under `templates/`.
 export const templateRequirementMet = (mainRoot, receipt, order, agentId, receiptName) => {
-  if (typeof order.roleTemplate?.digest !== "string") return true;
+  if (order.roleTemplate == null) return true;
   try {
     // Re-hash the stored template on every call, as the context materialization is: a refused re-pull cannot ride an older receipt.
-    const { path: templatePath, digest } = order.roleTemplate;
-    if (typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
+    const { role, path: templatePath, digest } = order.roleTemplate;
+    if (role !== "fixer" || typeof digest !== "string" || typeof templatePath !== "string" || !path.isAbsolute(templatePath) || `sha256:${sha256(readFileSync(templatePath))}` !== digest) return false;
     const templateReceipt = JSON.parse(readFileSync(path.join(mainRoot, "tmp", "work-order-receipts", "templates", receiptName), "utf8"));
     return boundTo(mainRoot, receipt, agentId, true) && templateReceipt.executionIdentity === receipt.executionIdentity && templateReceipt.workOrderDigest === receipt.workOrderDigest && templateReceipt.role === "fixer" && templateReceipt.templateDigest === order.roleTemplate.digest;
   } catch {

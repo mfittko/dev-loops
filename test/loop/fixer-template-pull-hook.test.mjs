@@ -81,7 +81,9 @@ test("a grant requires the template binding and receipt only for an order that p
     await mkdir(path.join(root, "tmp", "work-order-receipts", "templates"), { recursive: true });
     assert.equal(templateRequirementMet(root, receipt, {}, "agent-a", receiptName), true, "no pin, no requirement");
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: null }, "agent-a", receiptName), true, "a null pin is no pin, as in the pull");
-    assert.equal(templateRequirementMet(root, receipt, { roleTemplate: { role: "fixer" } }, "agent-a", receiptName), true, "a pin without a digest is no pin, as in the pull");
+    for (const malformed of [{ role: "fixer" }, { ...pin, digest: undefined }, { ...pin, role: "review" }, { ...pin, path: "template.md" }, "pin", 7]) {
+      assert.equal(templateRequirementMet(root, receipt, { roleTemplate: malformed }, "agent-a", receiptName), false, `a malformed pin ${JSON.stringify(malformed)} is rejected`);
+    }
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "no binding and no receipt");
     recordFixerAgentBinding(root, { agentId: "agent-a", ...ENTRY, template: true });
     assert.equal(templateRequirementMet(root, receipt, { roleTemplate: pin }, "agent-a", receiptName), false, "a binding without a template receipt");

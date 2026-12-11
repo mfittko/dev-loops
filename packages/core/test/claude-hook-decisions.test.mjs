@@ -1978,7 +1978,7 @@ test("decideAgentDispatch allows main-session prose review and judge dispatches 
       }
     }
   }
-  for (const target of ["dev-loop", "gate-coordinator", "developer", "Explore"]) {
+  for (const target of ["gate-coordinator", "developer", "Explore"]) {
     assert.equal(dispatch(null, target, REVIEW_POINTER).decision, "allow", target);
   }
 });
@@ -2047,7 +2047,7 @@ test("decideAgentDispatch denies every other target from the gate coordinator", 
 });
 
 test("decideAgentDispatch does not block other dispatches", () => {
-  for (const target of ["developer", "fixer", "docs", "quality", "general-purpose", "gate-coordinator"]) {
+  for (const target of ["developer", "docs", "quality", "general-purpose", "gate-coordinator"]) {
     assert.equal(dispatch("dev-loop", target).decision, "allow", target);
   }
   for (const target of ["review", "judge"]) {
@@ -2055,6 +2055,54 @@ test("decideAgentDispatch does not block other dispatches", () => {
     assert.equal(dispatch(undefined, target).decision, "allow");
   }
   assert.equal(dispatch("developer", "review").decision, "allow");
+});
+
+// One pointer-dispatch rule for every role (ADR 2482, A9): the dispatcher of each role allows its own pointer, plain or `--repo-root`, and denies the rest.
+const POINTER_ID = { review: "r1790000000000-abcdef12-u3", judge: IDENTITIES.judge, fixer: IDENTITIES.fixer, "dev-loop": "c1790000000000-abcdef12" };
+const POINTER_DISPATCHERS = { review: "gate-coordinator", judge: "gate-coordinator", fixer: "dev-loop", "dev-loop": null };
+const PREFIX_OF = { review: "r", judge: "j", fixer: "f", "dev-loop": "c" };
+const pointerOf = (target, root = "") => `Run \`dev-loops-run ${root}scripts/github/pull-work-order.mjs ${POINTER_ID[target]}\`; follow its printed work order exactly. Exit 1: report its JSON verbatim, stop.`;
+
+for (const target of Object.keys(POINTER_ID)) {
+  test(`decideAgentDispatch allows the ${target} pointer and denies prose, a suffix, a wrong prefix and an oversized prompt from its dispatcher`, () => {
+    const caller = POINTER_DISPATCHERS[target];
+    for (const prompt of [pointerOf(target), pointerOf(target, "--repo-root /work/repo "), `${pointerOf(target)}\n`]) {
+      assert.equal(dispatch(caller, target, prompt).decision, "allow", JSON.stringify(prompt));
+    }
+    const wrongPrefix = pointerOf(target).replace(POINTER_ID[target], `${PREFIX_OF[target] === "c" ? "d" : "c"}${POINTER_ID[target].slice(1)}`);
+    const oversized = pointerOf(target).replace(POINTER_ID[target], `${PREFIX_OF[target]}1${"0".repeat(DISPATCH_POINTER_MAX_BYTES)}${POINTER_ID[target].slice(1)}`);
+    for (const prompt of ["Run the work for PR 7.", `${pointerOf(target)} Also check the docs.`, `cd /w && ${pointerOf(target)}`, wrongPrefix, oversized, "", null]) {
+      const d = dispatch(caller, target, prompt);
+      assert.equal(d.decision, "deny", JSON.stringify(prompt)?.slice(0, 80));
+      assert.match(d.reason, /^GATE_(?:DISPATCH_NOT_VERBATIM|COORDINATOR_REQUIRED)/);
+    }
+  });
+}
+
+test("decideAgentDispatch denies a main-session fresh dev-loop dispatch that is not the pointer and names the emitter command", () => {
+  for (const caller of [null, undefined, ""]) {
+    for (const target of ["dev-loop", "dev-loops:dev-loop"]) {
+      const d = dispatch(caller, target, "Start the loop for issue 7: run `loop startup --issue 7`.");
+      assert.equal(d.decision, "deny", `${caller} -> ${target}`);
+      assert.match(d.reason, /^GATE_DISPATCH_NOT_VERBATIM/);
+      assert.ok(d.reason.includes("scripts/loop/emit-coordinator-work-order.mjs --entry fresh"), d.reason);
+      assert.ok(d.reason.includes("--entry queue|direct --input"), d.reason);
+      assert.equal(dispatch(caller, target, pointerOf("dev-loop")).decision, "allow");
+    }
+  }
+});
+
+test("decideAgentDispatch names the fixer emitter when the dev-loop coordinator dispatches a prose fixer", () => {
+  const d = dispatch("dev-loop", "fixer", "Fix the findings.");
+  assert.equal(d.decision, "deny");
+  assert.ok(d.reason.includes("scripts/loop/emit-fixer-work-order.mjs"), d.reason);
+  assert.equal(dispatch("developer", "fixer", "Fix the findings.").decision, "allow", "other callers keep their path");
+});
+
+test("decideFixerWriteGuard names the context pull, then the template pull, in the no-grant denial", () => {
+  const d = decideFixerWriteGuard({ agentType: "fixer", targetPath: "/r/x", checkouts: [{ root: "/r", branch: "main" }], grants: [] });
+  assert.equal(d.decision, "deny");
+  assert.ok(d.reason.includes("pull-work-order.mjs <executionIdentity>`), then its role template (`dev-loops-run scripts/github/pull-work-order.mjs --role fixer <executionIdentity>`)"), d.reason);
 });
 
 test("the gate coordinator keeps the dev-loop coordinator boundaries under strict mode", () => {

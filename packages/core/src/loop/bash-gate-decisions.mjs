@@ -192,7 +192,7 @@ export const POLICY_HOOK_COMPLIANT_FORMS = Object.freeze({
   "FIXER_PULL_LINE": "run the dispatched pull line again, alone",
   "JUDGE_WRITE_BOUNDARY": "write only a verdict file at the pulled outputRef",
   "WORKTREE-WRONG-CHECKOUT-GUARD": "edit the worktree copy",
-  "FIXER_NO_GRANT": "run the exact dispatched pull line alone, then write",
+  "FIXER_NO_GRANT": "run the exact dispatched pull line alone, then the template pull line, then write",
   "AGENT_OVERRIDE_NAMESPACED_DISPATCH": "dispatch the bare agent type",
   "GATE_COORDINATOR_DISPATCH_SCOPE": "return the typed round result to the dev-loop coordinator",
   "GATE_DISPATCH_NOT_VERBATIM": "relay the emitted dispatchPrompt byte for byte",
