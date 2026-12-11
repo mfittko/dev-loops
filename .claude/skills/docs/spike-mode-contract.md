@@ -95,7 +95,7 @@ The emitted body carries the four plan-file base sections (`## Status`, `## Obje
 
 ## Spike PR
 
-`pr create --spike-file <findings.md>` opens a no-merge reference draft PR for a spike whose size follows from the exploration. The findings file must carry non-empty `Question`, `Approach` and `Findings` sections. The flag skips the pre-creation size refusal and stamps the `<!-- dev-loops:spike-pr no-merge -->` marker as the last non-empty line of the PR body. `pr ready-for-review` and `merge-pr` refuse a marked PR, so the PR never merges. A graduated plan file is the only route from a spike to a merge. ADR 0293 (`docs/decisions/0293-spike-pr-skips-the-pre-creation-size-refusal.md`) owns the decision, and `PRE-PR-SIZE-CHECK` in the [Pre-PR Review Contract](pre-pr-review-contract.md) names the exemption.
+`pr create --spike-file <findings.md>` opens a no-merge reference draft PR for a spike whose size follows from the exploration. The findings file must carry non-empty `Question`, `Approach` and `Findings` sections. The flag stamps the `<!-- dev-loops:spike-pr no-merge -->` marker as the last non-empty line of the PR body. `pr ready-for-review` and `merge-pr` refuse a marked PR, so the PR never merges. A graduated plan file is the only route from a spike to a merge. ADR 0293 (`docs/decisions/0293-spike-pr-skips-the-pre-creation-size-refusal.md`) owns the decision.
 
 ## Relaxed gate profile
 

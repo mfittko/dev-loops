@@ -77,7 +77,7 @@ const DEFAULT_SIZE_SOFT_LOC = 400;
  */
 export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_SOFT_LOC) {
   const effectiveSoftLoc = typeof softLoc === "number" && softLoc > 0 ? softLoc : DEFAULT_SIZE_SOFT_LOC;
-  if (!sizeEstimate || typeof sizeEstimate !== "object") {
+  if (sizeEstimate === undefined || sizeEstimate === null) {
     return {
       ok: true,
       logicLoc: null,
@@ -86,6 +86,9 @@ export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_S
       sourceFiles: [],
       body: "- Estimated logic LOC: unknown",
     };
+  }
+  if (typeof sizeEstimate !== "object") {
+    return { ok: false, reason: "invalid_size_estimate_loc" };
   }
   const { logicLoc, tier = "default" } = sizeEstimate;
   if (!Number.isInteger(logicLoc) || logicLoc < 0) {

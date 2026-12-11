@@ -13769,10 +13769,10 @@ test("renderGateReviewCommentBody renders the Blocked by line only on a blocked 
 
 test("deriveEffectiveNextAction names the operator step when no blockedBy cause is findings", () => {
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["unticked_checkboxes"]), "operator step: tick the verified PR-body checkboxes");
-  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "operator step: grant a size waiver or split the PR; wait for CI");
+  assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["size_budget", "ci"]), "operator step: approve the merge at this head (MERGE-ASK-APPROVAL) or ask for a smaller phase; wait for CI");
   assert.equal(deriveEffectiveNextAction("blocked", "pre_approval_gate", [], false, ["findings", "ci"]), "rerun gate");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, []), "stay draft and fix");
-  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "operator step: grant a size waiver or split the PR");
+  assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["size_budget"]), "operator step: approve the merge at this head (MERGE-ASK-APPROVAL) or ask for a smaller phase");
   assert.equal(deriveEffectiveNextAction("blocked", "draft_gate", [], false, ["ci"]), "operator step: wait for CI");
 });
 

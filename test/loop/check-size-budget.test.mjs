@@ -871,7 +871,7 @@ test("comments-only multi-thousand-line code diff scores ~0 logic and passes", (
     sizeConfig: SIZE_CONFIG,
   });
   // Without the discount, 2500 code LOC would exceed absoluteHardLoc (2000)
-  // and hard-block with no waiver possible; comment-awareness drops it to 0.
+  // and escalate; comment-awareness drops it to 0.
   assert.equal(result.wholeLogicLoc, 0);
   assert.equal(result.outcome, "pass");
   assert.equal(result.ok, true);

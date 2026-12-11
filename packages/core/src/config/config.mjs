@@ -546,8 +546,8 @@ function rejectInvalidFanoutSizeTiers(val, ctx) {
 const SizeTierConfig = z.strictObject({
   patterns: z.array(z.string().trim().min(1)).optional().describe("Glob-style path patterns; a changed file matching one resolves to this tier."),
   softLoc: z.number().int().positive().nullable().optional().describe("Escalate above this many logic LOC; null disables the soft threshold for this tier."),
-  waiverLoc: z.number().int().positive().nullable().optional().describe("Block (waiver required) above this many logic LOC, up to absoluteHardLoc; null disables the waiver threshold for this tier."),
-  sliceHardLoc: z.number().int().positive().optional().describe("T1 only: block above this many T1-slice logic LOC unless waived by a named human approver."),
+  waiverLoc: z.number().int().positive().nullable().optional().describe("Escalate (fresh head-pinned merge approval) above this many logic LOC; null disables this threshold for this tier."),
+  sliceHardLoc: z.number().int().positive().optional().describe("T1 only: escalate (fresh head-pinned merge approval) above this many T1-slice logic LOC."),
 });
 
 const SizeTiersConfig = z.strictObject({

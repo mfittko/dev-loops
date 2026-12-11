@@ -204,9 +204,9 @@ Every slice of a stand-in issue has one class, set at slicing time:
 
 | Class | Examples | Gate | Size |
 |---|---|---|---|
-| Durable | Data models, persistence and migrations, backend logic, framework and infra work | Full gate | Inside the planning band |
-| Seam | Contracts, APIs, schemas, the contract test, the swap test, the switch or mount point | Full gate | Inside the planning band |
-| Disposable | UI, leaf screens, glue around the seam | Light gate: CI, the disposable tier's reduced angle set and a `--ui-review` run for the globs the gate plan marks user-facing | Up to the repository's `t3` thresholds at the size budget gate; under `default.waiverLoc` at `pr create` |
+| Durable | Data models, persistence and migrations, backend logic, framework and infra work | Full gate | Escalates at the size budget gate above the default thresholds |
+| Seam | Contracts, APIs, schemas, the contract test, the swap test, the switch or mount point | Full gate | Escalates at the size budget gate above the default thresholds |
+| Disposable | UI, leaf screens, glue around the seam | Light gate: CI, the disposable tier's reduced angle set and a `--ui-review` run for the globs the gate plan marks user-facing | Escalates at the size budget gate above the repository's `t3` thresholds |
 
 A disposable slice never owns persistent data or a migration. The light gate reuses three existing mechanisms:
 

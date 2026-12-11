@@ -4492,7 +4492,7 @@ const ADR_BLOCK = {
   outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: "skills/docs/x-contract.md" }],
   reasons: ["x"], remedies: [...ADR_TRIPWIRE_REMEDIES],
 };
-const SIZE_BLOCK = { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, waivable: true, reasons: ["over"] };
+const SIZE_BLOCK = { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, reasons: ["over"] };
 function draftAt({ clean, ...extra }) {
   const verdictGate = clean
     ? [gate({ visible: true, headSha: "abc1234", verdict: "clean" }), gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true })]
@@ -4516,7 +4516,6 @@ test("early surface: blocking tripwire and size budget stay advisory without cle
   assert.equal(result.adrTripwire.outcome, "block");
   assert.deepEqual(result.adrTripwire.remedies, ADR_TRIPWIRE_REMEDIES);
   assert.equal(result.sizeBudget.outcome, "block");
-  assert.equal(result.sizeBudget.waivable, true);
 });
 
 test("early surface: tripwire block at the ready boundary resolves through the operator", () => {

@@ -724,7 +724,7 @@
     {
       "id": "LOCAL-DEV-SIZE-STOP",
       "enforcement": "agent",
-      "enforcementNote": "The developer runs the size check at each local commit; only the pr create refusal at waiverLoc is mechanical (PRE-PR-SIZE-CHECK)."
+      "enforcementNote": "Agent-judged scope stop (files or outcomes outside the planned phase); no size check runs."
     },
     {
       "id": "LOCAL-FAILURE-TRIAGE-ORDER"

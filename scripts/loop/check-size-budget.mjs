@@ -5,7 +5,8 @@
  * Fail-closed PR size/tier budget. This module computes `logicLoc`, resolves the
  * file→tier mapping from `gates.size` config, and emits an outcome
  * (`pass` | `escalate` | `block`) plus the reasons that produced it. The
- * callers (`create-pr.mjs`, `ready-for-review.mjs` and the gate scripts) enforce it.
+ * callers (`ready-for-review.mjs` and the gate scripts) enforce a block and
+ * surface an escalate; `create-pr.mjs` does not enforce the outcome.
  *
  * `logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode - removedComments)
  * + testDiscount * test`, summed from the
@@ -32,8 +33,8 @@
  * The classifier's `code`/`test` extension coverage is JS/TS-only; a diff
  * whose changed lines are substantially outside that coverage (non-JS
  * source, or a configured t1/t3 pattern matching a file that classifies
- * outside code/test) cannot be measured, so it blocks rather than silently
- * computing a zero — see `substantiallyUnclassified` below.
+ * outside code/test) cannot be measured, so it escalates (size unavailable)
+ * rather than silently computing a zero — see `unclassifiedRatio` below.
  */
 import { execFileSync } from "node:child_process";
 import { anchorBaseRef } from "../lib/anchor-base-ref.mjs";
@@ -53,7 +54,8 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToke
 const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
 Fail-closed PR size/tier budget: this script only computes the outcome; its
-callers (create-pr.mjs, ready-for-review.mjs) enforce it. Reads gates.size config, computes
+callers (ready-for-review.mjs and the gate scripts) enforce a block and surface
+an escalate; create-pr.mjs does not enforce it. Reads gates.size config, computes
 logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode -
 removedComments) + testDiscount * test from the existing diff
 classifier (generated/lockfile content excluded via the classifier's own
@@ -382,7 +384,7 @@ export function computeSizeBudget({
   // name-status names a mixed change and the full-diff capture is absent, the
   // budget is being computed from incomplete evidence — wholeLogicLoc comes
   // solely from numstat, so an arbitrarily large change can read 0 and pass.
-  // Key the unwaivable block on that missing evidence directly.
+  // Key the block on that missing evidence directly.
   if (diffAnalysis.fullDiffMissing) {
     outcome = "block";
     reasons.push("full-diff capture is absent for a mixed diff (the hunk-level analysis could not run); size budget cannot be computed safely");

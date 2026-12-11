@@ -897,7 +897,7 @@ test("#2381: a foreign marker-quoting thread (not the gate's own login) is narro
 
 const PASS_EARLY_SURFACE = async () => ({
   adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [] },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 
 // ADR-TRIPWIRE-EARLY-SURFACE: one draft/non-draft PR fixture carrying clean draft_gate evidence.
@@ -940,7 +940,7 @@ const BEYOND_BODY = specBody([["The rule is stated and enforced.", `A test passe
 const digestOf = (body) => computeSpecDigest(requireSpecFromBody(body));
 const SPEC_ADR_BLOCK = async () => ({
   adrTripwire: { outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: SPEC_CONTRACT }], reasons: ["r"], remedies: [] },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 const staleFixture = ({ current, recorded = digestOf(RECORDED_BODY), history = async () => [RECORDED_BODY], extra = {} }) => runEarlySurfaceFixture({
   isDraft: true, baseRefName: "main", linkedIssues: [{ number: 5, body: current }], evaluateEarlySurface: SPEC_ADR_BLOCK,
@@ -981,7 +981,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: a draft PR with clean draft evidence and an AD
     baseRefName: "main",
     evaluateEarlySurface: async () => ({
       adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [] },
-      sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+      sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
     }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
@@ -994,7 +994,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: a size-budget escalate with clean draft eviden
     baseRefName: "main",
     evaluateEarlySurface: async () => ({
       adrTripwire: { outcome: "pass", satisfiedBy: null, triggers: [], reasons: [], remedies: [] },
-      sizeBudget: { outcome: "escalate", wholeLogicLoc: 900, thresholds: null, waivable: true, reasons: [] },
+      sizeBudget: { outcome: "escalate", wholeLogicLoc: 900, thresholds: null, reasons: [] },
     }),
   });
   assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
@@ -1012,7 +1012,7 @@ test("ADR-TRIPWIRE-EARLY-SURFACE: the detector passes base ref, PR head SHA and 
 const LINKED_ISSUE_BODY = "## Problem\n\nX.\n\n## AC / DoD matrix\n\n| Acceptance criterion | Required completion evidence |\n|---|---|\n| Update the rule | The text of `skills/docs/a-contract.md` is in the diff. |\n\n## Non-goals\n\n- none\n";
 const adrBlockWithList = async (args) => ({
   adrTripwire: { outcome: "block", satisfiedBy: null, triggers: ["x"], reasons: ["r"], remedies: [], ...(typeof args.issueBody === "string" ? { unnamedContractDocs: ["skills/docs/b-contract.md"] } : {}) },
-  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, waivable: false, reasons: [] },
+  sizeBudget: { outcome: "pass", wholeLogicLoc: 1, thresholds: null, reasons: [] },
 });
 
 test("ADR-TRIPWIRE-EARLY-SURFACE: one linked issue passes its body to the evaluator and carries the list, nextAction unchanged", async () => {

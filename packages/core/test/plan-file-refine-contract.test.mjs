@@ -273,6 +273,12 @@ describe("validatePhaseSizeEstimate (pure)", () => {
     assert.equal(validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: "100" }).reason, "invalid_size_estimate_loc");
   });
 
+  test("a present non-object estimate fails closed and is never read as unknown", () => {
+    for (const present of [500, "500", 0, false, ""]) {
+      assert.equal(validatePhaseSizeEstimate(present).reason, "invalid_size_estimate_loc", JSON.stringify(present));
+    }
+  });
+
   test("an unrecognized tier fails closed", () => {
     const result = validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: 100, tier: "t2" }, 400);
     assert.equal(result.ok, false);
