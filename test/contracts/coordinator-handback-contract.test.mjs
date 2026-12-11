@@ -44,7 +44,7 @@ test("AC1 the run-ending list names the gate-round end and the fix-pass end", as
   assert.match(text, /runs `loop startup --pr <n>` before the hand-back once a PR exists and names that output/);
   assert.match(text, /the coordinator, fresh or continuing, runs the fix pass on that act list before it takes `nextAction`/);
   assert.match(text, /runs its fix pass before that `nextAction`/);
-  const agent = await readRepo("agents/dev-loop.agent.md");
+  const agent = await readRepo("agents/templates/coordinator.md");
   assert.match(agent, /packet `status` and fields, and the order before a hand-back follow `COORDINATOR-ROUND-BOUNDARY-HANDBACK`/);
   assert.match(agent, /is a new step, not a recurrence/);
   assert.doesNotMatch(agent, /hands? back at `gate_verdict_posted`/);

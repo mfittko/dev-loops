@@ -78,7 +78,7 @@ test("the judge Bash gate allows the check line and the judge text names it", as
   assert.equal(decideBashGate({ command: line, agentType: "judge" }).decision, "allow");
   assert.equal(decideBashGate({ command: `${line}; id`, agentType: "judge" }).decision, "deny");
   assert.equal(decideBashGate({ command: line.replace("/w/tmp/gate-judge/o-r", "/w/tmp/gate-judge/../x"), agentType: "judge" }).decision, "deny");
-  const text = await readFile(new URL("../../agents/judge.agent.md", import.meta.url), "utf8");
+  const text = await readFile(new URL("../../agents/templates/judge.md", import.meta.url), "utf8");
   assert.match(text, /check-judge-decision\.mjs/);
   assert.match(text, /remedyKind: "evidence_only"/);
 });

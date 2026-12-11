@@ -101,7 +101,8 @@ test("grounded discovery preserves the neutral and Claude judge tool boundaries"
   const claude = await readFile(path.resolve(".claude/agents/judge.md"), "utf8");
   assert.match(neutral, /^tools: read, search, bash, write$/m);
   assert.match(claude, /^tools: Read, Grep, Glob, Bash, Write$/m);
-  for (const text of [neutral, claude]) assert.match(text, /<!-- rule-ref: GATE-EXEC-JUDGE-GROUNDED-DISCOVERY -->/);
+  // The widening rule is delivered by the judge role template (ADR 2482), which names it.
+  assert.match(await readFile(path.resolve("agents/templates/judge.md"), "utf8"), /GATE-EXEC-JUDGE-GROUNDED-DISCOVERY/);
 });
 
 test("the work order states the judge's allowed search commands and the Read offset and limit (issue 3092)", async () => {

@@ -6,6 +6,8 @@ Accepted — 2026-11-21 ([issue 3395](https://github.com/mfittko/dev-loops/issue
 
 Extends: 0139 ([record](./0139-pr-create-pre-pr-review-record-guard.md)) and 0159 ([record](./0159-pre-pr-review-runs-stale-surface-sweep.md)). Both records stay unedited.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the developer's brief moves to the same pulled context and template (slices S2 and S3 of the issue).
+
 ## Context
 
 The first draft_gate round repeatedly finds the same classes of defect: missing tests for a failure path, a PR body out of sync with the code, stale help or docs, and unhandled edge cases. Copilot threads, which arrive after a clean gate, repeat the edge-case and input-validation class. The developer received no input that named these classes or the reviewer angles before it wrote code.

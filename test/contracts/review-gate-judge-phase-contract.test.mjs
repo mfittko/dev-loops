@@ -31,8 +31,8 @@ test("review SKILL.md posts unjudged with the matching reason when judge-pass ex
   assert.match(skill, /when that list is empty, they are the issues named by `Closes`\/`Fixes`\/`Resolves #N` keywords in the PR body, the same resolution `resolveLinkedIssuesFromPr` applies in Phase 1/);
 });
 
-test("the judge agent and its generated Claude asset carry the review-gate reject rules", async () => {
-  for (const file of ["agents/judge.agent.md", ".claude/agents/judge.md"]) {
+test("the judge role template carries the review-gate reject rules", async () => {
+  for (const file of ["agents/templates/judge.md"]) {
     const text = flat(await readRepo(file));
     assert.match(text, /On the review gate, a finding that is FYI-only or names no actionable defect is `reject`/, file);
     assert.match(text, /On every spec source, a finding whose only claim is that a section the repo.s PR template does not define .* is absent is `reject`/, file);

@@ -289,7 +289,7 @@ test("Claude mirrors keep the resolved-model dispatch instruction outside pi-onl
   assert.match(owner, /gate resolve-role --role <name> --harness claude/);
   assert.match(owner, /Agent `model` parameter/);
   // Other surfaces reference the owner rule ID and keep the resolve-role command.
-  for (const rel of ["skills/local-implementation/SKILL.md", "agents/dev-loop.agent.md", "agents/gate-coordinator.agent.md"]) {
+  for (const rel of ["skills/local-implementation/SKILL.md", "agents/templates/coordinator.md", "agents/gate-coordinator.agent.md"]) {
     const mirrored = stripPiOnlyBlocks(read(rel));
     assert.match(mirrored, /MAIN-CLAUDE-DISPATCH-MODEL/, rel);
     assert.match(mirrored, /gate resolve-role --role [^\n]*--harness claude/, rel);

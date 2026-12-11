@@ -26,7 +26,7 @@ test("GATE-EXEC-FIXER-CYCLE-BOUND names the draft_gate round cap and no closure 
 });
 
 test("the judge brief names the round after cap round N on draft_gate and pre_approval_gate as the scoped final round", async () => {
-  const judge = await read("agents/judge.agent.md");
+  const judge = await read("agents/templates/judge.md");
   assert.match(judge, /A round after cap round N on `draft_gate` and on `pre_approval_gate` is the scoped final round \(work order `closureRound: true`, `GATE-EXEC-CAP-BRAKES`, ADR 0324\)/);
   assert.doesNotMatch(judge, /superseded by ADR 0208/);
   assert.doesNotMatch(judge, /In a closure round/);

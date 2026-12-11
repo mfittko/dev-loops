@@ -262,7 +262,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     outputRefs: [path.join(dir, roundId, "judge-verdict.json"), path.join(dir, roundId, "spec-authority-verdict.json")],
     outputSchemas: {
       "spec-authority-verdict.json": SPEC_AUTHORITY_VERDICT_SCHEMA,
-      "judge-verdict.json": "the relevance verdict shape in agents/judge.agent.md",
+      "judge-verdict.json": "the relevance verdict shape in the Output section of the judge role template",
     },
     suggestedReads: [],
     executionRules: { contract: fileURLToPath(new URL("agents/judge.agent.md", PACKAGE_ROOT)) },

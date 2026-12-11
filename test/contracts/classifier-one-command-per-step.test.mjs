@@ -3,7 +3,7 @@ import { assertRuleOwned } from "./_rule-helpers.mjs";
 
 const RULE = "OPS-ONE-COMMAND-PER-STEP";
 const OWNER = "skills/docs/copilot-loop-operations.md";
-const CITING_ROLES = ["agents/dev-loop.agent.md", "agents/developer.agent.md", "agents/fixer.agent.md"];
+const CITING_ROLES = ["agents/templates/coordinator.md", "agents/developer.agent.md", "agents/templates/fixer.md"];
 
 test("the owner doc states the one-command form, the read forms and the ask-driven fallback", async () => {
   assertRuleOwned(RULE, OWNER);
@@ -41,11 +41,9 @@ test("the three lifecycle roles cite the rule by ID", async () => {
   }
 });
 
-test("the fixer cites the rule outside the Codex after-pull section", async () => {
-  const fixer = await readRepo("agents/fixer.agent.md");
-  const codex = fixer.indexOf("## Codex after-pull setup");
-  const next = fixer.indexOf("\n## ", codex + 1);
-  assert.ok(codex >= 0 && next > codex, "fixer Codex after-pull section is missing");
-  assert.ok(!fixer.slice(codex, next).includes(RULE), `${RULE} must not sit in the Codex after-pull section`);
+test("the fixer template cites the rule outside any Codex-only section", async () => {
+  const fixer = await readRepo("agents/templates/fixer.md");
+  const codexOnly = [...fixer.matchAll(/<!-- section: harness:codex -->([\s\S]*?)<!-- \/section -->/g)].map((match) => match[1]);
+  assert.ok(codexOnly.every((section) => !section.includes(RULE)), `${RULE} must not sit in a Codex-only section`);
   assert.ok(fixer.includes(RULE), `fixer must cite ${RULE}`);
 });

@@ -13,7 +13,7 @@ The gate judge owns these rules for the Phase 3.5 relevance disposition, and the
 4. Distinguish an empty optional filename search from an attempted file read that fails. When existing evidence suffices, do not read an absent optional candidate. When necessary evidence is unavailable, report that limitation and stop.
 5. Preserve every current stop on permission/classifier denial, failed reads, missing required inputs and digest mismatch, plus immutable dispatches, pull receipts, verdict validation and judge ownership of dispositions.
 
-The emitted `executionRules.widening` text is the single delivery surface in the pulled work order; its materialized bytes carry these clauses. This rule adds no tool grant, shell command or write target.
+The judge role template (`agents/templates/judge.md`) is the single delivery surface: its Judgment section names this rule, so the template pull inlines these clauses (ADR 2482). This rule adds no tool grant, shell command or write target.
 
 <!-- rule: GATE-EXEC-JUDGE-PHASE -->
 `GATE-EXEC-JUDGE-PHASE`: After fan-in (Phase 3) and before the fix pass (Phase 4), the
@@ -74,7 +74,7 @@ source-changed reference as `stale_dispatch` and a missing local work order as
 **Output:** the judge writes two verdict artifacts to the work order's `outputRefs` under
 `tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<headSha>/<roundId>/` — its only writes: the relevance verdict
 (`judge-verdict.json`) and the spec-authority verdict (`spec-authority-verdict.json`, see
-`agents/judge.agent.md` "Immutable spec authority"). The relevance verdict's shape is validated
+`agents/templates/judge.md` "Immutable spec authority"). The relevance verdict's shape is validated
 by `validateJudgeVerdict` (`@dev-loops/core/loop/gate-fanin`). The same `<gate>-<headSha>` directory also holds the
 round's judge-pass act list at `act-list.json` (the `judge-pass --out` path), where the `ci_red` recovery finds it:
 

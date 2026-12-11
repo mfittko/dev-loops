@@ -13,7 +13,7 @@ If the judge act list is non-empty (a round with an unjudged finding and no act 
   a per-item decision, `GATE-EXEC-OPERATOR-FOCUS`) and dispatches the
   printed `dispatchPayload` unchanged, on initial, resumed and replacement dispatches alike
   (ADR 0106, 0107). On Claude Code the coordinator then joins the fixer with `node <dev-loops-package-root>/cli/index.mjs gate wait-for-units --artifact <hand-back path> --after <emitted planPath> [--timeout <seconds>]`, passing the work order's `joinRef` (`COORDINATOR-SINGLE-CHILD-JOIN`). The act-list fix pass is the `full` phase: the fixer commits, pushes, waits for CI and writes a one-line handoff, and the next gate round at the pushed head judges the fix (ADR 0337). After the join the coordinator reads the handoff `declined` array (`{ id, reason }` per declined item) and runs `reply-resolve-review-thread.mjs --disposition rejected` once per declined gate thread, as `GATE-EXEC-THREAD-DISPOSITION` states. A changed act list, head or phase requires a new emission. After a crash between the fix commit and the push, `--completion-only` re-enters the incomplete full plan for delivery.
-  For Codex, call `collaboration.spawn_agent` with that payload unchanged: only the execution-derived `task_name`, canonical pointer `message` and `fork_turns: "none"`. A rebuild is not actor resume; each replacement needs a fresh child. After pulling, the child follows the pinned fixer contract (`agents/fixer.agent.md`, "Codex after-pull setup") for truthful runtime provenance and managed permissions.
+  For Codex, call `collaboration.spawn_agent` with that payload unchanged: only the execution-derived `task_name`, canonical pointer `message` and `fork_turns: "none"`. A rebuild is not actor resume; each replacement needs a fresh child. After pulling, the child follows the fixer role template (`agents/templates/fixer.md`, its Procedure section) for truthful runtime provenance and managed permissions.
 - When a judge verdict is present (Phase 3.5), the fix pass executes **only the `act` list**
   — findings the judge marked `act`. The fixer retains reproduction-based rejection (a finding
   that does not reproduce is dead regardless of the judge's verdict) but stops deciding
@@ -21,7 +21,7 @@ If the judge act list is non-empty (a round with an unjudged finding and no act 
   receives only the judge act list and derives no disposition from severity.
 - apply only the accepted narrow fixes on the same branch
 - do not broaden scope or touch unrelated files
-- when the fix changes a file under `skills/`, `agents/` or `commands/`, follow the work order's `executionRules.regenerate`: regenerate the `.claude` mirror, commit it with the fix, and never hand-edit it
+- when the fix changes a file under `skills/`, `agents/` or `commands/`, follow the regeneration step of the fixer role template (`agents/templates/fixer.md`, "Validation and regeneration"): regenerate the `.claude` mirror, commit it with the fix, and never hand-edit it
 - run the smallest honest validation for the accepted fix scope
 - commit and push fixes on the branch in the full phase; the next gate round judges the fix at the pushed head (ADR 0337)
 - <!-- rule: GATE-EXEC-BLOCKING-ONLY-FIX --> `GATE-EXEC-BLOCKING-ONLY-FIX`: At every round,

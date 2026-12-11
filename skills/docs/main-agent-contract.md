@@ -101,7 +101,7 @@ Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions]
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners), docs and coordinator dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. Pull-pointer coordinators and fixers retain their exact emitted payloads and learn applicable setup after their bootstrap; never append generic setup to those payloads.
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners) and docs dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. The reviewer, judge, fixer and coordinator (fresh and resumed entries alike) take no generic prose path: each dispatches its exact emitted payload and learns its setup from its role template after the canonical pull; never append generic setup to those payloads (ADR 2482).
 
 For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
 pre-push-reviewer), run `node <dev-loops-package-root>/cli/index.mjs gate resolve-role --role <name> --harness codex`
@@ -154,7 +154,7 @@ concrete settings cannot supply Codex model or effort. Observed telemetry stays
 separate from requested settings (see Generic Codex dispatch); child self-report is
 not proof of an effective model.
 
-For resumed direct/queue entries, emit with `--harness codex` and dispatch the printed
+For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>`), emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
 `{task_name: "coordinator_<executionIdentity with hyphens replaced by underscores>",
 message: dispatchPrompt, fork_turns: "none"}`, plus non-null native `model` and
@@ -400,7 +400,7 @@ Review roles stay on the high tier.
 | Write to `packages/core/src/foo.mjs` | **BREACH** — must delegate to `dev-loop` |
 | `git status` | Allowed — read-only |
 | `git commit -m "..."` | **BREACH** — must delegate to `dev-loop` |
-| `subagent dev-loop` | Allowed — correct delegation. For resumed queue and direct entries, the orchestrator emits the coordinator work order with `scripts/loop/emit-coordinator-work-order.mjs --input <startup-output-path> --harness <claude or pi or codex> --entry <queue or direct>`, where the input is the startup-output path the coordinator named in its hand-back, and dispatches the printed `dispatchPayload` unchanged. Initial entries dispatch per the Dev-loop startup rule until #2483 slice 5; never a prose brief (ADR 0106). The main agent never runs `loop startup` |
+| `subagent dev-loop` | Allowed — correct delegation. For resumed queue and direct entries, the orchestrator emits the coordinator work order with `scripts/loop/emit-coordinator-work-order.mjs --input <startup-output-path> --harness <claude or pi or codex> --entry <queue or direct>`, where the input is the startup-output path the coordinator named in its hand-back, and dispatches the printed `dispatchPayload` unchanged. A fresh entry (an issue or PR target with no startup output yet) emits the coordinator work order with `scripts/loop/emit-coordinator-work-order.mjs --entry fresh --harness <claude or pi or codex> --repo <owner/name> (--issue <n> or --pr <n>)` and dispatches the printed `dispatchPayload` unchanged. A `dev-loop` dispatch whose prompt is not the pointer is denied with the emitter command to run; never a prose brief (ADR 2482, ADR 0106). The main agent never runs `loop startup` |
 | `subagent fixer` | Allowed only when called from within `dev-loop`. Emit its work order with `scripts/loop/emit-fixer-work-order.mjs` and dispatch the printed `dispatchPayload` unchanged; never a prose brief (ADR 0107) |
 | Claude Code: the `dev-loop` coordinator writes `packages/core/src/foo.mjs` directly | **BREACH** when `DEVLOOPS_COORDINATOR_READONLY=1` is enforced — must delegate to a fresh worker subagent (`developer`/`fixer`/`quality`/`docs`) |
 | Claude Code: the `dev-loop` coordinator writes `tmp/gate-findings/...` (gate evidence) | Allowed — ephemeral/gitignored, not a tracked-file mutation |
@@ -417,7 +417,7 @@ directly.
 
 ## Codex fixer dispatch
 
-Inside `dev-loop`, emit `--harness codex` and pass the exact `dispatchPayload` to `collaboration.spawn_agent`. Its only fields are `task_name` (derived from the validated fixer execution identity), unchanged pointer `message` and `fork_turns: "none"`; never append setup or unsupported fields. Rebuilding does not resume an actor. The fresh child learns its rules after the canonical pull from the pinned [fixer contract](../../agents/fixer.agent.md#codex-after-pull-setup), including truthful runtime provenance under actual managed permissions. Codex has no Claude native role or hook enforcement.
+Inside `dev-loop`, emit `--harness codex` and pass the exact `dispatchPayload` to `collaboration.spawn_agent`. Its only fields are `task_name` (derived from the validated fixer execution identity), unchanged pointer `message` and `fork_turns: "none"`; never append setup or unsupported fields. Rebuilding does not resume an actor. The fresh child learns its rules after the canonical pull from the pinned fixer role template (`agents/templates/fixer.md`, printed by the bound template pull), including truthful runtime provenance under actual managed permissions. Codex has no Claude native role or hook enforcement.
 
 ## Async dispatch posture (Pi)
 

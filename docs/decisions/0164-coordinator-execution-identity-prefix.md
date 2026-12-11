@@ -6,6 +6,8 @@ Accepted — 2026-10-18 ([issue 2483](https://github.com/mfittko/dev-loops/issue
 
 Amends [ADR 0115](./0115-dispatch-pointer-carries-the-execution-identity-alone.md): that record fixes `EXECUTION_IDENTITY_RE` at `/^[rjf]\d+-[0-9a-f]{8}(?:-u\d+)?$/` and lists only the `r`, `j` and `f` minted shapes. Record 0115 stays unedited.
 
+Amended by [2482](./2482-every-persona-pulls-one-work-order.md): the coordinator prefix `c` becomes one entry of one identity map that holds all nine prefixes, and a fresh coordinator entry also gets a work order.
+
 ## Context
 
 The coordinator work order is pulled through `pull-work-order.mjs` like the review, judge and fixer orders. Its dispatch pointer carries an execution identity, and that identity needs a prefix that names the coordinator role.

@@ -2027,7 +2027,7 @@ test("owner run heartbeats a claim past the max age without a takeover", async (
 });
 
 test("the coordinator prompt resolves the gate writers' run id from the run-context file, with no env prefix", async () => {
-  const prompt = await readFile(new URL("../../agents/dev-loop.agent.md", import.meta.url), "utf8");
+  const prompt = await readFile(new URL("../../agents/templates/coordinator.md", import.meta.url), "utf8");
   assert.match(prompt, /`loop startup --claim` gives your lane its run id[^\n]*`<worktree>\/\.pi\/dev-loop-run-context\.json`[^\n]*no `DEVLOOPS_RUN_ID=` prefix and no `export`/);
   assert.match(prompt, /Run it from the lane's linked worktree\.[^\n]*`needs_reconcile`[^\n]*`loop ensure-worktree`[^\n]*A lane started without `--claim`[^\n]*the Pi synthesis[^\n]*startup mints no run id/);
   const doc = await readFile(new URL("../../skills/docs/copilot-loop-operations.md", import.meta.url), "utf8");
@@ -2035,8 +2035,8 @@ test("the coordinator prompt resolves the gate writers' run id from the run-cont
 });
 
 test("the coordinator hand-back step runs the routed handoff with no --run-id", async () => {
-  const prompt = await readFile(new URL("../../agents/dev-loop.agent.md", import.meta.url), "utf8");
-  assert.match(prompt, /<dev-loops-package-root>\/cli\/index\.mjs loop runner-coordination handoff --repo <owner\/name> --pr <number>\n/);
+  const prompt = await readFile(new URL("../../agents/templates/coordinator.md", import.meta.url), "utf8");
+  assert.match(prompt, /dev-loops-run --repo-root <checkout> cli\/index\.mjs loop runner-coordination handoff --repo <owner\/name> --pr <number>\n/);
 });
 
 test("status reports stale for an owner with a recorded exit signal, and a live owner names no takeover", async () => {
@@ -2265,7 +2265,7 @@ test("pinObservedClaim coerces a non-string member to null", () => {
 });
 
 test("the coordinator prompt's terminal release resolves the claim run id and runs the explicit handoff when the release was skipped", async () => {
-  const prompt = await readFile(new URL("../../agents/dev-loop.agent.md", import.meta.url), "utf8");
+  const prompt = await readFile(new URL("../../agents/templates/coordinator.md", import.meta.url), "utf8");
   assert.match(prompt, /automatic release at a terminal stop \(`loop handoff`, `loop gate-coordination`\) resolves the same run id/);
   assert.match(prompt, /skipped_no_async_run_id[^\n]*run the explicit handoff below/);
   assert.match(prompt, /`handoff_noop` with no owner, `ownership_lost` with exit 1 when another run holds the claim/);

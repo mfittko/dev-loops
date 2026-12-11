@@ -47,15 +47,16 @@ test("no unversioned `npx dev-loops` remains in the runtime source skills/agents
 
 test("the dev-loop runtime source uses the package-local `node .../cli/index.mjs` form (#801)", () => {
   const skill = fs.readFileSync(path.join(repoRoot, "skills/dev-loop/SKILL.md"), "utf8");
-  const agent = fs.readFileSync(path.join(repoRoot, "agents/dev-loop.agent.md"), "utf8");
+  const agent = fs.readFileSync(path.join(repoRoot, "agents/templates/coordinator.md"), "utf8");
   assert.ok(skill.includes(PI_TOKEN), "dev-loop SKILL.md must invoke the package-local CLI form");
-  assert.ok(agent.includes(PI_TOKEN), "dev-loop agent must invoke the package-local CLI form");
+  assert.ok(agent.includes(PI_TOKEN), "the coordinator template must invoke the package-local CLI form");
 });
 
 test("generated Claude skill/agent render `dev-loops-run cli/index.mjs`, never a pinned npx spec, and drop the package-local form", () => {
   const assets = collectGeneratedAssets({ repoRoot });
   const byTarget = new Map(assets.map((a) => [a.target, a.content]));
-  for (const target of [".claude/skills/dev-loop/SKILL.md", ".claude/agents/dev-loop.md"]) {
+  // The dev-loop agent definition carries no CLI form since ADR 2482 (its template holds it, and no mirror ships the template).
+  for (const target of [".claude/skills/dev-loop/SKILL.md"]) {
     const content = byTarget.get(target);
     assert.ok(content, `expected generated ${target}`);
     assert.ok(
@@ -116,7 +117,7 @@ test("no unversioned `npx dev-loops` in the consumer-facing docs/CLI/tooling sur
 // sites are duplicate ladders: they probe the git top level of cwd with `git` and `jq` (issue 3098)
 // and apply the launcher's predicate (package name `dev-loops` plus a sibling `scripts/`).
 
-const LADDER_SOURCE_FILES = ["skills/dev-loop/SKILL.md", "agents/dev-loop.agent.md"];
+const LADDER_SOURCE_FILES = ["skills/dev-loop/SKILL.md", "agents/templates/coordinator.md"];
 
 test("both pi ladders carry the checkout walk-up as candidate #1 with the shared no-version-comparison rule (#2145)", () => {
   for (const rel of LADDER_SOURCE_FILES) {

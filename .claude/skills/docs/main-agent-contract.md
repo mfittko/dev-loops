@@ -101,7 +101,7 @@ Merge approval by question (`MERGE-ASK-APPROVAL`, owned by [merge preconditions]
 
 ## Generic Codex dispatch
 
-Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners), docs and coordinator dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. Pull-pointer coordinators and fixers retain their exact emitted payloads and learn applicable setup after their bootstrap; never append generic setup to those payloads.
+Generic `collaboration.spawn_agent` does not automatically load repository role definitions. For ordinary Codex developer, refiner (including artifact-only refiners) and docs dispatches, provide verified absolute paths to the applicable role definition and [Codex runtime setup](./copilot-loop-operations.md#codex-runtime-setup) in the task. Verify both files exist in the selected source/install before dispatch; require the child to read them before scoped artifact writes, any Git write or targeted verification. Preserve the mandatory initial startup/envelope and exact pull-first protocols; this is read delivery, not new role or mutation authority. The reviewer, judge, fixer and coordinator (fresh and resumed entries alike) take no generic prose path: each dispatches its exact emitted payload and learns its setup from its role template after the canonical pull; never append generic setup to those payloads (ADR 2482).
 
 For ordinary role dispatch (developer, docs, quality, refiner, gate-coordinator and
 pre-push-reviewer), run `dev-loops-run cli/index.mjs gate resolve-role --role <name> --harness codex`
@@ -154,7 +154,7 @@ concrete settings cannot supply Codex model or effort. Observed telemetry stays
 separate from requested settings (see Generic Codex dispatch); child self-report is
 not proof of an effective model.
 
-For resumed direct/queue entries, emit with `--harness codex` and dispatch the printed
+For resumed direct/queue entries (`--entry queue|direct --input <startup output>`) and for fresh entries (`--entry fresh --repo <owner/name> --issue <n>|--pr <n>`), emit with `--harness codex` and dispatch the printed
 `dispatchPayload` unchanged through `collaboration.spawn_agent`. Its exact fields are
 `{task_name: "coordinator_<executionIdentity with hyphens replaced by underscores>",
 message: dispatchPrompt, fork_turns: "none"}`, plus non-null native `model` and

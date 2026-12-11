@@ -118,8 +118,8 @@ test("per-harness delivery: Pi and Claude relay only the compact work-order refe
 });
 
 test("review agent blocks on a missing, unreadable, or hash-mismatched required read", () => {
-  const agent = read("agents/review.agent.md");
-  const bullet = agent.slice(agent.indexOf("**Required reads.**")).split("\n- ")[0];
+  const agent = read("agents/templates/review.md");
+  const bullet = agent.slice(agent.indexOf("- Required reads:")).split("\n- ")[0];
   assert.ok(bullet.includes("`required: true`"), "names the manifest field");
   assertClaims(bullet, [
     ["`required: true`", "IN FULL"],
@@ -139,7 +139,7 @@ test("ADR 0086 records reference seeding as an accepted amendment of ADR 0021", 
 });
 
 test("`.adjacentCode` is an optional navigation aid on every prose surface, never a required full read", () => {
-  for (const rel of [FANOUT, "agents/review.agent.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
+  for (const rel of [FANOUT, "agents/templates/review.md", "skills/copilot-pr-followup/SKILL.md", "scripts/github/write-gate-context.mjs"]) {
     const text = collapse(read(rel));
     const absent = rel === FANOUT ? collapse(ALL_GATE_DOCS.map(read).join("\n")) : text;
     assert.doesNotMatch(absent, /required `\.adjacentCode`|`\.adjacentCode` is required/, `${rel} must not require .adjacentCode`);

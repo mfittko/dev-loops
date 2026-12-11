@@ -75,19 +75,23 @@ test("shared docs + dev-loop templates are bundled so generated skill links reso
 test("Pi-runtime-only prose is stripped from generated assets but retained in source (#817)", () => {
   const generated = fs.readFileSync(path.join(repoRoot, ".claude/agents/dev-loop.md"), "utf8");
   const source = fs.readFileSync(path.join(repoRoot, "agents/dev-loop.agent.md"), "utf8");
-  for (const term of ["maxSubagentDepth", "contact_supervisor", "pi-intercom", "<!-- pi-only -->"]) {
+  assert.equal(generated.includes("maxSubagentDepth"), false, "generated dev-loop.md must not contain the Pi-runtime frontmatter key");
+  assert.ok(source.includes("maxSubagentDepth"), "source dev-loop.agent.md must retain the Pi-complete frontmatter");
+  // The Pi-only prose lives in the keyed harness:pi sections of the coordinator template (ADR 2482), which no mirror carries.
+  const template = fs.readFileSync(path.join(repoRoot, "agents/templates/coordinator.md"), "utf8");
+  for (const term of ["contact_supervisor", "pi-intercom", "<!-- section: harness:pi -->"]) {
+    assert.ok(template.includes(term), `the coordinator template must retain Pi-complete prose: ${term}`);
     assert.equal(generated.includes(term), false, `generated dev-loop.md must not contain Pi-runtime prose: ${term}`);
-    assert.ok(source.includes(term), `source dev-loop.agent.md must retain Pi-complete prose: ${term}`);
   }
 });
 
-test("the generated dev-loop agent carries the fixer dispatchPayload sentence of its source", () => {
+test("the coordinator template carries the fixer dispatchPayload sentence and the generated dev-loop agent carries no procedure", () => {
   const generated = collectGeneratedAssets({ repoRoot }).find((a) => a.target === ".claude/agents/dev-loop.md")?.content;
-  const source = fs.readFileSync(path.join(repoRoot, "agents/dev-loop.agent.md"), "utf8");
+  const template = fs.readFileSync(path.join(repoRoot, "agents/templates/coordinator.md"), "utf8");
   const sentence = "A fixer dispatch is exactly the `dispatchPayload` that `scripts/loop/emit-fixer-work-order.mjs` prints (its pull line), never a prose brief.";
-  assert.ok(source.includes(sentence));
-  assert.ok(generated?.includes(sentence));
-  assert.equal(generated.includes("worker or fixer dispatch names the linked issue"), false);
+  assert.ok(template.includes(sentence));
+  assert.equal(generated.includes(sentence), false);
+  assert.equal(template.includes("worker or fixer dispatch names the linked issue"), false);
 });
 
 // The verdict shapes are covered by packages/core/test/gate-fanin.test.mjs (validateJudgeVerdict) and
@@ -109,8 +113,10 @@ test("judge agent projection names both verdict files and keeps the pull-only Ba
   assert.equal(decideBashGate({ command: "shasum -a 256 x", agentType: "judge" }).decision, "deny");
   assert.match(generated, /^tools: .*\bGrep\b.*\bGlob\b/m);
   assert.doesNotMatch(generated, /sha256 differs/);
+  // The verdict file names live in the judge role template (ADR 2482); the agent definitions carry the pull line only.
+  const template = fs.readFileSync(path.join(repoRoot, "agents/templates/judge.md"), "utf8");
   for (const name of ["judge-verdict.json", "spec-authority-verdict.json"]) {
-    assert.ok(source.includes(name) && generated.includes(name), `${name} is in both judge prompts`);
+    assert.ok(template.includes(name), `${name} is in the judge template`);
   }
 });
 

@@ -166,7 +166,7 @@ test("Codex bootstrap pins emitting source bytes and keeps canonical authority a
     const { roleTemplate: plainPin, ...plainRest } = JSON.parse(await readFile(plain.planPath, "utf8")).workOrder;
     assert.deepEqual(codexRest, plainRest);
     assert.deepEqual({ ...codexPin, keys: undefined }, { ...plainPin, keys: undefined });
-    assert.deepEqual([codexPin.keys, plainPin.keys], [["harness:codex"], []]);
+    assert.deepEqual([codexPin.keys, plainPin.keys], [["harness:codex"], ["harness:pi"]]);
     assert.equal(workOrderDigest(plan.workOrder), codex.workOrderDigest);
     assert.equal(bootstrap.version, 1);
     assert.equal(bootstrap.toolchainRoot, path.resolve("."));
@@ -386,17 +386,18 @@ test("C6a the exact Codex alias pointer pulls its order with no --tmp-root added
   });
 });
 
-test("C6a the subagent dev-loop contract row pins resumed entries, the startup-output path and no loop startup", () => {
+test("C6a the subagent dev-loop contract row pins fresh and resumed entries, the startup-output path and no loop startup", () => {
   const row = readFileSync(path.resolve("skills/docs/main-agent-contract.md"), "utf8").split("\n").find((l) => l.startsWith("| `subagent dev-loop`"));
   assert.ok(row, "row present");
   assert.match(row, /resumed queue and direct entries/);
   assert.match(row, /startup-output path/);
   assert.match(row, /never runs `loop startup`/);
-  assert.match(row, /Initial entries dispatch per the Dev-loop startup rule until #2483 slice 5/);
+  assert.match(row, /A fresh entry \(an issue or PR target with no startup output yet\) emits the coordinator work order with `scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh --harness <claude or pi or codex> --repo <owner\/name> \(--issue <n> or --pr <n>\)`/);
+  assert.match(row, /dispatch whose prompt is not the pointer is denied with the emitter command to run/);
 });
 
-test("C6b the dev-loop agent reports the startup-output path in its hand-back", () => {
-  const agent = readFileSync(path.resolve("agents/dev-loop.agent.md"), "utf8");
+test("C6b the coordinator template reports the startup-output path in its hand-back", () => {
+  const agent = readFileSync(path.resolve("agents/templates/coordinator.md"), "utf8");
   assert.match(agent, /report that startup-output path in your hand-back/);
 });
 

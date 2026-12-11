@@ -457,9 +457,9 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(rule.slice(0, verifyAt), /OPS-NO-INLINE-INTERPRETER.*no inline Python or Node/);
     assert.match(rule.slice(verifyAt), /`shasum -a 256`/);
     assert.match(rule, /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
-    const canonical = await readFile(path.join(REPO_ROOT, "agents/fixer.agent.md"), "utf8");
-    const generated = await readFile(path.join(REPO_ROOT, ".claude/agents/fixer.md"), "utf8");
-    const setup = (body) => body.slice(body.indexOf("## Codex after-pull setup"), body.indexOf("## Authorized remediation sites"));
+    // The fixer procedure lives in the role template (ADR 2482): its Procedure section holds the after-pull setup.
+    const canonical = await readFile(path.join(REPO_ROOT, "agents/templates/fixer.md"), "utf8");
+    const setup = (body) => body.slice(body.indexOf("## Procedure"), body.indexOf("## Validation and regeneration"));
     const operations = await readFile(path.join(REPO_ROOT, "skills/docs/copilot-loop-operations.md"), "utf8");
     for (const delivery of [rule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);
@@ -483,7 +483,6 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     assert.match(setup(canonical), /stops this actor immediately/);
     assert.match(setup(canonical), /If tool output is truncated, read bounded ranges separately and do not proceed until every required read is complete/);
     assert.match(operations, /actual collaboration parent\/child task identities.*`CODEX_THREAD_ID`/);
-    assert.equal(setup(generated), setup(canonical), "generated setup must retain the safe bootstrap");
   });
 });
 

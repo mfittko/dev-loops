@@ -44,15 +44,15 @@ function assertClaims(block, claims, label) {
 
 // --- Disposition half (AC1/AC2): severity is an input, not an auto-gate ---
 
-test("agents/judge.agent.md states severity is an INPUT and a real defect (incl. a low) is act regardless of its label", async () => {
-  const text = await read("agents/judge.agent.md");
+test("agents/templates/judge.md states severity is an INPUT and a real defect (incl. a low) is act regardless of its label", async () => {
+  const text = await read("agents/templates/judge.md");
   assert.match(text, /Severity is an INPUT[\s\S]{0,60}never an auto-gate/, "judge contract must state severity is an INPUT, never an auto-gate");
   assert.match(text, /`GATE-EXEC-LOW-ROUND-FLOOR`[\s\S]{0,200}`failOpen: true`/, "judge contract must cite the low/nit rule and failOpen");
   assert.doesNotMatch(text, OLD_AUTODEFER_RE, "judge contract must NOT re-introduce the severity-based auto-defer sentence for lows");
 });
 
-test("agents/judge.agent.md leaves the low and nit cap outcomes to GATE-EXEC-LOW-ROUND-FLOOR", async () => {
-  const text = await read("agents/judge.agent.md");
+test("agents/templates/judge.md leaves the low and nit cap outcomes to GATE-EXEC-LOW-ROUND-FLOOR", async () => {
+  const text = await read("agents/templates/judge.md");
   // ADR 0188 / AC10: the defer bullet cites the owner rule and restates no cap outcome.
   assert.match(text, /`GATE-EXEC-LOW-ROUND-FLOOR` decides a `low` or `nit` cluster/, "the defer bullet cites the owner rule");
 });
@@ -104,8 +104,8 @@ test("the sub-loop contract severity classification calibrates a real correctnes
   assertClaims(text, [["CONSEQUENCE", "correctness", "reachable path", "at least `medium`", "never `low`"]], "contract severity calibration");
 });
 
-test("agents/review.agent.md applies the severity calibration so reviewers do not under-label a real defect as low", async () => {
-  const text = await read("agents/review.agent.md");
+test("agents/templates/review.md applies the severity calibration so reviewers do not under-label a real defect as low", async () => {
+  const text = await read("agents/templates/review.md");
   assertClaims(text, [
     ["consequence", "correctness break", "at least `medium`", "never `low`"],
     ["`low`", "no operator-visible consequence"],
@@ -113,8 +113,8 @@ test("agents/review.agent.md applies the severity calibration so reviewers do no
 });
 
 // Fixture cases for the judge's calibration on code whose behavior is correct (DESIGN-SIMPLEST-FIRST issue, judge row).
-test("agents/judge.agent.md caps doc lag and coverage gaps on correct code at low unless named, and keeps a fail-open coverage gap at medium", async () => {
-  const block = (await read("agents/judge.agent.md"))
+test("agents/templates/judge.md caps doc lag and coverage gaps on correct code at low unless named, and keeps a fail-open coverage gap at medium", async () => {
+  const block = (await read("agents/templates/judge.md"))
     .split("\n").find((line) => line.includes("calibrate severity on code whose behavior is correct"));
   assert.ok(block, "expected the calibration instruction");
   const cases = [
@@ -134,7 +134,7 @@ test("ADR 0078 records the merit-disposition + calibration decision and amends A
 });
 
 test("the judge prose says a re-pull keeps the first receipt and no longer demands rewritten verdicts", async () => {
-  const text = await read("agents/judge.agent.md");
+  const text = await read("agents/templates/judge.md");
   assert.match(text, /A re-pull keeps the first receipt/);
   assert.doesNotMatch(text, /rewrite both verdicts after that pull/);
 });
