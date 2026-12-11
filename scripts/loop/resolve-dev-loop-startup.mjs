@@ -1461,8 +1461,8 @@ export function resolveIssuelessLightweightEligibility(config, cwd, { detectChan
   if (Array.isArray(changedFiles) && touchesConfigSource(changedFiles)) {
     return { eligible: false, reason: "config_source_touch", threshold };
   }
-  // A "block" outcome means the size cannot be computed safely (e.g. substantial unclassified source reads 0 LOC): fail closed.
-  if (!cap.locValid || sizeOutcome.outcome === "block" || !Array.isArray(changedFiles)) {
+  // Any non-"pass" outcome is ineligible: "block" and a size-unavailable "escalate" (e.g. substantial unclassified source reads 0 LOC) mean the size cannot be measured safely (ADR 0212): fail closed.
+  if (!cap.locValid || sizeOutcome.outcome !== "pass" || !Array.isArray(changedFiles)) {
     return { eligible: false, reason: "size_outcome_unavailable", threshold };
   }
   return { eligible: true, scope, threshold };

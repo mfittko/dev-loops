@@ -59,7 +59,6 @@ export const PR_CHECKPOINT_ACTION = Object.freeze({
   RUN_DRAFT_GATE: "run_draft_gate",
   MARK_READY_FOR_REVIEW: "mark_ready_for_review",
   RESOLVE_ADR_TRIPWIRE: "resolve_adr_tripwire",
-  RESOLVE_SIZE_BUDGET: "resolve_size_budget",
   REQUEST_COPILOT_REVIEW: "request_copilot_review",
   WAIT_FOR_COPILOT_REVIEW: "wait_for_copilot_review",
   WAIT_FOR_CI: "wait_for_ci",
@@ -167,7 +166,7 @@ function titleMarkerAgentRemedy(input) {
 }
 
 // Issue 3105: type the stuck early-surface stop. An unresolved ref gets a fetch remedy;
-// a non-waivable size block needs the operator.
+// a size block (an evidence failure) needs the operator.
 function stuckTyping(input, fetchable) {
   return fetchable
     ? remedyOrOperator(input, (_repo, pr) => ({
@@ -949,14 +948,13 @@ export function buildAdrTripwireField(evaluation) {
 /** Typed `sizeBudget` field from an `evaluatePrSizeBudget` result (null = evaluation failed). */
 export function buildSizeBudgetField(evaluation) {
   if (!evaluation || typeof evaluation.outcome !== "string") {
-    return { outcome: "unknown", wholeLogicLoc: null, thresholds: null, waivable: false, reasons: ["The size budget could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."] };
+    return { outcome: "unknown", wholeLogicLoc: null, thresholds: null, reasons: ["The size budget could not be evaluated (base or head ref does not resolve locally); run `git fetch origin` and re-run."] };
   }
   const outcome = ["pass", "escalate", "block"].includes(evaluation.outcome) ? evaluation.outcome : "unknown";
   return {
     outcome,
     wholeLogicLoc: evaluation.wholeLogicLoc ?? null,
     thresholds: evaluation.thresholds ?? null,
-    waivable: evaluation.waivable === true,
     reasons: evaluation.reasons ?? [],
   };
 }
@@ -992,12 +990,10 @@ function applyEarlySurfaceGuard(result, input) {
     unknownOutcome = true;
     decisions.push("The ADR tripwire outcome is unknown (the base or head ref does not resolve locally); run `git fetch origin` and re-run gate coordination.");
   }
-  if (size?.outcome === "block" && size.waivable === true) {
-    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}); the operator decides a size-budget waiver (the orchestrator then runs \`pr ready-for-review --waive-size-budget\`) or a split.`);
-  } else if (size?.outcome === "block") {
+  if (size?.outcome === "block") {
     stuck = true;
     operatorStop = true;
-    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}) and no waiver applies; split the PR.`);
+    decisions.push(`The size budget blocks this head (whole-PR logic LOC ${size.wholeLogicLoc}): ${(size.reasons ?? []).join("; ") || "the size evidence is incomplete"}.`);
   } else if (size?.outcome === "unknown") {
     stuck = true;
     unknownOutcome = true;
@@ -1009,7 +1005,7 @@ function applyEarlySurfaceGuard(result, input) {
 
   const nextAction = stuck
     ? PR_CHECKPOINT_ACTION.REPORT_BLOCKED
-    : (adr?.outcome === "block" ? PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE : PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET);
+    : PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE;
   const forbiddenActions = [...result.forbiddenActions];
   pushUnique(forbiddenActions, [PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW]);
   return {

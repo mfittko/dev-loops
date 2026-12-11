@@ -16,7 +16,6 @@ import { extractSection, stripFencedCode } from "@dev-loops/core/loop/markdown-s
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { detectAcDodMatrix } from "@dev-loops/core/loop/issue-refinement-artifact";
 import { pathsMissingFromMatrix } from "../github/waive-adr-tripwire.mjs";
-import { resolveSizeBounds } from "./check-size-budget.mjs";
 import { CONTRACT_DOC_RE } from "./check-adr-tripwire.mjs";
 import {
   FORWARD_RULE_REFERENCES,
@@ -31,27 +30,23 @@ import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-
 
 const USAGE = `Usage: dev-loops loop spec-lint --body-file <path> [--repo-root <path>]
 
-Lint an issue body against skills/docs/required-rules.json, docs/decisions and the .devloops size bounds.
+Lint an issue body against skills/docs/required-rules.json and docs/decisions; a broken .devloops fails the lint.
 
   --body-file <path>   File that holds the issue body (required)
   --repo-root <path>   Repository root to lint against (default: cwd)
 
 Output (stdout, JSON):
   { "ok": true, "findings": [{ "kind", "id", "detail" }],
-    "checks": { "sizeForecast": { "status": "ran", "band": { "minLoc", "softLoc", "waiverLoc", "absoluteHardLoc" } },
+    "checks": { "sizeForecast": { "status": "ran" },
                 "rules": { "status": "ran" } | { "status": "skipped", "reason" },
                 "adrs":  { "status": "ran" } | { "status": "skipped", "reason" } } }
 
 Finding kinds: unknown_rule_id, unknown_adr, adr_not_accepted, adr_superseded, adr_amended,
-size_forecast_missing, size_forecast_malformed, size_forecast_split_required (PLAN-SIZE-BAND, where wloc uses the
-check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; one
-"- forecast: slice=<id> wloc=<n> files=<path>,<path>" line per slice under "## Size forecast";
-a line at or above the resolved default-tier waiverLoc must be split, not disposed;
+size_forecast_malformed (PLAN-SIZE-BAND; the forecast is optional, and wloc uses the
+check-size-budget formula: added code + deletionDiscount * removed code + testDiscount * test; the form is
+"- forecast: slice=<id> wloc=<n> [files=<path>,<path>]" per slice under "## Size forecast";
 a list item that starts with the word "forecast" or contains "wloc=" and does not parse is
-size_forecast_malformed, also not disposable; non-list lines are never claimed),
-size_band_above_soft_loc (softLoc < wloc < waiverLoc; split assessment required in the results comment) and
-size_band_below_min_loc (wloc < minLoc; merge assessment required in the results comment), both informational and disposable there;
-"checks.sizeForecast.band" is the resolved planning band,
+size_forecast_malformed, not disposable; non-list lines are never claimed),
 simplest_design_missing (DESIGN-SIMPLEST-FIRST; a body with a "## Size forecast" section and no "## Simplest design" section),
 contract_doc_not_in_matrix (a contract doc in a forecast files= list that no row of a valid AC / DoD matrix names in backticks, or a contract doc owning a rule ID cited in a matrix row and named by no row; a body without a valid matrix is not flagged),
 state_recovery_rows_missing (REFINE-STATE-RECOVERY-ROWS; a criterion adding persistent state or a fail-closed refusal with no crash, same-head rebuild, replacement or named recovery row),
@@ -230,7 +225,7 @@ export function lintAdrCitations(body, records) {
   return findings;
 }
 
-const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)\s+files=(\S+)\s*$/;
+const FORECAST_LINE_RE = /^\s*-\s+forecast:\s+slice=(\S+)\s+wloc=(\d+)(?:\s+files=(\S+))?\s*$/;
 
 // The accepted record a mention of `id` resolves to: a superseded record goes to its superseder, an amended one to each in-force amender. `seen` guards cycles.
 function latestAccepted(id, records, seen = new Set()) {
@@ -279,49 +274,21 @@ export const forecastWlocs = (body) => (extractSection(stripFencedCode(body), "S
   .map((line) => FORECAST_LINE_RE.exec(line)?.[2]).filter(Boolean).map(Number);
 
 /**
- * PLAN-SIZE-BAND forecast lines under `## Size forecast`: one line per slice,
- * `- forecast: slice=<id> wloc=<n> files=<path>,<path>`. A missing line and a
- * line at or above the resolved waiverLoc are findings, and so is a forecast
- * bullet that fails to parse (size_forecast_malformed); none can be disposed.
- * softLoc < wloc < waiverLoc gives size_band_above_soft_loc and wloc < minLoc
- * gives size_band_below_min_loc; both are informational and disposable through
- * the results-comment assessment.
+ * PLAN-SIZE-BAND forecast lines under `## Size forecast`: one optional line per
+ * slice, `- forecast: slice=<id> wloc=<n> [files=<path>,<path>]`. The forecast is
+ * a review-load signal; a missing line or a large wloc is never a finding. A
+ * forecast bullet that fails to parse is one (size_forecast_malformed).
  */
-export function lintSizeForecast(body, { waiverLoc, softLoc, minLoc }) {
-  const section = extractSection(stripFencedCode(body), "Size forecast") ?? "";
-  const rawLines = section.split(/\r?\n/);
-  const lines = rawLines.map((line) => FORECAST_LINE_RE.exec(line)).filter(Boolean);
-  const malformed = rawLines
+export function lintSizeForecast(body) {
+  return (extractSection(stripFencedCode(body), "Size forecast") ?? "").split(/\r?\n/)
     .filter((line) => FORECAST_BULLET_RE.test(line) && !FORECAST_LINE_RE.test(line))
     .map((line) => ({ kind: "size_forecast_malformed", id: "size-forecast", detail: { line: line.trim() } }));
-  const missing = lines.length === 0
-    ? [{ kind: "size_forecast_missing", id: "size-forecast", detail: { reason: "no `- forecast: slice=<id> wloc=<n> files=<path>,<path>` line under `## Size forecast`" } }]
-    : [];
-  if (lines.length === 0) return [...missing, ...malformed];
-  const atWaiver = (wloc) => typeof waiverLoc === "number" && wloc >= waiverLoc;
-  const informational = lines.flatMap(([, slice, raw]) => {
-    const wloc = Number(raw);
-    if (typeof softLoc === "number" && wloc > softLoc && !atWaiver(wloc)) {
-      return [{ kind: "size_band_above_soft_loc", id: slice, detail: { wloc, softLoc, message: `split assessment required in the results comment (softLoc ${softLoc})` } }];
-    }
-    if (typeof minLoc === "number" && wloc < minLoc && !atWaiver(wloc)) {
-      return [{ kind: "size_band_below_min_loc", id: slice, detail: { wloc, minLoc, message: `merge assessment required in the results comment (minLoc ${minLoc})` } }];
-    }
-    return [];
-  });
-  return [
-    ...malformed,
-    ...lines
-      .filter(([, , wloc]) => atWaiver(Number(wloc)))
-      .map(([, slice, wloc]) => ({ kind: "size_forecast_split_required", id: slice, detail: { wloc: Number(wloc), waiverLoc } })),
-    ...informational,
-  ];
 }
 
-/** DESIGN-SIMPLEST-FIRST: a grilled body (one with `## Size forecast`) needs a `## Simplest design` section. */
+/** DESIGN-SIMPLEST-FIRST: a grilled body (one with an `## AC / DoD matrix` or a `## Size forecast`) needs a `## Simplest design` section. */
 export function lintSimplestDesign(body) {
   const stripped = stripFencedCode(body);
-  if (extractSection(stripped, "Size forecast") === null || extractSection(stripped, "Simplest design")?.trim()) return [];
+  if ((extractSection(stripped, "AC / DoD matrix") === null && extractSection(stripped, "Size forecast") === null) || extractSection(stripped, "Simplest design")?.trim()) return [];
   return [{ kind: "simplest_design_missing", id: "simplest-design", detail: { reason: "no `## Simplest design` section (minimal approach, rejected alternatives, cost comparison)" } }];
 }
 
@@ -407,11 +374,10 @@ export async function lintSpec({ body, repoRoot }) {
     findings.push(...lintRuleIds(body, rules.ids));
     checks.rules = { status: "ran" };
   }
-  const { config } = await loadDevLoopConfigStrict({ repoRoot });
-  const bounds = resolveSizeBounds(config);
-  findings.push(...lintSizeForecast(body, bounds));
-  const { minLoc, softLoc, waiverLoc, absoluteHardLoc } = bounds;
-  checks.sizeForecast = { status: "ran", band: { minLoc, softLoc, waiverLoc, absoluteHardLoc } };
+  // A broken .devloops still fails the lint (CONFIG-LOAD-FAIL-CLOSED), though no size bound is read from it any more.
+  await loadDevLoopConfigStrict({ repoRoot });
+  findings.push(...lintSizeForecast(body));
+  checks.sizeForecast = { status: "ran" };
   findings.push(...lintSimplestDesign(body));
   findings.push(...lintContractDocsInMatrix(body));
   findings.push(...lintStateRecoveryRows(body));

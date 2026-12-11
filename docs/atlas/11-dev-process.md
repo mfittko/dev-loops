@@ -305,8 +305,6 @@ mindmap
       context
       inferred needs citation
     Non-disposable lint
-      size_forecast_missing
-      size_forecast_split_required
       size_forecast_malformed
       simplest_design_missing
       contract_doc_not_in_matrix

@@ -5,7 +5,8 @@
  * Fail-closed PR size/tier budget. This module computes `logicLoc`, resolves the
  * file→tier mapping from `gates.size` config, and emits an outcome
  * (`pass` | `escalate` | `block`) plus the reasons that produced it. The
- * callers (`create-pr.mjs`, `ready-for-review.mjs` and the gate scripts) enforce it.
+ * callers (`ready-for-review.mjs` and the gate scripts) enforce a block and
+ * surface an escalate; `create-pr.mjs` does not enforce the outcome.
  *
  * `logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode - removedComments)
  * + testDiscount * test`, summed from the
@@ -32,8 +33,8 @@
  * The classifier's `code`/`test` extension coverage is JS/TS-only; a diff
  * whose changed lines are substantially outside that coverage (non-JS
  * source, or a configured t1/t3 pattern matching a file that classifies
- * outside code/test) cannot be measured, so it blocks rather than silently
- * computing a zero — see `substantiallyUnclassified` below.
+ * outside code/test) cannot be measured, so it escalates (size unavailable)
+ * rather than silently computing a zero — see `unclassifiedRatio` below.
  */
 import { execFileSync } from "node:child_process";
 import { anchorBaseRef } from "../lib/anchor-base-ref.mjs";
@@ -50,10 +51,11 @@ import { DIFF_ISOLATION_FLAGS } from "../github/write-gate-context.mjs";
 import { gitEnvNoDirOverrides } from "./_repo-root-resolver.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
-const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>] [--waived] [--approved-by <name>]
+const USAGE = `Usage: check-size-budget.mjs --base <ref> [--head <ref>]
 
 Fail-closed PR size/tier budget: this script only computes the outcome; its
-callers (create-pr.mjs, ready-for-review.mjs) enforce it. Reads gates.size config, computes
+callers (ready-for-review.mjs and the gate scripts) enforce a block and surface
+an escalate; create-pr.mjs does not enforce it. Reads gates.size config, computes
 logicLoc = (addedCode - addedComments) + deletionDiscount * (removedCode -
 removedComments) + testDiscount * test from the existing diff
 classifier (generated/lockfile content excluded via the classifier's own
@@ -66,11 +68,6 @@ Required:
 
 Optional:
   --head <ref>          Git ref for the PR head (default: HEAD)
-  --waived              Record that a size-budget waiver was granted for
-                         this computation (this flag only feeds the outcome
-                         computation)
-  --approved-by <name>  Named human approver; REQUIRED for a valid T1-slice
-                         waiver (a default or t3 whole-PR waiver needs only --waived)
   --help, -h             Show this help
 
 Output (stdout, JSON):
@@ -78,7 +75,6 @@ Output (stdout, JSON):
     "ok": true|false,
     "outcome": "pass"|"escalate"|"block",
     "wholeLogicLoc": 120,
-    "waivable": false,
     "t1SliceLoc": 0,
     "tierLogicLoc": { "default": 120, "t1": 0, "t3": 0 },
     "thresholds": { "testDiscount": 0.25, "deletionDiscount": 0.25, "absoluteHardLoc": 2000,
@@ -232,27 +228,7 @@ export function countCommentChangedLinesByFile(diffOutput, removedCounts = new M
 const DEFAULT_TEST_DISCOUNT = 0.25;
 const DEFAULT_DELETION_DISCOUNT = 0.25;
 const DEFAULT_ABSOLUTE_HARD_LOC = 2000;
-// Exported so a caller that needs the same fallback numbers (e.g. the refiner
-// phase-doc size estimate — see plan-file-refine-contract.mjs) uses the exact
-// same vocabulary/thresholds instead of a divergent copy. This is the ONLY
-// export of the default-tier fallback; `gates.size` config still wins when set.
-export const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
-const DEFAULT_PLANNING_BAND_MIN_LOC = 150;
-
-/**
- * Resolved planning-size bounds (PLAN-SIZE-BAND): every planning-time size
- * check (refine-plan-file, spec-lint) reads its numbers from here. `pr create`
- * reads the resolved thresholds through evaluatePrSizeBudget. `null` disables a bound.
- */
-export function resolveSizeBounds(config) {
-  const tier = config?.gates?.size?.tiers?.default ?? {};
-  return {
-    softLoc: tier.softLoc === undefined ? DEFAULT_TIER_DEFAULTS.softLoc : tier.softLoc,
-    waiverLoc: tier.waiverLoc === undefined ? DEFAULT_TIER_DEFAULTS.waiverLoc : tier.waiverLoc,
-    minLoc: config?.gates?.size?.planningBand?.minLoc ?? DEFAULT_PLANNING_BAND_MIN_LOC,
-    absoluteHardLoc: config?.gates?.size?.absoluteHardLoc ?? DEFAULT_ABSOLUTE_HARD_LOC,
-  };
-}
+const DEFAULT_TIER_DEFAULTS = Object.freeze({ softLoc: 400, waiverLoc: 1500 });
 // Fail-closed threshold for the "substantially unclassified" case: the
 // shared classifier only recognizes JS/TS as `code` (see diff-analyzer.mjs),
 // so a non-JS-source PR (e.g. Ruby) classifies every file `unknown` and would
@@ -268,15 +244,11 @@ const UNCLASSIFIED_BLOCK_RATIO = 0.5;
  * @param {string} [input.nameStatusOutput] — `git diff --name-status` output
  * @param {string} [input.diffOutput] — full unified diff (feeds the change
  *   classifier's ambiguity detection; per-file LOC comes from numstatOutput).
- *   An absent/empty value while nameStatusOutput names a MIXED change is an
- *   unwaivable block: the budget would be computed from incomplete evidence.
+ *   An absent/empty value while nameStatusOutput names a MIXED change is a
+ *   block: the budget would be computed from incomplete evidence.
  * @param {string} [input.numstatOutput] — `git diff --numstat -z` output
  * @param {{ testDiscount?: number, deletionDiscount?: number, absoluteHardLoc?: number, tiers?: { default?: object, t1?: object, t3?: object } }} [input.sizeConfig]
- * @param {Array<unknown>} [input.configErrors] — `loadDevLoopConfig` errors; non-empty blocks with no waiver
- * @param {boolean} [input.waived] — a size-budget waiver was granted (grant
- *   surface itself is a later phase; this is the computation-facing input)
- * @param {string|null} [input.approvedBy] — named human approver; required
- *   for a valid T1-slice waiver
+ * @param {Array<unknown>} [input.configErrors] — `loadDevLoopConfig` errors; non-empty blocks
  * @param {import("@dev-loops/core/analysis/diff-analyzer").ClassifyRules|null} [input.rules] — repository `classify` rules from resolveClassifyRules
  */
 export function computeSizeBudget({
@@ -285,8 +257,6 @@ export function computeSizeBudget({
   numstatOutput = "",
   sizeConfig = {},
   configErrors = [],
-  waived = false,
-  approvedBy = null,
   rules = null,
 } = {}) {
   const testDiscount = typeof sizeConfig?.testDiscount === "number" ? sizeConfig.testDiscount : DEFAULT_TEST_DISCOUNT;
@@ -374,7 +344,6 @@ export function computeSizeBudget({
   const limitTier = (key) => (allT3 && t3Tier?.[key] !== undefined ? "t3" : "default");
   const limitOf = (key) => (limitTier(key) === "t3" ? t3Tier : defaultTier)[key];
   const unclassifiedRatio = sourceChangedLines > 0 ? unclassifiedChangedLines / sourceChangedLines : 0;
-  const substantiallyUnclassified = unclassifiedRatio > UNCLASSIFIED_BLOCK_RATIO || tierPatternDroppedToZero;
 
   const reasons = [];
   let outcome = "pass";
@@ -382,11 +351,11 @@ export function computeSizeBudget({
   const configErrorCount = Array.isArray(configErrors) ? configErrors.length : 0;
   if (configErrorCount > 0) {
     outcome = "block";
-    reasons.push(`config errors present (${configErrorCount}) from loadDevLoopConfig; a broken .devloops must not silently weaken the size gate — no waiver possible`);
+    reasons.push(`config errors present (${configErrorCount}) from loadDevLoopConfig; a broken .devloops must not silently weaken the size gate`);
   }
   if (diffAnalysis.ambiguous) {
     outcome = "block";
-    reasons.push("diff is unclassifiable (ambiguous change categories); size budget cannot be computed safely — no waiver possible");
+    reasons.push("diff is unclassifiable (ambiguous change categories); size budget cannot be computed safely");
   }
   // Evidence-availability guard, deliberately NOT piggybacking on the angle
   // classifier's `ambiguous` flag: a hunk-less mixed diff now classifies from
@@ -395,78 +364,50 @@ export function computeSizeBudget({
   // name-status names a mixed change and the full-diff capture is absent, the
   // budget is being computed from incomplete evidence — wholeLogicLoc comes
   // solely from numstat, so an arbitrarily large change can read 0 and pass.
-  // Key the unwaivable block on that missing evidence directly.
+  // Key the block on that missing evidence directly.
   if (diffAnalysis.fullDiffMissing) {
     outcome = "block";
-    reasons.push("full-diff capture is absent for a mixed diff (the hunk-level analysis could not run); size budget cannot be computed safely — no waiver possible");
+    reasons.push("full-diff capture is absent for a mixed diff (the hunk-level analysis could not run); size budget cannot be computed safely");
   }
-  if (substantiallyUnclassified) {
+  // A t1/t3 pattern that drops to zero is an evidence failure: it stays a block.
+  if (tierPatternDroppedToZero) {
     outcome = "block";
-    if (unclassifiedRatio > UNCLASSIFIED_BLOCK_RATIO) {
-      reasons.push(
-        `substantial unclassified/non-JS source (${Math.round(unclassifiedRatio * 100)}% of source-like changed lines); size budget cannot be computed safely — no waiver possible (SIZE-RUNTIME-PIN-ACCOUNTING); files: ${unclassifiedPaths.slice(0, 5).map((file) => JSON.stringify(file)).join(", ")}${unclassifiedPaths.length > 5 ? ` +${unclassifiedPaths.length - 5} more` : ""}`,
-      );
-    }
-    if (tierPatternDroppedToZero) {
-      reasons.push("a configured t1/t3 pattern matched a file whose logic LOC would silently drop to 0 (it classifies outside code/test or is excluded from LOC as a runtime pin, a vendored file under .claude/hooks/_vendor/ or a generated hook mirror); size budget cannot be computed safely — no waiver possible");
-    }
+    reasons.push("a configured t1/t3 pattern matched a file whose logic LOC would silently drop to 0 (it classifies outside code/test or is excluded from LOC as a runtime pin, a vendored file under .claude/hooks/_vendor/ or a generated hook mirror); size budget cannot be computed safely");
+  }
+
+  // Every size crossing below takes the one escalate path; an operator clears
+  // it with a fresh head-pinned merge approval (MERGE-ASK-APPROVAL).
+  let escalated = false;
+  if (unclassifiedRatio > UNCLASSIFIED_BLOCK_RATIO) {
+    escalated = true;
+    reasons.push(
+      `size unavailable: substantial unclassified/non-JS source (${Math.round(unclassifiedRatio * 100)}% of source-like changed lines); the budget cannot be measured (SIZE-RUNTIME-PIN-ACCOUNTING); files: ${unclassifiedPaths.slice(0, 5).map((file) => JSON.stringify(file)).join(", ")}${unclassifiedPaths.length > 5 ? ` +${unclassifiedPaths.length - 5} more` : ""}`,
+    );
   }
   if (wholeLoc > absoluteHardLoc) {
-    outcome = "block";
-    reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds absoluteHardLoc (${absoluteHardLoc}); no waiver possible`);
+    escalated = true;
+    reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds absoluteHardLoc (${absoluteHardLoc}); escalating review requirements`);
   }
-
-  // Every branch above blocks with no waiver possible; a waiver flag must
-  // never read true once one of them has already fired, or a Phase-2
-  // consumer keying off waiver.*Valid could mis-record a hard-blocked PR.
-  const unwaivableBlock = configErrorCount > 0 || diffAnalysis.ambiguous || diffAnalysis.fullDiffMissing || substantiallyUnclassified || wholeLoc > absoluteHardLoc;
-
-  let t1WaiverValid = false;
   if (t1Tier && typeof t1Tier.sliceHardLoc === "number" && t1SliceLoc > t1Tier.sliceHardLoc) {
-    const waiverRequestValid = waived === true && typeof approvedBy === "string" && approvedBy.trim().length > 0;
-    t1WaiverValid = waiverRequestValid && !unwaivableBlock;
-    if (t1WaiverValid) {
-      reasons.push(`T1-slice logic LOC (${t1SliceLoc}) exceeds t1.sliceHardLoc (${t1Tier.sliceHardLoc}); waived by ${approvedBy.trim()}`);
-    } else {
-      outcome = "block";
-      reasons.push(
-        waiverRequestValid && unwaivableBlock
-          ? `T1-slice logic LOC (${t1SliceLoc}) exceeds t1.sliceHardLoc (${t1Tier.sliceHardLoc}); no waiver possible alongside an unwaivable block`
-          : waived === true
-            ? `T1-slice logic LOC (${t1SliceLoc}) exceeds t1.sliceHardLoc (${t1Tier.sliceHardLoc}); a T1 waiver requires --approved-by naming a human approver`
-            : `T1-slice logic LOC (${t1SliceLoc}) exceeds t1.sliceHardLoc (${t1Tier.sliceHardLoc}); not waived`,
-      );
-    }
+    escalated = true;
+    reasons.push(`T1-slice logic LOC (${t1SliceLoc}) exceeds t1.sliceHardLoc (${t1Tier.sliceHardLoc}); escalating review requirements`);
   }
-
-  let defaultWaiverValid = false;
   const waiverLoc = limitOf("waiverLoc");
-  const waiverName = `${limitTier("waiverLoc")}.waiverLoc`;
   if (typeof waiverLoc === "number" && wholeLoc > waiverLoc) {
-    defaultWaiverValid = waived === true && !unwaivableBlock;
-    if (defaultWaiverValid) {
-      reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); waived`);
-    } else {
-      outcome = "block";
-      reasons.push(
-        waived === true && unwaivableBlock
-          ? `whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); no waiver possible alongside an unwaivable block`
-          : `whole-PR logic LOC (${wholeLoc}) exceeds ${waiverName} (${waiverLoc}); not waived`,
-      );
-    }
+    escalated = true;
+    reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds ${limitTier("waiverLoc")}.waiverLoc (${waiverLoc}); escalating review requirements`);
   }
-
   const softLoc = limitOf("softLoc");
-  if (outcome !== "block" && typeof softLoc === "number" && wholeLoc > softLoc) {
-    outcome = "escalate";
+  if (typeof softLoc === "number" && wholeLoc > softLoc) {
+    escalated = true;
     reasons.push(`whole-PR logic LOC (${wholeLoc}) exceeds ${limitTier("softLoc")}.softLoc (${softLoc}); escalating review requirements`);
   }
+  if (escalated && outcome !== "block") outcome = "escalate";
 
   return {
     ok: outcome === "pass",
     outcome,
     wholeLogicLoc: wholeLoc,
-    waivable: outcome === "block" && !unwaivableBlock,
     t1SliceLoc,
     tierLogicLoc,
     thresholds: {
@@ -480,12 +421,8 @@ export function computeSizeBudget({
     ambiguous: diffAnalysis.ambiguous,
     fullDiffMissing: diffAnalysis.fullDiffMissing,
     configErrorCount,
-    waiver: {
-      requested: waived === true,
-      approvedBy: typeof approvedBy === "string" && approvedBy.trim().length > 0 ? approvedBy.trim() : null,
-      t1Valid: t1WaiverValid,
-      defaultValid: defaultWaiverValid,
-    },
+    // Kept false until the verdict poster stops reading it (slice C).
+    waiver: { requested: false, approvedBy: null, t1Valid: false, defaultValid: false },
     reasons,
   };
 }
@@ -549,15 +486,13 @@ export async function evaluatePrSizeBudget({
   base,
   head = "HEAD",
   repoRoot = process.cwd(),
-  waived = false,
-  approvedBy = null,
   paths = [],
   twoDot = false,
 } = {}) {
   const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
   const sizeConfig = config?.gates?.size ?? {};
   const { nameStatusOutput, diffOutput, numstatOutput } = captureSizeBudgetDiff({ base, head, repoRoot, paths, twoDot });
-  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, waived, approvedBy, rules: resolveClassifyRules(config) });
+  return computeSizeBudget({ nameStatusOutput, diffOutput, numstatOutput, sizeConfig, configErrors, rules: resolveClassifyRules(config) });
 }
 
 /**
@@ -571,15 +506,13 @@ export function evaluateWorkingTreeSizeBudget({ config, base, repoRoot = process
 }
 
 export function parseCheckSizeBudgetCliArgs(argv) {
-  const options = { help: false, base: null, head: null, waived: false, approvedBy: null };
+  const options = { help: false, base: null, head: null };
   const { tokens } = parseArgs({
     args: [...argv],
     options: {
       help: { type: "boolean", short: "h" },
       base: { type: "string" },
       head: { type: "string" },
-      waived: { type: "boolean" },
-      "approved-by": { type: "string" },
       ...JQ_OUTPUT_PARSE_OPTIONS,
     },
     allowPositionals: true,
@@ -592,8 +525,6 @@ export function parseCheckSizeBudgetCliArgs(argv) {
     if (token.name === "help") { options.help = true; return options; }
     if (token.name === "base") { options.base = requireTokenValue(token, parseError).trim(); continue; }
     if (token.name === "head") { options.head = requireTokenValue(token, parseError).trim(); continue; }
-    if (token.name === "waived") { options.waived = true; continue; }
-    if (token.name === "approved-by") { options.approvedBy = requireTokenValue(token, parseError).trim(); continue; }
     if (matchJqOutputToken(token, options, (t) => requireTokenValue(t, parseError))) continue;
     throw parseError(`Unknown argument: ${token.rawName}`);
   }
@@ -618,8 +549,6 @@ export async function runCli(argv = process.argv.slice(2), { repoRoot = process.
     base: options.base,
     head: options.head ?? "HEAD",
     repoRoot,
-    waived: options.waived,
-    approvedBy: options.approvedBy,
   });
   process.exitCode = emitResult(result, { jq: options.jq, silent: options.silent, fields: options.fields });
   return result;

@@ -4492,7 +4492,7 @@ const ADR_BLOCK = {
   outcome: "block", satisfiedBy: null, triggers: [{ type: "contract-doc", path: "skills/docs/x-contract.md" }],
   reasons: ["x"], remedies: [...ADR_TRIPWIRE_REMEDIES],
 };
-const SIZE_BLOCK = { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, waivable: true, reasons: ["over"] };
+const SIZE_BLOCK = { outcome: "block", wholeLogicLoc: 1961, thresholds: { absoluteHardLoc: 2000 }, reasons: ["over"] };
 function draftAt({ clean, ...extra }) {
   const verdictGate = clean
     ? [gate({ visible: true, headSha: "abc1234", verdict: "clean" }), gate({ visible: true, headSha: "abc1234", verdict: "clean", contractComplete: true })]
@@ -4516,7 +4516,6 @@ test("early surface: blocking tripwire and size budget stay advisory without cle
   assert.equal(result.adrTripwire.outcome, "block");
   assert.deepEqual(result.adrTripwire.remedies, ADR_TRIPWIRE_REMEDIES);
   assert.equal(result.sizeBudget.outcome, "block");
-  assert.equal(result.sizeBudget.waivable, true);
 });
 
 test("early surface: tripwire block at the ready boundary resolves through the operator", () => {
@@ -4567,20 +4566,25 @@ test("early surface: unknown tripwire at the ready boundary reports blocked and 
   assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
 });
 
-test("early surface: size budget block at the ready boundary is waivable or unwaivable", () => {
-  const waivable = draftAt({ clean: true, sizeBudget: SIZE_BLOCK });
-  assert.equal(waivable.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_SIZE_BUDGET);
-  assert.equal(waivable.lifecycleState, STATE.BLOCKED_NEEDS_USER_DECISION);
-  assert(waivable.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+test("early surface: a size budget block at the ready boundary reports blocked with the evidence reason", () => {
+  const result = draftAt({ clean: true, sizeBudget: SIZE_BLOCK });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
+  assert.equal(result.lifecycleState, STATE.BLOCKED_NEEDS_USER_DECISION);
+  assert(result.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+  assert.match(result.reason, /size budget blocks this head/u);
+  assert.match(result.reason, new RegExp(SIZE_BLOCK.reasons[0], "u"));
+  assert.doesNotMatch(result.reason, /waive/u);
+  assert.equal("RESOLVE_SIZE_BUDGET" in PR_CHECKPOINT_ACTION, false);
+});
 
-  const unwaivable = draftAt({ clean: true, sizeBudget: { ...SIZE_BLOCK, waivable: false } });
-  assert.equal(unwaivable.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert(unwaivable.forbiddenActions.includes(PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW));
+test("early surface: a size budget escalate stays advisory and never stops the ready flip", () => {
+  const result = draftAt({ clean: true, sizeBudget: { outcome: "escalate", wholeLogicLoc: 2500, thresholds: {}, reasons: ["whole-PR logic LOC (2500) exceeds absoluteHardLoc (2000); escalating review requirements"] } });
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
 });
 
 test("early surface: a combined tripwire and size block names both decisions in one reason", () => {
   const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, sizeBudget: SIZE_BLOCK });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.RESOLVE_ADR_TRIPWIRE);
+  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
   assert.match(result.reason, /ADR tripwire/u);
   assert.match(result.reason, /size budget/u);
 });
@@ -4590,13 +4594,6 @@ test("early surface: passing outcomes and non-draft PRs change nothing", () => {
   assert.equal(pass.nextAction, PR_CHECKPOINT_ACTION.MARK_READY_FOR_REVIEW);
   const ready = draftAt({ clean: true, prDraft: false, lifecycleState: STATE.PR_READY_NO_FEEDBACK, adrTripwire: ADR_BLOCK });
   assert.equal(ready.adrTripwire, undefined);
-});
-
-test("early surface: an ADR block with an unwaivable size block reports blocked naming both decisions", () => {
-  const result = draftAt({ clean: true, adrTripwire: ADR_BLOCK, sizeBudget: { ...SIZE_BLOCK, waivable: false } });
-  assert.equal(result.nextAction, PR_CHECKPOINT_ACTION.REPORT_BLOCKED);
-  assert.match(result.reason, /ADR tripwire/u);
-  assert.match(result.reason, /no waiver applies/u);
 });
 
 test("early surface: an unknown size budget alone reports blocked", () => {

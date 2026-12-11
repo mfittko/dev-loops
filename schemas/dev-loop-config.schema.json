@@ -1104,7 +1104,7 @@
             },
             "absoluteHardLoc": {
               "default": 2000,
-              "description": "Whole-PR logic-LOC ceiling; blocks with no waiver possible above this, for any tier.",
+              "description": "Whole-PR logic-LOC ceiling; an escalation (fresh head-pinned merge approval) above this, for any tier.",
               "type": "integer",
               "exclusiveMinimum": 0
             },
@@ -1134,7 +1134,7 @@
                       ]
                     },
                     "waiverLoc": {
-                      "description": "Block (waiver required) above this many logic LOC, up to absoluteHardLoc; null disables the waiver threshold for this tier.",
+                      "description": "Escalate (fresh head-pinned merge approval) above this many logic LOC; null disables this threshold for this tier.",
                       "anyOf": [
                         {
                           "type": "integer",
@@ -1161,7 +1161,7 @@
                       }
                     },
                     "sliceHardLoc": {
-                      "description": "T1 only: block above this many T1-slice logic LOC unless waived by a named human approver.",
+                      "description": "T1 only: escalate (fresh head-pinned merge approval) above this many T1-slice logic LOC.",
                       "type": "integer",
                       "exclusiveMinimum": 0
                     }
@@ -1193,7 +1193,7 @@
                       ]
                     },
                     "waiverLoc": {
-                      "description": "Block (waiver required) above this many logic LOC, up to absoluteHardLoc; null disables the waiver threshold for this tier.",
+                      "description": "Escalate (fresh head-pinned merge approval) above this many logic LOC; null disables this threshold for this tier.",
                       "anyOf": [
                         {
                           "type": "integer",
@@ -1212,12 +1212,12 @@
             },
             "planningBand": {
               "default": {},
-              "description": "Planning-time size band (PLAN-SIZE-BAND): minLoc up to tiers.default.softLoc.",
+              "description": "Planning-time size band (PLAN-SIZE-BAND): minLoc has no effect.",
               "type": "object",
               "properties": {
                 "minLoc": {
                   "default": 150,
-                  "description": "Lower edge of the planning band (PLAN-SIZE-BAND): a slice forecast under this many logic LOC is a merge candidate; 0 turns the merge rule off. The upper edge is tiers.default.softLoc.",
+                  "description": "Has no effect: PLAN-SIZE-BAND no longer merges or splits a slice by its forecast LOC. The key still loads so an existing .devloops stays valid.",
                   "type": "integer",
                   "minimum": 0
                 }

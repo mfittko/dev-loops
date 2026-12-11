@@ -5115,8 +5115,8 @@ test("resolveIssuelessLightweightEligibility and resolveGateDispatchMode agree o
     // File-count half of the predicate: raw count over maxFiles is refused; docs do not count.
     { name: "many-files", files: { "a.mjs": "const a = 1;\n", "b.mjs": "const b = 1;\n", "c.mjs": "const c = 1;\n", "d.mjs": "const d = 1;\n" }, eligible: false, reason: "over_threshold" },
     { name: "docs-not-counted", files: { "a.mjs": "const a = 1;\n", "b.mjs": "const b = 1;\n", "c.mjs": "const c = 1;\n", "x.md": "doc\n", "y.md": "doc\n" }, eligible: true, reason: "under_threshold" },
-    // Unclassified source reads 0 logic LOC but the size outcome is block: both callers refuse.
-    { name: "unclassified", files: { "big.xyz": "line\n".repeat(400) }, eligible: false, reason: "size_outcome_unavailable", dispatchReason: "size_outcome_block" },
+    // Unclassified source reads 0 logic LOC but the size outcome is a size-unavailable escalate: both callers refuse.
+    { name: "unclassified", files: { "big.xyz": "line\n".repeat(400) }, eligible: false, reason: "size_outcome_unavailable", dispatchReason: "size_outcome_escalate" },
   ];
   const config = { version: 1, localImplementation: { lightMode: { enabled: true, maxFiles: 3, maxLines: 10 } } };
   for (const c of cases) {
@@ -5160,9 +5160,9 @@ test("resolveIssuelessLightweightEligibility: missing size evidence fails closed
     assert.equal(reason({ evaluateSize: () => ({ outcome: "block", wholeLogicLoc: 5 }) }), "size_outcome_unavailable");
     assert.equal(reason({ evaluateSize: () => null }), "size_outcome_unavailable");
     assert.equal(reason({ evaluateSize: () => ({ wholeLogicLoc: -1 }) }), "size_outcome_unavailable");
-    for (const outcome of ["pass", "escalate"]) {
-      assert.equal(resolveIssuelessLightweightEligibility(config, tempDir, { evaluateSize: () => ({ outcome, wholeLogicLoc: 1 }) }).eligible, true, outcome);
-    }
+    assert.equal(resolveIssuelessLightweightEligibility(config, tempDir, { evaluateSize: () => ({ outcome: "pass", wholeLogicLoc: 1 }) }).eligible, true);
+    // Any non-pass outcome is ineligible: a size-unavailable escalate stays out of the lightweight path (ADR 0212).
+    assert.equal(reason({ evaluateSize: () => ({ outcome: "escalate", wholeLogicLoc: 1 }) }), "size_outcome_unavailable");
     assert.equal(reason({ detectChangedFiles: () => ({ ok: true, files: [".devloops"] }), evaluateSize: () => ({ wholeLogicLoc: 1 }) }), "config_source_touch");
     const over = resolveIssuelessLightweightEligibility(config, tempDir, { detectChangedFiles: () => ({ ok: true, files: ["a.mjs"] }), evaluateSize: () => ({ wholeLogicLoc: 99 }) });
     assert.deepEqual([over.reason, over.fileCount, over.wholeLogicLoc], ["over_threshold", 1, 99]);
