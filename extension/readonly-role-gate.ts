@@ -1,7 +1,7 @@
 import { EXECUTION_IDENTITY_RE } from '@dev-loops/core/loop/work-order-digest';
 import { NATIVE_PI_PARENT_SESSION_MARKER, isNativePiAsyncContext } from '@dev-loops/core/loop/run-context';
 import { withHookMarker } from '@dev-loops/core/loop/bash-gate-decisions';
-import { isRootPullLineWithIndexEntry } from '@dev-loops/core/claude/hook-decisions';
+import { isPlainTemplatePullLine, isRootPullLineWithIndexEntry } from '@dev-loops/core/claude/hook-decisions';
 
 /**
  * Pi enforcement of the read-only role boundary
@@ -185,13 +185,15 @@ export function decidePiToolCall({ toolName, input, agentType }: {
   if (agentType !== '' && !BASH_RESTRICTED_ROLES.includes(agentType)) return { block: false };
   const command = typeof input?.command === 'string' ? input.command : '';
   if (parseSanctionedPullLine(command)) return { block: false };
+  // The template pull forms of ADR 2482 come from the shared core functions, so Pi and Claude decide them once.
+  if (isPlainTemplatePullLine(command)) return { block: false };
   if (isRootPullLineWithIndexEntry(command)) return { block: false };
   if (agentType === 'judge' && JUDGE_DECISION_CHECK_RE.test(command.trim()) && !command.includes('..')) return { block: false };
   if (READ_SEARCH_ROLES.has(agentType) && isReadSearchCommand(command)) return { block: false };
   const reason =
     `Read-only role boundary (#2509): role "${agentType || '(unresolved role: fail closed)'}" may run only its dispatched ` +
     '`dev-loops-run scripts/github/pull-work-order.mjs <executionIdentity>` line' +
-    ' (or its `--repo-root <root>` form, when the root holds the execution index entry)' +
+    ' (or its `--repo-root <root>` form, when the root holds the execution index entry), or its template pull `--role <role> <executionIdentity>` or `--role <role>` (ADR 2482)' +
     (agentType === 'judge' ? ' or `dev-loops-run scripts/loop/check-judge-decision.mjs --file tmp/gate-judge/<path>.json`' : '') +
     (READ_SEARCH_ROLES.has(agentType) ?' and shell-inert read or search commands' : '') +
     '. Never run shell, test or build commands.';

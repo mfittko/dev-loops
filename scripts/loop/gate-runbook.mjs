@@ -9,12 +9,13 @@
  * no pin does not reach the runbook, so the contract stays canonical and a pin is added with each new
  * load-bearing command argument or stop value.
  */
-import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
 import { isDirectCliRun } from "../_core-helpers.mjs";
+import { buildRoleTemplate, ruleIdsIn } from "../github/_role-template.mjs";
 import { isDevLoopsCheckout, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 
 const USAGE = `Usage: gate-runbook.mjs [--docs-dir <path>] [--repo <owner/name> --pr <n> --gate <draft_gate|pre_approval_gate|review> --head-sha <sha>]
@@ -30,7 +31,6 @@ export const CONTRACT_FILE = "gate-review-sub-loop-contract.md";
 export const GATE_DOCS = [CONTRACT_FILE, "gate-coordinator-contract.md", "gate-coordinator-fanout-contract.md", "gate-judge-contract.md", "gate-fixer-contract.md"];
 export const RUNBOOK_COMMAND = "dev-loops-run --repo-root <checkout> cli/index.mjs gate runbook";
 const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
-const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
 /** Each load-bearing runbook value: the contract phrase that owns it and the runbook phrase that projects it. */
 export const CONTRACT_PINS = [
@@ -151,43 +151,18 @@ escalations, escalationsSkipped, overridden, questions: from judge-pass, if pres
 \`\`\`
 `.replaceAll("\\`", "`");
 
-function refuse(reason, error, recovery) {
-  return { ok: false, refused: true, reason, error, recovery };
-}
-
 /** Rule IDs the runbook text names. */
 export function runbookRuleIds(text = renderRunbook(DEFAULT_DOCS_DIR)) {
-  return [...new Set(text.match(RULE_ID_PATTERN) ?? [])].sort();
+  return ruleIdsIn(text);
 }
 
-/** Rule IDs that carry a `<!-- rule: ID -->` marker in any doc under `docsDir`. */
-function markedRuleIds(docsDir) {
-  const ids = new Set();
-  for (const file of readdirSync(docsDir).filter((name) => name.endsWith(".md"))) {
-    for (const match of readFileSync(path.join(docsDir, file), "utf8").matchAll(/<!--\s*rule:\s*([A-Z0-9-]+)\s*-->/g)) ids.add(match[1]);
-  }
-  return ids;
-}
-
+// The checks live in the shared role-template builder (ADR 2482); the runbook keeps its text and its pins.
 export function buildGateRunbook({ docsDir = DEFAULT_DOCS_DIR } = {}) {
-  const rerun = `then rerun ${RUNBOOK_COMMAND}.`;
-  const gateDocs = GATE_DOCS.map((file) => path.join(docsDir, file));
-  const missing = gateDocs.find((file) => !existsSync(file));
-  if (missing) {
-    return refuse("contract_missing", `The gate contract is missing: ${missing}`, `operator: reinstall the dev-loops package or restore ${missing} from the dev-loops source checkout, ${rerun}`);
-  }
-  const marked = markedRuleIds(docsDir);
-  // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
-  const unresolved = runbookRuleIds(renderRunbook("docs")).filter((id) => !marked.has(id));
-  if (unresolved.length > 0) {
-    return refuse("rule_unresolved", `The runbook names rule IDs with no rule marker in ${docsDir}: ${unresolved.join(", ")}`, `operator: reinstall the dev-loops package, or fix the source: add the rule marker for ${unresolved[0]} under ${docsDir} or update scripts/loop/gate-runbook.mjs to the current rule ID, ${rerun}`);
-  }
-  const text = gateDocs.map((file) => readFileSync(file, "utf8")).join("\n");
-  const drifted = CONTRACT_PINS.map(([pin]) => pin).filter((pin) => !text.includes(pin));
-  if (drifted.length > 0) {
-    return refuse("contract_drift", `The gate docs no longer hold pinned phrases the runbook projects: ${drifted.join(" | ")}`, `operator: reinstall the dev-loops package, or fix the source: update scripts/loop/gate-runbook.mjs to the current contract text for ${drifted[0]}, ${rerun}`);
-  }
-  return { ok: true, runbook: renderRunbook(docsDir) };
+  const built = buildRoleTemplate({
+    docsDir, docs: GATE_DOCS, pins: CONTRACT_PINS, render: renderRunbook,
+    subject: "gate", artifact: "runbook", source: "scripts/loop/gate-runbook.mjs", rerun: `then rerun ${RUNBOOK_COMMAND}.`,
+  });
+  return built.ok ? { ok: true, runbook: built.text } : built;
 }
 
 const ROUND_FLAGS = ["repo", "pr", "gate", "head-sha"];
