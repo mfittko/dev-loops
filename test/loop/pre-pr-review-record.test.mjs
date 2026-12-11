@@ -326,10 +326,25 @@ test("record mode refuses --self-check-file before any write and stores no selfC
     let err = "";
     assert.equal(await runCli([...base, "--self-check-file", path.join(dir, "self-check.json")], { cwd: dir, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
     assert.match(err, /self-check-file/u);
+    assert.match(JSON.parse(err).recovery, /Rerun without --self-check-file/u);
     assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
     let out = "";
-    assert.equal(await runCli(base, { cwd: dir, stdout: { write: (s) => { out += s; } }, stderr: { write() {} } }), 0);
+    assert.equal(await runCli(base, { cwd: path.join(dir, "src"), stdout: { write: (s) => { out += s; } }, stderr: { write() {} } }), 0);
     assert.equal("selfCheck" in JSON.parse(readFileSync(JSON.parse(out).file, "utf8")), false);
+  } finally { rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("record mode refuses when HEAD moves between the stale-surface scan and the write", async () => {
+  const dir = fixtureRepo();
+  try {
+    git(dir, "checkout", "-q", "-b", "feature");
+    commit(dir, "src/b.mjs", "export const b = 1;\n");
+    let err = "";
+    const resolveHead = (cwd) => { const head = git(cwd, "rev-parse", "HEAD").trim(); commit(dir, "src/c.mjs", "export const c = 1;\n"); return head; };
+    assert.equal(await runCli(["--verdict", "clean", "--disposition", "none", "--base", "main", "--no-linked-issue"], { cwd: dir, resolveHead, stdout: { write() {} }, stderr: { write: (s) => { err += s; } } }), 1);
+    assert.match(JSON.parse(err).error, /HEAD moved/u);
+    assert.match(JSON.parse(err).recovery, /rerun dev-loops loop pre-pr-review/u);
+    assert.equal((await validatePrePrReview({ cwd: dir })).ok, false);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 

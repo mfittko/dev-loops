@@ -3,6 +3,7 @@ import { execFileSync } from "node:child_process";
 import { readFileSync } from "node:fs";
 import { parseArgs } from "node:util";
 import { loadDevLoopConfig, resolveBaseBranch } from "@dev-loops/core/config";
+import { rethrowParseArgsError } from "@dev-loops/core/cli/primitives";
 import { extractIssueFromBranchSlug } from "@dev-loops/core/github/closing-ref-guard";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { parseIssueNumber } from "../_cli-primitives.mjs";
@@ -55,7 +56,10 @@ const gitHead = (cwd) => execFileSync("git", ["rev-parse", "HEAD"], { cwd, encod
 
 export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, stderr = process.stderr, cwd = process.cwd(), readIssueBody, resolveHead = gitHead } = {}) {
   try {
-    const { values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, verdict: { type: "string" }, disposition: { type: "string" }, scan: { type: "boolean" }, "no-linked-issue": { type: "boolean" }, base: { type: "string" }, "body-file": { type: "string" }, issue: { type: "string" }, "skips-file": { type: "string" }, "rationale-file": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true });
+    let values;
+    try {
+      ({ values } = parseArgs({ args: argv, options: { help: { type: "boolean", short: "h" }, verdict: { type: "string" }, disposition: { type: "string" }, scan: { type: "boolean" }, "no-linked-issue": { type: "boolean" }, base: { type: "string" }, "body-file": { type: "string" }, issue: { type: "string" }, "skips-file": { type: "string" }, "rationale-file": { type: "string" }, ...JQ_OUTPUT_PARSE_OPTIONS }, strict: true }));
+    } catch (error) { rethrowParseArgsError(error, { help: true }); }
     if (values.help) { stdout.write(`${USAGE}\n`); return 0; }
     if (values.scan && (values.verdict || values.disposition)) throw parseError("--scan cannot be combined with --verdict or --disposition");
     if (!values.scan && (!values.verdict || !values.disposition)) throw parseError("pre-pr-review requires --verdict and --disposition (or --scan)");
@@ -80,7 +84,7 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     const scan = await scanPrePrStaleSurface({ cwd, base, head, bodyFile: values["body-file"], issue, ...(readIssueBody ? { readIssueBody } : {}) });
     if (values.scan) return emitResult(scan, output);
     requireStaleSurfaceAddressed(scan, readSkipsFile(values["skips-file"]));
-    const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale });
+    const { record, file } = writePrePrReviewRecord({ cwd, verdict: values.verdict, disposition: values.disposition, rationale, expectedHead: head });
     return emitResult({ ok: true, head: record.head, verdict: record.verdict, disposition: record.disposition, file }, output);
   } catch (error) {
     const envelope = JSON.parse(formatCliError(error));
