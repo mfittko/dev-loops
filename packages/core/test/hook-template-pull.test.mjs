@@ -47,6 +47,8 @@ test("the judge boundary denies a mismatched role, a suffix, any other spelling 
   const root = indexedRoot();
   const bare = path.join(path.dirname(root), "bare");
   mkdirSync(bare);
+  const emptyRoot = path.join(path.dirname(root), "empty");
+  mkdirSync(path.join(emptyRoot, "tmp", "work-order-executions"), { recursive: true });
   const id = identityOf("d");
   const denied = [
     `dev-loops-run ${PULL} --role judge ${id}`, // the role of another prefix
@@ -75,6 +77,14 @@ test("the judge boundary denies a mismatched role, a suffix, any other spelling 
     `dev-loops-run --repo-root  ${root} ${PULL} --role developer ${id}`,
     `dev-loops-run --repo-root "${root}" ${PULL} --role developer`,
   ];
+  // every identity paired with the role of the next prefix
+  ENTRIES.forEach(([prefix], index) => {
+    const wrongRole = ENTRIES[(index + 1) % ENTRIES.length][1];
+    denied.push(`dev-loops-run ${PULL} --role ${wrongRole} ${identityOf(prefix)}`);
+  });
+  // an executions directory without the identity's entry: the bound form is denied, the lookup form is allowed
+  const [, devRole] = ENTRIES.find(([prefix]) => prefix === "d");
+  denied.push(`dev-loops-run --repo-root ${emptyRoot} ${PULL} --role ${devRole} ${id}`);
   for (const command of denied) {
     const decision = decideBashGate({ command, agentType: "judge" });
     assert.equal(decision.decision, "deny", command);
@@ -82,6 +92,8 @@ test("the judge boundary denies a mismatched role, a suffix, any other spelling 
     assert.ok(decision.reason.includes(`dev-loops-run ${PULL} --role <role> <executionIdentity>`), decision.reason);
     assert.ok(decision.reason.includes(`dev-loops-run ${PULL} --role <role>\``), decision.reason);
   }
+  const lookup = `dev-loops-run --repo-root ${emptyRoot} ${PULL} --role ${devRole}`;
+  assert.equal(decideBashGate({ command: lookup, agentType: "judge" }).decision, "allow", lookup);
 });
 
 test("parseRoleTemplatePullLine reads only the exact forms and keeps the plain context pull untouched", () => {
@@ -98,7 +110,7 @@ test("parseRoleTemplatePullLine reads only the exact forms and keeps the plain c
   assert.equal(isRootPullLineWithIndexEntry(`dev-loops-run ${PULL} --role fixer`), false);
 });
 
-test("the fixer boundary allows the plain template forms only and denies a mismatched role or any root form with the exact lines", () => {
+test("the fixer boundary allows the plain template forms only and denies a mismatched role or any root form of the bound or context pull with the exact lines", () => {
   const root = indexedRoot();
   const id = identityOf("f");
   for (const command of [`dev-loops-run ${PULL} ${id}`, `dev-loops-run ${PULL} --role fixer ${id}`, `dev-loops-run ${PULL} --role fixer`]) {
