@@ -162,7 +162,7 @@ const acceptedBranches = new Set();
 // The context prints the branch inside its JSON: a name git rejects could carry a code fence, so it never renders.
 function assertBranchName(branch) {
   if (acceptedBranches.has(branch)) return;
-  if (spawnSync("git", ["check-ref-format", "--branch", branch]).status !== 0) throw new Error(`refusing to render a branch name git rejects: ${JSON.stringify(branch)}`);
+  if (spawnSync("git", ["check-ref-format", "--branch", branch], { timeout: 10_000 }).status !== 0) throw new Error(`refusing to render a branch name git rejects: ${JSON.stringify(branch)}`);
   acceptedBranches.add(branch);
 }
 
