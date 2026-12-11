@@ -253,7 +253,7 @@ export async function readyForReview(options, { env = process.env, ghCommand = "
   }
   // Fail-closed PR-description contract for a TRACKER-BACKED PR (issue #1863):
   // mirrors pre-pr-ready-gate.mjs's guard on the raw `gh pr ready` path — no
-  // waiver surface for this check (unlike size budget, a stripped-down PR
+  // waiver surface for this check (a stripped-down PR
   // description is never an acceptable trade-off). `null` (not run) for an
   // issue-less PR — that path stays validate-pr-body-spec's existing
   // --no-issue job, unchanged.

@@ -83,9 +83,9 @@ Behavior:
   - forwards every other argument to \`gh pr create\` unchanged
   - preserves the underlying \`gh pr create\` stdout, stderr, and exit code
   - \`--spike-file <findings.md>\` (a spike findings file with Question, Approach and Findings) stamps a no-merge marker in the PR body and keeps the size line advisory; ready-for-review and merge-pr refuse the PR; only this flag binds the marker, and pr create without it and pr edit refuse a body that adds it (ADR 0293)
-  - fetches only \`origin <base>\` before size and changelog checks; refuses with \`base_fetch_failed_before_pr\` on fetch failure
+  - fetches only \`origin <base>\` before the changelog check; refuses with \`base_fetch_failed_before_pr\` on fetch failure
   - validates \`--base\` as a non-empty literal branch name before that fetch: refuses empty values, options, refspecs and revision syntax; valid branch names remain supported
-  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) after size checks against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
+  - refuses with \`changelog_incomplete_before_pr\` (LIFECYCLE-CHANGELOG-COMPLETENESS) against the fetched base when the selected head equals checkout HEAD; skips for an unresolved origin base or a different head; applies only when \`changelog.required: true\` is set in the committed HEAD \`.devloops\` config file (any loader-order name), otherwise prints a skip notice
   - after a successful create, prints one JSON line \`{"adrTripwire":...,"sizeBudget":...}\` (ADR-TRIPWIRE-EARLY-SURFACE);
     a block or unknown outcome is advisory and never refuses the already-created PR
 Examples:
@@ -113,7 +113,7 @@ const LIGHTWEIGHT_FLAG_PATTERN = /^--lightweight(?:=(.*))?$/iu;
 // `--issue <n>` declares the tracker link this PR closes. Consumed by the
 // wrapper (never forwarded to gh), same shape as --repo.
 const ISSUE_FLAG_PATTERN = /^--issue(?:=(.*))?$/u;
-// `--spike-file <findings.md>` opens a spike PR: skips the size refusal and stamps the no-merge marker (ADR 0293). Consumed by the wrapper.
+// `--spike-file <findings.md>` opens a spike PR: stamps the no-merge marker (ADR 0293). Consumed by the wrapper.
 const SPIKE_FILE_FLAG_PATTERN = /^--spike-file(?:=(.*))?$/u;
 // `--allow-replacement-pr <prior>` records a deliberate replacement of
 // an existing open linked PR, overriding the duplicate-refusal guard. Consumed

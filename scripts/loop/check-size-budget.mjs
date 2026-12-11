@@ -237,8 +237,7 @@ const DEFAULT_PLANNING_BAND_MIN_LOC = 150;
 
 /**
  * Resolved planning-size bounds (PLAN-SIZE-BAND): every planning-time size
- * check (refine-plan-file, spec-lint) reads its numbers from here. `pr create`
- * reads the resolved thresholds through evaluatePrSizeBudget. `null` disables a bound.
+ * check (refine-plan-file) reads its numbers from here. `null` disables a bound.
  */
 export function resolveSizeBounds(config) {
   const tier = config?.gates?.size?.tiers?.default ?? {};

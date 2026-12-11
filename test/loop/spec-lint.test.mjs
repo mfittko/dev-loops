@@ -368,6 +368,9 @@ test("simplest design: a Size forecast body without the section gives simplest_d
   assert.deepEqual(lintSimplestDesign(`## Simplest design\n\nx\n\n${forecast}`), []);
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n\`\`\`\n## Simplest design\n\`\`\``).map((f) => f.kind), ["simplest_design_missing"]);
   assert.deepEqual(lintSimplestDesign("## Objective\n\nNo forecast here."), []);
+  const matrix = "## AC / DoD matrix\n\n| a | b |\n| --- | --- |\n| x | y |";
+  assert.deepEqual(lintSimplestDesign(matrix).map((f) => f.kind), ["simplest_design_missing"]);
+  assert.deepEqual(lintSimplestDesign(`${matrix}\n\n## Simplest design\n\nMinimal approach.`), []);
   assert.deepEqual(lintSimplestDesign(`${forecast}\n\n## Simplest design\n\n`).map((f) => f.kind), ["simplest_design_missing"]);
 });
 

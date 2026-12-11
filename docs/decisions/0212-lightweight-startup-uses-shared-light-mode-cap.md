@@ -6,6 +6,8 @@ Accepted — 2026-10-29 ([issue 2985](https://github.com/mfittko/dev-loops/issue
 
 Amends ADR 0211 (light mode scope uses weighted logic LOC and a non-doc file count). It replaces the 0211 consequence that lightweight startup eligibility still reads raw counts. Every other 0211 decision stays in force.
 
+Amended by [ADR 3783](./3783-logical-decomposition-size-escalation.md): the lightweight eligibility test is `outcome !== "pass"`, and a size-unavailable `escalate` keeps startup ineligible.
+
 ## Context
 
 ADR 0211 moved the gate dispatch light-mode cap to weighted logic LOC and a non-doc file count. Lightweight startup eligibility kept comparing raw line and file counts, so one change could pass one check and fail the other.

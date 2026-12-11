@@ -166,7 +166,7 @@ function titleMarkerAgentRemedy(input) {
 }
 
 // Issue 3105: type the stuck early-surface stop. An unresolved ref gets a fetch remedy;
-// a non-waivable size block needs the operator.
+// a size block (an evidence failure) needs the operator.
 function stuckTyping(input, fetchable) {
   return fetchable
     ? remedyOrOperator(input, (_repo, pr) => ({

@@ -29,7 +29,7 @@ test("the rule names no resolve_size_budget action and no size waiver flag, in t
   for (const surface of [row, paragraph]) {
     assert.doesNotMatch(surface, /resolve_size_budget|--waive-size-budget/u);
   }
-  assert.match(row, /Only a fresh head-pinned approve-merge marker clears it, and no size flag does/u);
+  assert.match(row, /`size_budget_human_approval` merge precondition owns which fresh head-pinned human approvals clear it .*, and no size flag does/u);
 });
 
 test("the escalate wording aligns to the existing runner rule on the rule row, the ADR and the SKILL.md paragraph", () => {

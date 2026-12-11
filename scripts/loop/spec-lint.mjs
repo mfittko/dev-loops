@@ -285,10 +285,10 @@ export function lintSizeForecast(body) {
     .map((line) => ({ kind: "size_forecast_malformed", id: "size-forecast", detail: { line: line.trim() } }));
 }
 
-/** DESIGN-SIMPLEST-FIRST: a grilled body (one with `## Size forecast`) needs a `## Simplest design` section. */
+/** DESIGN-SIMPLEST-FIRST: a grilled body (one with an `## AC / DoD matrix` or a `## Size forecast`) needs a `## Simplest design` section. */
 export function lintSimplestDesign(body) {
   const stripped = stripFencedCode(body);
-  if (extractSection(stripped, "Size forecast") === null || extractSection(stripped, "Simplest design")?.trim()) return [];
+  if ((extractSection(stripped, "AC / DoD matrix") === null && extractSection(stripped, "Size forecast") === null) || extractSection(stripped, "Simplest design")?.trim()) return [];
   return [{ kind: "simplest_design_missing", id: "simplest-design", detail: { reason: "no `## Simplest design` section (minimal approach, rejected alternatives, cost comparison)" } }];
 }
 
