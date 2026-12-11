@@ -7,7 +7,7 @@ import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { test } from "bun:test";
 import { initGitFixture, runNode } from "../_helpers.mjs";
-import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, pullReceiptPath, pullWorkOrder } from "../../scripts/github/_work-order-protocol.mjs";
+import { DISPATCH_POINTER_MAX_BYTES, WORKER_RULE_BLOCK, buildDispatchPointer, pullReceiptPath, pullWorkOrder, renderTemplatePullRead } from "../../scripts/github/_work-order-protocol.mjs";
 import { RULE_REFERENCES } from "../../packages/core/src/loop/coordinator-work-order.mjs";
 import { buildCoordinatorDispatchPayload, renderCoordinatorWorkOrder } from "../../scripts/loop/emit-coordinator-work-order.mjs";
 import { workOrderDigest } from "../../packages/core/src/loop/work-order-digest.mjs";
@@ -32,6 +32,8 @@ async function withDirs(fn) {
     await rm(dir, { recursive: true, force: true });
   }
 }
+// Each execution of a unit has its own order file: the bound template pull line names its identity (ADR 2482).
+const orderFile = ({ planPath, executionIdentity }) => path.join(path.dirname(planPath), `order-${executionIdentity}.md`);
 const emit = async ({ input, tmp, dir }, harness, entry, extra = []) => {
   const result = await runNode(script, ["--input", input, "--repo", "o/r", "--harness", harness, "--entry", entry, "--tmp-root", tmp, ...extra], { cwd: dir });
   return { result, out: JSON.parse(result.stdout) };
@@ -88,7 +90,12 @@ test("tracker-local startup survives canonical coordinator emission for every ha
         assert.equal(workOrder.handoff.target.kind, "local_phase");
         assert.equal(workOrder.handoff.target.phase, `issue-${issue}`);
         assert.equal(workOrder.handoff.nextAction, bundle.nextAction);
-        assert.deepEqual(workOrder.handoff.requiredReads, bundle.requiredReads ?? []);
+        // The context pins each read (A4): kind, path, sha256 and bytes of the emitting toolchain's file.
+        assert.deepEqual(workOrder.handoff.requiredReads.map((read) => read.path), bundle.requiredReads ?? []);
+        for (const read of workOrder.handoff.requiredReads) {
+          const bytes = await readFile(path.resolve(read.path));
+          assert.deepEqual(read, { kind: "handoff-read", path: read.path, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true });
+        }
         assert.equal(out.dispatchPrompt, buildDispatchPointer({ ...out, tmpRoot: ctx.tmp }));
         assert.equal(await readFile(ctx.input, "utf8"), startup);
       }
@@ -170,9 +177,10 @@ test("Codex bootstrap pins emitting source bytes and keeps canonical authority a
     assert.equal(typeof bootstrap.cwd.branch, "string");
     assert.match(bootstrap.instructions.join("\n"), /shasum.*hash.*fully read.*requiredReads.*actual cwd.*stop/s);
     // Main/base and candidate renderers must agree: native spawn inherits the parent's cwd.
-    const originalRenderer = (workOrder) => `# Coordinator work order (ADR 0106)\n\nTreat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.\n\n${WORKER_RULE_BLOCK}\n\n\`\`\`json\n${JSON.stringify(workOrder, null, 2)}\n\`\`\`\n`;
+    const originalRenderer = (workOrder, executionIdentity) => `# Coordinator work order (ADR 0106)\n\n${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.\n\n${WORKER_RULE_BLOCK}\n\n\`\`\`json\n${JSON.stringify(workOrder, null, 2)}\n\`\`\`\n`;
     assert.equal(originalRenderer(plan.workOrder), renderCoordinatorWorkOrder(plan.workOrder));
-    assert.equal(await readFile(path.join(path.dirname(codex.planPath), "order.md"), "utf8"), originalRenderer(plan.workOrder));
+    assert.equal(await readFile(orderFile(codex), "utf8"), originalRenderer(plan.workOrder, codex.executionIdentity));
+    assert.ok(originalRenderer(plan.workOrder, codex.executionIdentity).includes(`scripts/github/pull-work-order.mjs --role coordinator ${codex.executionIdentity}\``), "the first required read is the bound template pull line");
   });
 });
 
@@ -226,7 +234,8 @@ test("Codex contract-only changes get a new reference and preserve the original 
     for (const relative of ["scripts/_core-helpers.mjs", "scripts/lib", "scripts/github", "scripts/loop/_repo-root-resolver.mjs", "scripts/loop/build-handoff-envelope.mjs", "node_modules"]) {
       await symlink(path.resolve(relative), path.join(toolchain, relative));
     }
-    for (const relative of ["agents/dev-loop.agent.md", "skills/docs/copilot-loop-operations.md", "skills/docs/main-agent-contract.md"]) {
+    // The fourth file is the handoff read the context pins from the emitting toolchain.
+    for (const relative of ["agents/dev-loop.agent.md", "skills/docs/copilot-loop-operations.md", "skills/docs/main-agent-contract.md", "skills/docs/public-dev-loop-contract.md"]) {
       await mkdir(path.dirname(path.join(toolchain, relative)), { recursive: true });
       await copyFile(path.resolve(relative), path.join(toolchain, relative));
     }
@@ -236,7 +245,7 @@ test("Codex contract-only changes get a new reference and preserve the original 
     const first = JSON.parse(firstResult.stdout);
     const originalPlan = await readFile(first.planPath, "utf8");
     const plan = JSON.parse(originalPlan);
-    const originalOrder = await readFile(plan.promptPath, "utf8");
+    const originalOrder = await readFile(orderFile(first), "utf8");
     const contract = plan.workOrder.codexBootstrap.contracts[0];
     await writeFile(contract.absolutePath, `${await readFile(contract.absolutePath, "utf8")}\nChanged bootstrap contract.\n`);
     const changedDigest = createHash("sha256").update(await readFile(contract.absolutePath)).digest("hex");
@@ -248,12 +257,12 @@ test("Codex contract-only changes get a new reference and preserve the original 
     assert.notEqual(second.planPath, first.planPath);
     assert.equal(JSON.parse(await readFile(second.planPath, "utf8")).workOrder.codexBootstrap.contracts[0].digest, changedDigest);
     assert.equal(await readFile(first.planPath, "utf8"), originalPlan);
-    assert.equal(await readFile(plan.promptPath, "utf8"), originalOrder);
+    assert.equal(await readFile(orderFile(first), "utf8"), originalOrder);
     assert.equal((await pullWorkOrder({ ref: first.workOrderRef, digest: first.workOrderDigest, execution: first.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir })).workOrderText, originalOrder);
     // Changing the materialized pin to bless different bytes cannot reuse the old semantic authority.
     plan.workOrder.codexBootstrap.contracts[0].digest = changedDigest;
     await writeFile(first.planPath, JSON.stringify(plan));
-    await writeFile(plan.promptPath, renderCoordinatorWorkOrder(plan.workOrder));
+    await writeFile(orderFile(first), renderCoordinatorWorkOrder(plan.workOrder, first.executionIdentity));
     await assert.rejects(pullWorkOrder({ ref: first.workOrderRef, digest: first.workOrderDigest, execution: first.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir }), { refusal: "semantic_identity_mismatch" });
   });
 });
@@ -297,7 +306,7 @@ test("C6a a coordinator pull prints the exact materialized order, writes a recei
     const out = (await emit(ctx, "claude", "queue")).out;
     const pull = { ref: out.workOrderRef, digest: out.workOrderDigest, execution: out.executionIdentity, tmpRoots: [ctx.tmp], receiptTmpRoot: ctx.dir };
     const { workOrderText, receiptPath } = await pullWorkOrder(pull);
-    assert.equal(workOrderText, await readFile(path.join(path.dirname(out.planPath), "order.md"), "utf8"));
+    assert.equal(workOrderText, await readFile(orderFile(out), "utf8"));
     assert.match(workOrderText, /"nextAction": "Normalize the issue"/);
     assert.equal(receiptPath, pullReceiptPath(ctx.dir, out.workOrderRef));
     assert.equal(JSON.parse(readFileSync(receiptPath, "utf8")).role, "coordinator");
@@ -312,7 +321,7 @@ test("C6a the pull-work-order CLI registers the coordinator role and prints the 
     const out = (await emit(ctx, "claude", "queue")).out;
     const pull = await runNode(path.resolve("scripts/github/pull-work-order.mjs"), [out.executionIdentity, "--tmp-root", ctx.tmp], { cwd: ctx.dir });
     assert.equal(pull.code, 0, pull.stderr);
-    assert.equal(pull.stdout, await readFile(path.join(path.dirname(out.planPath), "order.md"), "utf8"));
+    assert.equal(pull.stdout, await readFile(orderFile(out), "utf8"));
   });
 });
 
@@ -365,7 +374,7 @@ test("C6a the exact Codex alias pointer pulls its order with no --tmp-root added
     assert.equal(command.includes("--tmp-root"), false);
     const pull = await runNode(path.resolve(command[0]), command.slice(1), { cwd: ctx.dir });
     assert.equal(pull.code, 0, pull.stderr);
-    assert.equal(pull.stdout, await readFile(path.join(path.dirname(out.planPath), "order.md"), "utf8"));
+    assert.equal(pull.stdout, await readFile(orderFile(out), "utf8"));
   });
 });
 

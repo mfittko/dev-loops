@@ -73,6 +73,9 @@ export async function writeVerdictAfterPull(filePath, bytes) {
 export async function deliverJudge(root, sources) {
   const plan = await emitJudgeWorkOrder(sources);
   const receiptTmpRoot = path.join(root, "tmp");
-  await pullWorkOrder({ ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [receiptTmpRoot], receiptTmpRoot });
+  const pull = { ref: plan.workOrderRef, digest: plan.workOrderDigest, execution: plan.executionIdentity, cwd: root, tmpRoots: [receiptTmpRoot], receiptTmpRoot };
+  await pullWorkOrder(pull);
+  // Acceptance needs the template receipt of the bound template pull too (ADR 2482).
+  await pullWorkOrder({ ...pull, templateRole: "judge" });
   return { plan, receiptTmpRoot };
 }

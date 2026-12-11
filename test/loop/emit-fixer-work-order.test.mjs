@@ -66,11 +66,21 @@ const pullLine = (identity) => /`([^`]+)`/.exec(buildDispatchPointer(identity))[
 const pull = (unit, cwd, over = {}) => {
   const identity = { workOrderRef: unit.workOrderRef, executionIdentity: over.execution ?? unit.executionIdentity };
   assert.equal(bash(cwd, pullLine(identity), over.agentId ?? AGENT), "allow");
-  return spawnSync("node", [PULL, identity.executionIdentity], { cwd, encoding: "utf8", env: gitFreeEnv() });
+  const result = spawnSync("node", [PULL, identity.executionIdentity], { cwd, encoding: "utf8", env: gitFreeEnv() });
+  // A pulled context is accepted only with its template receipt (ADR 2482), so a successful pull also pulls the bound template.
+  if (result.status === 0) {
+    assert.equal(bash(cwd, `dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${identity.executionIdentity}`, over.agentId ?? AGENT), "allow");
+    spawnSync("node", [PULL, "--role", "fixer", identity.executionIdentity], { cwd, encoding: "utf8", env: gitFreeEnv() });
+  }
+  return result;
 };
 // The same pull script `main` without the Bash-gate grant and the process boundary, for cases that need a pulled
 // receipt or a pull outcome but do not prove the grant or the spawned pull line. The result has the shape of `pull`.
-const pullLocal = (unit, cwd) => runMain(pullMain, [unit.executionIdentity], { cwd });
+const pullLocal = async (unit, cwd) => {
+  const result = await runMain(pullMain, [unit.executionIdentity], { cwd });
+  if (result.status === 0) await runMain(pullMain, ["--role", "fixer", unit.executionIdentity], { cwd });
+  return result;
+};
 let clock = 1_790_000_000_000;
 const nextExecution = () => `f${clock++}-0000abcd`;
 
@@ -754,6 +764,7 @@ test("custom-root capture authenticates the canonical receipt and preserves the 
     const old = await emit({ phase: "full", tmpRoot: custom });
     const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
     assert.equal(pulled.status, 0, pulled.stderr);
+    assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
     const receipt = pullReceiptPath(tmp, old.workOrderRef);
     const original = await readFile(receipt);
     const active = await readFile(old.planPath);
@@ -786,6 +797,7 @@ for (const alias of ["tmp", "var"]) test.skipIf(process.platform !== "darwin")(`
       const old = await emit({ phase: "full", tmpRoot: custom });
       const pulled = spawnSync("node", [PULL, old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() });
       assert.equal(pulled.status, 0, pulled.stderr);
+      assert.equal(spawnSync("node", [PULL, "--role", "fixer", old.executionIdentity, "--tmp-root", custom], { cwd: wt, encoding: "utf8", env: gitFreeEnv() }).status, 0);
       const preserved = [old.planPath, old.promptPath, pullReceiptPath(path.join(root, "tmp"), old.workOrderRef), executionIndexPath(custom, old.executionIdentity)];
       const before = await Promise.all(preserved.map((file) => readFile(file)));
       assert.equal(JSON.parse(before[2]).subject.planPath, old.planPath);
@@ -1410,7 +1422,7 @@ async function sealBaselineUnit(unit, root, render = renderWorkOrder) {
   }
   unit.workOrderRef = `fixer:${REPO}#${PR}:${unit.workOrder.headSha}:${unit.executionIdentity}`;
   unit.workOrderDigest = workOrderDigest(unit.workOrder);
-  const text = render(unit.workOrder);
+  const text = render(unit.workOrder, unit.executionIdentity);
   unit.materializationHash = materializationHash(text);
   await writeFile(unit.promptPath, text);
   await writeFile(unit.planPath, JSON.stringify(unit));
@@ -1682,6 +1694,8 @@ test("F5: a grant binds to the agent_id that ran the pull; a replacement re-pull
     const text = await readFile(unit.promptPath, "utf8");
     await writeFile(unit.promptPath, `${text}tampered\n`);
     assert.equal(refusal(pull(unit, wt, { agentId: "agent-c" })), "local_materialization_integrity_failure");
+    // The template pull of agent-c binds its template marker (the stored template receipt of the earlier execution still stands).
+    assert.equal(bash(wt, `dev-loops-run scripts/github/pull-work-order.mjs --role fixer ${unit.executionIdentity}`, "agent-c"), "allow");
     assert.equal(hook(wt, target, "agent-c"), "deny", "a refused pull obtains no grant from an older receipt");
     await rm(unit.promptPath);
     assert.equal(hook(wt, target, "agent-c"), "deny", "a missing materialization grants nothing");
@@ -2091,7 +2105,7 @@ test("operator focus: round and a per-item decision render next to the act item 
     assert.deepEqual(plan.workOrder.operatorFocus, { round: "Round 8: keep the churn rule", items: [{ fingerprint: ACT_REF, decision: "Use remedy B: guard the deref in the caller", summary: "null deref" }] });
     const absent = await readFile(plain.promptPath, "utf8");
     assert.ok(!absent.includes("Operator focus") && !("operatorFocus" in plain.workOrder));
-    assert.equal(absent, renderWorkOrder(plain.workOrder));
+    assert.equal(absent, renderWorkOrder(plain.workOrder, plain.executionIdentity));
     assert.match(absent, /\n\n## Required reads\n/);
     assert.ok(!absent.includes("\n\n\n## Required reads"));
     assert.equal(renderOperatorFocusSection(null), "");
@@ -2203,7 +2217,7 @@ test("issue 2787 C11: --ci-file emits a ci-failure order that names the failing 
     assert.equal(workOrder.source, "ci-failure");
     assert.deepEqual(workOrder.requiredReads.map((read) => read.kind), ["ci-failure"]);
     const text = await readFile(unit.promptPath, "utf8");
-    assert.equal(text, renderWorkOrder(workOrder));
+    assert.equal(text, renderWorkOrder(workOrder, unit.executionIdentity));
     assert.match(text, /"build \(24\)"/);
     assert.match(text, /"lint \\"x\\""/);
     assert.match(text, /git ls-remote origin/);
@@ -2441,7 +2455,7 @@ for (const route of ["ACT", "THREAD"]) {
       assert.equal(unit.workOrder.requiredReads.filter((read) => read.kind === (route === "ACT" ? "act-list" : "threads")).length, 1);
       assert.equal(JSON.parse(await readFile(unit.planPath)).workOrderRef, unit.workOrderRef);
       assert.deepEqual(await readFile(path.join(path.dirname(unit.planPath), old.executionIdentity, "original-fixer-emit-plan.json")), oldPlan);
-      assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder));
+      assert.equal(await readFile(unit.promptPath, "utf8"), renderWorkOrder(unit.workOrder, unit.executionIdentity));
       assert.ok(renderWorkOrder(unit.workOrder).includes(POLICY_HOOK_DENIAL_SPLIT), "the delivery-only task carries the shared denial split");
       assert.ok(renderWorkOrder(unit.workOrder).includes(WORKER_RULE_BLOCK), "the delivery-only order carries the worker rule block");
       assert.equal(unit.joinRef, unit.workOrder.outputRefs[0]);

@@ -1,0 +1,291 @@
+// ADR 2482, slice S1 (the contract step). One shared test iterates every registered work-order role: the role emits a
+// context that pins its role template, the context pull and the bound template pull run the exact lines the emitter wrote,
+// and acceptance (verifyPullReceipt) needs both receipts. Rows A1 to A7, A10 and A11 and row E5 of the issue.
+import assert from "node:assert/strict";
+import { execFileSync, spawnSync } from "node:child_process";
+import { existsSync, readFileSync } from "node:fs";
+import { mkdir, mkdtemp, readFile, readdir, realpath, rm, writeFile } from "node:fs/promises";
+import os from "node:os";
+import path from "node:path";
+import { test } from "bun:test";
+import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
+import {
+  DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
+} from "../../scripts/github/_work-order-protocol.mjs";
+import { buildSourceTemplate, pinRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
+import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
+import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
+import { gitEnvNoDirOverrides } from "../../scripts/loop/_repo-root-resolver.mjs";
+import { ensureTrustConfigCheckout, initGitFixture } from "../_helpers.mjs";
+import { seedJudgeSources } from "../loop/_judge-delivery-fixture.mjs";
+
+const REPO_ROOT = path.resolve(import.meta.dirname, "../..");
+const PULL = path.join(REPO_ROOT, "scripts/github/pull-work-order.mjs");
+const run = (script, args, cwd) => {
+  ensureTrustConfigCheckout(cwd, script);
+  return spawnSync("node", [script, ...args], { cwd, encoding: "utf8" });
+};
+const withRoot = async (fn) => {
+  const root = await realpath(await mkdtemp(path.join(os.tmpdir(), "dev-loops-role-template-")));
+  try { return await fn(root); } finally { await rm(root, { recursive: true, force: true }); }
+};
+
+// One emitter fixture per registered role. Each returns the emitted unit { workOrderRef, workOrderDigest, executionIdentity,
+// dispatchPrompt, workOrder }; `variant` changes the target (the pull request, the head) so two executions differ.
+const emitters = {
+  async review(root, variant = 0) {
+    const pr = 7 + variant, head = String(variant + 1).repeat(40).slice(0, 40), gate = "pre_approval_gate";
+    const evidence = `## Validation results at this head\n  ${root}/tmp/validation.json\n`;
+    const dir = path.join(root, "tmp", "gate-context", "o-r", `pr-${pr}`);
+    await mkdir(dir, { recursive: true });
+    await writeFile(path.join(root, ".devloops"), "version: 1\ngates:\n  preApproval:\n    angles:\n      - name: coverage\n        persona: review\n        prompt: Review the coverage angle.\n", "utf8");
+    await writeFile(path.join(dir, `${gate}-${head}.briefing-prefix.txt`), `## Invariant prefix\nfindings: ${root}/tmp/gate-reviews\n`, "utf8");
+    await writeFile(path.join(dir, `${gate}-${head}.briefing-volatile.txt`), "# volatile tail\n", "utf8");
+    await writeFile(path.join(dir, `${gate}-${head}.json`), JSON.stringify({ fanout: { groups: [{ name: "coverage", angles: ["coverage"] }] }, requiredReads: [
+      { kind: "evidence", path: "tmp/evidence.md", sha256: materializationHash(evidence), bytes: evidence.length, required: true },
+    ] }), "utf8");
+    const emitted = run(path.join(REPO_ROOT, "scripts/github/emit-fanout-dispatch.mjs"), ["--repo", "o/r", "--pr", String(pr), "--gate", gate, "--head-sha", head], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    return JSON.parse(emitted.stdout).units[0];
+  },
+  async judge(root, variant = 0) {
+    return emitJudgeWorkOrder(await seedJudgeSources(root, { pr: 7 + variant, headSha: String(variant + 4).repeat(40).slice(0, 40) }));
+  },
+  async fixer(root, variant = 0) {
+    initGitFixture(root, { branch: "issue-1" });
+    const head = execFileSync("git", ["-C", root, "rev-parse", "HEAD"], { env: gitEnvNoDirOverrides(), encoding: "utf8" }).trim();
+    const pr = 7 + variant;
+    await mkdir(path.join(root, "tmp"), { recursive: true });
+    const threadsFile = path.join(root, "tmp", "threads.json");
+    await writeFile(threadsFile, JSON.stringify({ ok: true, source: { type: "github", repo: "o/r", pr }, threads: [{ threadId: "PRRT_T1", bodies: ["fix"] }] }));
+    return emitFixerWorkOrder({ repo: "o/r", pr, headSha: head, phase: "full", threadsFile, cwd: root, fetchPr: async () => ({ headRefName: "issue-1", headRefOid: head }) });
+  },
+  async coordinator(root, variant = 0) {
+    initGitFixture(root, { branch: "main" });
+    const input = path.join(root, "resolver.json");
+    await writeFile(input, JSON.stringify({ ok: true, bundle: {
+      bundleKind: "resolved", activeArtifact: { kind: "issue", issue: 42 + variant, pr: null, branch: null, phase: null }, selectedStrategy: "issue_intake",
+      executionMode: "bounded_handoff", nextAction: "Normalize the issue", requiredReads: ["skills/docs/public-dev-loop-contract.md"], routeKind: "route", selectedGate: "issue_intake",
+    } }));
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--input", input, "--repo", "o/r", "--harness", "claude", "--entry", "queue", "--tmp-root", path.join(root, "tmp")], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const out = JSON.parse(emitted.stdout);
+    return { ...out, workOrder: JSON.parse(readFileSync(out.planPath, "utf8")).workOrder };
+  },
+};
+
+// The line `## First required read` names (ADR 2482), as an argument list for the pull script.
+const firstReadLine = (context) => {
+  const lines = [...context.matchAll(/## First required read\n\nBefore any other read or step, run `([^`]+)` once and follow the role template/g)];
+  assert.equal(lines.length, 1, "the context names its bound template pull line once");
+  return lines[0][1];
+};
+const argsOf = (line) => line.split("scripts/github/pull-work-order.mjs ")[1].split(" ");
+const receiptRoot = (root) => path.join(root, "tmp");
+const refusalOf = (result) => (assert.equal(result.status, 1, result.stderr), JSON.parse(result.stdout));
+
+test("the fixtures cover exactly the registered roles", () => {
+  assert.deepEqual([...WORK_ORDER_ROLES.keys()].sort(), Object.keys(emitters).sort());
+});
+
+for (const role of Object.keys(emitters)) {
+  test(`${role}: emits a context pinning its template; the exact context and template lines pull; acceptance needs both receipts (A1, A3, A5, A7, E5)`, async () => {
+    await withRoot(async (root) => {
+      const unit = await emitters[role](root);
+      const pin = unit.workOrder.roleTemplate;
+      assert.deepEqual({ role: pin.role, digestShape: /^sha256:[0-9a-f]{64}$/.test(pin.digest), absolute: path.isAbsolute(pin.path) }, { role, digestShape: true, absolute: true });
+      assert.equal(unit.workOrderDigest.startsWith("sha256:"), true);
+      const query = { receiptTmpRoot: receiptRoot(root), role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, executionIdentity: unit.executionIdentity };
+
+      // The context pull: the exact line of the dispatch pointer. It prints no template section.
+      const pointerArgs = unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" ");
+      const context = run(PULL, pointerArgs, root);
+      assert.equal(context.status, 0, context.stdout + context.stderr);
+      assert.equal(context.stdout.includes(`# ${role} role template`), false);
+      assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing", "a crash between the two pulls leaves a named outcome");
+      assert.match((await verifyPullReceipt(query)).recovery, new RegExp(`pull-work-order\\.mjs --role ${role} ${unit.executionIdentity}`));
+
+      // The context's first required read is the bound template pull line; it runs exactly as written.
+      const line = firstReadLine(context.stdout);
+      assert.match(line, new RegExp(`^dev-loops-run(?: --repo-root /\\S+)? scripts/github/pull-work-order\\.mjs --role ${role} ${unit.executionIdentity}$`));
+      const template = run(PULL, argsOf(line), root);
+      assert.equal(template.status, 0, template.stdout + template.stderr);
+      assert.ok(template.stdout.startsWith(`# ${role} role template\n`));
+      assert.equal(template.stdout.includes("## First required read"), false, "the template pull prints no context field");
+      assert.equal(template.stdout.includes('"workOrderDigest"'), false);
+      const stored = await readFile(pin.path, "utf8");
+      assert.equal(materializationHash(stored), pin.digest);
+      const templateReceipt = JSON.parse(await readFile(templateReceiptPath(receiptRoot(root), unit.workOrderRef), "utf8"));
+      assert.deepEqual({ ...templateReceipt, pulledAt: undefined }, { executionIdentity: unit.executionIdentity, role, workOrderRef: unit.workOrderRef, workOrderDigest: unit.workOrderDigest, templateDigest: pin.digest, pulledAt: undefined });
+      assert.equal((await verifyPullReceipt(query)).ok, true);
+
+      // A template receipt of another digest is refused (A7).
+      const receiptFile = templateReceiptPath(receiptRoot(root), unit.workOrderRef);
+      await writeFile(receiptFile, JSON.stringify({ ...templateReceipt, templateDigest: `sha256:${"0".repeat(64)}` }));
+      const mismatch = await verifyPullReceipt(query);
+      assert.deepEqual({ reason: mismatch.reason, recovery: typeof mismatch.recovery }, { reason: "template_receipt_mismatch", recovery: "string" });
+      await writeFile(receiptFile, JSON.stringify(templateReceipt));
+
+      // E5: a context receipt that pins no template is refused at acceptance.
+      const contextReceiptFile = pullReceiptPath(receiptRoot(root), unit.workOrderRef);
+      const contextReceipt = JSON.parse(await readFile(contextReceiptFile, "utf8"));
+      assert.equal(contextReceipt.templateDigest, pin.digest);
+      const { templateDigest, ...unpinned } = contextReceipt;
+      await writeFile(contextReceiptFile, JSON.stringify(unpinned));
+      const refused = await verifyPullReceipt(query);
+      assert.deepEqual({ reason: refused.reason, recovery: /re-emit the context/.test(refused.recovery) }, { reason: "template_not_pinned", recovery: true });
+      await writeFile(contextReceiptFile, JSON.stringify(contextReceipt));
+
+      // A3: the lookup form from an empty directory prints every section with the digest and writes no receipt.
+      await withRoot(async (empty) => {
+        const lookup = run(PULL, ["--role", role], empty);
+        assert.equal(lookup.status, 0, lookup.stdout + lookup.stderr);
+        assert.ok(lookup.stdout.startsWith(`digest: ${pin.digest}\n\n# ${role} role template\n`));
+        assert.deepEqual(await readdir(empty), [], "the lookup writes nothing");
+        assert.equal(lookup.stdout.slice(`digest: ${pin.digest}\n\n`.length), stored, "the lookup prints the bytes the emitter stored");
+      });
+
+      // A role other than the identity's refuses.
+      const other = Object.values(IDENTITY_ROLES).find((candidate) => candidate !== role);
+      assert.equal(refusalOf(run(PULL, ["--role", other, unit.executionIdentity], root)).refusal, "dispatch_identity_mismatch");
+    });
+  });
+
+  test(`${role}: two executions at one revision name one template and pull byte-identical text; a stored template that changed refuses (A2, A6, A11)`, async () => {
+    await withRoot(async (rootA) => withRoot(async (rootB) => {
+      const [a, b] = [await emitters[role](rootA, 0), await emitters[role](rootB, 1)];
+      assert.notEqual(a.workOrderRef, b.workOrderRef);
+      assert.notEqual(a.executionIdentity, b.executionIdentity);
+      assert.equal(a.workOrder.roleTemplate.digest, b.workOrder.roleTemplate.digest);
+      assert.notEqual(a.workOrder.roleTemplate.path, b.workOrder.roleTemplate.path, "each checkout stores its own copy of the same bytes");
+      assert.equal(await readFile(a.workOrder.roleTemplate.path, "utf8"), await readFile(b.workOrder.roleTemplate.path, "utf8"));
+      const text = [];
+      for (const [root, unit] of [[rootA, a], [rootB, b]]) {
+        const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
+        assert.equal(context.status, 0, context.stdout + context.stderr);
+        const pulled = run(PULL, argsOf(firstReadLine(context.stdout)), root);
+        assert.equal(pulled.status, 0, pulled.stdout + pulled.stderr);
+        text.push(pulled.stdout);
+      }
+      assert.equal(text[0], text[1]);
+
+      // A6: change the stored template after the first pull; the pull refuses, prints no template and keeps the earlier receipt.
+      const pin = b.workOrder.roleTemplate;
+      const before = await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef), "utf8");
+      await writeFile(pin.path, `${await readFile(pin.path, "utf8")}tampered\n`);
+      const changed = run(PULL, ["--role", role, b.executionIdentity], rootB);
+      const body = refusalOf(changed);
+      assert.deepEqual({ refusal: body.refusal, recovery: /re-emit the context/.test(body.recovery) }, { refusal: "local_materialization_integrity_failure", recovery: true });
+      assert.equal(changed.stdout.includes(`# ${role} role template`), false, "the refusal prints no template bytes");
+      assert.equal(await readFile(templateReceiptPath(receiptRoot(rootB), b.workOrderRef), "utf8"), before);
+      await rm(pin.path);
+      assert.equal(refusalOf(run(PULL, ["--role", role, b.executionIdentity], rootB)).refusal, "local_materialization_integrity_failure");
+    }));
+  });
+}
+
+test("a context without an index entry, or an index entry without a context, refuses with a named recovery (A11)", async () => {
+  await withRoot(async (root) => {
+    const plan = await emitters.judge(root);
+    const unknown = refusalOf(run(PULL, ["j1-deadbeef"], root));
+    assert.deepEqual({ refusal: unknown.refusal, recovery: /re-emit the context/.test(unknown.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
+    await rm(plan.planPath);
+    const noContext = refusalOf(run(PULL, [plan.executionIdentity], root));
+    assert.deepEqual({ refusal: noContext.refusal, recovery: /re-emit the context/.test(noContext.recovery) }, { refusal: "dispatch_reference_mismatch", recovery: true });
+    assert.equal((await verifyPullReceipt({ receiptTmpRoot: receiptRoot(root), role: "judge", ...plan })).reason, "receipt_missing");
+    assert.match((await verifyPullReceipt({ receiptTmpRoot: receiptRoot(root), role: "judge", ...plan })).recovery, /pull-work-order\.mjs j\d+-[0-9a-f]{8}/);
+  });
+});
+
+test("the same inputs rebuild the same pin and the same stored file; a keyed pin names the same template bytes (A11, A5)", async () => {
+  await withRoot(async (root) => {
+    const first = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
+    const again = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:gate-fix"], rooted: false });
+    assert.deepEqual(first, again);
+    assert.deepEqual(await readdir(path.join(root, "tmp", "role-templates")), [path.basename(first.path)]);
+    const keyed = await pinRoleTemplate({ role: "fixer", tmpRoot: path.join(root, "tmp"), keys: ["mode:completion-only"], rooted: false });
+    assert.deepEqual({ path: keyed.path, digest: keyed.digest }, { path: first.path, digest: first.digest });
+    await assert.rejects(pinRoleTemplate({ role: "refiner", tmpRoot: path.join(root, "tmp") }), { refusal: "role_template_missing" });
+  });
+});
+
+test("a mode key selects exactly its keyed section; a section without a key always prints (A5)", () => {
+  const built = roleTemplateBuilder("fixer")();
+  assert.equal(built.ok, true);
+  const modes = ["gate-fix", "ci-failure", "review-body", "completion-only"];
+  const titles = { "gate-fix": "## Mode: gate fix", "ci-failure": "## Mode: CI failure", "review-body": "## Mode: review body", "completion-only": "## Mode: completion only" };
+  for (const mode of modes) {
+    const printed = filterTemplateSections(built.text, [`mode:${mode}`]);
+    assert.deepEqual(modes.filter((other) => printed.includes(titles[other])), [mode]);
+    assert.ok(printed.includes("## Procedure"), "an unkeyed section always prints");
+  }
+  assert.deepEqual(modes.filter((mode) => filterTemplateSections(built.text, []).includes(titles[mode])), []);
+  assert.deepEqual(modes.filter((mode) => built.text.includes(titles[mode])), modes, "the stored and looked-up template holds every section");
+});
+
+test("a template holds no run value; a changed source or rule text changes its digest and a changed checkout root does not (A2)", async () => {
+  for (const role of Object.keys(emitters)) {
+    const { text } = roleTemplateBuilder(role)();
+    assert.doesNotMatch(text, /(?:^|[\s`"'(])\/(?:Users|home|private|var|tmp|opt|usr|etc|mnt|Volumes)\//m, `${role}: no absolute path`);
+    assert.doesNotMatch(text, /\b[0-9a-f]{40}\b|\b[0-9a-f]{64}\b/, `${role}: no SHA`);
+    assert.doesNotMatch(text, /(?:#|\bpr-|\bissue-|\bPR |\bissue )\d+/i, `${role}: no PR or issue number`);
+    assert.doesNotMatch(text, /refs\/heads\//, `${role}: no branch name`);
+  }
+  const build = async (root, { source = "Review the angles of the context.", rule = "the first text" } = {}) => {
+    await mkdir(path.join(root, "skills/docs"), { recursive: true });
+    await mkdir(path.join(root, "agents/templates"), { recursive: true });
+    await writeFile(path.join(root, "skills/docs/rules.md"), [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), `<!-- rule: TEST-ROLE-RULE-ONE -->\n\`TEST-ROLE-RULE-ONE\`: ${rule}.\n`].join("\n"));
+    await writeFile(path.join(root, "agents/templates/review.md"), `## Procedure\n\n${source} Apply \`TEST-ROLE-RULE-ONE\`.\n`);
+    const built = buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
+    assert.equal(built.ok, true, JSON.stringify(built));
+    return materializationHash(built.text);
+  };
+  await withRoot(async (one) => withRoot(async (two) => withRoot(async (three) => withRoot(async (four) => {
+    const base = await build(one);
+    assert.equal(await build(two), base, "another checkout root, the same bytes");
+    assert.notEqual(await build(three, { source: "Review the angles and the head." }), base, "a changed source");
+    assert.notEqual(await build(four, { rule: "the second text" }), base, "a changed rule text");
+    const built = buildSourceTemplate("review", { docsDir: path.join(one, "skills/docs") });
+    assert.ok(built.text.includes("### TEST-ROLE-RULE-ONE") && built.text.includes("the first text"), "the full text of a named rule is inlined");
+  }))));
+});
+
+test("one adapter table serves claude, pi and codex for every role with an agent definition; any other pair refuses with unsupported_adapter (A10)", () => {
+  const pointer = "pointer";
+  for (const [prefix, role] of Object.entries(IDENTITY_ROLES)) {
+    for (const harness of DISPATCH_HARNESSES) {
+      const executionIdentity = `${prefix}123-abcdef12`;
+      if (!["review", "judge", "fixer", "coordinator"].includes(role)) {
+        assert.throws(() => buildDispatchPayload({ role, harness, prompt: pointer, executionIdentity }), { refusal: "unsupported_adapter" }, `${role} ${harness}`);
+        continue;
+      }
+      const payload = buildDispatchPayload({ role, harness, prompt: pointer, cwd: REPO_ROOT, executionIdentity });
+      const agent = role === "coordinator" ? "dev-loop" : role;
+      assert.deepEqual(payload, harness === "claude" ? { subagent_type: agent, description: `${role} work order`, prompt: pointer }
+        : harness === "pi" ? { agent, task: pointer } : { task_name: `${role}_${prefix}123_abcdef12`, message: pointer, fork_turns: "none" });
+      // The asserted payload carries the real pointer of the identity, and any other payload refuses.
+      const identity = { workOrderRef: `${role}:x`, executionIdentity };
+      const exact = buildDispatchPayload({ role, harness, prompt: buildDispatchPointer(identity), cwd: REPO_ROOT, executionIdentity });
+      assertDispatchPayload({ role, harness, payload: exact, identity, cwd: REPO_ROOT, rooted: false });
+      assert.throws(() => assertDispatchPayload({ role, harness, payload, identity, cwd: REPO_ROOT, rooted: false }), { refusal: "dispatch_payload_mismatch" });
+      if (harness === "codex") {
+        // The Codex identity pattern derives from the role's prefix: another role's prefix, spaces and a trailing newline refuse.
+        for (const bad of [`${prefix === "f" ? "c" : "f"}123-abcdef12`, `${executionIdentity}\n`, ` ${executionIdentity}`, `${prefix}123-ABCDEF12`]) {
+          assert.throws(() => buildDispatchPayload({ role, harness, prompt: pointer, executionIdentity: bad }), { refusal: "invalid_execution_identity" }, bad);
+        }
+      }
+    }
+    assert.throws(() => buildDispatchPayload({ role, harness: "bogus", prompt: pointer, executionIdentity: `${prefix}123-abcdef12` }), { refusal: "unsupported_adapter" });
+  }
+});
+
+test("the installed package ships the role template sources, and no emitter outside the shared protocol owns an adapter table, a pointer or a receipt (A1, A10)", () => {
+  const manifest = JSON.parse(readFileSync(path.join(REPO_ROOT, "package.json"), "utf8"));
+  assert.ok(manifest.files.includes("agents/"));
+  for (const role of Object.keys(emitters)) assert.ok(existsSync(path.join(REPO_ROOT, "agents/templates", `${role}.md`)), role);
+  for (const file of ["scripts/github/emit-fanout-dispatch.mjs", "scripts/loop/emit-judge-work-order.mjs", "scripts/loop/emit-fixer-work-order.mjs", "scripts/loop/emit-coordinator-work-order.mjs"]) {
+    const source = readFileSync(path.join(REPO_ROOT, file), "utf8");
+    assert.doesNotMatch(source, /DISPATCH_ADAPTERS|buildDispatchPointer\(|\bpullReceiptPath\b|\btemplateReceiptPath\b|subagent_type:|AgentType\(/, file);
+  }
+});

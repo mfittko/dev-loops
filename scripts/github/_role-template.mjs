@@ -8,7 +8,11 @@
  * form of `pull-work-order.mjs --role <role>` runs it from the checkout it runs in.
  */
 import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { extractRuleDefinitions } from "../docs/validate-rule-ownership.mjs";
+import { TEMPLATE_WORKER_RULES, WorkOrderRefusal, materializationHash, pointerRoot } from "./_work-order-protocol.mjs";
 
 const RULE_ID_PATTERN = /\b[A-Z][A-Z0-9]*(?:-[A-Z0-9]+){2,}\b/g;
 
@@ -29,16 +33,17 @@ function markedRuleIds(docsDir) {
 /**
  * Build one template. `render(dir)` returns the text for the docs directory `dir`. `subject`, `artifact`,
  * `source` and `rerun` only word the refusals ("The <subject> contract is missing", "The <artifact> names
- * rule IDs", "update <source>", "<rerun>"). Returns `{ ok: true, text }` or a refusal
+ * rule IDs", "update <source>", "<rerun>"). `markedIds` (default: the markers under `docsDir`) is the set of rule IDs a
+ * render may name. Returns `{ ok: true, text }` or a refusal
  * `{ ok: false, refused: true, reason, error, recovery }`.
  */
-export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun }) {
+export function buildRoleTemplate({ docsDir, docs, pins, render, subject, artifact, source, rerun, markedIds }) {
   const files = docs.map((file) => path.join(docsDir, file));
   const missing = files.find((file) => !existsSync(file));
   if (missing) {
     return refuse("contract_missing", `The ${subject} contract is missing: ${missing}`, `operator: reinstall the dev-loops package or restore ${missing} from the dev-loops source checkout, ${rerun}`);
   }
-  const marked = markedRuleIds(docsDir);
+  const marked = markedIds ?? markedRuleIds(docsDir);
   // Scan a placeholder-path render: an uppercase hyphenated directory name is not a rule ID.
   const unresolved = ruleIdsIn(render("docs")).filter((id) => !marked.has(id));
   if (unresolved.length > 0) {
@@ -62,3 +67,63 @@ export const roleTemplateBuilder = (role) => ROLE_TEMPLATES.get(role);
 
 /** Drop the builder of `role`, so a test restores the registry it changed. */
 export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
+
+/** Rule ID to its first definition (`{ id, body }`) in the sorted contract markdown under `packageRoot` (the roots the rule-ownership validator scans). */
+function ruleDefinitionsUnder(packageRoot) {
+  const defs = new Map();
+  for (const root of ["skills", "agents", "commands", "docs"]) {
+    const dir = path.join(packageRoot, root);
+    if (!existsSync(dir)) continue;
+    for (const rel of readdirSync(dir, { recursive: true }).filter((name) => name.endsWith(".md")).sort()) {
+      for (const def of extractRuleDefinitions(readFileSync(path.join(dir, rel), "utf8"), rel)) if (!defs.has(def.id)) defs.set(def.id, def);
+    }
+  }
+  return defs;
+}
+
+const DEFAULT_DOCS_DIR = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../../skills/docs");
+
+/**
+ * The template of a role whose procedure lives in `agents/templates/<role>.md` (ADR 2482): the generic worker rules, the
+ * source text, then the full text of every rule the source names, so the brief is complete before work starts. The text
+ * holds no run value and no checkout path, so every execution of the role at one revision gets the same bytes.
+ */
+export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
+  // The source sits two directories above the docs directory (<package>/agents/templates), so a missing source refuses as `contract_missing`.
+  const source = `../../agents/templates/${role}.md`;
+  const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
+  const render = () => {
+    const body = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
+    // The rules the procedure names, with their full text.
+    const rules = ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
+    const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
+    return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${inlined}\n`;
+  };
+  return buildRoleTemplate({ docsDir, docs: [source], pins: [], render, markedIds: new Set(defs.keys()), subject: `${role} template`, artifact: "template", source: `agents/templates/${role}.md`, rerun: "then pull the role template again." });
+}
+
+// The four roles of the contract step (S1). Later slices register theirs here.
+for (const role of ["review", "judge", "fixer", "coordinator"]) registerRoleTemplate(role, () => buildSourceTemplate(role));
+
+/**
+ * Build the template of `role`, store it content-addressed at `<tmpRoot>/role-templates/<role>-<digest>.md` and return the
+ * pin for the context: `{ role, path, digest, keys?, root? }` (ADR 2482). `keys` name the keyed sections the context selects;
+ * `rooted: false` makes the first-read line use the plain launcher. A refusal of the builder throws as a WorkOrderRefusal.
+ */
+export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
+  const build = roleTemplateBuilder(role);
+  if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`);
+  const built = build();
+  if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
+  const digest = materializationHash(built.text);
+  tmpRoot = path.resolve(tmpRoot);
+  const file = path.join(tmpRoot, "role-templates", `${role}-${digest.replace(/^sha256:/, "")}.md`);
+  if ((await readFile(file, "utf8").catch(() => null)) !== built.text) {
+    await mkdir(path.dirname(file), { recursive: true });
+    const temp = `${file}.tmp-${process.pid}`;
+    await writeFile(temp, built.text, "utf8");
+    await rename(temp, file);
+  }
+  const root = rooted ? pointerRoot(tmpRoot) : null;
+  return { role, path: file, digest, ...(keys ? { keys } : {}), ...(root ? { root } : {}) };
+}

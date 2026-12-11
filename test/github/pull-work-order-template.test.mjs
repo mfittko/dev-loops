@@ -108,18 +108,20 @@ test("a kept context receipt without templateDigest is rewritten for a pinned or
     const { templateDigest, ...stale } = (await pull()).receipt;
     assert.equal(templateDigest, digest);
     await writeFile(pullReceiptPath(tmp, REF), JSON.stringify(stale), "utf8");
-    assert.equal((await verifyPullReceipt(query)).ok, true, "the stale receipt alone passes acceptance");
+    assert.equal((await verifyPullReceipt(query)).reason, "template_not_pinned", "the stale receipt names no pinned template, so acceptance refuses it");
     assert.equal((await pull()).receipt.templateDigest, digest);
     assert.equal(JSON.parse(await readFile(pullReceiptPath(tmp, REF), "utf8")).templateDigest, digest);
     assert.equal((await verifyPullReceipt(query)).reason, "template_receipt_missing");
   });
 });
 
-test("an order that pins no template passes acceptance with its context receipt alone, and refuses the template pull with role_template_not_pinned (rows E2 and E3)", async () => {
+test("an order that pins no template is refused at acceptance with template_not_pinned (row E5), and refuses the template pull with role_template_not_pinned (row E2)", async () => {
   await withDir(async (root) => {
     const { tmp, query, pull } = await seed(root, { pinned: false });
     assert.equal((await pull()).receipt.templateDigest, undefined);
-    assert.equal((await verifyPullReceipt(query)).ok, true);
+    const accepted = await verifyPullReceipt(query);
+    assert.equal(accepted.reason, "template_not_pinned");
+    assert.match(accepted.recovery, /re-emit the context/);
     const refused = await refusalOf(pull({ templateRole: "quality" }));
     assert.equal(refused.refusal, "role_template_not_pinned");
     assert.match(refused.recovery, /no template pull is needed/);

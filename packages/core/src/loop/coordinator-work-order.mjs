@@ -11,7 +11,7 @@ import path from "node:path";
 import { workOrderDigest } from "./work-order-digest.mjs";
 import { validateHandoffEnvelope } from "./handoff-envelope.mjs";
 
-const INPUT_KEYS = new Set(["envelope", "allowedFiles"]);
+const INPUT_KEYS = new Set(["envelope", "allowedFiles", "pinnedReads"]);
 
 // C9: the order names the rule owners (`<doc>#<RULE-ID>`) and carries no rule prose.
 // A guard failure stays a failure and is reported, never bypassed.
@@ -44,8 +44,8 @@ export function changesFragmentGlob(target, specSource) {
  */
 export function buildCoordinatorWorkOrder(input) {
   const unknown = Object.keys(input ?? {}).filter((key) => !INPUT_KEYS.has(key));
-  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope and allowedFiles; refused: ${unknown.join(", ")}`);
-  const { envelope, allowedFiles = [] } = input ?? {};
+  if (unknown.length > 0) throw new CoordinatorWorkOrderRefusal(`coordinator work order accepts only envelope and allowedFiles (plus the emitter's pinnedReads); refused: ${unknown.join(", ")}`);
+  const { envelope, allowedFiles = [], pinnedReads } = input ?? {};
   const valid = validateHandoffEnvelope(envelope);
   if (!valid.ok) throw new CoordinatorWorkOrderRefusal(`handoff envelope is invalid: ${valid.errors.map((e) => e.field).join(", ")}`);
   if (envelope.overrides !== undefined) throw new CoordinatorWorkOrderRefusal("handoff envelope overrides are not a coordinator source; re-resolve without overrides");
@@ -69,6 +69,14 @@ export function buildCoordinatorWorkOrder(input) {
   // The digest drops absolute strings, so an absolute read has no portable identity: refuse it.
   if (Array.isArray(handoff.requiredReads) && handoff.requiredReads.some((p) => path.isAbsolute(p))) {
     throw new CoordinatorWorkOrderRefusal("requiredReads must be repository-relative paths");
+  }
+  // The context pins each read (ADR 2482): `pinnedReads` holds one `{ kind, path, sha256, bytes, required }` per envelope path, in order.
+  if (pinnedReads !== undefined) {
+    const paths = handoff.requiredReads ?? [];
+    const pinned = Array.isArray(pinnedReads) && pinnedReads.length === paths.length
+      && pinnedReads.every((read, i) => read?.path === paths[i] && typeof read.kind === "string" && /^[0-9a-f]{64}$/.test(read.sha256) && Number.isInteger(read.bytes) && read.required === true);
+    if (!pinned) throw new CoordinatorWorkOrderRefusal("pinnedReads must pin each envelope requiredReads path in order, with kind, sha256, bytes and required: true");
+    handoff.requiredReads = pinnedReads;
   }
   // gateConfig lists are unordered sets: sort them so equivalent configurations share one digest.
   if (handoff.gateConfig) {

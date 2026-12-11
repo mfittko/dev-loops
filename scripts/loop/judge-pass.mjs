@@ -859,7 +859,7 @@ async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
     receipt = check.receipt;
   }
   // The plan's work order must be exactly what the judge pulled: its digest and its rendered bytes.
-  if (workOrderDigest(order) !== plan.workOrderDigest || materializationHash(renderWorkOrder(order)) !== receipt.materializationHash) {
+  if (workOrderDigest(order) !== plan.workOrderDigest || materializationHash(renderWorkOrder(order, plan.executionIdentity)) !== receipt.materializationHash) {
     throw new Error(`--judge-plan ${options.judgePlan} does not reproduce the work order execution ${plan.executionIdentity} pulled; pass the plan emit-judge-work-order.mjs wrote${await codeTreeSkewNote({ execution: plan.executionIdentity, tmpRoots: [planTmpRoot, path.resolve(receiptTmpRoot)], ...skewRerun(options, resolvedRoot) })}`);
   }
   const ledger = await readJsonArtifact(resolve(options.findingsFile), "--findings-file", parseError);

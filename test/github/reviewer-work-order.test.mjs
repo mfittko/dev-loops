@@ -265,9 +265,11 @@ test("work order: Claude and Pi paths get identical prompt bytes and the same re
   await withTmpDir(async (repoRoot) => {
     await writeRound(repoRoot);
     const plain = runEmit(repoRoot);
-    const plainPrompts = await Promise.all(plain.units.map((u) => readFile(u.promptPath)));
+    // The first required read names its execution identity (ADR 2482), so only that identity differs between two emissions.
+    const bytes = async (units) => Promise.all(units.map(async (u) => (await readFile(u.promptPath, "utf8")).replaceAll(u.executionIdentity, "<execution>")));
+    const plainPrompts = await bytes(plain.units);
     const claude = runEmit(repoRoot, { CLAUDECODE: "1" });
-    const claudePrompts = await Promise.all(claude.units.map((u) => readFile(u.promptPath)));
+    const claudePrompts = await bytes(claude.units);
     assert.deepEqual(claudePrompts, plainPrompts);
   });
   const perHarness = [];

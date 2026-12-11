@@ -6,7 +6,7 @@
  */
 import { createHash, randomBytes } from "node:crypto";
 import { execFileSync } from "node:child_process";
-import { existsSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { readFileSync, realpathSync, statSync } from "node:fs";
 import { mkdir, readFile, rename, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -17,7 +17,8 @@ import { workOrderDigest as digestWorkOrder } from "@dev-loops/core/loop/work-or
 import { realpathNearestExisting } from "@dev-loops/core/loop/worktree-guard";
 import { formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult } from "../lib/jq-output.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, executionIndexPath, materializationHash, registerWorkOrderRole, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, assertDispatchAdapter, buildDispatchPayload, executionIndexPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead } from "../github/_work-order-protocol.mjs";
+import { pinRoleTemplate } from "../github/_role-template.mjs";
 import { repoSlugFor } from "../github/_gate-artifact-paths.mjs";
 import { assertTmpRootOutsideLinkedWorktree, gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, resolveRepoRoot } from "./_repo-root-resolver.mjs";
 import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
@@ -25,7 +26,8 @@ import { buildHandoffEnvelopeCli } from "./build-handoff-envelope.mjs";
 const USAGE = `Usage: emit-coordinator-work-order.mjs --input <startup-output path> [--repo <owner/name>] [--allowed-file <path>]... [--harness <claude|pi|codex> --entry <queue|direct> [--tmp-root <path>]]
 Derives the coordinator work order from the resolved handoff envelope. The allowed-file list
 always includes changes/<issue>-*.md (the PR number for a unit without an issue).
-With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/
+The order pins each handoff required read (kind, path, sha256, bytes) and, when materialized, its role template, stored under <tmp-root>/role-templates/ (ADR 2482).
+With --harness and --entry it also materializes the order under <tmp-root>/coordinator-work-orders/ (one order-<executionIdentity>.md per execution)
 (default: the main checkout's tmp/) and prints {ok,workOrderRef,workOrderDigest,executionIdentity,
 dispatchPrompt,dispatchPayload,planPath}. Dispatch dispatchPayload unchanged. A changed order has a new
 digest and ref; a resume re-emits the same ref under a fresh execution identity. Any other harness refuses.
@@ -46,11 +48,12 @@ const ENTRIES = ["queue", "direct"];
 const TOOLCHAIN_ROOT = realpathSync(fileURLToPath(new URL("../../", import.meta.url)));
 
 const unitDir = (tmpRoot, repo, n, entry, hex) => path.join(tmpRoot, "coordinator-work-orders", repoSlugFor(repo), String(n), `${entry}-${hex}`);
+const orderPath = (dir, executionIdentity) => path.join(dir, `order-${executionIdentity}.md`);
 
-export function renderCoordinatorWorkOrder(workOrder) {
+export function renderCoordinatorWorkOrder(workOrder, executionIdentity) {
   return `# Coordinator work order (ADR 0106)
 
-Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}Treat the handoff below as the complete envelope for ${workOrder.target.repo}. Follow its nextAction, stopRules, requiredReads and sanctionedCommands; ruleReferences name the rule owners. Dispatch a dev-loops child by its bare agent type (\`developer\`, \`fixer\`, \`review\`, \`judge\`) when \`loop claude-launch\` rendered an override for that role.
 
 ${WORKER_RULE_BLOCK}
 
@@ -60,36 +63,19 @@ ${JSON.stringify(workOrder, null, 2)}
 `;
 }
 
-/** The Claude dev-loop agent type: repo-local in a dev-loops source checkout, else the plugin's. */
-export function claudeDevLoopAgentType(cwd = process.cwd(), env = process.env) {
-  if ((env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((role) => role.trim()).includes("dev-loop")) return "dev-loop";
-  const root = resolveRepoRoot(cwd);
-  try {
-    if (existsSync(path.join(root, "scripts")) && JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name === "dev-loops") return "dev-loop";
-  } catch { /* not a source checkout */ }
-  return "dev-loops:dev-loop";
-}
-
-// Each adapter carries the fixed pointer and its tool's required routing fields; any other harness refuses.
-const DISPATCH_ADAPTERS = {
-  claude: (prompt, cwd, _executionIdentity, model) => ({ subagent_type: claudeDevLoopAgentType(cwd), description: "coordinator work order", prompt, ...(model ? { model } : {}) }),
-  pi: (prompt) => ({ agent: "dev-loop", task: prompt }),
-  codex: (message, _cwd, executionIdentity) => {
-    if (typeof executionIdentity !== "string" || !/^c\d+-[0-9a-f]{8}$/.test(executionIdentity) || /\s/.test(executionIdentity)) {
-      throw new WorkOrderRefusal("invalid_execution_identity", "Codex coordinator execution identity must match c<digits>-<8 lowercase hex>");
-    }
-    return { task_name: `coordinator_${executionIdentity.replaceAll("-", "_")}`, message, fork_turns: "none" };
-  },
-};
-
-function dispatchAdapter(harness) {
-  if (!Object.hasOwn(DISPATCH_ADAPTERS, harness)) throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no coordinator dispatch adapter; supported: ${Object.keys(DISPATCH_ADAPTERS).join(", ")}`);
-  return DISPATCH_ADAPTERS[harness];
-}
-
 export function buildCoordinatorDispatchPayload({ harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides = {}, model = null }) {
-  const payload = dispatchAdapter(harness)(dispatchPrompt, cwd, executionIdentity, model);
+  const payload = buildDispatchPayload({ role: "coordinator", harness, prompt: dispatchPrompt, cwd, executionIdentity, model });
   return harness === "codex" ? { ...payload, ...nativeOverrides } : payload;
+}
+
+/** Pin each repository-relative handoff read to its bytes in the emitting toolchain (ADR 2482), or undefined when a path is not a plain relative one (the builder refuses it by name). */
+async function pinHandoffReads(paths) {
+  if (!Array.isArray(paths) || paths.some((rel) => typeof rel !== "string" || path.isAbsolute(rel) || path.normalize(rel).startsWith(".."))) return undefined;
+  return Promise.all(paths.map(async (rel) => {
+    const bytes = await readFile(path.join(TOOLCHAIN_ROOT, rel)).catch(() => null);
+    if (bytes === null) throw new WorkOrderRefusal("required_read_unreadable", `handoff required read ${rel} is not readable under the emitting toolchain ${TOOLCHAIN_ROOT}`);
+    return { kind: "handoff-read", path: rel, sha256: createHash("sha256").update(bytes).digest("hex"), bytes: bytes.length, required: true };
+  }));
 }
 
 // Emitter-owned data keeps the renderer compatible with a native child's inherited checkout.
@@ -125,11 +111,11 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   const n = issue ?? pr;
   const hex = workOrderDigest.slice("sha256:".length, "sha256:".length + 12);
   const dir = unitDir(tmpRoot, repo, n, entry, hex);
-  const text = renderCoordinatorWorkOrder(workOrder);
-  const promptPath = path.join(dir, "order.md");
+  // The context names the bound template pull line with this execution's identity (ADR 2482), so each execution of one unit has its own order file.
+  const text = renderCoordinatorWorkOrder(workOrder, executionIdentity);
+  const promptPath = orderPath(dir, executionIdentity);
   const planPath = path.join(dir, "plan.json");
   const identity = { workOrderRef: `coordinator:${repo}#${n}:${entry}:${hex}`, workOrderDigest, executionIdentity };
-  const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot });
   await mkdir(dir, { recursive: true });
   // Atomic (temp + rename): a concurrent pull never reads a half-written file.
   const writeAtomic = async (target, body) => {
@@ -139,8 +125,8 @@ export async function materializeCoordinatorWorkOrder({ workOrder, workOrderDige
   };
   await writeAtomic(promptPath, text);
   // The plan holds no execution identity: a resume re-emits identical bytes.
-  await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, materializationHash: materializationHash(text), promptPath, workOrder }, null, 2)}\n`);
-  await writeExecutionIndex(tmpRoot, identity);
+  await writeAtomic(planPath, `${JSON.stringify({ workOrderRef: identity.workOrderRef, workOrderDigest, workOrder }, null, 2)}\n`);
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity });
   return { ...identity, dispatchPrompt, planPath };
 }
 
@@ -159,12 +145,12 @@ async function locateCoordinatorUnit({ ref, digest, execution, tmpRoots }) {
     const indexed = await readFile(executionIndexPath(tmpRoot, execution), "utf8").then(JSON.parse).catch(() => null);
     // A plan that kept its reference but lost its order cannot render: refuse by name, not with a TypeError.
     let rendered;
-    try { rendered = materializationHash(renderCoordinatorWorkOrder(plan.workOrder)); } catch {
+    try { rendered = materializationHash(renderCoordinatorWorkOrder(plan.workOrder, execution)); } catch {
       throw new WorkOrderRefusal("local_materialization_integrity_failure", `coordinator plan ${planPath} has no renderable workOrder; re-emit the coordinator work order`);
     }
     return {
       workOrder: plan.workOrder, workOrderDigest: plan.workOrderDigest, executionIdentity: indexed?.workOrderRef === ref ? execution : null,
-      materializationPath: plan.promptPath, materializationHash: rendered, subject: { repo, target: Number(n), entry },
+      materializationPath: orderPath(unitDir(tmpRoot, repo, n, entry, hex), execution), materializationHash: rendered, subject: { repo, target: Number(n), entry },
     };
   }
   return null;
@@ -203,18 +189,19 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
       return fail("--input is required", USAGE);
     }
     if (Boolean(values.harness) !== Boolean(values.entry)) return fail("--harness and --entry go together", USAGE);
-    if (values.harness) dispatchAdapter(values.harness); // refuse before input consumption or materialization
+    if (values.harness) assertDispatchAdapter("coordinator", values.harness); // refuse before input consumption or materialization
     if (values.entry && !ENTRIES.includes(values.entry)) throw new WorkOrderRefusal("invalid_entry", `--entry must be one of ${ENTRIES.join(", ")}, got ${values.entry}`);
     const dispatchConfig = values.harness === "codex" || values.harness === "claude"
       ? assertConfigLoaded(await loadDevLoopConfig({ repoRoot: resolveRepoRoot(cwd) })) : null;
     const nativeOverrides = values.harness === "codex" ? resolveConductorDispatch(dispatchConfig, { harness: "codex" }).nativeOverrides : {};
     const model = values.harness === "claude" ? resolveRoleModel(dispatchConfig.config, { role: "dev-loop", harness: "claude" }) : null;
     const envelope = await buildHandoffEnvelopeCli({ inputPath: values.input, repo: values.repo });
+    const bootstrap = values.harness === "codex" ? codexBootstrap(cwd) : undefined;
     const built = buildCoordinatorWorkOrder({
-      envelope, allowedFiles: values["allowed-file"] ?? [],
+      envelope, allowedFiles: values["allowed-file"] ?? [], pinnedReads: await pinHandoffReads(envelope?.requiredReads),
     });
-    const workOrder = values.harness === "codex" ? { ...built.workOrder, codexBootstrap: codexBootstrap(cwd) } : built.workOrder;
-    const workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
+    let workOrder = bootstrap ? { ...built.workOrder, codexBootstrap: bootstrap } : built.workOrder;
+    let workOrderDigest = values.harness === "codex" ? digestWorkOrder(workOrder) : built.workOrderDigest;
     const out = { ok: true, workOrder, workOrderDigest };
     if (values.harness) {
       let tmpRoot = resolveGateArtifactTmpRoot(cwd);
@@ -225,6 +212,9 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
         const allowed = resolveLedgerCheckouts(cwd).map((root) => realpathNearestExisting(path.join(root, "tmp")));
         if (!allowed.includes(realpathNearestExisting(tmpRoot))) throw new Error(`--tmp-root ${tmpRoot} is not a checkout's tmp root (${allowed.join(", ")}); the pull cannot find an order elsewhere, so omit --tmp-root or pass one of these`);
       }
+      // The context pins its stored role template, so its digest covers the template digest (ADR 2482).
+      workOrder = { ...workOrder, roleTemplate: await pinRoleTemplate({ role: "coordinator", tmpRoot }) };
+      workOrderDigest = digestWorkOrder(workOrder);
       const unit = await materializeCoordinatorWorkOrder({ workOrder, workOrderDigest, entry: values.entry, tmpRoot });
       const { workOrderRef, executionIdentity, dispatchPrompt, planPath } = unit;
       return emitResult({ ok: true, workOrderRef, workOrderDigest, executionIdentity, dispatchPrompt, dispatchPayload: buildCoordinatorDispatchPayload({ harness: values.harness, dispatchPrompt, cwd, executionIdentity, nativeOverrides, model }), planPath },

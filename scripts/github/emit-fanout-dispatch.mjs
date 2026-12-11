@@ -12,7 +12,8 @@ import { parseCliTokens } from "../_cli-primitives.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
 import { gateScopePrefix, LIFECYCLE_GATES, normalizeGate } from "./_gate-names.mjs";
 import { HEAD_SHA_RE, VALID_SCOPE_RE, dispatchPromptLayoutRecordPath } from "./record-dispatch-prompt-layout.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, materializationHash, verifyPullReceipt, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "./_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, materializationHash, publishExecution, renderTemplatePullRead, verifyPullReceipt, verifyPulledResult, workOrderDigest } from "./_work-order-protocol.mjs";
+import { pinRoleTemplate } from "./_role-template.mjs";
 import { buildCarryForwardPlanPath, buildGateContextPath, buildGateEmitPlanPath, buildGateReviewsDir, mapGateToConfigKey, parseDiffFileBlocks, readCompletedAnglesForHead, readsPrBody, renderRequiredReadLine } from "./write-gate-context.mjs";
 import { classifyFile } from "@dev-loops/core/analysis/diff-analyzer";
 import { buildLogPath } from "./write-gate-findings-log.mjs";
@@ -70,8 +71,10 @@ Run write-gate-context.mjs FIRST (it writes the briefing prefix, evidence file,
 volatile tail, and the fanout dispatch plan this reads). Then dispatch ONE
 fresh-context \`review\` subagent per emitted unit whose task is that unit's
 compact \`dispatchPrompt\` (the reviewer pulls its work order itself through
-pull-work-order.mjs; never paste the promptPath bytes), and
-record each unit's \`group\` on Phase 3's provenance (null for a singleton,
+pull-work-order.mjs; never paste the promptPath bytes). Each unit's work order pins the
+reviewer role template, stored under <tmp-root>/role-templates/, and names the bound
+template pull as its first required read (ADR 2482); fan-in accepts a unit only with its
+template receipt too. Record each unit's \`group\` on Phase 3's provenance (null for a singleton,
 including a one-angle packed bin; the original resolved unit's name for a
 shared unit or any split sub-unit).
 
@@ -268,7 +271,7 @@ export const REVIEWER_VERIFIED_ITEMS_INSTRUCTION = "Verified items: in the findi
  * @param {boolean} [sameHeadRetry] true for a unit named by `--pending --retry-crashed <unit>`: the unit also passes `--same-head-retry` to the sentinel check
  * @returns {string}
  */
-export function buildAngleNamingSuffix(unit, scope, angleInstructions = [], unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false) {
+export function buildAngleNamingSuffix(unit, scope, angleInstructions = [], unitReads = [], budget = REVIEWER_UNIT_BUDGET, operatorFocus = null, unitBound = REVIEWER_UNIT_MAX_ANGLES, resolutionPaths = [], resolutionMerges = [], fullReviewPaths = [], sameHeadRetry = false, templatePullRead = "") {
   if (typeof scope !== "string" || scope.length === 0) {
     throw new TypeError(`buildAngleNamingSuffix requires a non-empty scope string, got ${JSON.stringify(scope)}`);
   }
@@ -306,7 +309,7 @@ Scope: review ONLY the angle(s) named above — reviewing an unassigned angle is
 Prohibited: ${prohibited}.
 Widening: ${REVIEWER_WIDENING_RULE}.
 ${verifiedItemsLine}If you exceed this budget (more than ${budget.maxModelTurns} model turns or ${budget.maxToolCalls} tool calls) OR cannot finish reviewing every assigned angle within it, do NOT report clean — emit a durable blocked result via: dev-loops-run scripts/github/emit-reviewer-blocked.mjs --run <reviewed head sha> --head-sha <reviewed head sha> --angles <your assigned angles, comma-separated> --completed-angles <angles you finished> --model-turns <model turns you used> --tool-calls <tool calls you used> --max-model-turns ${budget.maxModelTurns} --max-tool-calls ${budget.maxToolCalls}${unitBound !== REVIEWER_UNIT_MAX_ANGLES ? ` --unit-bound ${unitBound}` : ""} --findings-dir <the per-angle findings directory named in the briefing prefix above>.`;
-  return `${header}\n\n${scopeLine}\n\n${renderOperatorFocusSection(operatorFocus)}${resolutionScope}${reads}${body}\n\n${instructions}\n\n${WORKER_RULE_BLOCK}\n\n${contract}\n`;
+  return `${templatePullRead}${header}\n\n${scopeLine}\n\n${renderOperatorFocusSection(operatorFocus)}${resolutionScope}${reads}${body}\n\n${instructions}\n\n${WORKER_RULE_BLOCK}\n\n${contract}\n`;
 }
 
 /**
@@ -919,6 +922,14 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       return 2;
     }
   }
+  // The reviewer role template is built once for the round, stored content-addressed and pinned in every unit's context (ADR 2482).
+  let roleTemplate;
+  try {
+    roleTemplate = await pinRoleTemplate({ role: "review", tmpRoot });
+  } catch (err) {
+    if (!(err instanceof WorkOrderRefusal)) throw err;
+    return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, ...(err.recovery ? { recovery: err.recovery } : {}) }, false);
+  }
   let bodyOnlyRetired = null;
   // Issue 3416: a full emission mints a new round, so the undispatched or partial round at this head is retired first
   // (GATE-EXEC-ROUND-RETIREMENT). A --pending emission resumes the round and keeps it. A posted verdict is never retired, except a round of PR-body act items whose body changed (issue 3604, GATE-EXEC-BODY-ONLY-RERUN).
@@ -985,7 +996,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     const suffixPath = path.join(path.dirname(contextPath), `${gate}-${headSha}.angle-suffix-${scope}.txt`);
     try {
       await mkdir(path.dirname(suffixPath), { recursive: true });
-      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, angleInstructions, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit)), "utf8");
+      await writeFile(suffixPath, buildAngleNamingSuffix(unit, scope, angleInstructions, unitReads, budget, operatorFocus, unitBound, resolutionDeltaPaths, resolutionDeltaMerges, resolutionDeltaFullPaths, retryEmitted.has(unit), renderTemplatePullRead(roleTemplate, `${roundId}-u${emitted.length}`)), "utf8");
     } catch (err) {
       return failAfterRetirement(err);
     }
@@ -1016,6 +1027,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
     }
     const workOrder = {
       role: "review",
+      roleTemplate,
       target: { repo, pr },
       operation: "gate",
       roundIdentity: { gate, headSha, prefixSha256 },
@@ -1036,9 +1048,9 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       executionIdentity: `${roundId}-u${emitted.length}`,
     };
     // An over-cap envelope or unreadable record throws to the CLI wrapper (exit 2).
-    const dispatchPrompt = buildDispatchPointer({ ...identity, tmpRoot: path.resolve(tmpRoot) });
+    let dispatchPrompt;
     try {
-      await writeExecutionIndex(tmpRoot, identity);
+      dispatchPrompt = await publishExecution({ tmpRoot: path.resolve(tmpRoot), identity });
     } catch (err) {
       if (!(err instanceof WorkOrderRefusal)) throw err;
       return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}` }, false);

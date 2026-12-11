@@ -282,6 +282,8 @@ test("J3: the right identity pulls and writes a judge receipt; unknown execution
     assert.equal(refusal(pull(plan, root, { execution: "j1790000000001-abcdef12" })), "dispatch_reference_mismatch");
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).reason, "receipt_missing");
     assert.equal(pull(plan, root).status, 0);
+    assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).reason, "template_receipt_missing");
+    assert.equal(node("scripts/github/pull-work-order.mjs", ["--role", "judge", plan.executionIdentity], root).status, 0);
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "judge", ...plan })).ok, true);
     assert.equal((await verifyPullReceipt({ receiptTmpRoot, role: "review", ...plan })).reason, "role_mismatch");
     // A malformed payload that still reproduces its digest refuses before adjudication.

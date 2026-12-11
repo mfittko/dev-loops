@@ -34,9 +34,12 @@ async function withRound(fn) {
       assert.equal(result.status, 0, result.stderr || result.stdout);
       return JSON.parse(result.stdout);
     };
+    // A unit counts as pulled only with both receipts (ADR 2482): the context pull and the bound template pull.
     const pull = (unit) => {
-      const result = run("scripts/github/pull-work-order.mjs", [unit.executionIdentity]);
-      assert.equal(result.status, 0, result.stdout + result.stderr);
+      for (const args of [[unit.executionIdentity], ["--role", "review", unit.executionIdentity]]) {
+        const result = run("scripts/github/pull-work-order.mjs", args);
+        assert.equal(result.status, 0, result.stdout + result.stderr);
+      }
     };
     const fanin = (...extra) => run("scripts/loop/consolidate-fanin.mjs", ["--findings-dir", findingsDir, "--emit-plan", buildGateEmitPlanPath({ ...id, tmpRoot }), "--gate", GATE, "--head-sha", HEAD_SHA, "--out", path.join(repoRoot, "out", "findings.json"), "--ledger-out", path.join(repoRoot, "out", "ledger.json"), "--tmp-root", tmpRoot, ...extra]);
     // The full emission clears the findings directory, so each write recreates it.
@@ -86,7 +89,8 @@ async function replaceAndFanIn(round, third, thirdWrites) {
   assert.equal(JSON.parse(done.stdout).overallVerdict, "clean");
   const after = await snapshot();
   // The replaced unit's receipt is rewritten under its new execution identity; every sibling file stays byte-identical.
-  for (const [file, bytes] of before) if (!bytes.includes(`"${third.scope}"`)) assert.equal(after.get(file), bytes, file);
+  // Both receipts of the replaced unit name its scope (the template receipt only inside its work-order reference).
+  for (const [file, bytes] of before) if (!bytes.includes(third.scope)) assert.equal(after.get(file), bytes, file);
   assert.deepEqual(await Promise.all(["srp", "soc"].map((angle) => readFile(path.join(findingsDir, `${angle}.json`), "utf8"))), siblingBytes);
   assert.deepEqual((await readPlan()).units.map((unit) => unit.resumed === true), [true, true, false]);
 }

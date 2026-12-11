@@ -19,7 +19,8 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { SPEC_AUTHORITY_VERDICT_SCHEMA, computeSpecDigest, specCriterionIds, stampSpecAuthorityIdentity } from "@dev-loops/core/loop/spec-authority";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, materializationHash, registerWorkOrderRole, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { WORKER_RULE_BLOCK, WorkOrderRefusal, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, workOrderDigest } from "../github/_work-order-protocol.mjs";
+import { pinRoleTemplate } from "../github/_role-template.mjs";
 import { buildGateArtifactPath, buildGateContextPath, buildLogPath } from "../github/_gate-artifact-paths.mjs";
 import { PR_BODY_ABSENT_SENTINEL, isInRoundRewrite, listPriorActItems, renderPrBodyRead } from "../github/write-gate-context.mjs";
 import { viewPr } from "../github/view-pr.mjs";
@@ -51,6 +52,7 @@ Dispatch the judge with the compact dispatchPrompt only; each run supersedes the
 previous emission for this PR and gate at any head. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [...] } whose round
 renders as a bounded, sanitized "Operator focus" section and is pinned by the digest (GATE-EXEC-OPERATOR-FOCUS). Items are validated; a fingerprint item with the decision "defer" or one that starts with "reject:" is listed in the work order as "operatorDeferred" or "operatorRejected", and a repeat of it that the judge binds through "resurfaces" takes that disposition.
 It accepts no other brief or summary input. When the body holds exactly one closing reference and its number is named by a reopen line in the body or spec Non-goals, the work order carries "sliceLinkage" and "sliceLinkageIssues" (SPEC-SLICE-PR-KEEPS-CLOSING-REF) and renders it.
+The work order pins its role template, stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 The pinned pr-body read must match the live PR body (GATE-EXEC-BODY-ONLY-RERUN); a body edited after the round refuses with pr_body_stale and names both digests, so rebuild the round context. A live PR body that cannot be read refuses with pr_body_unreadable, because the pin cannot be compared.
 Exit codes: 0 emitted, 1 refused (missing or inconsistent source), 2 usage/IO error, 3 comment trust config refused (stderr JSON with a state field).`;
 
@@ -108,12 +110,12 @@ function parseSource({ read, bytes }) {
 }
 
 // The Codex setup paragraph is printed unless the emitter named a Claude or Pi run (fail safe only for a historical work order without a harness field; a fresh emission always stores a harness).
-export function renderWorkOrder(workOrder) {
+export function renderWorkOrder(workOrder, executionIdentity) {
   const [verdictPath, specVerdictPath] = workOrder.outputRefs;
   const codex = !["claude", "pi"].includes(workOrder.harness);
   return `# Judge work order (ADR 0106)
 
-${codex ? `## Codex after-pull setup
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}${codex ? `## Codex after-pull setup
 
 Codex only: before ANY contract/input read, use bounded direct cat/sed/rg for reads and qualify the digest tool with \`command -v shasum\`; stop if unavailable. Use direct \`shasum -a 256\` to authenticate every pinned contract/source. Derive the emitting toolchain root by removing \`agents/judge.agent.md\` from the absolute \`executionRules.contract\` below; resolve relative \`contracts[].path\` only against that root, never cwd or a searched fallback. Read those authenticated contracts in full before judging. These instructions precede their first read; do not wait for a setup message.
 This permits only pinned reads and concrete dependency widening already authorized below. Codex has no native Claude/Pi role or hook grant. No inline Python or Node, generated scripts, tests/builds, source writes, external posting or permission/settings changes. A permission or classifier denial, or any denial without a \`policy-hook:\` marker line, stops this actor immediately: report it without another command or alternate attempt. A denial whose text ends with the \`policy-hook:\` marker line means run the named compliant form once only when this role permits that action; a second denial stops (\`OPS-POLICY-HOOK-DENIAL-RECOVERABLE\`). Missing/unreadable or hash-mismatched inputs stop without verdicts. Recover truncated reads in bounded ranges; never judge from partial input. Write only the two existing verdict outputRefs and run only the existing pull/checker besides these reads/hashes. Pi and Claude retain native read tools and their existing shell restrictions.
@@ -251,8 +253,10 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
   const prBodyText = prBody.bytes.toString("utf8").replace(/\n$/, "");
   const linkageIssues = sliceLinkageIssues(parseSource(spec).nonGoals, prBodyText === PR_BODY_ABSENT_SENTINEL ? "" : prBodyText, repo);
   const contracts = await Promise.all(JUDGE_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) })));
+  const roleTemplate = await pinRoleTemplate({ role: "judge", tmpRoot });
   const workOrder = {
     role: "judge",
+    roleTemplate,
     target: { repo, pr: Number(pr) },
     operation: "judge",
     roundIdentity: { gate, headSha },
@@ -298,8 +302,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     workOrderDigest: workOrderDigest(workOrder),
     executionIdentity: roundId,
   };
-  const dispatchPrompt = buildDispatchPointer({ ...identityTriple, tmpRoot });
-  const text = renderWorkOrder(workOrder);
+  const text = renderWorkOrder(workOrder, roundId);
   const promptPath = path.join(dir, "work-orders", `${roundId}.md`);
   await mkdir(path.dirname(promptPath), { recursive: true });
   // Immutable per ref: a different payload never replaces an emitted work order.
@@ -309,7 +312,7 @@ export async function emitJudgeWorkOrder({ repo, pr, gate, headSha, findingsFile
     if (err?.code !== "EEXIST") throw err;
     if (await readFile(promptPath, "utf8") !== text) throw new Refusal(`work order ${identityTriple.workOrderRef} already exists with different content; emit a new reference instead`);
   }
-  await writeExecutionIndex(tmpRoot, identityTriple);
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple });
   const plan = { ...identityTriple, roundId, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   const planPath = path.join(dir, "judge-emit-plan.json");
   // Atomic: a concurrent pull never reads a half-written plan.
@@ -329,7 +332,7 @@ const isNewer = (a, b) => {
 };
 
 // A malformed work order has no rendering; validate() then refuses it by name.
-const renderedHash = (workOrder) => { try { return materializationHash(renderWorkOrder(workOrder)); } catch { return null; } };
+const renderedHash = (workOrder, executionIdentity) => { try { return materializationHash(renderWorkOrder(workOrder, executionIdentity)); } catch { return null; } };
 
 export async function locateJudgeUnit({ ref, tmpRoots }) {
   const match = JUDGE_REF_RE.exec(ref);
@@ -377,7 +380,7 @@ export async function locateJudgeUnit({ ref, tmpRoots }) {
   return {
     ...plan,
     // The pull must serve exactly the rendering of plan.workOrder, whatever hash the plan declares.
-    materializationHash: renderedHash(plan.workOrder),
+    materializationHash: renderedHash(plan.workOrder, plan.executionIdentity),
     materializationPath: plan.promptPath,
     subject: { repo, pr: Number(pr), gate, headSha, roundId },
     stale: stale || undefined,

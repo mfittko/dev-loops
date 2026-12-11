@@ -27,7 +27,7 @@ import { guardCommentBodyNoIssuePrIds } from "@dev-loops/core/github/comment-id-
 import { buildCacheTelemetryEvidence } from "@dev-loops/core/loop/cache-telemetry-evidence";
 import { buildReviewDispatchPlan, CACHE_BOUNDARY_AFTER_SHARED_PREFIX, renderBriefingPointerLine, sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 import { dispatchPromptLayoutRecordPath } from "../../scripts/github/record-dispatch-prompt-layout.mjs";
-import { pullReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
+import { pullReceiptPath, templateReceiptPath } from "../../scripts/github/_work-order-protocol.mjs";
 import { writeJson } from "@dev-loops/core/loop/phase-files";
 import { addLocalOrigin, initGitFixture, runNode, withTempDir } from "../_helpers.mjs";
 
@@ -1055,7 +1055,9 @@ async function writeEmitPlanReceipt(receiptTmpRoot, unit = matchingEmitPlan().un
   const { workOrderRef, workOrderDigest, executionIdentity } = receipt;
   const pulledAt = new Date(Date.now() - 60_000);
   const receiptPath = pullReceiptPath(receiptTmpRoot, unit.workOrderRef);
-  await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, pulledAt: pulledAt.toISOString() });
+  // Acceptance needs the pinned template digest and its matching template receipt (ADR 2482).
+  await writeJson(receiptPath, { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
+  await writeJson(templateReceiptPath(receiptTmpRoot, unit.workOrderRef), { role: "review", workOrderRef, workOrderDigest, executionIdentity, templateDigest: "sha256:template", pulledAt: pulledAt.toISOString() });
   await utimes(receiptPath, pulledAt, pulledAt);
 }
 
@@ -1636,6 +1638,8 @@ test("emit CLI then consolidate-fanin CLI with --emit-plan: one round end to end
       { cwd: workDir },
     );
     assert.equal(pulled.code, 0, pulled.stdout + pulled.stderr);
+    const templatePulled = await runNode(path.join(import.meta.dirname, "..", "..", "scripts", "github", "pull-work-order.mjs"), ["--role", "review", unit.executionIdentity], { cwd: workDir });
+    assert.equal(templatePulled.code, 0, templatePulled.stdout + templatePulled.stderr);
 
     // Per-angle findings dir OUTSIDE the emit tmp tree, stamped for the head.
     const findingsDir = path.join(workDir, "findings");

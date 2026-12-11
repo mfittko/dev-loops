@@ -8,7 +8,7 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { ghSync } from "@dev-loops/core/github/gh-call-log";
 import { createHash, randomBytes } from "node:crypto";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync } from "node:fs";
 import { readFile, rename } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -18,7 +18,8 @@ import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement"
 import { REVIEW_NODE_ID_PATTERN, isDeltaBodyItem } from "@dev-loops/core/loop/fixer-disposition";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, preflightJqFilter } from "../lib/jq-output.mjs";
-import { DELIVERY_WAIT_SECONDS, WORKER_RULE_BLOCK, WorkOrderRefusal, buildDispatchPointer, fixerReportPath, materializationHash, registerWorkOrderRole, verifyPulledResult, workOrderDigest, writeExecutionIndex } from "../github/_work-order-protocol.mjs";
+import { DELIVERY_WAIT_SECONDS, WORKER_RULE_BLOCK, WorkOrderRefusal, assertDispatchAdapter, assertDispatchPayload, buildDispatchPayload, fixerReportPath, materializationHash, publishExecution, registerWorkOrderRole, renderTemplatePullRead, verifyPulledResult, workOrderDigest } from "../github/_work-order-protocol.mjs";
+import { pinRoleTemplate } from "../github/_role-template.mjs";
 import { OperatorFocusRefusal, closedFingerprints, operatorFocusDigestEntry, readOperatorFocusFile, renderOperatorFocusSection } from "./_operator-focus.mjs";
 import { CI_ACT_RETRY, Refusal, admitFixerItems, admitFixerSources } from "./_fixer-admission.mjs";
 import { decideFixerRoundAuthority } from "./_fixer-round-authority.mjs";
@@ -64,6 +65,7 @@ It writes the immutable work order under <tmp-root>/gate-fixer/<repo-slug>/pr-<N
 A dead emitter's lock is reclaimed and reported as staleLockReclaimed; --reclaim-stale-lock also reclaims an empty, unparseable or invalid-record lock, or a live-pid lock, when lsof lists no process holding it. Another host's lock never reclaims.
 A refusal prints { ok: false, refusal?, error, recovery? } with a typed refusal code (including emission_lock_held, ambiguous_source, invalid_act_list and stale_act_list on the --ci-file plus --act-list-file path; recovery names the next command there); ledger_appeared means a gate round ledger appeared at the current head during a carried emit, so re-run the emit.
 joinRef is the path for gate wait-for-units --artifact (with --after <planPath>): a review-body fixer's final-on-write report (<outputRef>.report), else the outputRef.
+The work order pins its role template (the keyed section of its mode), stored under <tmp-root>/role-templates/, and names the bound template pull as its first required read (ADR 2482); acceptance needs the template receipt too.
 Each run supersedes the previous emission for this PR. Dispatch the printed
 dispatchPayload (the --harness adapter call carrying dispatchPrompt, plus the config-resolved model on the Claude payload when non-null) unchanged; an
 unsupported harness refuses. The only operator input is --operator-focus-file, a JSON file { round?: string, items?: [{ fingerprint, decision }] }
@@ -78,6 +80,8 @@ Exit codes: 0 emitted, 1 refused (missing or conflicting source or authority), 2
 const FIXER_REF_RE = /^fixer:([^/\s#]+\/[^/\s#]+)#(\d+):([0-9a-f]{40}|[0-9a-f]{64}):(f(\d+)-[0-9a-f]{8})$/;
 const FIXER_PHASES = ["full"];
 const PLAN_FILE = "fixer-emit-plan.json";
+// The keyed template section each source selects (ADR 2482); a completion-only order selects `mode:completion-only`.
+const FIXER_MODES = { "act-list": "gate-fix", threads: "gate-fix", "ci-failure": "ci-failure", "review-body": "review-body" };
 // Pinned fixer contracts: the work order digest changes when one changes.
 export const FIXER_CONTRACTS = ["agents/fixer.agent.md", "skills/docs/gate-fixer-contract.md", "skills/docs/validation-policy.md", "skills/docs/copilot-loop-operations.md"];
 const PACKAGE_ROOT = new URL("../../", import.meta.url);
@@ -234,14 +238,14 @@ ${fullPhaseSteps(workOrder, verifier, { push: `Commit the fixes and push them to
 
 const THREADS_READ_SENTENCE =" Fix each thread from the full text in its `bodies` in that read.";
 
-export function renderWorkOrder(workOrder) {
+export function renderWorkOrder(workOrder, executionIdentity) {
   const [dispositionPath] = workOrder.outputRefs;
   if (workOrder.operation === "complete") {
     const root = path.dirname(path.dirname(workOrder.executionRules.contract));
     const task = `${pushWaitHandoffSteps(workOrder, dispositionPath, `Stop and report when the local HEAD is not ${workOrder.candidateHead}. Otherwise push that commit to branch ${JSON.stringify(workOrder.mutationAuthority.branch)} with this command (the refspec is shell-quoted because the branch name is PR-supplied):\n\`\`\`sh\ngit push origin ${shellQuote(`${workOrder.candidateHead}:refs/heads/${workOrder.mutationAuthority.branch}`)}\n\`\`\`\nWhen the remote head already equals ${workOrder.candidateHead}, push nothing.`)}\nDo not read the source again or take on unrelated live threads.`;
     return `# Fixer delivery-only work order (ADR 0106)
 
-Operation: complete. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}Operation: complete. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.
 These complete-task instructions take precedence over generic workflow guidance and the immutable JSON evidence below. Its generic mutation/validation/regeneration fields preserve identity only; they are not tasks for this operation.
 Delivery-only authority permits the exact outputRef ${JSON.stringify(dispositionPath)} and the push of the already committed local HEAD to the PR branch. No source edits, staging, commits or source validation are authorized. Source selectors are empty.
 After pull, run \`git worktree list --porcelain\`. Match branch literally to \`refs/heads/\` plus ${JSON.stringify(workOrder.mutationAuthority.branch)}; require exactly one checked-out worktree and an absolute root or stop. Use that root as explicit cwd on every later tool call/subprocess. Never create or switch worktrees or invent a root.
@@ -271,7 +275,7 @@ ${JSON.stringify(workOrder, null, 2)}
     : gateFixFullTask(workOrder, dispositionPath);
   return `# Fixer work order (ADR 0106)
 
-Source: the \`${workOrder.source}\` read${workOrder.gate ? ` (${workOrder.gate} act list)` : ""}. Phase: \`${workOrder.phase}\`. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""}
+${renderTemplatePullRead(workOrder.roleTemplate, executionIdentity)}Source: the \`${workOrder.source}\` read${workOrder.gate ? ` (${workOrder.gate} act list)` : ""}. Phase: \`${workOrder.phase}\`. PR ${workOrder.target.repo}#${workOrder.target.pr} at head \`${workOrder.headSha}\`.${workOrder.source === "threads" ? THREADS_READ_SENTENCE : ""}
 ${task}
 Read every \`required\` entry below IN FULL before any change. If one is missing, unreadable, or its sha256 differs, stop and report which read failed.
 Mutation authority: branch ${JSON.stringify(branch)}, paths ${allowedPaths.map((p) => JSON.stringify(p)).join(", ")}. ${workOrder.executionRules.mutation}.
@@ -353,17 +357,18 @@ async function emitCompletionOnly({ capture, planPath, originalBytes, dir, tmpRo
   if (pinned.length !== 1 || pinned[0].sha256 !== source.read.sha256) refuse(`the ${sourceKind} source differs from the plan's pinned read${pinned.length === 1 && sourceKind === "act-list" ? `; pass the plan's pinned act-list copy ${pinned[0].path} as --act-list-file` : ""}`);
   assertBranchHeadClean(cwd, prState.headRefName, candidate);
   try { gitIn(cwd, "merge-base", "--is-ancestor", prior.headSha, candidate); } catch { refuse(`the local HEAD ${candidate} is not a descendant of the plan head ${prior.headSha}; run a full gate round`); }
-  const workOrder = { ...prior, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { ...prior.executionRules, contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)) },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: ["mode:completion-only"], rooted: false });
+  const workOrder = { ...prior, roleTemplate, operation: "complete", completesExecution: root, headSha, candidateHead: candidate, executionRules: { ...prior.executionRules, contract: fileURLToPath(new URL("agents/fixer.agent.md", PACKAGE_ROOT)) },mutationAuthority: { ...prior.mutationAuthority, allowedPaths: [] }, outputRefs: [path.join(dir, executionIdentity, "fixer-disposition.json")],
     contracts: await Promise.all(FIXER_CONTRACTS.map(async (rel) => ({ path: rel, digest: sha256(await readFile(new URL(rel, PACKAGE_ROOT))) }))) };
   const invalid = completeAdmissionError(workOrder);
   if (invalid) refuse(invalid);
   const identityTriple = { workOrderRef: `fixer:${repo}#${pr}:${headSha}:${executionIdentity}`, workOrderDigest: workOrderDigest(workOrder), executionIdentity };
-  const text = renderWorkOrder(workOrder);
+  const text = renderWorkOrder(workOrder, executionIdentity);
   await capture.preserve(planPath, path.resolve(tmpRoot), receiptTmpRoot);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  await writeExecutionIndex(tmpRoot, identityTriple);
-  const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt: buildDispatchPointer(identityTriple), workOrder };
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
+  const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
   await capture.write(tempPath, `${JSON.stringify(plan, null, 2)}\n`);
   await capture.recheck();
@@ -580,8 +585,10 @@ async function emitPlan({
   const prBodyItems = ((actListFile ? source.parsed : ciActParsed) ?? []).filter((item) => isDeltaBodyItem(item) && !operatorClosed.has(item.fingerprint))
     .map(({ fingerprint, summary, authorizedRemediation }) => ({ fingerprint, summary, ...(typeof authorizedRemediation === "string" && authorizedRemediation.trim() !== "" ? { authorizedRemediation } : {}) }));
   const repoRoot = resolveRepoRoot(cwd);
+  const roleTemplate = await pinRoleTemplate({ role: "fixer", tmpRoot, keys: [`mode:${FIXER_MODES[source.read.kind]}`], rooted: false });
   const workOrder = {
     role: "fixer",
+    roleTemplate,
     target: { repo, pr: Number(pr) },
     operation: "fix",
     headSha,
@@ -609,11 +616,10 @@ async function emitPlan({
     workOrderDigest: workOrderDigest(workOrder),
     executionIdentity,
   };
-  const dispatchPrompt = buildDispatchPointer(identityTriple);
-  const text = renderWorkOrder(workOrder);
+  const text = renderWorkOrder(workOrder, executionIdentity);
   const promptPath = path.join(dir, "work-orders", `${executionIdentity}.md`);
   await capture.write(promptPath, text);
-  await writeExecutionIndex(tmpRoot, identityTriple);
+  const dispatchPrompt = await publishExecution({ tmpRoot, identity: identityTriple, rooted: false });
   const plan = { ...identityTriple, materializationHash: materializationHash(text), promptPath, dispatchPrompt, workOrder };
   // Atomic: a concurrent pull never reads a half-written plan. One plan per PR names the only current unit.
   const tempPath = `${planPath}.tmp-${executionIdentity}`;
@@ -627,54 +633,14 @@ async function emitPlan({
   } finally { await capture.release(); }
 }
 
-/**
- * The Claude fixer agent type for the checkout at `cwd`. A dev-loops source checkout
- * (the `.claude/bin/dev-loops-run` isCheckout rule: package.json name "dev-loops" plus a
- * sibling scripts/) resolves its repo-local `fixer`; any other repo resolves the plugin
- * install's `dev-loops:fixer`. The hooks accept both through normalizeAgentType.
- * When DEVLOOPS_AGENT_OVERRIDES lists `fixer` (a launcher-rendered fixer), the bare `fixer` is returned
- * in every checkout and the agent guard denies `dev-loops:fixer` (ADR 0267, amends ADR 0107).
- */
-export function claudeFixerAgentType(cwd = process.cwd(), env = process.env) {
-  // A launcher-rendered `fixer` replaces only the bare name; the hooks deny the namespaced type then.
-  if ((env.DEVLOOPS_AGENT_OVERRIDES ?? "").split(",").map((role) => role.trim()).includes("fixer")) return "fixer";
-  const root = resolveRepoRoot(cwd);
-  try {
-    if (existsSync(path.join(root, "scripts")) && JSON.parse(readFileSync(path.join(root, "package.json"), "utf8")).name === "dev-loops") return "fixer";
-  } catch { /* no readable package.json: not a source checkout */ }
-  return "dev-loops:fixer";
-}
-
-// Each adapter carries the fixed pointer and its tool's required routing fields.
-const FIXER_DISPATCH_ADAPTERS = {
-  claude: (prompt, cwd, _executionIdentity, model) => ({ subagent_type: claudeFixerAgentType(cwd), description: "fixer work order", prompt, ...(model ? { model } : {}) }),
-  pi: (prompt) => ({ agent: "fixer", task: prompt }),
-  codex: (message, _cwd, executionIdentity) => {
-    if (typeof executionIdentity !== "string" || !/^f\d+-[0-9a-f]{8}$/.test(executionIdentity) || executionIdentity.trim() !== executionIdentity) {
-      throw new WorkOrderRefusal("invalid_execution_identity", "Codex fixer execution identity must be f<digits>-<8 lowercase hex>");
-    }
-    return { task_name: `fixer_${executionIdentity.replaceAll("-", "_")}`, message, fork_turns: "none" };
-  },
-};
-
-function fixerDispatchAdapter(harness) {
-  const adapter = Object.hasOwn(FIXER_DISPATCH_ADAPTERS, harness) ? FIXER_DISPATCH_ADAPTERS[harness] : null;
-  if (!adapter) throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no fixer dispatch adapter; supported: ${Object.keys(FIXER_DISPATCH_ADAPTERS).join(", ")}`);
-  return adapter;
-}
-
-/** The harness adapter payload for a fixer dispatch; any other harness refuses (never legacy prose). */
+/** The harness adapter payload for a fixer dispatch (the shared adapter table of the protocol); any other harness refuses (never legacy prose). */
 export function buildFixerDispatchPayload({ harness, plan, cwd = process.cwd(), model = null }) {
-  return fixerDispatchAdapter(harness)(plan.dispatchPrompt, cwd, plan.executionIdentity, model);
+  return buildDispatchPayload({ role: "fixer", harness, prompt: plan.dispatchPrompt, cwd, executionIdentity: plan.executionIdentity, model });
 }
 
 /** Refuses a payload that is not exactly the harness adapter payload for the plan's pointer (same keys, same values). */
 export function assertFixerDispatchPayload({ harness, payload, plan, cwd = process.cwd(), model = null }) {
-  const expected = buildFixerDispatchPayload({ harness, plan: { executionIdentity: plan.executionIdentity, dispatchPrompt: buildDispatchPointer(plan) }, cwd, model });
-  const keys = Object.keys(expected);
-  if (Object.keys(payload ?? {}).length !== keys.length || keys.some((key) => !Object.hasOwn(payload, key) || payload[key] !== expected[key])) {
-    throw new WorkOrderRefusal("dispatch_payload_mismatch", `the ${harness} fixer dispatch must be ${JSON.stringify(expected)} unchanged`);
-  }
+  assertDispatchPayload({ role: "fixer", harness, payload, identity: plan, cwd, model, rooted: false });
 }
 
 const emittedAt = (executionIdentity) => Number(/^f(\d+)-/.exec(executionIdentity ?? "")?.[1]) || 0;
@@ -765,7 +731,7 @@ export async function locateFixerUnit({ ref, cwd, tmpRoots }) {
     || (!contained && `authority branch ${branch} no longer contains head ${headSha}; refresh the PR state and re-emit`);
   // The integrity hash is recomputed from the order, never the plan's copied field (as the judge adapter does).
   let rendered = null;
-  try { rendered = materializationHash(renderWorkOrder(order)); } catch { /* malformed order: fails the integrity check */ }
+  try { rendered = materializationHash(renderWorkOrder(order, executionIdentity)); } catch { /* malformed order: fails the integrity check */ }
   return {
     ...plan,
     materializationHash: rendered,
@@ -817,7 +783,7 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return 2;
   }
   try {
-    fixerDispatchAdapter(values.harness); // refuse an unknown harness before emitting
+    assertDispatchAdapter("fixer", values.harness); // refuse an unknown harness before emitting
     const plan = await emitFixerWorkOrder({
       harness: values.harness, repo: values.repo, pr: values.pr, headSha: values["head-sha"].toLowerCase(), phase: values.phase,
       actListFile: values["act-list-file"], gate: values.gate, threadsFile: values["threads-file"], reviewId: values["review-id"], ciFile: values["ci-file"], completionOnly: values["completion-only"] === true, reclaimStaleLock: values["reclaim-stale-lock"] === true,

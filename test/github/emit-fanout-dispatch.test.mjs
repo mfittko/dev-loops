@@ -54,8 +54,12 @@ function runEmitCli(args = [], { noGreenCi = false, ...opts } = {}) {
 const main = (argv, ...rest) => emitMain(withGreenCi(argv), ...rest);
 
 // The reviewer's first step (#2416): pull its work order with the compact reference.
+// A reviewer unit counts only with its template receipt too (ADR 2482), so a successful context pull is followed by the bound template pull.
 function runPullCli(unit, opts = {}) {
-  return spawnSync("node", [path.resolve("scripts/github/pull-work-order.mjs"), unit.executionIdentity], { encoding: "utf8", ...opts });
+  const pull = path.resolve("scripts/github/pull-work-order.mjs");
+  const context = spawnSync("node", [pull, unit.executionIdentity], { encoding: "utf8", ...opts });
+  if (context.status === 0) spawnSync("node", [pull, "--role", "review", unit.executionIdentity], { encoding: "utf8", ...opts });
+  return context;
 }
 
 async function withTmpDir(fn) {
