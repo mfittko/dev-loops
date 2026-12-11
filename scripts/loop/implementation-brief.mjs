@@ -481,7 +481,7 @@ async function importersByModule(root, touchedPaths, resolved, tracked, workflow
 }
 
 // Offline and best effort: a config or log problem yields empty angles/classes, never a failure.
-// Angles resolve from the declared --paths only: the record writer sees base...HEAD paths, never spec-cited ones.
+// Angles resolve from the declared --paths only.
 // Bounded (dod:3): at most MAX_ANGLE_LINES angle lines, 3 gate and 3 Copilot classes, one example each.
 async function selfCheck(root, touchedPaths, copilotFile) {
   const angles = await resolveSelfCheckAngles(root, touchedPaths);
