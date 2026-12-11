@@ -380,6 +380,21 @@ for (const [kind, body] of [
   });
 }
 
+// Issue 3783 slice B1: the marker `comment-issue.mjs` prepends exempts a loop comment; an unmarked comment and a body edit still count.
+const LOOP_MARKER = "<!-- dev-loops:comment -->";
+
+test("B1: a marked loop comment after the latest results comment does not trigger the reason", () => {
+  const comments = [resultsComment(GRILL_AT), { body: `${LOOP_MARKER}\nfollow-up filed as a deferral`, createdAt: AFTER }];
+  assert.equal(detectSpecChangedSinceGrill({ comments }), false);
+  assert.equal(grillStateFor({ comments }).state, GRILL_STATE.GRILL_CLEAN);
+});
+
+test("B1: an unmarked operator comment and a body edit still trigger the reason", () => {
+  assert.equal(detectSpecChangedSinceGrill({ comments: [resultsComment(GRILL_AT), { body: "follow-up filed as a deferral", createdAt: AFTER }] }), true);
+  const marked = [resultsComment(GRILL_AT), { body: `${LOOP_MARKER}\nnote`, createdAt: AFTER }];
+  assert.equal(detectSpecChangedSinceGrill({ comments: marked, bodyLastEditedAt: AFTER }), true);
+});
+
 for (const [kind, body] of [
   ["a spec decision mentioning approve release in prose", "Decision: drop AC3. We will not approve release v1.3 without it."],
   ["a spec decision followed by an approve merge line", "Decision: also cover the PR surface.\napprove merge"],
