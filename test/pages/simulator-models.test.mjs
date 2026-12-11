@@ -239,7 +239,7 @@ test('Detailed size formula weights removed lines by deletionDiscount', () => {
 });
 
 test('Detailed pins each scenario trace apart from the size forecast line', () => {
-  // Pins: sha256 prefix of the JSON trace; regenerated when the fixer trace dropped commit_only (issue 3666).
+  // Pins: sha256 prefix of the JSON trace per scenario; update them only when a trace changes on purpose (issue 3666).
   const pins = { 1: '85aee0253410', 2: '93dbc2d53f13', 3: '1b95787d8cb5', 4: '3fcf01e419f2', 5: 'c74250291e38', 6: 'd0c8876a9468', 7: 'c02f67497939', 8: '3a1177584ba8', 9: 'd31d43253533', 10: 'b5c68521bef0', 12: '850ed996f99f', 13: '326129892046', 14: '0b017c7eeb91', 15: '9d8e2975e52d', 16: '47be8ecb9b14', 17: '2b490c7f40f0', 18: '9b5a81e02520', 19: 'b84481a0dec1', 20: '3bee8997ca3f', 21: 'fc901dbe0847', 22: 'e57858c6fc58', 23: 'a3b0eac55968', 24: 'c406640e0863', 25: '420e0b607acc' };
   const actual = {};
   for (const sc of detailedModel().SC.filter((x) => x.id in pins)) {
