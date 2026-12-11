@@ -113,7 +113,7 @@ export function claudeAgentType(agent, cwd = process.cwd(), env = process.env) {
 export function assertDispatchAdapter(role, harness) {
   const agent = Object.hasOwn(DISPATCH_AGENTS, role) ? DISPATCH_AGENTS[role] : null;
   if (!agent || !DISPATCH_HARNESSES.includes(harness)) {
-    throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no ${role} dispatch adapter; supported: ${agent ? DISPATCH_HARNESSES.join(", ") : "none (the role has no agent definition)"}`);
+    throw new WorkOrderRefusal("unsupported_adapter", `harness ${JSON.stringify(harness)} has no ${role} dispatch adapter; supported: ${agent ? DISPATCH_HARNESSES.join(", ") : "none (the role has no agent definition)"}`, false, agent ? `operator: rerun the emitter with --harness ${DISPATCH_HARNESSES.join(", ")} (one of them)` : `operator: dispatch a role that has an agent definition; the ${role} role has none`);
   }
   return agent;
 }
@@ -125,7 +125,7 @@ export function buildDispatchPayload({ role, harness, prompt, cwd = process.cwd(
   if (harness === "pi") return { agent, task: prompt };
   const prefix = IDENTITY_PREFIX_OF[role];
   if (typeof executionIdentity !== "string" || !new RegExp(`^${prefix}\\d+-[0-9a-f]{8}$`).test(executionIdentity)) {
-    throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`);
+    throw new WorkOrderRefusal("invalid_execution_identity", `Codex ${role} execution identity must match ${prefix}<digits>-<8 lowercase hex>`, false, "operator: re-run the emitter for this unit and dispatch the execution identity it prints");
   }
   return { task_name: `${role}_${executionIdentity.replaceAll("-", "_")}`, message: prompt, fork_turns: "none" };
 }

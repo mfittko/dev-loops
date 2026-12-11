@@ -395,7 +395,7 @@ test("C6a the subagent dev-loop contract row pins fresh and resumed entries, the
   assert.match(row, /resumed queue and direct entries/);
   assert.match(row, /startup-output path/);
   assert.match(row, /never runs `loop startup`/);
-  assert.match(row, /A fresh entry \(an issue or PR target with no startup output yet\) emits the coordinator work order with `scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh --harness <claude or pi or codex> --repo <owner\/name> \(--issue <n> or --pr <n>\)`/);
+  assert.match(row, /A fresh entry \(an issue or PR target with no startup output yet\) emits the coordinator work order with `scripts\/loop\/emit-coordinator-work-order\.mjs --entry fresh --harness <claude or pi or codex> --repo <owner\/name> \(--issue <n> or --pr <n> or --spike <path> or --plan-file <path> or --lightweight --lightweight-text <text>\)`/);
   assert.match(row, /dispatch whose prompt is not the pointer is denied with the emitter command to run/);
 });
 

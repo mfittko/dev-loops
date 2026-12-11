@@ -168,6 +168,14 @@ The `cited rules` table of your execution context lists rule IDs cited in the fi
 
 `GATE-EXEC-JUDGE-GROUNDED-DISCOVERY`: Optional judge context widening MUST follow these clauses:
 
+1. Name the concrete dependency or ambiguity that requires widening.
+2. Open only an exact path supplied by authenticated material or discovered through bounded filename discovery under a known existing root. Never guess filenames or directories.
+3. Resolve contract references against the emitting toolchain and application references against the absolute `worktree:` line in the header block of the hash-bound `evidence` read (the key: value lines between the title's blank line and the next blank line, never a line inside a fenced body). The context builder records its reviewed application root there, independently of artifact storage. Use absolute application paths under that root, never native shell cwd: a delegated pull changes only its subprocess cwd. Gate artifact references such as prior-round ledgers resolve against the directories of the hash-bound findings and prior-verdict required reads. If that absolute locator is absent, stop before application widening and report the limitation.
+4. Distinguish an empty optional filename search from an attempted file read that fails. When existing evidence suffices, do not read an absent optional candidate. When necessary evidence is unavailable, report that limitation and stop.
+5. Preserve every current stop on permission/classifier denial, failed reads, missing required inputs and digest mismatch, plus immutable dispatches, pull receipts, verdict validation and judge ownership of dispositions.
+
+The judge role template (`agents/templates/judge.md`) is the single delivery surface: its Judgment section names this rule, so the template pull inlines these clauses (ADR 2482). This rule adds no tool grant, shell command or write target.
+
 ### GATE-EXEC-JUDGE-PRIME-AUTHORITY
 
 `GATE-EXEC-JUDGE-PRIME-AUTHORITY` (parent: `PURPOSE-HIGHEST-SAFE-AUTONOMY`): When a gate round yields a finding, a disposition, a verdict or a next action, the judge decides it, except `GATE-EXEC-LOW-ROUND-FLOOR`, and the orchestrator and the operator add no line to it. For gate-round dispositions, the operator decides a point only when neither the judge nor the orchestrator can decide it or the repo requires a human to approve it. `GATE-EXEC-OPERATOR-LINE-APPROVE-MERGE` and `GATE-EXEC-OPERATOR-LINE-RELEASE-PUBLISH` are two such points. Issue #2937 (AC6, slice S5) will own the operator-line inventory of the remaining points. ADR 0188 records this rule.
@@ -179,6 +187,27 @@ The `cited rules` table of your execution context lists rule IDs cited in the fi
 ### GATE-EXEC-REMEDIATION-SITE-QUERY
 
 `GATE-EXEC-REMEDIATION-SITE-QUERY`: Each `valid_compliant` act item's `authorizedRemediation`
+MUST come with a `defectClass` and a `siteQuery`: a non-empty string, either a `git grep` pattern
+or a space-separated symbol list, never an array, that the fixer runs at the head. `validateSpecAuthorityDecision` rejects a `valid_compliant` decision
+that lacks either, with a typed error (`code: "spec_authority_decision_invalid"`, `decisionIndex`, `field`).
+A `valid_compliant` decision with `remedyKind: "evidence_only"` (the remedy changes no file) needs neither field and never
+enters the fixer act list. A `valid_compliant` decision with `remedyKind: "pr_body"` (the only remedy is a PR-body edit) also needs neither field; it stays an open act item, and `isDeltaBodyItem` treats it as a PR-body item even when the item names a file, so `delta_body_only_act_set`, the gate-coordination body-only branch and `composeBodyOnlyConvergedDraftGate` (`body_item_locatable`) all route it. The judge runs `dev-loops-run scripts/loop/check-judge-decision.mjs --file <spec-authority-verdict path>`
+before it hands back. For a matcher or guard defect (`defectKind: "matcher"`), the decision also lists
+the accepted and rejected input forms (`acceptedForms[]`, `rejectedForms[]`) alongside its
+`siteQuery`, and the fix adds one test per form. For doc, comment or fragment lag (`defectKind: "doc_lag"`), `statedSurfaces[]`
+lists every stated surface of the changed rule: PR body scope, changes fragment, JSDoc, hook
+header and doc comment. A decision that supplies those lists under another `defectKind` is rejected. Before the judge authorizes a remediation, it checks the remedy against
+the repo's registered rules (`skills/docs/required-rules.json`). A clustered act item may carry `siblingRemediations[]`, one entry per sibling with differing remediation text
+(`fingerprint` plus its text fields); the fixer runs each sibling `siteQuery` and covers its sites in the item's record,
+and the act list carries the entries. The fixer fixes every site the
+query returns, or records a skip reason for each skipped site (`returnedSites[]` and `sites[]`).
+Site coverage is keyed by act-item fingerprint in `siteCoverage[]`, which the full handoff carries, so a threadless act item is covered too. A query that returns no site records a
+non-empty `noSitesReason` in place of `returnedSites[]`. A doc_lag item needs a fixed or skipped
+site for every `statedSurfaces[]` entry. A matcher item needs one
+`input_form` site per listed accepted and rejected form. `verify-fixer-disposition.mjs` fails a record that leaves a returned site neither fixed nor skipped with a
+reason, and `ruleCitations[]` entries MUST be rule IDs in the dev-loops registry `skills/docs/required-rules.json` (no consumer registry is consulted). A fixer that finds a remedy in conflict
+with a registered rule applies the compliant form and cites the rule ID in `ruleCitations[]`.
+An `input_form` site is covered when it is `fixed` with a test, or `skipped` with a concrete reason that is not a `FILL:` placeholder. Query-site and form accounting remain required.
 
 ### GATE-REVIEW-COMMENT-TRUST
 
@@ -187,6 +216,11 @@ The `cited rules` table of your execution context lists rule IDs cited in the fi
 ### MAIN-AGENT-FILING-BLOCKER-ONLY
 
 `MAIN-AGENT-FILING-BLOCKER-ONLY`: The orchestrator files a new issue from a runner finding only
+when the finding is a blocker, that is, when it blocks a merge or deadlocks a PR. Every other
+runner finding goes as a comment on an existing issue or epic. The gate tools follow the same
+bar: `judge-pass.mjs` and `close-gate-findings.mjs` never create an issue for a deferred finding
+(see `GATE-EXEC-DEFERRAL-RECORD` in the
+[Gate review sub-loop contract](gate-review-sub-loop-contract.md)).
 
 ### OPS-POLICY-HOOK-DENIAL-RECOVERABLE
 
@@ -198,7 +232,11 @@ The `cited rules` table of your execution context lists rule IDs cited in the fi
 
 ### REFINE-STATE-RECOVERY-ROWS
 
-`REFINE-STATE-RECOVERY-ROWS`: a spec that adds persistent state (a lock, lockfile, sentinel, receipt, cache, marker file or plan) MUST carry acceptance rows for recovery after a crash, after a rebuild at the same head, and after replacement by a later step. A spec that adds a fail-closed refusal MUST name the `recovery` the refusal returns (issue 3420). The refiner and the loop-grill skill MUST raise a spec that lacks these rows as a gap. The `state_recovery_rows_missing` finding of `loop spec-lint` (`GRILL-SPEC-LINT`) detects the omission. The refiner drafts the rows, and the loop-grill skill drafts them with `--auto`. The lint matches keywords in criterion text only, and it keys on `plan file`; the refiner and grill reading covers any other persisted plan. It does not read intent, so a row that covers a recovery in other words is disposed with cited evidence, and the named-recovery check accepts the word `recovery` in any row. The runtime companions are issues 3420 and 3421.
+-  `REFINER-NO-INVENT-AUDIT-FINDINGS`: Do not invent audit findings when no audit artifact was provided
+- when the phase introduces a new CLI surface: explicit success output and malformed-argument/error-contract expectations
+- when the phase includes watcher or predicate-driven behavior: explicit timeout semantics and negative-case expectations for non-target identities/events
+- when the phase relies on package-first shared helpers inside a source-loaded workspace: explicit integration expectations about whether local callers use published package imports or a thin source/workspace adapter during development
+- cross-check the phase's claims against the contracts and docs they reference (the autonomous docs-grill step, see ../skills/docs/docs-grill-step.md): surface code-vs-doc drift, stale references, and contract-surface inaccuracies as refinement findings while the claims are still being verified
 
 ### SPEC-AUTHORITY-CONFLICT-EVIDENCE
 
@@ -212,6 +250,20 @@ The `cited rules` table of your execution context lists rule IDs cited in the fi
 
 `WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`.
 
+An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
+forms. An interactive prompt hangs an agent shell. The `command` prefix skips
+the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
+this rule by ID.
+
 ### WORKTREE-SCRIPT-LAUNCHER-CWD
 
 `WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295).
+Each Bash call may start in another checkout, and the working directory does
+not persist between calls. A standalone `cd <checkout>` call followed by a
+separate `dev-loops-run` call therefore runs the scripts of whichever checkout
+the second call starts in. In the `--repo-root` form the launcher resolves the
+toolchain from `<checkout>` when it is a dev-loops source checkout, and runs the
+script with cwd `<checkout>`. A dispatched pull line runs exactly as
+dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
+[Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
+reviewer-specific rule and cites this one.

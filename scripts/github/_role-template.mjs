@@ -69,14 +69,28 @@ export const roleTemplateBuilder = (role) => ROLE_TEMPLATES.get(role);
 /** Drop the builder of `role`, so a test restores the registry it changed. */
 export const unregisterRoleTemplate = (role) => ROLE_TEMPLATES.delete(role);
 
-/** Rule ID to its first definition (`{ id, body }`) in the sorted contract markdown under `packageRoot` (the roots the rule-ownership validator scans). */
+/** The whole block of the rule marked at 1-based `line`: the lines after the marker up to the next rule marker or heading outside a fence. */
+function ruleBlock(content, line) {
+  const out = [];
+  let fence = "";
+  for (const text of content.split(/\r?\n/).slice(line)) {
+    const mark = text.trim().match(/^(```|~~~)/)?.[1];
+    if (mark) fence = fence === "" ? mark : fence === mark ? "" : fence;
+    else if (fence === "" && (/^#{1,6}\s/.test(text) || /^<!--\s*rule:/.test(text))) break;
+    out.push(text);
+  }
+  return out.join("\n").replace(/<!--[\s\S]*?-->/g, "").trim();
+}
+
+/** Rule ID to its first definition (`{ id, body }`, `body` the whole rule block) in the sorted contract markdown under `packageRoot` (the roots the rule-ownership validator scans). */
 function ruleDefinitionsUnder(packageRoot) {
   const defs = new Map();
   for (const root of ["skills", "agents", "commands", "docs"]) {
     const dir = path.join(packageRoot, root);
     if (!existsSync(dir)) continue;
     for (const rel of readdirSync(dir, { recursive: true }).filter((name) => name.endsWith(".md")).sort()) {
-      for (const def of extractRuleDefinitions(readFileSync(path.join(dir, rel), "utf8"), rel)) if (!defs.has(def.id)) defs.set(def.id, def);
+      const content = readFileSync(path.join(dir, rel), "utf8");
+      for (const def of extractRuleDefinitions(content, rel)) if (!defs.has(def.id)) defs.set(def.id, { ...def, body: ruleBlock(content, def.line) });
     }
   }
   return defs;
@@ -93,10 +107,10 @@ export function buildSourceTemplate(role, { docsDir = DEFAULT_DOCS_DIR } = {}) {
   // The source sits two directories above the docs directory (<package>/agents/templates), so a missing source refuses as `contract_missing`.
   const source = `../../agents/templates/${role}.md`;
   const defs = ruleDefinitionsUnder(path.resolve(docsDir, "../.."));
-  const render = () => {
+  const render = (dir) => {
     const body = readFileSync(path.join(docsDir, source), "utf8").trimEnd();
-    // The rules the procedure names, with their full text.
-    const rules = ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
+    // The rules the procedure names, with their full text. The unresolved-ID scan (`dir` is "docs") covers the source only: a rule text may mention an ID that no marker defines.
+    const rules = dir === "docs" ? [] : ruleIdsIn(body).filter((id) => defs.has(id)).map((id) => defs.get(id));
     const inlined = rules.length === 0 ? "" : `\n\n## Rules\n\n${rules.map((def) => `### ${def.id}\n\n${def.body.trim()}`).join("\n\n")}`;
     return `# ${role} role template\n\n${TEMPLATE_WORKER_RULES}\n\n${body}${inlined}\n`;
   };
@@ -115,7 +129,7 @@ export const ROLE_STEPS = Object.freeze({ review: ["review"], judge: ["judgment"
  */
 export function assertContextReads(role, { requiredReads = [], suggestedReads = [] }, root = process.cwd()) {
   const steps = ROLE_STEPS[role] ?? [];
-  const refuse = (message) => { throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`); };
+  const refuse = (message) => { throw new WorkOrderRefusal("invalid_context_reads", `${role} context: ${message}`, false, "operator: correct the context's requiredReads and suggestedReads (a `before` step of the role, no shared path, resolvable suggested paths), then re-run the emitter"); };
   const unplaced = requiredReads.find((read) => !steps.includes(read?.before));
   if (unplaced) refuse(`required read ${JSON.stringify(unplaced.path)} needs a \`before\` step of ${steps.join(", ")}`);
   const required = new Set(requiredReads.map((read) => read.path));
@@ -150,7 +164,7 @@ export const assertPinnedKeys = (pin) => assertSectionMarkers(pin.role, readFile
  */
 export async function pinRoleTemplate({ role, tmpRoot, keys, rooted = true }) {
   const build = roleTemplateBuilder(role);
-  if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`);
+  if (!build) throw new WorkOrderRefusal("role_template_missing", `role ${role} has no template source yet`, false, `operator: dispatch one of the roles with a template (${[...ROLE_TEMPLATES.keys()].join(", ")}), or register a template source for ${role}`);
   const built = build();
   if (!built.ok) throw new WorkOrderRefusal(built.reason, built.error, false, built.recovery);
   assertSectionMarkers(role, built.text, keys);

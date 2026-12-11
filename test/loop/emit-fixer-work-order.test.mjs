@@ -464,8 +464,9 @@ test("F1: bootstrap teaches permitted reads and immediate denial stop before ver
     for (const delivery of [rule, setup(canonical)]) {
       assert.match(delivery, /OPS-CODEX-RUNTIME-SETUP/);
       assert.match(delivery, /after.*(?:pinned|verified).*read/i);
-      assert.doesNotMatch(delivery, /sandbox_permissions/);
     }
+    // The template inlines the whole OPS-CODEX-RUNTIME-SETUP rule block, so the escalation clause is in its Rules section; the procedure text itself carries none.
+    assert.doesNotMatch(setup(canonical), /sandbox_permissions/);
     for (const delivery of [operations.slice(operations.indexOf("## Codex runtime setup"))]) {
       assert.match(delivery, /Under Codex only, before an authorized Git write to protected shared Git metadata, use `tools\.exec_command`/);
       assert.match(delivery, /`tools\.exec_command` with `sandbox_permissions: "require_escalated"` and a factual `justification` up front when the actual managed environment requires it/);
@@ -1451,9 +1452,10 @@ for (const source of ["act-list", "threads"]) test(`complete ${source} pulls del
     assert.match(active, /shasum -a 256/);
     assert.match(active, /explicit cwd/);
     assert.match(active, /immutable.*evidence/i);
-    assert.doesNotMatch(active, /Run staging|Validation:|Regenerate:|Apply and commit|Push only|--construct|--check|verify-fixer-disposition/);
+    // The procedure text only: the inlined Rules section holds whole rule blocks, which can name any command.
+    assert.doesNotMatch(active.split("\n## Rules\n")[0], /Run staging|Validation:|Regenerate:|Apply and commit|Push only|--construct|--check|verify-fixer-disposition/);
     assert.match(active, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`\. Otherwise push that commit to the branch `mutationAuthority\.branch`/);
-    assert.ok(active.includes("`git push origin '<candidateHead>:refs/heads/<mutationAuthority.branch>'`"));
+    assert.ok(active.includes("`git push origin HEAD`"));
     assert.ok(result.stdout.includes(`"candidateHead": "${unit.workOrder.candidateHead}"`), "the context carries the candidate head");
     assert.match(active, /2\. Confirm the remote head equals the pushed commit/);
     assert.match(active, /4\. Only when CI is green, write the handoff `\{ "headSha": "<full pushed SHA>" \}`/);
@@ -2488,7 +2490,7 @@ test("AC1b: --completion-only after a crash before the push emits at the plan he
     assert.ok(text.includes(`"candidateHead": "${candidate}"`), "the context pins the local commit");
     const template = await templateOf(unit.workOrder);
     assert.match(template, /Step 1 of the delivery steps: stop and report when the local HEAD is not `candidateHead`/);
-    assert.ok(template.includes("`git push origin '<candidateHead>:refs/heads/<mutationAuthority.branch>'`"));
+    assert.ok(template.includes("`git push origin HEAD`"));
   });
 });
 
@@ -2530,16 +2532,18 @@ test("AC1b: --completion-only from a checkout on another branch refuses with the
   });
 });
 
-test("T8-SHELL: the complete order keeps a branch name with a backtick and a semicolon in the JSON context; the template quotes the refspec", async () => {
+test("T8-SHELL: the complete order keeps a branch name with a quote, a backtick and a semicolon in the JSON context; the template types no branch name", async () => {
   await withFixture(async (fx) => {
     const old = await pulledFull(fx, "ACT");
     const candidate = fx.tip();
     const unit = await reenter(fx, "ACT");
-    const branch = "a`;touch${IFS}x;`";
+    const branch = "a';touch${IFS}x;'`";
     const text = renderWorkOrder({ ...unit.workOrder, candidateHead: candidate, mutationAuthority: { ...unit.workOrder.mutationAuthority, branch } });
     assert.ok(text.includes(`"branch": ${JSON.stringify(branch)}`));
     assert.equal(text.includes("git push origin"), false, "the context holds no command");
-    assert.ok((await templateOf(unit.workOrder)).includes("(the refspec is shell-quoted because the branch name is PR-supplied)"));
+    const template = await templateOf(unit.workOrder);
+    assert.ok(template.includes("`git push origin HEAD`"), "the push step substitutes no branch name");
+    assert.equal(/git push origin '/.test(template) || template.includes(":refs/heads/<"), false, "no refspec with a hand-typed branch name");
     assert.ok(old);
   });
 });

@@ -151,6 +151,37 @@ After returning the verdict, ask the user: "Next step: should I submit this verd
 ### COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING
 
 `COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING`: Each reviewer MUST be briefed to review like an external code reviewer hunting real bugs: read the diff in full from the round's required reads (the required `diff` reads are the filtered diff, one or more parts that each fit one Read and are cut at file and hunk boundaries (an oversized part holds one unsplittable unit: a hunk, with its file header when it is the file's first hunk, or a file block with no hunks), with lockfiles, generated trees, and configured `gates.reviewDiff.excludeGlobs` paths excluded; `scope.diffPath` holds the unfiltered `.diff` as an optional widening read; `git diff` when null) rather than re-deriving it, and query the adjacent-file index (callers, callees, imports; the context artifact's optional `.adjacentCode`, which lists path, role and size, then read the files it names) on demand as a navigation aid, never as a required full read, then review adversarially for concrete defects (edge cases, input validation, numeric coercion incl. NaN/Infinity/floats/negatives, null/undefined, boundary conditions, mismatched caller/callee contracts, dedup/identity bugs) with `file:line` + the failing scenario — not process nits like "no test exists". Reviewers MAY widen scope (open adjacent repo files beyond the bundle) only when their angle genuinely needs more, recording in the optional `contextWidened` field only the widening that moved their judgment. This angle-specific text is what `scripts/github/emit-fanout-dispatch.mjs` writes as each dispatch unit's angle-suffix and feeds into the composer core (issue #1852/#2166) — the SANCTIONED way this briefing is actually assembled into one reviewer prompt, right after the same step's `resolve-angle-carry-forward.mjs`/`verify-fresh-review-context.mjs` calls and before spawning the reviewer, never a hand-assembled per-group preamble and never a per-unit conductor call to the composer's own CLI (which refuses every direct fan-out invocation). The LAYOUT of this briefing — invariant block first, this adversarial angle prompt last, so every reviewer's prompt shares one byte-identical cache-aligned prefix (the pointer line itself, when a harness seeds via a file pointer rather than inline bytes) — the composer, and the `--prefix-hash`/`--prefix-file` sentinel recording, are owned by `GATE-EXEC-BRIEFING-PREFIX` — not restated here.
+   Each reviewer also reads a known-findings block that lists every currently open or resolved
+   finding thread from a trusted author (`GATE-REVIEW-COMMENT-TRUST`), so the reviewer does not re-raise what a thread already
+   covers. The block is delivered by reference: save
+   `node scripts/github/capture-review-threads.mjs --repo <owner/name> --pr <number>` output
+   (the full-bodies read, not `list-review-threads.mjs`'s 200-char listing excerpt, never an
+   ad-hoc GraphQL call) to a file and pass it as `--known-findings <path>` to every context
+   build of the round. The builder writes the digest-keyed round-bound `<gate>-<headSha>.known-findings-<digest12>.json`
+   and hash-binds it as a required read in every work order, outside the byte-identical prefix
+   `GATE-EXEC-BRIEFING-PREFIX` hashes. The conductor never appends anything to the
+   compact `dispatchPrompt`. The block's content, dedupe contract, and prefix-hash non-interference
+   are owned by `GATE-EXEC-FINDING-THREADS` in
+   [Gate fixer rules](../docs/gate-fixer-contract.md#finding-threads-and-disposition).
+5. **Fan-in (Phase 3):** read and follow the owner's [Phase 3](../docs/gate-coordinator-contract.md#phase-3--consolidation-fan-in-synthesis-and-disposition-ledger) and [disposition-ledger contract](../docs/gate-fixer-contract.md#disposition-ledger-and-durable-logging). Consolidate once:
+   `node <dev-loops-package-root>/cli/index.mjs gate consolidate-fanin --repo <owner/name> --pr <n> --findings-dir <dir> --head-sha <current_head_sha> --gate <gate> --expected-dispatch-units <n> --out <findings-json-path> --ledger-out <ledger-path> --emit-plan <emit-plan-path> --jq '.severityCounts'`.
+   Use the actual emitted-and-dispatched unit count for `<n>`; omit that flag when zero. Capture the returned true severity totals for the verdict; do not invoke consolidation again to extract them. When Phase 1.2 returned a plan, pass `--carried-angles <json>` and `--carry-forward-plan-file <absolute path>` (the resolver result's `carryForwardPlanPath`, never inline plan JSON); omit both on the first round. Any non-zero result stops the pass, regardless of existing output files.
+
+   Before the durable write, follow the owner's [Phase 3.5](../docs/gate-judge-contract.md#phase-35--judge-relevance-disposition-1525): emit the judge work order with `dev-loops-run scripts/loop/emit-judge-work-order.mjs` (prior-round verdicts as `--prior-verdict`, an optional `--round <n>` override of the derived gate round, current spec/head/content identity, and the round's `--tmp-root` when the context bundle was relocated). When it returns `judgeSkipped` (zero findings, no pinned Copilot body), dispatch no judge, run no `judge-pass`, and write the durable log with `write-gate-findings-log.mjs --findings-file <ledger-path> --spec-authority <identity-path>` and no `--judge-verdict` or `--ledger-out` (no `--execution-mode`; pass `--context-tmp-root` when the bundle was relocated; on `gate:full` also pass `--full-label`); skip the rest of this step and the next paragraph. Otherwise dispatch the judge with its compact `dispatchPrompt` only, then consume its relevance and spec-authority verdicts. Write the durable log after `judge-pass` (next paragraph), never from the raw `--ledger-out` of fan-in. Only if `gates.postFindingsComments` is explicitly enabled, also run `node <resolved-skill-scripts>/github/post-gate-findings.mjs --repo <owner/name> --pr <number> --gate <gate> --head-sha <current_head_sha> --findings-file <ledger-path>`; that command accepts no `--provenance`.
+
+   Run `node <dev-loops-package-root>/cli/index.mjs gate judge-pass --repo <owner/name> --pr <number> --gate <gate> --head-sha <current_head_sha> --findings-file <ledger-path> --judge-verdict <judge-verdict-path> --judge-plan <judge-plan-path> --out tmp/gate-judge/<repo-slug>/pr-<N>/<gate>-<head>/act-list.json --ledger-out <enriched-ledger-path> --spec-file <spec-path> --content-digest <content-digest> --spec-authority-verdict <spec-authority-verdict-path> [--context-tmp-root <root>]` (pass `--context-tmp-root` when the bundle was relocated), adding the owner's required re-entry flags. Pass only its `act` list to the fixer (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`), never the unfiltered ledger. A failed bridge requires a current-head judge rerun; it never authorizes severity-only fallback or skipped spec authority. Keep the enriched ledger for verdict/disposition evidence. Then write the durable log before the visible verdict, from that enriched ledger, with `write-gate-findings-log.mjs --findings-file <enriched-ledger-path> --judge-verdict <judge-verdict-path>` (the owner's Phase 3.5 full write command; no `--execution-mode`; pass `--context-tmp-root` when the bundle was relocated; on `gate:full` also pass `--full-label`). The writer derives mode and provenance from the keyed emit plan and fan-in ledger; pass no hand-built provenance. Thread the round's spec-authority identity through both writers as required by the owner's Spec-context seam.
+6. **Verdict (Phase 4):** post through the [Gate comment command](#mandatory-gate-comment-command-contract) with the same durable log as `--findings-ledger <findings-log-path>` plus `--spec-authority` (plus `[--allowed-refs <governing-issue>]`, resolved as in step 7, so the in-process close matches the recovery command; and `--size-budget-json` on `pre_approval_gate`, and `--operator-focus-file <FOCUS file>` on a `draft_gate` or `pre_approval_gate` post when the round has one), exactly as that command states (`GATE-EXEC-FINDING-THREADS`). Pass no `--findings-json` for a capped `draft_gate`. Otherwise `--findings-json <path>` is an optional addition on `pre_approval_gate`: add fan-in's same-round `--out` only if it exists (a withheld round deletes it), and `--findings-ledger` alone suffices. Follow the command contract's accepted shapes and coverage-proof requirements. Do NOT run `close-gate-findings.mjs` until after step 7's fixer triage (#1585) (a clean post runs the close itself).
+7. **Retry / fixer triage (Phase 5):** on EVERY round, including a clean verdict, apply the owner's Phase 4 and `GATE-EXEC-THREAD-DISPOSITION` to all findings. The judge controls relevance; fixer work receives only the `act` list and retains reproduction-based rejection. Within that list, triage high/medium/low defects; a gate fix pass posts no answer reply on a question thread, which stays open until a judge rerun or an exit named in `GATE-EXEC-THREAD-DISPOSITION` closes it; body-filed findings retain the owner's non-locatable disposition rules. Defects may be fixed cheaply in the same commit when already touching that code. A low the judge disposed `act` is a fix target declinable only on reproduction grounds (`GATE-EXEC-JUDGE-AUTHORITY-SPLIT`), never re-deferred on its severity label, except `GATE-EXEC-LOW-ROUND-FLOOR`. Only a judge `defer` defers a finding, whatever its severity or round, except `GATE-EXEC-LOW-ROUND-FLOOR`; the medium fix window is an input to the judge. A judge `act` overrides the medium fix window: an act item blocks `clean` until a fix commit is re-gated (ADR 0089). Nits require no severity-axis fixer cycle; a judge `act` on a nit is the exception and reaches the fixer through the severity-blind act filter, except `GATE-EXEC-LOW-ROUND-FLOOR`. A gate fix pass commits and pushes only; after the join the coordinator posts the `rejected` replies for the handoff `declined` array (Phase 4), and the next gate round's fixed-act close resolves a gate-authored act thread (`GATE-EXEC-THREAD-DISPOSITION`).
+
+   A clean `draft_gate` or `pre_approval_gate` post with `--findings-ledger` runs the close itself and returns it as `gateClose` (or `closeError`), so the coordinator runs the command below only after a `findings_present` round's triage, or to recover a `closeError` or a `gateClose` that carries `dispositionFailures`. After triage of a `findings_present` round, run
+   `node <resolved-skill-scripts>/github/close-gate-findings.mjs --ledger <findings-log-path> --allowed-refs <governing-issue>`
+   against the same ledger. Resolve `<governing-issue>` deterministically from Phase 1's `closingIssuesReferences` / `Closes #N`; pass all closing issue numbers as CSV for an umbrella PR, never a hardcoded literal. Omit the flag only when the PR closes no issue. This permits bare references to governing issues only; unrelated issue references remain fail-closed.
+
+   The sweep only dispositions threads; it posts no verdict and closes a fixed act thread only through the fixed-act close. It resolves only the threads the judge disposed `defer`, leaving act and unjudged threads unresolved — except a gate-authored thread the fixed-act close resolves (`fixedActClosed`), a thread whose markers are all judge `act` with `remedyKind: evidence_only`, which it closes with an evidence-only reply (`evidenceOnlyClosed`), a thread whose markers are all judge `act` with `remedyKind: pr_body`, which it closes with a body-change reply once the live PR body digest differs from the one recorded at the verdict head (`prBodyActClosed`), and a `question` thread the judge disposed `reject`, answered or not, which ADR 0088 has the sweep reject-close, citing the judge's rejection rationale; a question the judge deferred closes through the deferral close, and an unanswered question the judge neither deferred nor rejected stays unresolved. It also reject-closes a judge-rejected medium, low or nit defect thread per `GATE-EXEC-THREAD-DISPOSITION` (ADR 0144); a judge-rejected high stays unresolved. A judge-deferred thread always gets the `disposition=deferred` stamp and a filing entry, except a nit member of a judge-deferred mixed cluster, which closes with the cluster rationale in a `Closed at gate close` reply with no stamp and no filing; the ADR 0088 question reject-close never files and never stamps `deferred`. Its reported `unresolvedGateThreadCount` must be zero for downstream gate-close assertions.
+
+   Then re-enter the chain at Phase 1 for the fixed head — [Phase 1.2](../docs/gate-review-sub-loop-contract.md#angle-carry-forward-fail-closed) decides what re-runs; only clean angles carry. Context-builder and fan-in always re-run. Each gate round runs in a fresh gate-coordinator child and each fix pass in a fresh fixer child; the coordinator continues at routine boundaries and hands back at a stop under `COORDINATOR-ROUND-BOUNDARY-HANDBACK`. Repeat until the consolidated verdict is `clean` for the current head SHA AND 0 unresolved gate-authored threads remain (`GATE-EXEC-REGATE-MANDATORY`, `GATE-EXEC-THREAD-DISPOSITION`).
+
+   A low/nit act list goes to the fixer and then to the next full round; at the cap round the next round is the scoped final round (`GATE-EXEC-CAP-BRAKES`), and its clean verdict is the draft exit. An act list of only PR-body items takes the body-only converged post of `GATE-EXEC-NO-DEAD-END` instead.
 
 ### DESIGN-SIMPLEST-FIRST
 
@@ -159,10 +190,53 @@ After returning the verdict, ask the user: "Next step: should I submit this verd
 ### GATE-COMMENT-INLINE-LAYOUT
 
 `GATE-COMMENT-INLINE-LAYOUT`: an inline finding renders in a fixed layout. The one exception is the human mode of a pending `--gate review --submit` post for a human author or a failed author read, described in the human-mode paragraphs under `GATE-REVIEW-SUBMIT-MODES`. The header line reads
+`**<severity>** · <angle>[, <angle>][ · judge: <disposition>]`. A line of `file:line` references in inline code follows the header when the finding has a file. The body lines are `**Problem:**`
+and `**Fix:**`, each one short statement. The renderer bounds each at a sentence boundary, never
+inside a code span or fence. Supporting reasoning, evidence and the `**Failing case:**` (when the
+finding carries `failingCase`) live in one collapsed `<details><summary>Details</summary>` block
+in the same comment, together with the remainder of every cut field. A cut field's remainder
+renders under a label that names it a continuation (`**Problem (continued):**`), so `Details`
+never repeats visible text, and no `Details` block renders when nothing is hidden. The block bounds
+each field so the comment stays under GitHub's size limit, and marks a cut. A comment never names a
+local artifact. A code-like `**Failing case:**` (multi-line text, a shell prompt or braces) renders in a
+fenced block longer than any backtick run in the content, with comment delimiters entity-encoded.
+The ledger keeps the full text. Reviewer inline code spans survive into the thread, and every other
+backtick outside that fenced block is escaped as an entity. Findings from different angles that describe the
+same defect post as one comment. Two findings describe the same defect only when they resolve the
+same file, their lines are equal or both absent, both or neither are questions, they carry the same
+judge disposition and the same `remedyKind`, and their keys match. Keys match when both findings carry an equal `defectKey`,
+or when neither carries one and their normalized summaries are identical. A `defectKey` on only one
+of the two findings blocks the merge. A finding with no file never merges. The normalized summary is
+the one `fingerprintFinding` uses: lowercase, every non-alphanumeric run collapsed to one space,
+trimmed. The `defectKey` never renders and never enters the fingerprint or the marker. One merged
+comment holds at most eight findings. That comment lists every angle in the header and keeps one
+marker per merged finding, so each fingerprint stays suppressible. It renders the primary member's
+Problem and Fix, and its Failing case under `Details`. Each further member whose normalized summary differs from every
+earlier rendered member adds one `**Problem (<angle>):**` line and, when it has a recommendation, one
+`**Fix (<angle>):**` line, under the same field caps. Non-locatable findings merge by the same rule
+into one body-only bullet that lists every angle in its angle suffix and joins each distinct summary
+with `; `, and each member keeps its own invisible marker. The bulleted findings comment and
+body-filed blocks stay single-line and never render `failingCase`; that field appears only on the
+inline surface.
 
 ### GATE-COMMENT-REVIEWER-STYLE
 
 `GATE-COMMENT-REVIEWER-STYLE`: reviewers MUST write each finding by these rules.
+
+1. Lead with the point.
+2. Give one action per recommendation, as one short fix statement. The renderer collapses whitespace, so numbered steps flatten into one line.
+3. Write no preamble, recap or closer.
+4. Cap every list at five ranked items. The ledger holds the rest.
+5. Use a matter-of-fact tone.
+6. Before sending, run a pre-send check that deletes every announcing, recapping and hedging
+   sentence.
+7. Apply the deslop style at write time, per the
+   [A/B contrast removal step](./ab-contrast-deslop-step.md).
+8. On the `review` gate, a reviewer on an angle other than `gate-evidence` reports no finding about the review run itself: its validation evidence, a stale base or a suite that did not run. The standalone review does not dispatch the `gate-evidence` angle, so no reviewer on this gate reports a gap in the validation record. The `gate-evidence` filter (ADR 3905) stays for a finding that arrives anyway.
+9. On the `review` gate, give a fix that replaces only the anchored line as exactly one fenced code block that holds the replacement. For a bot author the mechanical layout shows that block as one code span on the `**Fix:**` line.
+
+The renderer bounds each field (`GATE-COMMENT-INLINE-LAYOUT`). A filler-phrase lint flags reviewer
+filler and never rewrites it.
 
 ### GATE-EXEC-ARTIFACT-HEAD-STAMP
 
@@ -171,10 +245,69 @@ After returning the verdict, ask the user: "Next step: should I submit this verd
 ### GATE-EXEC-BRIEFING-PREFIX
 
 `GATE-EXEC-BRIEFING-PREFIX`: Every per-angle reviewer briefing MUST be composed as an
+**invariant block** followed by the **angle-specific prompt(s)** of its dispatch unit (one
+prompt per angle under `mode: per-angle` (bypasses configured groups: one singleton unit per angle); every angle prompt under
+grouped mode, the default — including `gate:full`, which dispatches grouped as of ADR 0048), in that order —
+never angle-first. The PR body is in neither the invariant block nor the shared evidence file; it is the round-bound `pr-body` read (`GATE-EXEC-BODY-ONLY-RERUN`). The invariant block MUST be byte-identical across every reviewer of the
+same gate pass and MUST carry, at minimum: the repo, PR number, head SHA, and worktree path; the
+`write-gate-context.mjs` gate-context artifact path (`GATE-EXEC-BUILD-ONCE-SEED`); the
+mandatory `verify-fresh-review-context.mjs` instruction above; and the **findings write-path
+invariant** — the WORKTREE-ABSOLUTE per-angle findings directory (`<worktree>/tmp/gate-reviews/<repo-slug>/pr-<N>/<gate>-<headSha>/`)
+a reviewer MUST write into (`GATE-EXEC-FINDINGS-WRITE-PATH`). A cwd-relative `tmp/...` write can land in the primary checkout, where fan-in never looks, so pinning the absolute dir in the byte-identical prefix prevents a late "missing evidence" failure at dispatch; `consolidate-fanin.mjs` also names a findings artifact stranded in the primary checkout in its missing-evidence diagnostic. The consolidated findings-log **ledger** is the exception:
+it is anchored at the MAIN worktree automatically (so the merge, running from the main
+checkout, can read it and it survives linked-worktree pruning), so the `write-gate-findings-log.mjs`
+ledger writer MUST NOT be `--tmp-root`-pinned to the linked worktree (pinning it loses the ledger
+on prune and refuses the merge for missing provenance). If the context bundle was relocated with `--tmp-root`, pass that same root as `--context-tmp-root` on the ledger write: the ledger writer's `--tmp-root` controls only the ledger destination, not where it reads recorded dispatch membership. Angle identity MUST appear
+ONLY in the suffix (the angle-specific prompt, e.g.
+`COPILOT-FOLLOWUP-ADVERSARIAL-BRIEFING`'s persona prompt) and the reviewer's `--scope` flag
+— never inside the invariant block, or the byte-identity requirement is violated by
+construction and the shared-prefix prompt-cache opportunity is destroyed byte one.
+
+**Cache alignment.** Prefix-first, angle-last is the cache-alignment rule: the orchestrator MUST place the byte-identical block at the START of every reviewer prompt and the angle-specific suffix LAST, never interleaved or reordered per reviewer. This governs prompt LAYOUT only; the byte-identity/hash machinery above (`--prefix-hash`/`--prefix-file`, `verify-briefing-prefixes.mjs`) is unchanged, and the rendered `<gate>-<headSha>.briefing-prefix.txt` file remains the recorded proof of what was byte-identical. Under pointer-based seeding (`prefixMode: "file"` below, or any other), the pointer LINE ITSELF MUST be byte-identical across every reviewer of the round; a pointer that embeds the angle name or a per-reviewer path defeats prefix matching. Pointer-based seeding governs how the PREFIX bytes are recorded for hash byte-identity; it is not a compliant emitted-prompt LAYOUT. The emitted UNIT that `GATE-EXEC-FANOUT-DISPATCH-EMIT`'s composer produces ALWAYS inlines the prefix, and the "Emitted-unit binding" fan-in check below rejects a pointer-seeded emitted prompt as not inline-aligned. Reference seeding of the bulk evidence through `requiredReads` (`GATE-EXEC-BUILD-ONCE-SEED`) is compliant: the compact invariant prefix stays inline, and only the evidence it binds by sha256 lives in referenced files.
+
+**The composer.** `scripts/github/compose-reviewer-prompt.mjs` exports the INTERNAL compose-and-record core, `composeAndRecordReviewerPrompt`. It is NOT a conductor-invocable fan-out CLI: its own CLI refuses every direct invocation and names `emit-fanout-dispatch.mjs`, the sanctioned caller. Given `repo`/`pr`/`gate`/`headSha`/`scope` and `angleSuffixFile`, the core reads the round's `.briefing-prefix.txt` and `.briefing-volatile.txt`, writes prefix + volatile + supplied angle suffix in that order (`composeReviewerPromptText`), records the layout through `recordDispatchPromptLayout` in the same atomic call, and returns each section's byte count (`sectionBytes`: prefix, volatile, suffix). It places supplied angle text verbatim and never generates content. The emitter below is the ONE caller that drives this core, once per dispatch unit. Hand composition and `recordDispatchPromptLayout` (the module `record-dispatch-prompt-layout.mjs`) remain underlying primitives, not the fan-out path.
 
 ### GATE-EXEC-BUILD-ONCE-SEED
 
 `GATE-EXEC-BUILD-ONCE-SEED`: Each gate pass MUST build ONE neutral context bundle once
+via a deterministic context-builder script and use reference seeding for every
+independent, fresh-context reviewer: each reviewer receives a bounded work order whose
+`requiredReads` manifest names every bulk evidence file of that bundle by path, sha256 and
+byte count, and the reviewer reads those files itself in its own fresh context
+(ADR 0086, amends ADR 0021). Reviewers MUST NOT fork from, or inherit, a parent agent's loaded context, and
+the sub-loop MUST NOT depend on any fork primitive or the Workflow tool. Concretely:
+
+1. `scripts/github/write-gate-context.mjs` builds the neutral head-bound bundle:
+   full diff plus changed files' 1-hop import in/out-edges, with size guards. It writes
+   the bulk evidence (linked-issue bodies, the filtered diff or a pointer to the filtered
+   diff file, the changed-files summary, and the validation pointer) to
+   `<gate>-<headSha>.briefing-evidence.txt` and records `requiredReads` on the context artifact.
+   The PR body is the separate round-bound `pr-body` read (`GATE-EXEC-BODY-ONLY-RERUN`).
+2. Seed each independent fresh-context reviewer by reference: its work order carries the
+   invariant prefix with the `requiredReads` manifest and every angle in its emitted unit
+   ([Phase 2](gate-coordinator-fanout-contract.md#phase-2--fan-out-independent-reviewers-seeded-with-the-neutral-bundle)).
+   The reviewer MUST read every required read in full before judgment. The context builder
+   and the emitter MUST NOT clip or truncate correctness-critical evidence with an ellipsis
+   to fit a prompt; a reference to the full artifact controls the size instead. A summary
+   or excerpt MAY accompany a reference for navigation, but never replaces the full read.
+3. Fan-in consolidates the per-angle findings unchanged.
+
+Provider cache reuse is optional;
+briefing layout and byte identity remain mandatory under `GATE-EXEC-BRIEFING-PREFIX` in [Briefing composition](gate-coordinator-fanout-contract.md#briefing-composition-invariant-prefix-first).
+
+This contract owns the **execution shape** of gate-review work. It does not own:
+- which review angles a specific gate runs (that stays in the skill)
+- the visible gate-review PR comment format (owned by [Gate Review Comment Contract](./gate-review-comment-contract.md), whose evidence is also required for a gate to be satisfied)
+- the broader PR lifecycle sequencing (owned by the workflow skill and [PR Lifecycle Contract](./pr-lifecycle-contract.md))
+
+The standalone `review` gate (`GATE_NAMES`, `scripts/github/_gate-names.mjs`) runs
+Phases 1, 1.5, 2, 3 and 3.5 with `--gate review`, then stops: no fix, repeat,
+auto-resolve, forbidden-action refusal or CI wait; any PR is eligible. Its Phase 3.5 judge
+follows `REVIEW-GATE-JUDGE-PHASE` in the [Checkpoint Verdict Comment Contract](./gate-review-comment-contract.md#review-gate-judge-phase). Its recognized
+header makes `@dev-loops/core/github/copilot-helpers` return non-evidence, with or without a
+findings-ledger marker. Gate name and head SHA come only from labeled field lines. Its separate absence
+from `GATE_CONFIG_KEY` means no draft/preApproval threshold, not the reason it cannot
+satisfy lifecycle evidence. Follow the [Review skill](../review/SKILL.md).
 
 ### GATE-REVIEW-COMMENT-TRUST
 
@@ -204,6 +337,20 @@ After returning the verdict, ask the user: "Next step: should I submit this verd
 
 `WORKTREE-NONINTERACTIVE-FILE-OPS`: an agent MUST copy, move and delete files with `command cp -f`, `command mv -f` and `command rm -f`.
 
+An operator shell may alias `cp`, `mv` and `rm` to their interactive `-i`
+forms. An interactive prompt hangs an agent shell. The `command` prefix skips
+the alias, and `-f` skips the prompt. A dispatch to an editing worker cites
+this rule by ID.
+
 ### WORKTREE-SCRIPT-LAUNCHER-CWD
 
 `WORKTREE-SCRIPT-LAUNCHER-CWD`: an agent MUST run a repo script as `dev-loops-run --repo-root <checkout> scripts/<path>`; `--repo-root` runs the script with cwd `<checkout>`, so no `cd <checkout> &&` prefix is named. A dispatched pull line is exempt in its plain form (`dev-loops-run scripts/github/pull-work-order.mjs <id>`) and in its root form (`dev-loops-run --repo-root <root> scripts/github/pull-work-order.mjs <id>`), and runs exactly as dispatched. The judge decision-check line (`dev-loops-run scripts/loop/check-judge-decision.mjs --file <path>`) is exempt the same way. The operator decision recorder runs bare from the main checkout, because the Bash hook denies its `--repo-root` spelling until the mid-pattern ask match is verified live (ADR 0295).
+Each Bash call may start in another checkout, and the working directory does
+not persist between calls. A standalone `cd <checkout>` call followed by a
+separate `dev-loops-run` call therefore runs the scripts of whichever checkout
+the second call starts in. In the `--repo-root` form the launcher resolves the
+toolchain from `<checkout>` when it is a dev-loops source checkout, and runs the
+script with cwd `<checkout>`. A dispatched pull line runs exactly as
+dispatched and is never prefixed with `cd`. `GATE-EXEC-NO-CWD-DEPENDENCE` in the
+[Gate Review Sub-Loop Contract](./gate-review-sub-loop-contract.md) stays the
+reviewer-specific rule and cites this one.

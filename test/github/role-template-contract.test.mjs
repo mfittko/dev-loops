@@ -228,6 +228,10 @@ test("a mode key selects exactly its keyed section; a section without a key alwa
   assert.deepEqual(modes.filter((mode) => built.text.includes(titles[mode])), modes, "the stored and looked-up template holds every section");
 });
 
+test("the judge template carries a clause of GATE-EXEC-JUDGE-GROUNDED-DISCOVERY, not only its first line (A2)", () => {
+  assert.ok(roleTemplateBuilder("judge")().text.includes("Name the concrete dependency or ambiguity that requires widening."));
+});
+
 test("a template holds no run value; a changed source or rule text changes its digest and a changed checkout root does not (A2)", async () => {
   for (const role of Object.keys(emitters)) {
     // The scan covers the template source and the worker rules, not the inlined text of the rules the source names.
@@ -240,7 +244,7 @@ test("a template holds no run value; a changed source or rule text changes its d
   const build = async (root, { source = "Review the angles of the context.", rule = "the first text" } = {}) => {
     await mkdir(path.join(root, "skills/docs"), { recursive: true });
     await mkdir(path.join(root, "agents/templates"), { recursive: true });
-    await writeFile(path.join(root, "skills/docs/rules.md"), [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), `<!-- rule: TEST-ROLE-RULE-ONE -->\n\`TEST-ROLE-RULE-ONE\`: ${rule}.\n`].join("\n"));
+    await writeFile(path.join(root, "skills/docs/rules.md"), [...ruleIdsIn(TEMPLATE_WORKER_RULES).map((id) => `<!-- rule: ${id} -->\n\`${id}\`: stub text.\n`), `<!-- rule: TEST-ROLE-RULE-ONE -->\n\`TEST-ROLE-RULE-ONE\`: ${rule}.\n\n1. The first clause.\n2. The last clause LAST-CLAUSE-MARK.\n\n## A heading ends the rule\n`].join("\n"));
     await writeFile(path.join(root, "agents/templates/review.md"), `## Procedure\n\n${source} Apply \`TEST-ROLE-RULE-ONE\`.\n`);
     const built = buildSourceTemplate("review", { docsDir: path.join(root, "skills/docs") });
     assert.equal(built.ok, true, JSON.stringify(built));
@@ -253,6 +257,8 @@ test("a template holds no run value; a changed source or rule text changes its d
     assert.notEqual(await build(four, { rule: "the second text" }), base, "a changed rule text");
     const built = buildSourceTemplate("review", { docsDir: path.join(one, "skills/docs") });
     assert.ok(built.text.includes("### TEST-ROLE-RULE-ONE") && built.text.includes("the first text"), "the full text of a named rule is inlined");
+    assert.ok(built.text.includes("2. The last clause LAST-CLAUSE-MARK."), "the last clause of a multi-line rule is inlined");
+    assert.equal(built.text.includes("A heading ends the rule"), false, "the next heading ends the rule block");
   }))));
 });
 
@@ -541,6 +547,13 @@ test("a fresh start that mixes identities, or misuses --lightweight-text, refuse
       const body = refusalOf(emitStart(root, args));
       assert.deepEqual({ ok: body.ok, recovery: typeof body.recovery }, { ok: false, recovery: "string" }, args.join(" "));
     }
+    for (const [name, args, refusal] of [["an unknown harness", ["--entry", "fresh", "--harness", "claud"], "unsupported_adapter"], ["an unknown entry", ["--entry", "bogus", "--harness", "claude", "--input", "x.json"], "invalid_entry"]]) {
+      const body = refusalOf(run(EMIT_COORDINATOR, [...args, "--repo", "o/r", ...(args.includes("--input") ? [] : ["--issue", "7"]), "--tmp-root", path.join(root, "tmp")], root));
+      assert.deepEqual({ refusal: body.refusal, recovery: typeof body.recovery }, { refusal, recovery: "string" }, name);
+    }
+    assert.throws(() => assertContextReads("judge", { requiredReads: [{ path: "x.md", before: "nope" }] }, REPO_ROOT), (err) => typeof err.recovery === "string", "invalid_context_reads carries a recovery");
+    assert.throws(() => buildDispatchPayload({ role: "coordinator", harness: "codex", prompt: "p", executionIdentity: "bad" }), (err) => err.refusal === "invalid_execution_identity" && typeof err.recovery === "string");
+    await assert.rejects(pinRoleTemplate({ role: "refiner", tmpRoot: path.join(root, "tmp") }), (err) => err.refusal === "role_template_missing" && typeof err.recovery === "string");
     assert.equal(existsSync(path.join(root, "tmp", "coordinator-work-orders")), false, "a refusal writes no unit");
     const queue = refusalOf(run(EMIT_COORDINATOR, ["--input", "x.json", "--spike", "a.md"], root));
     assert.equal(typeof queue.recovery, "string", "a fresh-only start value on a resumed entry refuses with a recovery");
