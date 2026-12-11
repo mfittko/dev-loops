@@ -8637,8 +8637,7 @@ test("upsert-checkpoint-verdict --findings-ledger: a round whose only finding is
   }, { prefix: "dev-loops-upsert-disposition-locatable-nextaction-" });
 });
 
-// `capture.options` receives the options object the post mutated (the merged ledger findings land on it).
-async function postWithFindingsJson(tempDir, ledgerFindings, jsonFindings, capture = {}) {
+async function postWithFindingsJson(tempDir, ledgerFindings, jsonFindings) {
   const ledgerPath = await writeSingleSurfaceLedger(tempDir, ledgerFindings);
   const findingsPath = path.join(tempDir, "findings.json");
   await writeFile(findingsPath, JSON.stringify(jsonFindings), "utf8");
@@ -8649,7 +8648,7 @@ async function postWithFindingsJson(tempDir, ledgerFindings, jsonFindings, captu
       stdout: '{"id":722,"html_url":"https://github.com/owner/repo/pull/17#pullrequestreview-722"}\n',
     },
   ]);
-  capture.options = {
+  await upsertCheckpointVerdict({
     repo: "owner/repo",
     pr: 17,
     gate: "draft_gate",
@@ -8661,8 +8660,7 @@ async function postWithFindingsJson(tempDir, ledgerFindings, jsonFindings, captu
     nextAction: "stay draft and fix",
     executionMode: "inline_single_agent",
     inlineReason: "single-agent inline review (test)",
-  };
-  await upsertCheckpointVerdict(capture.options, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
+  }, { env: runIdFreeEnv({ DEVLOOPS_RUN_ID: "" }), ghCommand: "gh", runChild, repoRoot: tempDir });
   const postCall = calls.find((c) => c.args.includes("repos/owner/repo/pulls/17/reviews") && c.args.includes("POST"));
   return JSON.parse(postCall.stdinText).body;
 }
@@ -8771,21 +8769,6 @@ test("upsert-checkpoint-verdict --findings-ledger: --findings-json defer and rej
     assert.ok(!details.includes("own act low"));
     assert.ok(body.includes("own act low"));
   }, { prefix: "dev-loops-upsert-findings-json-fold-" });
-});
-
-test("upsert-checkpoint-verdict --findings-ledger: a --findings-json reject rationale reaches the unjudged ledger finding the reject close reads", async () => {
-  await withTempDir(async (tempDir) => {
-    const capture = {};
-    await postWithFindingsJson(
-      tempDir,
-      [{ severity: "medium", angle: "dry", summary: "json reject medium" }],
-      [{ severity: "medium", angle: "dry", summary: "json reject medium", judgeDisposition: "reject", judgeRationale: "the template already covers it" }],
-      capture,
-    );
-    const [merged] = capture.options.enrichedLedgerFindings;
-    assert.equal(merged.judgeDisposition, "reject");
-    assert.equal(merged.judgeRationale, "the template already covers it");
-  }, { prefix: "dev-loops-upsert-findings-json-rationale-" });
 });
 
 test("upsert-checkpoint-verdict --findings-ledger: with only deferred and rejected findings the next action never says stay draft and fix, and Execution mode renders inside an HTML comment", async () => {

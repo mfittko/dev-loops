@@ -14,7 +14,7 @@ const LIVE_LINKED_PR = { ...READY_LINKED_PR, liveClaim: true };
 const UNTOUCHED = { itemKind: "issue", issueState: "OPEN", prState: null };
 const CLOSED_ISSUE = { itemKind: "issue", issueState: "CLOSED", prState: null };
 
-const READY_LINKED_PR_NO_DRAFT = { itemKind: "issue", issueState: "OPEN", prState: "OPEN" };
+const OPEN_LINKED_PR_FACTS ={ itemKind: "issue", issueState: "OPEN", prState: "OPEN" };
 
 // Batched-query alias payload helpers (detectLinkedIssuePrs).
 const batchTimeline = (nodes) => ({ timelineItems: { pageInfo: { hasNextPage: false }, nodes } });
@@ -149,7 +149,7 @@ describe("reconcile-queue main (#1069)", () => {
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
     assert.deepEqual(facts.get("P"), { itemKind: "pr", issueState: null, prState: "MERGED" });
     assert.deepEqual(facts.get("C"), CLOSED_ISSUE);
-    assert.deepEqual(facts.get("L"), READY_LINKED_PR_NO_DRAFT);
+    assert.deepEqual(facts.get("L"), OPEN_LINKED_PR_FACTS);
     assert.deepEqual(facts.get("N"), UNTOUCHED);
   });
 
@@ -172,7 +172,7 @@ describe("reconcile-queue main (#1069)", () => {
     const runChild = async () => ({ code: 0, stdout: JSON.stringify({ data: { repository: { i1: batchTimeline([crossRef(5)]) } } }), stderr: "" });
     const items = [{ itemId: "I_done", issueNumber: 1, prNumber: null, status: "Done", contentState: "OPEN" }];
     const facts = await gatherLiveFacts(items, "o/r", { env: {}, runChild });
-    assert.deepEqual(facts.get("I_done"), READY_LINKED_PR_NO_DRAFT);
+    assert.deepEqual(facts.get("I_done"), OPEN_LINKED_PR_FACTS);
   });
 
   it("a failed batch query or missing contentState is reported as a fact gap and never fails the run", async () => {
