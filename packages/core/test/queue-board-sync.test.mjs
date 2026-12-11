@@ -570,48 +570,46 @@ test("syncBoardStatus resolves boardTitle to project number and moves item", asy
 
 test("deriveReconcileColumn: an open linked PR never derives In Progress", () => {
   for (const itemKind of ["pr", "issue"]) {
-    for (const prIsDraft of [false, true, null]) {
-      assert.equal(deriveReconcileColumn({ itemKind, issueState: "OPEN", prState: "OPEN", prIsDraft }), null);
-    }
+    assert.equal(deriveReconcileColumn({ itemKind, issueState: "OPEN", prState: "OPEN" }), null);
   }
 });
 
 test("deriveReconcileColumn: merged PR → Done", () => {
   assert.equal(
-    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }),
+    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "MERGED" }),
     LOGICAL_COLUMN.DONE,
   );
 });
 
 test("deriveReconcileColumn: closed issue → Done", () => {
   assert.equal(
-    deriveReconcileColumn({ itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null }),
+    deriveReconcileColumn({ itemKind: "issue", issueState: "CLOSED", prState: null }),
     LOGICAL_COLUMN.DONE,
   );
 });
 
 test("deriveReconcileColumn: open issue with no linked PR → null (#1057-shape, untouched)", () => {
   assert.equal(
-    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null }),
+    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: null }),
     null,
   );
 });
 
 test("deriveReconcileColumn: closed-unmerged PR → null (untouched)", () => {
   assert.equal(
-    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "CLOSED", prIsDraft: false }),
+    deriveReconcileColumn({ itemKind: "pr", issueState: null, prState: "CLOSED" }),
     null,
   );
 });
 
 test("deriveReconcileColumn: open issue with a MERGED linked PR → Done", () => {
   assert.equal(
-    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: "MERGED", prIsDraft: false }),
+    deriveReconcileColumn({ itemKind: "issue", issueState: "OPEN", prState: "MERGED" }),
     LOGICAL_COLUMN.DONE,
   );
 });
 
-const OPEN_PR_NO_CLAIM = { itemKind: "pr", issueState: null, prState: "OPEN", prIsDraft: null, liveClaim: false };
+const OPEN_PR_NO_CLAIM = { itemKind: "pr", issueState: null, prState: "OPEN", liveClaim: false };
 
 test("planReconcile: an In Progress item with an open PR and no live claim moves to Next Up", () => {
   const items = [{ itemId: "P_1", issueNumber: null, prNumber: 1, status: "In Progress" }];
@@ -638,7 +636,7 @@ test("planReconcile: a live claim, or a column other than In Progress, leaves th
 
 test("planReconcile: a fact gap is reported with a reason and is not counted as unchanged", () => {
   const items = [{ itemId: "I_1", issueNumber: 1, prNumber: null, status: "Backlog" }];
-  const facts = new Map([["I_1", { itemKind: "issue", issueState: "OPEN", prState: null, prIsDraft: null, liveClaim: false, gap: "no contentState" }]]);
+  const facts = new Map([["I_1", { itemKind: "issue", issueState: "OPEN", prState: null, liveClaim: false, gap: "no contentState" }]]);
   const { moves, unchanged, gaps } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
   assert.deepEqual(moves, []);
   assert.equal(unchanged, 0);
@@ -651,8 +649,8 @@ test("planReconcile: idempotent — items already in derived column produce no m
     { itemId: "I_b", issueNumber: null, prNumber: 2, status: "Done" },
   ];
   const facts = new Map([
-    ["I_a", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", prIsDraft: false, liveClaim: true }],
-    ["I_b", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
+    ["I_a", { itemKind: "issue", issueState: "OPEN", prState: "OPEN", liveClaim: true }],
+    ["I_b", { itemKind: "pr", issueState: null, prState: "MERGED" }],
   ]);
   const { moves, unchanged } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
   assert.deepEqual(moves, []);
@@ -667,8 +665,8 @@ test("planReconcile: multi-repo number collision — two items share a number bu
     { itemId: "I_issB", issueNumber: 5, prNumber: null, status: "Backlog" },
   ];
   const facts = new Map([
-    ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED", prIsDraft: false }],
-    ["I_issB", { itemKind: "issue", issueState: "CLOSED", prState: null, prIsDraft: null }],
+    ["I_prA", { itemKind: "pr", issueState: null, prState: "MERGED" }],
+    ["I_issB", { itemKind: "issue", issueState: "CLOSED", prState: null }],
   ]);
   const { moves } = planReconcile(items, facts, DEFAULT_STATE_COLUMN_NAMES);
   // Each item gets its own correct move regardless of iteration order.
