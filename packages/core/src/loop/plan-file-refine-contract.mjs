@@ -87,9 +87,7 @@ export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_S
       body: "- Estimated logic LOC: unknown",
     };
   }
-  if (typeof sizeEstimate !== "object") {
-    return { ok: false, reason: "invalid_size_estimate_loc" };
-  }
+  // A primitive destructures to an undefined logicLoc, so it takes the refusal below.
   const { logicLoc, tier = "default" } = sizeEstimate;
   if (!Number.isInteger(logicLoc) || logicLoc < 0) {
     return { ok: false, reason: "invalid_size_estimate_loc" };
