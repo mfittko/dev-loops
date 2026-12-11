@@ -96,6 +96,15 @@ test("a removed raw angle key gets the migration hint, not the upgrade advice", 
   });
 });
 
+test("the removed convergence key gets a delete hint naming the key, not the upgrade advice", async () => {
+  await withRepo("version: 1\nrefinement:\n  requireCopilotConvergenceAtLatestHead: true\n", async (dir) => {
+    const load = await loadDevLoopConfig({ repoRoot: dir });
+    const text = load.errors[0].message;
+    assert.match(text, /refinement\.requireCopilotConvergenceAtLatestHead was removed; delete it, because converged-once is the only rule/);
+    assert.doesNotMatch(text, /newer dev-loops/);
+  });
+});
+
 test("assertConfigLoaded passes a clean load and throws a typed error otherwise", async () => {
   await withRepo("version: 1\n", async (dir) => {
     const load = await loadDevLoopConfig({ repoRoot: dir });

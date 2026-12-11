@@ -516,10 +516,10 @@ test("evaluateMergePreconditions: no current-head Copilot review and no disposit
 });
 
 test("evaluateMergePreconditions: records the convergence state and the disposition that satisfied it", () => {
-  const absent = evaluateMergePreconditions(greenFacts({ copilotAbsentReviewDisposition: { kind: "docs_only_suppression", headSha: HEAD } }));
+  const absent = evaluateMergePreconditions(greenFacts({ copilotAbsentReviewDisposition: { kind: "converged_once", headSha: HEAD } }));
   assert.equal(absent.ok, true, JSON.stringify(absent.failures));
   assert.equal(absent.copilotConvergenceState, COPILOT_CONVERGENCE_STATE.NO_CURRENT_HEAD_REVIEW);
-  assert.equal(absent.copilotDisposition, "docs_only_suppression");
+  assert.equal(absent.copilotDisposition, "converged_once");
   const clean = evaluateMergePreconditions(greenFacts({ reviews: [copilotReview({ body: "### 🟢 Approval recommended" })] }));
   assert.equal(clean.copilotConvergenceState, COPILOT_CONVERGENCE_STATE.CURRENT_HEAD_CLEAN);
   assert.equal(clean.copilotDisposition, "clean");

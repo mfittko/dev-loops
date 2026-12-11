@@ -11,7 +11,7 @@ import {
   summarizeCopilotReviews,
 } from "../_core-helpers.mjs";
 import { parsePositiveInteger, parsePrNumber, requireTokenValue, runChild as defaultRunChild } from "../_cli-primitives.mjs";
-import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement, resolveRequireCopilotConvergenceAtLatestHead } from "@dev-loops/core/config";
+import { loadDevLoopConfigStrict, resolveClassifyRules, resolveEffectiveCopilotRoundCap, resolveGateConfig, resolveLightMode, resolveRefinement } from "@dev-loops/core/config";
 import { parseRepoSlug } from "@dev-loops/core/github/repo-slug";
 import { extractClosingIssueNumbers, extractSliceRef } from "@dev-loops/core/github/closing-ref-guard";
 import { isSanctionedCopilotReviewerLogin } from "@dev-loops/core/github/comment-trust";
@@ -1321,7 +1321,6 @@ export async function loadPrGateCoordinationContext(options, baseRuntime = {}) {
     copilotReviewRequestStatus: snapshot.copilotReviewRequestStatus,
     unresolvedThreadCount: snapshot.unresolvedThreadCount,
     reviewThreads: parsedThreads.threads,
-    requireCopilotConvergenceAtLatestHead: resolveRequireCopilotConvergenceAtLatestHead(interpreterConfigResult.config),
     rules: resolveClassifyRules(interpreterConfigResult.config),
     copilotReviewRoundCount: snapshot.copilotReviewRoundCount,
     effectiveCap: interpreterRefinementConfig.maxCopilotRounds,
@@ -1762,10 +1761,9 @@ export async function detectPrGateCoordinationState(options, runtime = {}) {
   // absent it, the evaluator fails closed (a rendered-artifact change blocks
   // until recorded evidence is supplied).
   const designerReviewEvidence = await loadRecordedDesignerEvidence(options.designerReviewEvidence);
-  // Converged-once mode: a converged latest review stands for this head, so a
+  // Converged-once: a converged latest review stands for this head, so a
   // post-convergence change never reopens a Copilot cycle (the request tool
-  // and the handoff suppress the same head). Strict mode keeps the ADR 0012
-  // round-cap reopen on a significant change.
+  // and the handoff suppress the same head).
   const convergedOnce = context.carriedConvergence?.source === "converged_once";
   const postConvergenceSignificantChange = !convergedOnce && await detectPostConvergenceSignificantChange(
     {

@@ -1,5 +1,4 @@
 #!/usr/bin/env node
-import { spawnSync } from "node:child_process";
 import { mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import path from "node:path";
 import { parseArgs } from "node:util";
@@ -31,9 +30,8 @@ import {
   stampSpecAuthorityIdentity,
   validateSpecAuthorityVerdict,
 } from "@dev-loops/core/loop/spec-authority";
-import { findEscalations, recurrenceFiles } from "@dev-loops/core/loop/gate-recurrence";
 import { commentDeferredFindings, fingerprintFinding } from "../github/_gate-finding-surface.mjs";
-import { readClosedPriorRoundLogs, resolveDraftRoundCap } from "../github/write-gate-context.mjs";
+import { resolveDraftRoundCap } from "../github/write-gate-context.mjs";
 import { GATE_NAMES } from "../github/_gate-names.mjs";
 import { buildGateEmitPlanPath } from "../github/_gate-artifact-paths.mjs";
 import { OUT_OF_BAND_WRITE, readSealed } from "../github/_gate-artifact-seal.mjs";
@@ -48,7 +46,7 @@ import { requireTokenValue, shellQuote } from "../_cli-primitives.mjs";
 import { unknownArgumentError } from "@dev-loops/core/cli/primitives";
 import { buildParseError, formatCliError, isDirectCliRun } from "../_core-helpers.mjs";
 import { locateJudgeUnit, renderWorkOrder } from "./emit-judge-work-order.mjs";
-import { gitEnvNoDirOverrides, resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
+import { resolveGateArtifactTmpRoot, resolveLedgerCheckouts, toolchainRootMismatch } from "./_repo-root-resolver.mjs";
 import {
   JQ_OUTPUT_PARSE_OPTIONS,
   JQ_OUTPUT_USAGE,
@@ -100,18 +98,11 @@ Inputs:
                                pr_scope --spec-file is accepted (lifecycle gates refuse it).
   --out <path>                 Write the fixer's ACT list (enriched findings with
                                judgeDisposition === "act", never an evidence-only
-                               remedy; counts.act and actCount exclude those too) to this path as JSON. It
-                               omits escalated act items and their cluster siblings
-                               (recurrence escalation, below).
-  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift,
-                               escalations? } to this path as JSON; overallVerdictBasis is
-                               "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the optional
-                               escalations[] lists each escalated surface as
-                               { surfaceKey, rounds, heads, fingerprint, summary,
-                               clusterFingerprints } (clusterFingerprints is [] when
-                               no sibling was withheld) and the stdout result
-                               carries it too, plus escalationsSkipped when the round head
-                               commit is not in the repository, and overridden ({ index, applied, reason })
+                               remedy; counts.act and actCount exclude those too) to this path as JSON.
+  --ledger-out <path>          Write the enriched { overallVerdict, overallVerdictBasis, findings, scopeDrift }
+                               to this path as JSON; overallVerdictBasis is
+                               "severity" (the severity verdict, before composition with the judge act list (ADR 0089)); the stdout result
+                               carries overridden ({ index, applied, reason })
                                when a judge act or defer cluster was changed by a later step, and questions
                                ([{ fingerprint, summary }] for each question finding the round
                                disposes defer; omitted when none), so the durable disposition ledger
@@ -883,46 +874,6 @@ async function verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot) {
   return { ...order.authority, sliceLinkageIssues: Array.isArray(order.sliceLinkageIssues) ? order.sliceLinkageIssues : [], order };
 }
 
-/**
- * Escalations for this round's act items (see gate-recurrence.mjs). Prior ledgers
- * come from the same reader the gate context uses; file sources are read from the
- * round head's commit object, never the working tree, so the keying is a pure function
- * of the round head. A path the head does not hold defines no symbol. When the head
- * commit is not in the repository, escalation is skipped and the returned `skipped`
- * text names why.
- */
-async function resolveEscalations(result, options, resolvedRoot, specDigest, { readPriorLogs, hasCommit, readSource }) {
-  if (result.act.length === 0) return { escalations: [] };
-  if (!(await hasCommit(resolvedRoot, result.headSha))) {
-    return { escalations: [], skipped: `GATE-EXEC-RECURRENCE-ESCALATION cannot read the head's sources: round head ${result.headSha} is not available in this repository, so escalation was not evaluated` };
-  }
-  const priorLogs = await readPriorLogs(
-    { repo: options.repo, pr: options.pr, gate: options.gate, headSha: options.headSha, tmpRoot: historyRoot(options, resolvedRoot) },
-    { repoRoot: resolvedRoot },
-  );
-  const sources = new Map();
-  for (const file of recurrenceFiles(result.act, priorLogs)) {
-    const absolute = path.resolve(resolvedRoot, file);
-    if (path.relative(resolvedRoot, absolute).startsWith("..")) continue;
-    const content = await readSource(resolvedRoot, result.headSha, path.relative(resolvedRoot, absolute).split(path.sep).join("/"));
-    if (content !== null) sources.set(file, content);
-  }
-  const escalations = findEscalations({ actFindings: result.act, priorLogs, specDigest, headSha: result.headSha, sources }).map(
-    ({ index, ...key }) => ({ ...key, fingerprint: result.act[index].fingerprint, summary: result.act[index].summary, finding: result.act[index] }),
-  );
-  return { escalations };
-}
-
-function hasCommitInRepo(cwd, sha) {
-  return spawnSync("git", ["-C", cwd, "cat-file", "-e", `${sha}^{commit}`], { env: gitEnvNoDirOverrides() }).status === 0;
-}
-
-/** A file's content at a commit (`git show <sha>:<file>`), or null when the commit or path is absent. */
-export function gitShowSource(cwd, sha, file) {
-  const out = spawnSync("git", ["-C", cwd, "show", `${sha}:${file}`], { encoding: "utf8", env: gitEnvNoDirOverrides() });
-  return out.status === 0 ? out.stdout : null;
-}
-
 // The ledger root of the round history: the writer's --tmp-root, else the canonical root.
 const historyRoot = (options, resolvedRoot) => (options.tmpRoot ? path.resolve(resolvedRoot, options.tmpRoot) : resolveGateArtifactTmpRoot(resolvedRoot));
 
@@ -938,7 +889,7 @@ async function emitPlanRoundId(options, resolvedRoot) {
 
 export async function judgePassCli(
   options,
-  { repoRoot = process.cwd(), env = process.env, ghCommand = "gh", run, commentIssue, receiptTmpRoot, readPriorLogs = readClosedPriorRoundLogs, hasCommit = hasCommitInRepo, readSource = gitShowSource } = {},
+  { repoRoot = process.cwd(), env = process.env, ghCommand = "gh", run, commentIssue, receiptTmpRoot } = {},
 ) {
   const resolvedRoot = options.repoRoot ? path.resolve(repoRoot, options.repoRoot) : repoRoot;
   const pinned = await verifyJudgeDelivery(options, resolvedRoot, receiptTmpRoot ?? resolveGateArtifactTmpRoot(resolvedRoot));
@@ -1047,24 +998,6 @@ export async function judgePassCli(
     result.counts = countByDisposition(result.enriched);
   }
 
-  // Recurrence escalation: an act item whose surface appears in act items of three counted
-  // rounds is withheld from the fixer and surfaced for a human decision. The count is derived
-  // here from the closed prior-round ledgers and persisted nowhere.
-  const { escalations, skipped: escalationsSkipped } = await resolveEscalations(result, options, resolvedRoot, pinned.specDigest, { readPriorLogs, hasCommit, readSource });
-  // One root cause is one decision: the cluster siblings of an escalated item stay with it.
-  const escalatedActs = new Set(escalations.map((e) => e.finding));
-  // The withheld siblings ride the escalation record so the human checkpoint can see them.
-  const siblingFingerprints = new Map();
-  for (const cluster of result.clusters) {
-    const members = cluster.memberIndices.map((i) => result.enriched[i]);
-    const escalated = members.filter((f) => escalatedActs.has(f));
-    if (escalated.length === 0) continue;
-    for (const f of members) escalatedActs.add(f);
-    const siblings = members.filter((f) => isOpenActItem(f) && !escalated.includes(f)).map((f) => f.fingerprint);
-    if (siblings.length > 0) for (const f of escalated) siblingFingerprints.set(f, siblings);
-  }
-  const fixerAct = result.act.filter((f) => !escalatedActs.has(f));
-
   // ADR 0061 AC1: when spec-authority is engaged, both the
   // enriched ledger and the fixer act list carry the pinned revision identity +
   // the whole checked criterion set, via the ONE shared stamp helper — never
@@ -1084,11 +1017,7 @@ export async function judgePassCli(
   // fixer remediations. This is a --out-only reduction — result.act /
   // result.counts above (and the ledger below) still carry every acted
   // finding, one per reviewer report.
-  const dedupedAct = dedupeActListByCluster(fixerAct, result.clusters, result.enriched);
-  const escalationRecords = escalations.map(({ finding, ...record }) => ({
-    ...record,
-    clusterFingerprints: siblingFingerprints.get(finding) ?? [],
-  }));
+  const dedupedAct = dedupeActListByCluster(result.act, result.clusters, result.enriched);
 
   const written = new Set();
   if (options.ledgerOut) {
@@ -1096,7 +1025,6 @@ export async function judgePassCli(
     await mkdir(path.dirname(ledgerPath), { recursive: true });
     const ledgerRecord = {
       overallVerdict, overallVerdictBasis: "severity", findings: result.enriched, scopeDrift: result.scopeDrift,
-      ...(escalationRecords.length > 0 ? { escalations: escalationRecords } : {}),
     };
     await writeFile(
       ledgerPath,
@@ -1141,9 +1069,7 @@ export async function judgePassCli(
     scopeDrift: result.scopeDrift,
     counts: result.counts,
     actCount: result.counts.act,
-    act: fixerAct,
-    ...(escalationRecords.length > 0 ? { escalations: escalationRecords } : {}),
-    ...(escalationsSkipped ? { escalationsSkipped } : {}),
+    act: result.act,
     ...(overridden.length > 0 ? { overridden } : {}),
     ...(questions.length > 0 ? { questions } : {}),
     ...(closingRelationship ? { closingRelationship } : {}),
