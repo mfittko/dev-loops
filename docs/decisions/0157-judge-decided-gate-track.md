@@ -2,7 +2,7 @@
 
 ## Status
 
-Accepted — 2026-10-18 ([PR 2819](https://github.com/mfittko/dev-loops/pull/2819))
+Superseded by [3784](3784-delete-judge-track-recurrence-escalation-and-copilot-strict-mode.md) — 2026-12-11 ([issue 3784](https://github.com/mfittko/dev-loops/issues/3784))
 
 ## Context
 

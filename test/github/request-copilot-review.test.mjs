@@ -19,27 +19,22 @@ import { sha256Hex } from "@dev-loops/core/loop/review-dispatch-plan";
 const scriptPath = path.resolve("scripts/github/request-copilot-review.mjs");
 
 const GH_ENTRIES = Symbol("request-copilot-review gh entries");
+const UNRESOLVED_THREAD_GRAPHQL = '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n';
 
 // Config-hermeticity (issue #2055): these tests assert cap=2 round behavior.
 // Resolve the round cap from a fixture repoRoot pinning refinement.maxCopilotRounds: 2
 // instead of the ambient .devloops (the fixture owns its cap for
 // test isolation). Assertions are
 // unchanged; the suite simply owns its cap instead of inheriting the shipped one.
-// The fixture also pins the strict Copilot convergence mode
-// (refinement.requireCopilotConvergenceAtLatestHead: true), the behavior these
-// tests were written against. convergedOnceFixtureRepoRoot pins the default
-// converged-once mode for the tests that cover it.
 let capFixtureRepoRoot = null;
 let convergedOnceFixtureRepoRoot = null;
 beforeAll(async () => {
   capFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-cap-fixture-"));
-  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 2\n  requireCopilotConvergenceAtLatestHead: true\n", "utf8");
-  convergedOnceFixtureRepoRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-request-copilot-converged-once-fixture-"));
-  await writeFile(path.join(convergedOnceFixtureRepoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 2\n", "utf8");
+  await writeFile(path.join(capFixtureRepoRoot, ".devloops"), "version: 1\nrefinement:\n  maxCopilotRounds: 2\n", "utf8");
+  convergedOnceFixtureRepoRoot = capFixtureRepoRoot;
 });
 afterAll(async () => {
   if (capFixtureRepoRoot) await rm(capFixtureRepoRoot, { recursive: true, force: true });
-  if (convergedOnceFixtureRepoRoot) await rm(convergedOnceFixtureRepoRoot, { recursive: true, force: true });
 });
 
 async function runNode(args = [], options = {}) {
@@ -1721,10 +1716,8 @@ const SILENT_NON_REQUESTED_CASES = {
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n',
       },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ],
   },
   no_changes_since_last_review: {
@@ -1877,10 +1870,9 @@ test("request-copilot-review returns round_cap_reached when cap is exhausted wit
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n',
       },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
+      // An unresolved thread keeps the converged-once carry from suppressing the cap refusal (read twice: carry, then cap eligibility).
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
 
   assert.deepEqual(result, {
@@ -1905,7 +1897,6 @@ test("request-copilot-review --lightweight enforces the composed cap: light PR a
       "",
       "refinement:",
       "  maxCopilotRounds: 5",
-      "  requireCopilotConvergenceAtLatestHead: true",
       "",
       "localImplementation:",
       "  lightMode:",
@@ -1924,10 +1915,8 @@ test("request-copilot-review --lightweight enforces the composed cap: light PR a
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}}]}\n',
       },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17", "--lightweight"], { env, cwd: tempDir });
@@ -2077,7 +2066,6 @@ test("request-copilot-review respects low-signal refinement config before auto r
       "",
       "refinement:",
       "  maxCopilotRounds: 2",
-      "  requireCopilotConvergenceAtLatestHead: true",
       "  lowSignal:",
       "    enabled: true",
       "    roundThreshold: 1",
@@ -2094,10 +2082,8 @@ test("request-copilot-review respects low-signal refinement config before auto r
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
       },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
 
     const result = await runNode(["--repo", "owner/repo", "--pr", "17"], { env, cwd: tempDir });
@@ -2129,10 +2115,8 @@ test("request-copilot-review does NOT auto re-request at round cap when new comm
         assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
         stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}}],"statusCheckRollup":[{"status":"COMPLETED","conclusion":"SUCCESS","name":"ci"}]}\n',
       },
-      {
-        assertArgs: ["api", "graphql"],
-        stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[]}}}}}\n',
-      },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
     ]);
 
   // At the cap, a head advance no longer re-opens an automatic Copilot re-request.
@@ -2160,15 +2144,8 @@ test("request-copilot-review --force-rerequest-review allows re-request when cap
         stdout: "[[]]\n",
       },
       EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        // AC2 convergence carry-forward: delta since the last reviewed head (sha5)
-        // touches Copilot's review surface (a code file), so it re-opens the round.
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      // #2292: base-ref read is unavailable → the main-relative exclusion is
-      // skipped (fail-open) and the raw delta is used, exactly as before.
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "\n" },
+      // An unresolved thread keeps the converged-once carry from suppressing the forced request.
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       {
         assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"],
         stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n',
@@ -2243,19 +2220,10 @@ test("the draft-gate round reset sees a clean verdict that lives only in the rev
           body: "Gate review: draft_gate\nReviewed head SHA: aaa1111\nVerdict: clean\nFindings summary: no issues found\nNext action: mark ready for review",
         }]]) + "\n",
       },
-      // #2316: below the (now-reset) round cap, the same convergence-carry
-      // decision the cap path uses is consumed here too. The delta since the
-      // last reviewed head carries a genuine code file → carryForward stays
-      // false → the round-cap-reset "requested" outcome is preserved.
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/aaa1111...bbb2222"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/main...bbb2222"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
+      // Below the (now-reset) round cap, the same convergence-carry decision the
+      // cap path uses is consumed here too. An unresolved thread keeps it from
+      // carrying → the round-cap-reset "requested" outcome is preserved.
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"headRefOid":"bbb2222","reviews":[]}\n' },
@@ -2277,284 +2245,22 @@ const NO_BASE_REF_ENTRY = { assertArgs: ["pr", "view", "17", "--repo", "owner/re
 const fiveCopilotReviewsAt = (headRefOid) =>
   `{"headRefOid":"${headRefOid}","reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha1"}},{"id":"r-2","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}},{"id":"r-3","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha3"}},{"id":"r-4","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha4"}},{"id":"r-5","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha5"}}]}\n`;
 
-test("request-copilot-review --force-rerequest-review suppresses a pure doc/prose post-convergence bump instead of forcing a fresh round (#1326)", async () => {
+// A converged latest review at the round cap does not force a fresh round, even under
+// --force-rerequest-review; an unresolved thread keeps the carry from suppressing it.
+test("request-copilot-review --force-rerequest-review at the cap places a request when the latest review has an unresolved thread", async () => {
   const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
       { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
       EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        // Delta since the last reviewed head (sha5) is docs-only → provably outside
-        // Copilot's review surface → carry forward, no fresh round.
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }, { filename: "README.md", status: "modified" }] }) + "\n",
-      },
-      NO_BASE_REF_ENTRY,
-      NO_THREADS_ENTRY,
-    ]);
-
-  assert.equal(result.status, "suppressed_post_convergence_docs_only");
-  assert.match(result.detail, /review surface \([^)]+\); no fresh/);
-  assert.equal(result.completedRounds, 5);
-  assert.equal(result.maxRounds, 2);
-  // No fresh blocking round was placed: the requested_reviewers POST never ran.
-  assert.equal(calls.some(isCopilotRequestCall), false);
-});
-
-test("request-copilot-review --force-rerequest-review suppresses an INTEGRATE-ONLY base-move (merged-base code, no PR-own surface) instead of forcing a fresh round (#2292)", async () => {
-  // The delta since the last reviewed head carries a CODE file, but that file was
-  // merged in from the base branch (identical to the base at HEAD), so it is NOT
-  // PR-own. The base-relative exclusion reduces the delta to empty → an
-  // integrate-only base-move → the round is suppressed rather than deadlocking
-  // against the round cap on byte-identical already-reviewed code.
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        // Incremental delta sha5..newsha: a code file (merged from base).
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      // #2292: dedicated base-ref read for the main-relative exclusion.
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-      {
-        // Base-relative compare: src/foo.mjs is already on main (identical) → not
-        // PR-own → reduced delta empty → integrate-only base-move → carry.
-        assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [] }) + "\n",
-      },
-      NO_THREADS_ENTRY,
-    ]);
-
-  assert.equal(result.status, "suppressed_post_convergence_docs_only");
-  assert.equal(calls.some(isCopilotRequestCall), false, "no fresh Copilot round is placed for an integrate-only base-move");
-});
-
-test("request-copilot-review --force-rerequest-review STILL re-opens when a genuine PR-own code file changed since the last review (#2292 fail-closed)", async () => {
-  // The base-relative compare shows src/foo.mjs IS PR-own (differs from base), so
-  // the reduced delta keeps it → touches Copilot's surface → a fresh round is
-  // required, exactly as before. The main-relative reduction never carries a real
-  // PR-own change.
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-      {
-        // src/foo.mjs differs from base → PR-own → kept in the reduced delta.
-        assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
+      { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
       { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
       { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
     ]);
 
-  assert.equal(result.status, "requested");
-});
-
-test("request-copilot-review --force-rerequest-review at the cap places a request when a docs-only delta still has an unresolved thread", async () => {
-  // Carried convergence needs zero unresolved threads, so the cap site does
-  // not suppress: the forced over-cap request is placed.
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }] }) + "\n",
-      },
-      NO_BASE_REF_ENTRY,
-      { assertArgs: ["api", "graphql"], stdout: '{"data":{"repository":{"pullRequest":{"reviewThreads":{"nodes":[{"id":"t-1","isResolved":false,"comments":{"nodes":[]}}]}}}}}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.notEqual(result.status, "suppressed_post_convergence_docs_only");
   assert.equal(result.status, "requested");
   assert.equal(calls.some(isCopilotRequestCall), true);
-});
-
-// #2316: the same convergence-carry decision must also fire BELOW the round
-// cap (not just at the cap under --force-rerequest-review). One prior
-// COMMENTED Copilot review on an old commit keeps completedRounds (1) under
-// the fixture cap (2), so the cap block never runs — only the below-cap
-// consumption site does.
-test("request-copilot-review suppresses an integrate-only base-move BELOW the round cap (no forced round)", async () => {
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      {
-        // Fresh head with no submitted review on it yet — no pending review either,
-        // so detectSameHeadCleanConvergence returns false early with no gh call.
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}}]}\n',
-      },
-      {
-        // Incremental delta sha2..newsha carries a code file (merged from base).
-        assertArgs: ["api", "repos/owner/repo/compare/sha2...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-      {
-        // Base-relative compare: src/foo.mjs is already on main (identical) → not
-        // PR-own → reduced delta empty → integrate-only base-move → carry.
-        assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [] }) + "\n",
-      },
-      NO_THREADS_ENTRY,
-    ]);
-
-  assert.equal(result.status, "suppressed_post_convergence_docs_only");
-  assert.equal(calls.some(isCopilotRequestCall), false, "no fresh Copilot round is placed for a below-cap integrate-only base-move");
-});
-
-test("request-copilot-review STILL requests below the cap when a genuine PR-own change crossed the base-move (fail-safe)", async () => {
-  const { result, calls } = await runInProcess(["--repo", "owner/repo", "--pr", "17"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      {
-        assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-        stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"sha2"}}]}\n',
-      },
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha2...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-      {
-        // src/foo.mjs differs from base → PR-own → kept in the reduced delta.
-        assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: '{"headRefOid":"newsha","reviews":[]}\n' },
-    ]);
-
-  assert.equal(result.status, "requested");
-  // Proves the base-relative reduction actually ran (and rejected on the
-  // PR-own file) rather than the below-cap consumption block being absent or
-  // a mock-arg mismatch failing closed to a request for an unrelated reason.
-  assert.ok(
-    calls.some((call) => Array.isArray(call.args) && call.args.includes("repos/owner/repo/compare/main...newsha")),
-    "base-relative reduction ran",
-  );
-});
-
-test("request-copilot-review --force-rerequest-review re-opens the round when a doc bump also carries a code file (#1326 preserves the exception)", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        // Mixed delta: a code file alongside a doc file → touches Copilot's surface → re-open.
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/guide.md", status: "modified" }, { filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-      },
-      // #2292: base-ref unavailable → main-relative exclusion skipped (fail-open); the raw mixed delta re-opens.
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "\n" },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
-});
-
-test("request-copilot-review --force-rerequest-review fails closed and re-opens when the compare page is at the 300-file cap (possibly truncated) (#1326)", async () => {
-  // GitHub's compare API caps `files` at 300 per page. A list AT the cap may be
-  // truncated: a code/test/config/CI file beyond position 300 would be invisible.
-  // Here the first 300 entries are all docs — trusting this page would wrongly
-  // suppress an unreviewed code change past the cap. The guard fails closed → re-open.
-  const threeHundredDocs = Array.from({ length: 300 }, (_, i) => ({
-    filename: `docs/page-${i}.md`,
-    status: "modified",
-  }));
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: threeHundredDocs }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
-});
-
-test("request-copilot-review --force-rerequest-review fails closed and re-opens when the delta contains a rename into a doc path (#1326)", async () => {
-  // A code file renamed into a docs/-shaped destination path must NOT be misread as
-  // pure-doc from its destination alone. Any rename/copy row fails the delta closed → re-open.
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/x.md", status: "renamed" }] }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
-});
-
-test("request-copilot-review --force-rerequest-review fails closed and re-opens when the compare call fails (#1326)", async () => {
-  // A non-zero gh compare exit leaves the delta unknown — it must never be trusted
-  // as pure-doc. The delta lookup returns null → re-open the round.
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stderr: "gh: Not Found\n",
-        exitCode: 1,
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
-});
-
-test("request-copilot-review --force-rerequest-review fails closed and re-opens when the delta is not a provable linear advance (#1326)", async () => {
-  const { result } = await runInProcess(["--repo", "owner/repo", "--pr", "17", "--force-rerequest-review"], [
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-      { assertArgs: ["api", "--paginate", "--slurp", "repos/owner/repo/issues/17/comments?per_page=100"], stdout: "[[]]\n" },
-      EMPTY_REVIEW_STREAM_ENTRY,
-      {
-        // History was rewritten (rebase/amend): base is not a strict ancestor →
-        // status "diverged" → destination-path list is untrustworthy → fail closed → re-open.
-        assertArgs: ["api", "repos/owner/repo/compare/sha5...newsha"],
-        stdout: JSON.stringify({ status: "diverged", files: [{ filename: "docs/guide.md", status: "modified" }] }) + "\n",
-      },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
-      { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
-      { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"], stdout: fiveCopilotReviewsAt("newsha") },
-    ]);
-
-  assert.equal(result.status, "requested");
 });
 
 // Operator-authorized post-convergence suppression marker (#1441): withdraw-
@@ -2573,40 +2279,33 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
     }
   }
 
-  // The status names the mode: strict keeps the docs-only status, the default
-  // converged-once mode reports the plain post-convergence status.
-  for (const [mode, root, expectedStatus] of [
-    ["strict", () => capFixtureRepoRoot, "suppressed_post_convergence_docs_only"],
-    ["converged-once", () => convergedOnceFixtureRepoRoot, "suppressed_post_convergence"],
-  ]) {
-    it(`${mode}: returns ${expectedStatus} BELOW the round cap when the marker matches the current head`, async () => {
-      await withTempCheckpointDir(async (checkpointDir) => {
-        await writeSuppressionMarker(
-          { repo: "owner/repo", pr: 17, headSha: "newsha", lastReviewedHeadSha: "oldsha", reason: "pure doc/prose bump", operatorReason: "Copilot declined a converged reword" },
-          { checkpointDir },
-        );
-        const { runChild, calls } = makeGhMock([
-          { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
-          {
-            assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
-            stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"oldsha"}}]}\n',
-          },
-          {
-            assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
-            stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/adr-0041.md", status: "modified" }] }) + "\n",
-          },
-          NO_BASE_REF_ENTRY,
-          NO_THREADS_ENTRY,
-        ], { repeatLastOnOverflow: true });
-        const result = await performCopilotReviewRequest(
-          { repo: "owner/repo", pr: 17, checkpointDir },
-          { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: root() },
-        );
-        assert.equal(result.status, expectedStatus);
-        assert.equal(calls.some(isCopilotRequestCall), false, "no fresh request should be placed");
-      });
+  it("returns suppressed_post_convergence BELOW the round cap when the marker matches the current head", async () => {
+    await withTempCheckpointDir(async (checkpointDir) => {
+      await writeSuppressionMarker(
+        { repo: "owner/repo", pr: 17, headSha: "newsha", lastReviewedHeadSha: "oldsha", reason: "pure doc/prose bump", operatorReason: "Copilot declined a converged reword" },
+        { checkpointDir },
+      );
+      const { runChild, calls } = makeGhMock([
+        { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[],"teams":[]}\n' },
+        {
+          assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
+          stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"oldsha"}}]}\n',
+        },
+        {
+          assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
+          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "docs/adr-0041.md", status: "modified" }] }) + "\n",
+        },
+        NO_BASE_REF_ENTRY,
+        NO_THREADS_ENTRY,
+      ], { repeatLastOnOverflow: true });
+      const result = await performCopilotReviewRequest(
+        { repo: "owner/repo", pr: 17, checkpointDir },
+        { env: { GH_SEQUENCE_PATH: "1" }, ghCommand: "gh", runChild, repoRoot: capFixtureRepoRoot },
+      );
+      assert.equal(result.status, "suppressed_post_convergence");
+      assert.equal(calls.some(isCopilotRequestCall), false, "no fresh request should be placed");
     });
-  }
+  });
 
   it("ignores a marker for a DIFFERENT head — falls through to a normal request", async () => {
     await withTempCheckpointDir(async (checkpointDir) => {
@@ -2620,18 +2319,10 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
           assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "headRefOid,isDraft,state,number,reviews,statusCheckRollup"],
           stdout: '{"headRefOid":"newsha","isDraft":false,"state":"OPEN","number":17,"reviews":[{"id":"r-1","state":"COMMENTED","author":{"login":"copilot-pull-request-reviewer[bot]"},"commit":{"oid":"oldsha"}}]}\n',
         },
-        // #2316: the marker doesn't match this head, so falls through to the
-        // below-cap convergence-carry consumption. A genuine code file in the
-        // delta keeps carryForward false → the request is still placed.
-        {
-          assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
-          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-        },
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-        {
-          assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-        },
+        // The marker doesn't match this head, so the flow falls through to the
+        // below-cap convergence-carry consumption. An unresolved thread keeps
+        // it from carrying → the request is still placed.
+        { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
         {
@@ -2674,17 +2365,9 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
           stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
         },
         // The marker check doesn't suppress, so the flow falls through to the
-        // below-cap carried-convergence check, which independently re-derives
-        // the same delta — still a genuine code file, so the request is placed.
-        {
-          assertArgs: ["api", "repos/owner/repo/compare/oldsha...newsha"],
-          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-        },
-        { assertArgs: ["pr", "view", "17", "--repo", "owner/repo", "--json", "baseRefName", "--jq", ".baseRefName"], stdout: "main\n" },
-        {
-          assertArgs: ["api", "repos/owner/repo/compare/main...newsha"],
-          stdout: JSON.stringify({ status: "ahead", files: [{ filename: "src/foo.mjs", status: "modified" }] }) + "\n",
-        },
+        // below-cap carried-convergence check; an unresolved thread keeps it
+        // from carrying, so the request is placed.
+        { assertArgs: ["api", "graphql"], stdout: UNRESOLVED_THREAD_GRAPHQL },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers", "-X", "POST", "-f", "reviewers[]=copilot-pull-request-reviewer[bot]"], stdout: '{"requested_reviewers":[{"login":"copilot-pull-request-reviewer[bot]"}]}\n' },
         { assertArgs: ["api", "repos/owner/repo/pulls/17/requested_reviewers"], stdout: '{"users":[{"login":"Copilot"}],"teams":[]}\n' },
         {
@@ -2702,8 +2385,7 @@ describe("operator-authorized post-convergence suppression marker (#1441)", () =
   });
 });
 
-// Converged-once mode (refinement.requireCopilotConvergenceAtLatestHead:
-// false, the default): a converged latest Copilot review on an earlier head
+// Converged-once: a converged latest Copilot review on an earlier head
 // stands for the current head, whatever the delta. No compare call runs.
 describe("converged-once mode suppresses a post-convergence request as suppressed_post_convergence", () => {
   const convergedOnce = { repoRoot: null };

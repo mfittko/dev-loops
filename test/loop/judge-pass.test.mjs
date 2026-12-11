@@ -7,7 +7,6 @@ import path from "node:path";
 import { test } from "bun:test";
 
 import {
-  gitShowSource,
   judgePassCli as judgePassCliRaw,
   parseJudgePassCliArgs,
   runJudgePass,
@@ -2073,84 +2072,34 @@ test("judge-pass J5: a scoped (body-only rerun) retirement after emission refuse
   assert.equal(existsSync(path.join(root, "act.json")), false);
 });
 
-// Recurrence escalation: act items on one (file, symbol) surface in three counted rounds.
+// An act round whose decisions carry the remediation fields the fixer reads.
 const GUARD_FILE = "src/guard.mjs";
-const REC_REPO = "mfittko/dev-loops";
-const REC_PR = 2000;
 
-async function recurrenceCase({ priorRounds = [], extraAct = true, specFile = "spec.json", sameCluster = false, actFile = GUARD_FILE, hasCommit = async () => true, decisionExtra = {} } = {}) {
+async function recurrenceCase({ specFile = "spec.json", decisionExtra = {} } = {}) {
   const tmpDir = await mkdtemp(path.join(os.tmpdir(), "judge-pass-recurrence-"));
   const { specDigest, contentDigest, criterionIds } = await specDigests();
-  await mkdir(path.join(tmpDir, "src"), { recursive: true });
-  await writeFile(path.join(tmpDir, GUARD_FILE), "export function isSameDefect(a, b) {}\n");
-  // An out-of-checkout file defines the symbol too, so only the containment guard keeps it out.
-  if (actFile.startsWith("..")) await writeFile(path.resolve(tmpDir, actFile), "export function isSameDefect(a, b) {}\n");
-  const findings = [finding({ file: actFile, summary: "`isSameDefect` still tuned to one fixture" })];
-  if (extraAct) findings.push(finding({ file: "README.md", summary: "a doc line is stale" }));
-  if (sameCluster) for (const f of findings) f.clusterId = 0;
+  const findings = [
+    finding({ file: GUARD_FILE, summary: "`isSameDefect` still tuned to one fixture" }),
+    finding({ file: "README.md", summary: "a doc line is stale" }),
+  ];
   const decisions = findings.map((_f, index) => ({
     index, outcome: "valid_compliant", specDigest, headSha: HEAD, contentDigest, checkedCriteria: criterionIds,
     rationale: "ok", authorizedRemediation: "x", defectClass: "c", siteQuery: "q", ...decisionExtra,
   }));
   await writeSpecAuthorityCase(tmpDir, { findings, decisions: { identity: { specDigest, headSha: HEAD, contentDigest }, list: decisions } });
-  const gateDir = path.join(tmpDir, "tmp", "gate-findings", "mfittko-dev-loops", `pr-${REC_PR}`);
-  await mkdir(gateDir, { recursive: true });
-  for (const [i, prior] of priorRounds.entries()) {
-    const sha = prior.sha ?? String(i + 1).repeat(40);
-    await writeFile(path.join(gateDir, `${prior.gate ?? "pre_approval_gate"}-${sha}.json`), JSON.stringify({
-      repo: prior.repo ?? REC_REPO, pr: prior.pr ?? REC_PR, gate: prior.gate ?? "pre_approval_gate", headSha: sha,
-      verdict: "findings_present", loggedAt: `2026-01-0${i + 1}T00:00:00Z`,
-      ...(prior.withDigest === false ? {} : { specAuthority: { specDigest: prior.specDigest ?? specDigest } }),
-      findings: [{ ...finding({ file: actFile, summary: "`isSameDefect` was flagged" }), judgeDisposition: "act" }],
-    }));
-  }
   const [options, deps] = specAuthorityArgs(tmpDir, contentDigest);
-  const payload = await judgePassCli({ ...options, specFile: `./${specFile}`, out: "./act.json", ledgerOut: "./out-ledger.json" }, { ...deps, hasCommit, readSource: async (root, sha, file) => (sha === HEAD ? readFile(path.join(root, file), "utf8").catch(() => null) : null) });
+  const payload = await judgePassCli({ ...options, specFile: `./${specFile}`, out: "./act.json", ledgerOut: "./out-ledger.json" }, deps);
   return { tmpDir, payload };
 }
 
-test("judge-pass recurrence: a third-round repeat lands in escalations[], not the act list; other act items proceed", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ priorRounds: [{}, {}] });
+test("judge-pass: every act item stays in the act list and the result carries no escalation fields", async () => {
+  const { tmpDir, payload } = await recurrenceCase({});
   assert.equal(payload.ok, true);
-  assert.equal(payload.escalations.length, 1);
-  assert.deepEqual(payload.escalations[0].surfaceKey, { file: GUARD_FILE, symbol: "isSameDefect" });
-  assert.equal(payload.escalations[0].rounds, 3);
-  assert.deepEqual(payload.escalations[0].clusterFingerprints, []);
-  assert.deepEqual(payload.escalations[0].heads, ["1".repeat(40), "2".repeat(40), HEAD]);
-  assert.deepEqual(payload.act.map((f) => f.summary), ["a doc line is stale"]);
-  const actList = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
-  assert.deepEqual(actList.map((f) => f.summary), ["a doc line is stale"]);
+  assert.equal("escalations" in payload, false);
+  assert.equal("escalationsSkipped" in payload, false);
+  assert.deepEqual(payload.act.map((f) => f.summary), ["`isSameDefect` still tuned to one fixture", "a doc line is stale"]);
   const ledgerOut = JSON.parse(await readFile(path.join(tmpDir, "out-ledger.json"), "utf8"));
-  assert.equal(ledgerOut.escalations.length, 1);
-  assert.equal(ledgerOut.findings[0].judgeDisposition, "act", "the escalated item keeps its act disposition");
-  assert.equal(payload.counts.act, 2);
-});
-
-test("judge-pass recurrence: a second-round repeat stays in the act list", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{}] });
-  assert.equal(payload.escalations, undefined);
-  assert.equal(payload.act.length, 2);
-});
-
-const NOT_COUNTED_AXES = {
-  gate: { gate: "draft_gate" },
-  PR: { pr: 9 },
-  specDigest: { specDigest: "sha256:" + "f".repeat(64) },
-};
-for (const [axis, excluded] of Object.entries(NOT_COUNTED_AXES)) {
-  // One counted prior round plus the excluded one: a broken filter reaches 3 rounds and escalates.
-  test(`judge-pass recurrence: a round of another ${axis} is not counted`, async () => {
-    const { payload } = await recurrenceCase({ priorRounds: [{}, excluded] });
-    assert.equal(payload.escalations, undefined);
-    assert.equal(payload.act.length, 2);
-  });
-}
-
-test("judge-pass recurrence: ledgers written before the new fields count nothing and still pass", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{ withDigest: false }, { withDigest: false }] });
-  assert.equal(payload.ok, true);
-  assert.equal(payload.escalations, undefined);
-  assert.equal(payload.act.length, 2);
+  assert.equal("escalations" in ledgerOut, false);
 });
 
 test("judge-pass recurrence: the act item carries its class and site query to the fixer", async () => {
@@ -2158,38 +2107,6 @@ test("judge-pass recurrence: the act item carries its class and site query to th
   assert.equal(payload.act[0].defectClass, "c");
   assert.equal(payload.act[0].siteQuery, "q");
   assert.equal(payload.act[0].authorizedRemediation, "x");
-});
-
-test("judge-pass recurrence: the cluster siblings of an escalated item leave the fixer act list too", async () => {
-  const { tmpDir, payload } = await recurrenceCase({ priorRounds: [{}, {}], sameCluster: true });
-  assert.equal(payload.escalations.length, 1);
-  assert.deepEqual(payload.act, []);
-  assert.deepEqual(JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8")), []);
-  assert.equal(payload.actCount, 2, "actCount still counts the escalated items");
-  assert.equal(payload.escalations[0].clusterFingerprints.length, 1, "the withheld sibling is recorded");
-  const ledger = JSON.parse(await readFile(path.join(tmpDir, "out-ledger.json"), "utf8"));
-  assert.deepEqual(ledger.escalations[0].clusterFingerprints, payload.escalations[0].clusterFingerprints);
-});
-
-test("judge-pass recurrence: a finding file outside the checkout is never read, so it keys no escalation", async () => {
-  const outside = `../judge-pass-outside-${process.pid}.mjs`;
-  let tmpDir;
-  try {
-    const out = await recurrenceCase({ priorRounds: [{}, {}], actFile: outside });
-    tmpDir = out.tmpDir;
-    assert.equal(out.payload.ok, true);
-    assert.equal(out.payload.escalations, undefined);
-  } finally {
-    if (tmpDir) await rm(path.resolve(tmpDir, outside), { force: true });
-  }
-});
-
-test("judge-pass recurrence: a round head missing from the repository skips escalation with a marker", async () => {
-  const { payload } = await recurrenceCase({ priorRounds: [{}, {}], hasCommit: async () => false });
-  assert.equal(payload.ok, true);
-  assert.equal(payload.escalations, undefined);
-  assert.match(payload.escalationsSkipped, /is not available in this repository/);
-  assert.equal(payload.act.length, 2);
 });
 
 test("judge-pass recurrence: a matcher decision carries its accepted and rejected forms to the act list", async () => {
@@ -2212,13 +2129,6 @@ test("judge-pass recurrence: a doc_lag decision carries its stated surfaces to t
   assert.deepEqual(payload.act[0].statedSurfaces, ["PR body"]);
   const [first] = JSON.parse(await readFile(path.join(tmpDir, "act.json"), "utf8"));
   assert.deepEqual(first.statedSurfaces, ["PR body"]);
-});
-
-test("gitShowSource reads a file at a commit and returns null for a missing path or commit", () => {
-  const root = path.resolve(import.meta.dirname, "..", "..");
-  assert.match(gitShowSource(root, "HEAD", "package.json"), /"name"/);
-  assert.equal(gitShowSource(root, "HEAD", "no/such/file.mjs"), null);
-  assert.equal(gitShowSource(root, "f".repeat(40), "package.json"), null);
 });
 
 // --- Review gate (standalone review judge phase) ---

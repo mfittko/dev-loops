@@ -213,7 +213,7 @@ test("AC3: every rule ID in the runbook resolves to a rule marker, and every coo
     assert.ok(marked.has(id), `${id} has no rule marker`);
     assert.ok(runbook.includes(id), `${id} is a coordinator obligation but dropped from the runbook`);
   }
-  for (const word of ["units_stalled", "round_retired", "ci_not_green", "head_changed", "FANOUT_UNAVAILABLE", "judgeSkipped", "escalationsSkipped", "budget_shortfall", "inline_single_agent", "--available-reviewers", "--operator-focus-file"]) assert.ok(runbook.includes(word), `${word} dropped from the runbook`);
+  for (const word of ["units_stalled", "round_retired", "ci_not_green", "head_changed", "FANOUT_UNAVAILABLE", "judgeSkipped", "budget_shortfall", "inline_single_agent", "--available-reviewers", "--operator-focus-file"]) assert.ok(runbook.includes(word), `${word} dropped from the runbook`);
 });
 
 test("AC3: the runbook states the retry schedule, hard-4xx escalation, judge-pass rerun and approvals obligations", () => {
@@ -423,7 +423,7 @@ test("AC6: the USAGE, CLI description and changelog call the output a pinned pro
 });
 
 test("issue 3723: the round-result block returns questions from judge-pass", () => {
-  assert.match(runbook, /\nescalations, escalationsSkipped, overridden, questions: from judge-pass, if present\n/);
+  assert.match(runbook, /\noverridden, questions: from judge-pass, if present\n/);
 });
 
 // issue 3745: round mode renders literal absolute paths so the Bash gate hook resolves every redirect target.

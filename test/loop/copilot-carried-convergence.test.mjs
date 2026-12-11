@@ -47,9 +47,6 @@ const CODE_DELTA = { status: "ahead", files: [{ filename: "scripts/loop/foo.mjs"
 // Large enough for the round-cap significant-change check.
 const SIGNIFICANT_CODE_DELTA = { status: "ahead", files: [{ filename: "scripts/loop/foo.mjs", status: "modified", changes: 40 }] };
 
-// capRoot and wideRoot pin the strict mode
-// (refinement.requireCopilotConvergenceAtLatestHead: true), the docs-only carry
-// these tables were written against. The converged-once roots pin the default.
 let capRoot = null;
 // Round cap 5: multi-round scenarios stay below the cap.
 let wideRoot = null;
@@ -60,20 +57,15 @@ beforeAll(async () => {
   capRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-"));
   wideRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-wide-"));
   const devloops = await readFile(path.resolve(".devloops"), "utf8");
-  const strict = "\n  requireCopilotConvergenceAtLatestHead: true";
-  await writeFile(path.join(capRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, `maxCopilotRounds: 2${strict}`), "utf8");
-  await writeFile(path.join(wideRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, `maxCopilotRounds: 5${strict}`), "utf8");
-  convergedOnceCapRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-once-cap-"));
-  convergedOnceWideRoot = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-once-wide-"));
-  await writeFile(path.join(convergedOnceCapRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
-  await writeFile(path.join(convergedOnceWideRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 5"), "utf8");
+  await writeFile(path.join(capRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 2"), "utf8");
+  await writeFile(path.join(wideRoot, ".devloops"), devloops.replace(/maxCopilotRounds: *\d+/, "maxCopilotRounds: 5"), "utf8");
+  convergedOnceCapRoot = capRoot;
+  convergedOnceWideRoot = wideRoot;
   checkpointDir = await mkdtemp(path.join(os.tmpdir(), "dev-loops-carried-convergence-markers-"));
 });
 afterAll(async () => {
   await rm(capRoot, { recursive: true, force: true });
   await rm(wideRoot, { recursive: true, force: true });
-  await rm(convergedOnceCapRoot, { recursive: true, force: true });
-  await rm(convergedOnceWideRoot, { recursive: true, force: true });
   await rm(checkpointDir, { recursive: true, force: true });
 });
 
@@ -226,7 +218,8 @@ async function runDetector(fixture, options = {}) {
 const CASES = [
   { name: "docs-only delta, one resolved thread (the observed deadlock shape)", fixture: { threads: [thread({ isResolved: true })] }, carried: true },
   { name: "docs-only delta, no thread, plain body", fixture: {}, carried: true },
-  { name: "docs-only delta, changes-recommended body, its thread resolved", fixture: { priorBody: YELLOW, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] }, carried: true },
+  // Below the cap a review with a thread of its own does not converge before the gate passes (COPILOT-STATE-CONVERGED-BELOW-CAP).
+  { name: "docs-only delta, changes-recommended body, its thread resolved", fixture: { priorBody: YELLOW, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] }, carried: false },
   // Thread attribution: only a thread the prior review opened counts.
   {
     name: "docs-only delta, body-only changes-recommended, only an older review's resolved thread, no record",
@@ -240,10 +233,9 @@ const CASES = [
     carried: false,
   },
   {
-    name: "docs-only delta, body-only changes-recommended, trusted fix record after the review commit",
+    name: "docs-only delta, body-only changes-recommended, trusted fix record after the review commit (a fix-form record does not converge below the cap)",
     fixture: { priorBody: YELLOW, dispositions: [dispositionComment({ reviewId: "PRR_prior", kind: FIX })], extraShared: [...FIX_AFTER_PRIOR, ...FIX_AFTER_PRIOR] },
-    carried: true,
-    bodyDisposition: true,
+    carried: false,
   },
   {
     name: "docs-only delta, body-only changes-recommended, fix record naming the review commit itself",
@@ -252,9 +244,8 @@ const CASES = [
   },
   // An unresolved thread keeps the pre-existing route: resolve the thread first.
   { name: "docs-only delta, one unresolved thread", fixture: { threads: [thread({ isResolved: false })] }, carried: false, nextAction: PR_CHECKPOINT_ACTION.REPLY_RESOLVE_REVIEW_THREADS },
-  { name: "code delta, one resolved thread", fixture: { threads: [thread({ isResolved: true })], delta: CODE_DELTA }, carried: false },
-  // Integrate-only: the code file changed since PRIOR came from the base, so
-  // the base-relative reduction empties the delta.
+  // Converged-once never checks the delta, so a code delta carries too.
+  { name: "code delta, one resolved thread", fixture: { threads: [thread({ isResolved: true })], delta: CODE_DELTA }, carried: true },
   { name: "integrate-only base move: code delta outside the PR's own diff", fixture: { threads: [thread({ isResolved: true })], delta: CODE_DELTA, prOwn: DOCS_DELTA }, carried: true },
   { name: "docs-only delta, body-only changes-recommended, no record", fixture: { priorBody: YELLOW }, carried: false },
   // The body-blocking set: an unrecognized disposition header fails closed, and
@@ -278,16 +269,17 @@ describe("carried convergence: request tool and gate coordination detector agree
   for (const { name, fixture, carried, root, bodyDisposition = false, nextAction = PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW } of CASES) {
     it(name, async () => {
       const options = root === "wide" ? { root: wideRoot } : {};
-      const request = await runRequestTool(scenario(fixture), options);
-      const detected = await runDetector(scenario(fixture), options);
-      const suppressed = request.status === "suppressed_post_convergence_docs_only";
+      const withGateRead = { gatePassedRead: {}, ...fixture };
+      const request = await runRequestTool(scenario(withGateRead), options);
+      const detected = await runDetector(scenario(withGateRead), options);
+      const suppressed = request.status === "suppressed_post_convergence";
       assert.equal(suppressed, carried, `request tool status ${request.status}`);
       assert.equal(detected.carriedConvergence !== null, carried);
       assert.equal(suppressed, detected.carriedConvergence !== null, "request tool and detector must agree");
       if (carried) {
         assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
         assert.ok(detected.allowedNextActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-        assert.equal(detected.carriedConvergence.source, "carried");
+        assert.equal(detected.carriedConvergence.source, "converged_once");
         assert.equal(detected.carriedConvergence.sourceReviewId, "PRR_prior");
         assert.equal(detected.carriedConvergence.sourceHeadSha, PRIOR);
         assert.equal(typeof detected.carriedConvergence.reason, "string");
@@ -663,8 +655,11 @@ describe("round cap: an earlier-head body-only finding goes to the judge unless 
     });
 
     it(`request tool never re-requests: ${name}`, async () => {
-      const request = await runRequestTool(fixture());
-      assert.equal(request.status, "round_cap_reached");
+      // The carry check and the cap eligibility check each read the thread list once.
+      const built = fixture();
+      const threadRead = built.shared.find((entry) => entry.assertArgs.includes("graphql"));
+      const request = await runRequestTool({ ...built, shared: [...built.shared, threadRead] });
+      assert.equal(request.status, cleared ? "suppressed_post_convergence" : "round_cap_reached");
     });
   }
 });
@@ -800,19 +795,17 @@ describe("fetchDeltaChangedFiles fails closed on a malformed compare payload", (
   });
 });
 
-// ── Converged-once default vs the strict opt-in ─────────────────────────────
+// ── Converged-once carry ────────────────────────────────────────────────────
 //
 // One fixture table drives the request tool, the gate coordination detector,
-// and merge-pr under both values of
-// refinement.requireCopilotConvergenceAtLatestHead, so the three agree on
-// every head in both modes.
+// and merge-pr, so the three agree on every head.
 
 const BLUE = "### 🔵 Needs a closer look\n\nHave a look.";
 
 // merge-pr reads REST-shaped reviews (node_id is the id a record names).
 const toRestReview = (review) => ({ node_id: review.id, user: { login: review.author.login }, state: review.state, commit_id: review.commit.oid, body: review.body, submitted_at: review.submittedAt });
 
-async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [] }, { strict }) {
+async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = delta, dispositions = [] }) {
   const ok = (value) => ({ code: 0, stdout: typeof value === "string" ? value : JSON.stringify(value), stderr: "" });
   const runChild = async (_cmd, args) => {
     const joined = args.join(" ");
@@ -845,7 +838,7 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
       detectOriginSlug: () => REPO,
       evaluateAdrTripwire: async () => ({ outcome: "pass" }),
       readMergeDiff: () => "",
-      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds: 5, requireCopilotConvergenceAtLatestHead: strict } }, errors: [] }),
+      loadConfig: async () => ({ config: { refinement: { maxCopilotRounds: 5 } }, errors: [] }),
       detectInternalOnlyPr: async () => ({ ok: true, internalOnly: false, files: [] }),
       cwd: process.cwd(),
       // No-op post-merge steps: the real ones would fast-forward and prune the test checkout.
@@ -858,48 +851,41 @@ async function runMerge(fixture, { threads = [], delta = DOCS_DELTA, prOwn = del
 }
 
 const MODE_CASES = [
-  { name: "clean review, code delta", fixture: { delta: CODE_DELTA }, once: true, strict: false },
-  { name: "clean review, docs-only delta", fixture: {}, once: true, strict: true },
-  { name: "needs-a-closer-look review, code delta", fixture: { priorBody: BLUE, delta: CODE_DELTA }, once: true, strict: false },
-  { name: "changes-recommended review with its own resolved thread, code delta", fixture: { priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })], gatePassedRead: {} }, once: false, strict: false },
-  { name: "unrecognized review with a trusted operator record, code delta", fixture: { priorBody: "### 🟣 Something new\n\nBody.", delta: CODE_DELTA, dispositions: [dispositionComment({ reviewId: "PRR_prior" })], gatePassedRead: {} }, once: true, strict: false },
-  { name: "body-only changes-recommended review, no thread, no record, code delta", fixture: { priorBody: YELLOW, delta: CODE_DELTA, gatePassedRead: {} }, once: false, strict: false },
-  { name: "clean review with an unresolved thread, code delta", fixture: { delta: CODE_DELTA, threads: [thread({ isResolved: false, reviewId: "PRR_prior" })] }, once: false, strict: false },
+  { name: "clean review, code delta", fixture: { delta: CODE_DELTA }, carried: true },
+  { name: "clean review, docs-only delta", fixture: {}, carried: true },
+  { name: "needs-a-closer-look review, code delta", fixture: { priorBody: BLUE, delta: CODE_DELTA }, carried: true },
+  { name: "changes-recommended review with its own resolved thread, code delta", fixture: { priorBody: YELLOW, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_prior" })], gatePassedRead: {} }, carried: false },
+  { name: "unrecognized review with a trusted operator record, code delta", fixture: { priorBody: "### 🟣 Something new\n\nBody.", delta: CODE_DELTA, dispositions: [dispositionComment({ reviewId: "PRR_prior" })], gatePassedRead: {} }, carried: true },
+  { name: "body-only changes-recommended review, no thread, no record, code delta", fixture: { priorBody: YELLOW, delta: CODE_DELTA, gatePassedRead: {} }, carried: false },
+  { name: "clean review with an unresolved thread, code delta", fixture: { delta: CODE_DELTA, threads: [thread({ isResolved: false, reviewId: "PRR_prior" })] }, carried: false },
 ];
 
-describe("loop and merge agree in both Copilot convergence modes", () => {
-  for (const { name, fixture, once, strict: strictCarried } of MODE_CASES) {
-    for (const strict of [false, true]) {
-      const carried = strict ? strictCarried : once;
-      const mode = strict ? "strict" : "converged-once";
-      it(`${mode}: ${name}`, async () => {
-        const root = strict ? wideRoot : convergedOnceWideRoot;
-        const request = await runRequestTool(scenario(fixture), { root });
-        const detected = await runDetector(scenario(fixture), { root });
-        const merged = await runMerge(scenario(fixture), fixture, { strict });
-        const expectedStatus = strict ? "suppressed_post_convergence_docs_only" : "suppressed_post_convergence";
-        const expectedDisposition = strict ? "docs_only_suppression" : "converged_once";
-        assert.equal(request.status === expectedStatus, carried, `request tool status ${request.status}`);
-        assert.equal(detected.carriedConvergence !== null, carried, "detector carriedConvergence");
-        assert.equal(merged.merged === true, carried, `merge ${JSON.stringify(merged.failures ?? merged.copilotDisposition)}`);
-        if (carried) {
-          const source = strict ? "carried" : "converged_once";
-          assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
-          assert.equal(detected.carriedConvergence.source, source);
-          assert.equal(merged.copilotDisposition, expectedDisposition);
-          assert.equal(merged.copilotConvergenceState, "no_current_head_review");
-          assert.equal(merged.copilotCarriedConvergence.source, source);
-          for (const carry of [detected.carriedConvergence, merged.copilotCarriedConvergence]) {
-            assert.equal(carry.sourceReviewId, "PRR_prior");
-            assert.equal(carry.sourceHeadSha, PRIOR);
-          }
-        } else {
-          assert.notEqual(request.status, "suppressed_post_convergence");
-          assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-          assert.ok(merged.failures.some((failure) => failure.precondition === "copilot_convergence"));
+describe("loop and merge agree on the converged-once carry", () => {
+  for (const { name, fixture, carried } of MODE_CASES) {
+    it(name, async () => {
+      const root = convergedOnceWideRoot;
+      const request = await runRequestTool(scenario(fixture), { root });
+      const detected = await runDetector(scenario(fixture), { root });
+      const merged = await runMerge(scenario(fixture), fixture);
+      assert.equal(request.status === "suppressed_post_convergence", carried, `request tool status ${request.status}`);
+      assert.equal(detected.carriedConvergence !== null, carried, "detector carriedConvergence");
+      assert.equal(merged.merged === true, carried, `merge ${JSON.stringify(merged.failures ?? merged.copilotDisposition)}`);
+      if (carried) {
+        assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
+        assert.equal(detected.carriedConvergence.source, "converged_once");
+        assert.equal(merged.copilotDisposition, "converged_once");
+        assert.equal(merged.copilotConvergenceState, "no_current_head_review");
+        assert.equal(merged.copilotCarriedConvergence.source, "converged_once");
+        for (const carry of [detected.carriedConvergence, merged.copilotCarriedConvergence]) {
+          assert.equal(carry.sourceReviewId, "PRR_prior");
+          assert.equal(carry.sourceHeadSha, PRIOR);
         }
-      });
-    }
+      } else {
+        assert.notEqual(request.status, "suppressed_post_convergence");
+        assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
+        assert.ok(merged.failures.some((failure) => failure.precondition === "copilot_convergence"));
+      }
+    });
   }
 });
 
@@ -925,15 +911,14 @@ async function runHandoffTool(fixture, { root }) {
 
 describe("below the cap, the handoff, the detector, and merge agree on a post-convergence suppression", () => {
   const ROWS = [
-    { mode: "converged-once", fixture: { delta: CODE_DELTA }, strict: false, status: "suppressed_post_convergence", flag: "suppressedPostConvergence" },
-    { mode: "strict", fixture: {}, strict: true, status: "suppressed_post_convergence_docs_only", flag: "suppressedPostConvergenceDocsOnly" },
+    { mode: "converged-once", fixture: { delta: CODE_DELTA }, status: "suppressed_post_convergence", flag: "suppressedPostConvergence" },
   ];
-  for (const { mode, fixture, strict, status, flag } of ROWS) {
+  for (const { mode, fixture, status, flag } of ROWS) {
     it(`${mode}: the handoff routes to pre_approval_gate, never to a re-request`, async () => {
-      const root = strict ? wideRoot : convergedOnceWideRoot;
+      const root = convergedOnceWideRoot;
       const handoff = await runHandoffTool(scenario(fixture), { root });
       const detected = await runDetector(scenario(fixture), { root });
-      const merged = await runMerge(scenario(fixture), fixture, { strict });
+      const merged = await runMerge(scenario(fixture), fixture);
 
       assert.equal(handoff.reviewRequestStatus, status);
       assert.equal(handoff[flag], true);
@@ -1020,9 +1005,7 @@ describe("readback: the handoff's advice agrees with the request tool", () => {
 describe("converged-once: the detector routes a post-convergence change to pre_approval_gate below and at the cap", () => {
   const NEVER = [PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.WAIT_FOR_COPILOT_REVIEW];
   const clean = (id, submittedAt) => ({ id, author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: PRIOR }, submittedAt });
-  // The strict run reads the delta a second time for the significant-change check.
-  const reread = [{ matchByClaims: true, assertArgs: ["api", `repos/${REPO}/compare/${PRIOR}...${HEAD}`], stdout: line(SIGNIFICANT_CODE_DELTA) }];
-  const fixture = (reviews) => scenario({ reviews, delta: SIGNIFICANT_CODE_DELTA, extraShared: reread });
+  const fixture = (reviews) => scenario({ reviews, delta: SIGNIFICANT_CODE_DELTA });
   const files = [{ path: "scripts/loop/foo.mjs" }];
 
   for (const [label, reviews, root] of [
@@ -1044,12 +1027,6 @@ describe("converged-once: the detector routes a post-convergence change to pre_a
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
     for (const action of NEVER) assert.ok(!detected.allowedNextActions.includes(action), action);
     assert.equal(detected.carriedConvergence.source, "converged_once");
-  });
-
-  it("strict mode at the cap still reopens the cycle on a significant change", async () => {
-    const detected = await runDetector(fixture([clean("PRR_round1", "2026-09-22T09:00:00Z"), clean("PRR_prior", "2026-09-22T10:00:00Z")]), { files });
-    assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
-    assert.equal(detected.carriedConvergence, null);
   });
 
   it("the checkpoint-verdict gate-entry re-check accepts pre_approval_gate after a code change", async () => {
@@ -1076,7 +1053,7 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     const detected = await runDetector(scenario(later(false)), { root: convergedOnceWideRoot });
     assert.equal(detected.carriedConvergence, null);
     assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
-    const merged = await runMerge(scenario(later(false)), later(false), { strict: false });
+    const merged = await runMerge(scenario(later(false)), later(false));
     assert.equal(merged.merged, false);
     assert.ok(merged.failures.some((failure) => failure.precondition === "copilot_convergence"));
   });
@@ -1088,16 +1065,8 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     assert.equal(detected.carriedConvergence, null);
     assert.ok(detected.forbiddenActions.includes(PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE));
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW);
-    const merged = await runMerge(scenario(later(true)), later(true), { strict: false });
+    const merged = await runMerge(scenario(later(true)), later(true));
     assert.equal(merged.merged, false);
-  });
-
-  it("strict mode keeps the pre-below-cap merge result for a resolved later-review thread", async () => {
-    const currentHeadClean = { id: "PRR_head", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: HEAD }, submittedAt: "2026-09-22T09:30:00Z" };
-    const laterYellow = { id: "PRR_prior", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" };
-    const shape = { reviews: [currentHeadClean, laterYellow], threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] };
-    const merged = await runMerge(scenario(shape), shape, { strict: true });
-    assert.equal(merged.merged, true, JSON.stringify(merged.failures));
   });
 
   it("a light-dispatched PR at the composed cap of 1 converges a fix-resolved own-thread review and routes to pre_approval_gate", async () => {
@@ -1121,14 +1090,14 @@ describe("converged-once: a later Copilot review wins over an earlier convergenc
     for (const action of [PR_CHECKPOINT_ACTION.REQUEST_COPILOT_REVIEW, PR_CHECKPOINT_ACTION.REREQUEST_COPILOT_REVIEW]) {
       assert.ok(!blocked.allowedNextActions.includes(action), action);
     }
-    const refused = await runMerge(scenario(shape([])), shape([]), { strict: false });
+    const refused = await runMerge(scenario(shape([])), shape([]));
     assert.equal(refused.merged, false);
     assert.ok(refused.failures.some((failure) => failure.precondition === "copilot_convergence"));
 
     const recorded = shape([dispositionComment({ reviewId: "PRR_prior" })]);
     const opened = await runDetector(scenario(recorded), { root: convergedOnceWideRoot });
     assert.equal(opened.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
-    const merged = await runMerge(scenario(recorded), recorded, { strict: false });
+    const merged = await runMerge(scenario(recorded), recorded);
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
   });
 });
@@ -1173,15 +1142,6 @@ describe("resolveCarriedConvergence converged-once predicate", () => {
     assert.match(await refusal({ delta: CODE_DELTA }, { copilotReviewRequestStatus: "requested" }), /a Copilot review request is outstanding on the current head/);
   });
 
-  it("strict mode keeps the docs-only delta condition", async () => {
-    const strict = { requireCopilotConvergenceAtLatestHead: true };
-    const refused = (await carry({ delta: CODE_DELTA }, strict)).result;
-    assert.equal(refused.carried, false);
-    assert.match(refused.reason, /the delta since the prior reviewed head is not provably docs-only or integrate-only/);
-    const docs = (await carry({}, strict)).result;
-    assert.equal(docs.carried, true);
-    assert.equal(docs.source, "carried");
-  });
 });
 
 describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean review does not converge", () => {
@@ -1209,13 +1169,12 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     assert.equal(isBelowCopilotRoundCap({}), false);
   });
 
-  it("a review with its own resolved thread is refused below the cap, carried at the cap, in strict mode and with no cap inputs", async () => {
+  it("a review with its own resolved thread is refused below the cap, carried at the cap and with no cap inputs", async () => {
     const refused = await carry({ priorBody: YELLOW, threads: own }, below);
     assert.equal(refused.carried, false);
     assert.match(refused.reason, /COPILOT-STATE-CONVERGED-BELOW-CAP/);
     assert.equal((await carry({ priorBody: YELLOW, threads: own }, atCap)).carried, true);
     assert.equal((await carry({ priorBody: YELLOW, threads: own })).carried, true);
-    assert.equal((await carry({ priorBody: YELLOW, threads: own, delta: DOCS_DELTA }, { ...below, requireCopilotConvergenceAtLatestHead: true })).carried, true);
   });
 
   it("a clean review and an operator record on a body-only review converge below the cap", async () => {
@@ -1266,7 +1225,7 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     const currentHeadClean = { id: "PRR_head", author: { login: COPILOT }, state: "COMMENTED", body: "", commit: { oid: HEAD }, submittedAt: "2026-09-22T09:30:00Z" };
     const laterYellow = { id: "PRR_prior", author: { login: COPILOT }, state: "COMMENTED", body: YELLOW, commit: { oid: PRIOR }, submittedAt: "2026-09-22T10:00:00Z" };
     const shape = { reviews: [currentHeadClean, laterYellow], threads: [thread({ isResolved: true, reviewId: "PRR_prior" })] };
-    const merged = await runMerge(scenario(shape), shape, { strict: false });
+    const merged = await runMerge(scenario(shape), shape);
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
     assert.equal((await carry(shape, below)).carried, true);
   });
@@ -1305,7 +1264,7 @@ describe("COPILOT-STATE-CONVERGED-BELOW-CAP: below the round cap an unclean revi
     assert.equal(detected.nextAction, PR_CHECKPOINT_ACTION.RUN_PRE_APPROVAL_GATE);
   });
 
-  it("AC3b (strict mode): a latest review on HEAD with its own resolved thread keeps no_changes_since_last_review and the detector routing", async () => {
+  it("AC3b (forced): a latest review on HEAD with its own resolved thread keeps no_changes_since_last_review and the detector routing", async () => {
     const onHead = (id, submittedAt) => ({ id, author: { login: COPILOT }, state: "COMMENTED", body: id === "PRR_head" ? YELLOW : "", commit: { oid: HEAD }, submittedAt });
     const reviews = [onHead("PRR_head0", "2026-09-22T10:00:00Z"), onHead("PRR_head", "2026-09-22T11:00:00Z")];
     const fixture = () => scenario({ reviews, delta: CODE_DELTA, threads: [thread({ isResolved: true, reviewId: "PRR_head" })] });
@@ -1380,10 +1339,10 @@ describe("a zero-file Copilot review is not clean (ADR 0237)", () => {
   });
 
   it("merge refuses it without a record and merges with an operator record", async () => {
-    const refused = await runMerge(scenario({ priorBody: ZERO, delta: CODE_DELTA }), { delta: CODE_DELTA }, { strict: false });
+    const refused = await runMerge(scenario({ priorBody: ZERO, delta: CODE_DELTA }), { delta: CODE_DELTA });
     assert.ok(refused.failures.some((failure) => failure.precondition === "copilot_convergence"), JSON.stringify(refused));
     const dispositions = [dispositionComment({ reviewId: "PRR_prior" })];
-    const merged = await runMerge(scenario({ priorBody: ZERO, delta: CODE_DELTA, dispositions }), { delta: CODE_DELTA, dispositions }, { strict: false });
+    const merged = await runMerge(scenario({ priorBody: ZERO, delta: CODE_DELTA, dispositions }), { delta: CODE_DELTA, dispositions });
     assert.equal(merged.merged, true, JSON.stringify(merged.failures));
   });
 
