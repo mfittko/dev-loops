@@ -58,7 +58,7 @@ function isHonored(dir) {
 function isCheckout(dir) {
   if (!looksLikeCheckout(dir)) return false;
   if (isHonored(dir)) return true;
-  console.error(`dev-loops-run: skipping ${dir}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree`);
+  console.error(`dev-loops-run: skipping ${JSON.stringify(dir)}: it looks like a dev-loops checkout, but it is not a main worktree and not a linked worktree of a dev-loops main worktree`);
   return false;
 }
 function findCheckout(start) {

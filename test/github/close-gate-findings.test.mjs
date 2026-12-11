@@ -585,6 +585,13 @@ test("buildMeritRationale collapses embedded double quotes so the wrapped summar
   assert.doesNotMatch(rationale, /"foo"/);
 });
 
+test("buildMeritRationale reads the human-lead line when a later line starts with a parenthesized code span", () => {
+  const body = `${buildFindingMarker({ fp: "aaaaaaaaaaaaaaaa", severity: "medium", angle: "correctness", round: 1 })}\n🟡 **Medium:** the lead summary\n\n**Note** (\`code\`): a later line`;
+  const rationale = buildMeritRationale({ body, judgeReason: "r" });
+  assert.match(rationale, /"the lead summary"/);
+  assert.doesNotMatch(rationale, /a later line/);
+});
+
 test("buildMeritRationale keeps code spans in the summary and the judge reason", () => {
   const body = `${buildFindingMarker({ fp: "aaaaaaaaaaaaaaaa", severity: "low", angle: "correctness", round: 1 })}\n**low** (\`correctness\`): accepts \`approve release v1.2.3\``;
   const rationale = buildMeritRationale({ body, judgeReason: "see `approve release v1.2.3`" });

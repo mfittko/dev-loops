@@ -25,6 +25,13 @@ test("runResolverForTarget returns null for a typed pr_not_open refusal and reth
   await assert.rejects(runResolverForTarget({ repo: "owner/repo", pr: 5 }, { ...base, execFileImpl: rejecting("boom") }), /Command failed/);
 });
 
+test("runResolverForTarget keeps the pr_not_open path when a warning line precedes the JSON on stderr", async () => {
+  const refusal = JSON.stringify({ error: "pr_not_open: PR #5 is closed", reason: "pr_not_open", detail: { state: "closed" } });
+  const execFileImpl = async () => { throw Object.assign(new Error("Command failed"), { stderr: `(node:1) ExperimentalWarning: a runtime warning\n${refusal}\n` }); };
+  const result = await runResolverForTarget({ repo: "owner/repo", pr: 5 }, { repoRoot: "/some/checkout", detectRepoSlugImpl: () => "owner/repo", execFileImpl });
+  assert.equal(result, null);
+});
+
 test("runResolverForTarget runs the absolute script path built from import.meta.url", async () => {
   const calls = [];
   const result = await runResolverForTarget(

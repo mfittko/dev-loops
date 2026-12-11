@@ -3737,6 +3737,7 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       severity: f?.severity,
       summary: (typeof f?.summary === "string" && f.summary.trim()) || "(unparseable)",
       judgeDisposition: typeof f?.judgeDisposition === "string" ? f.judgeDisposition.trim() : f?.judgeDisposition,
+      ...(typeof f?.judgeRationale === "string" && f.judgeRationale.trim() ? { judgeRationale: f.judgeRationale } : {}),
       ...(f?.remedyKind ? { remedyKind: f.remedyKind } : {}),
       // Criterion references survive so the tick exclusion (namedCriteria) sees a reference supplied only in --findings-json.
       ...(typeof f?.defectKey === "string" ? { defectKey: f.defectKey } : {}),
@@ -3763,6 +3764,8 @@ async function postCheckpointVerdict(options, { env = process.env, ghCommand = "
       const judged = flatFindings.find((f) => f.judgeDisposition === "act" && same(f)) ?? flatFindings.find(same);
       if (judged) {
         lf.judgeDisposition = judged.judgeDisposition;
+        // The reject close quotes the judge rationale (ADR 0055), so it travels with the disposition.
+        if (!lf.judgeRationale && judged.judgeRationale) lf.judgeRationale = judged.judgeRationale;
         if (lf.followUpIssueNumber == null && judged.followUpIssueNumber) lf.followUpIssueNumber = judged.followUpIssueNumber;
         // Label only when every same-fingerprint act match has the same remedyKind (evidence_only or pr_body), so array order cannot hide a file-change sibling.
         const sameMatches = flatFindings.filter((f) => f.judgeDisposition === judged.judgeDisposition && same(f));
