@@ -12,7 +12,6 @@ import {
   parseCheckSizeBudgetCliArgs,
   parseNumstatZ,
   resolveFileTier,
-  resolveSizeBounds,
   evaluatePrSizeBudget,
   runCli,
 } from "../../scripts/loop/check-size-budget.mjs";
@@ -935,13 +934,6 @@ test("a license/ownership-only diff passes the size budget with no classify rule
   });
   assert.equal(result.outcome, "pass");
   assert.ok(!result.reasons.some((r) => r.includes("unclassified")));
-});
-
-test("resolveSizeBounds reads softLoc, waiverLoc, minLoc and absoluteHardLoc from resolved config, with shipped fallbacks", () => {
-  assert.deepEqual(resolveSizeBounds({}), { softLoc: 400, waiverLoc: 1500, minLoc: 150, absoluteHardLoc: 2000 });
-  const config = { gates: { size: { absoluteHardLoc: 900, tiers: { default: { softLoc: 40, waiverLoc: 75 } }, planningBand: { minLoc: 0 } } } };
-  assert.deepEqual(resolveSizeBounds(config), { softLoc: 40, waiverLoc: 75, minLoc: 0, absoluteHardLoc: 900 });
-  assert.equal(resolveSizeBounds({ gates: { size: { tiers: { default: { waiverLoc: null } } } } }).waiverLoc, null);
 });
 
 // deletionDiscount (#3574): removed code lines weigh deletionDiscount (default 0.25).

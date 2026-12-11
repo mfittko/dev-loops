@@ -48,15 +48,6 @@ export const SIZE_ESTIMATE_HEADING = "Size estimate";
  * `resolveFileTier` resolves a changed file into (Phase 1 of #1480). */
 const VALID_SIZE_TIERS = new Set(["default", "t1", "t3"]);
 
-// Fallback default-tier soft-LOC threshold, used only when the caller omits
-// `sizeSoftLoc`. Mirrors check-size-budget.mjs's exported `DEFAULT_TIER_DEFAULTS.softLoc`
-// value exactly (400) — duplicated as a literal rather than imported because this module
-// is published as @dev-loops/core and must not import a scripts/ CLI module (same
-// import-boundary rule the docs-grill classifier note above documents). A repo-configured
-// `gates.size.tiers.default.softLoc` should always be threaded through by the caller
-// instead of relying on this fallback.
-const DEFAULT_SIZE_SOFT_LOC = 400;
-
 /**
  * Parse a refiner-authored size-estimate payload into the rendered section body,
  * validating it against the SAME vocabulary/thresholds check-size-budget.mjs's
@@ -72,17 +63,14 @@ const DEFAULT_SIZE_SOFT_LOC = 400;
  * @param {number} [sizeEstimate.logicLoc]  estimated logic LOC for the phase (non-negative integer)
  * @param {string} [sizeEstimate.tier]  "default" (implicit) | "t1" | "t3"
  * @param {string[]} [sizeEstimate.sourceFiles]  forecast source files
- * @param {number} [softLoc]  default-tier soft-LOC threshold shown on the result (falls back to DEFAULT_SIZE_SOFT_LOC)
- * @returns {{ ok: boolean, reason?: string, logicLoc?: number|null, tier?: string, softLoc?: number, sourceFiles?: string[], body?: string }}
+ * @returns {{ ok: boolean, reason?: string, logicLoc?: number|null, tier?: string, sourceFiles?: string[], body?: string }}
  */
-export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_SOFT_LOC) {
-  const effectiveSoftLoc = typeof softLoc === "number" && softLoc > 0 ? softLoc : DEFAULT_SIZE_SOFT_LOC;
+export function validatePhaseSizeEstimate(sizeEstimate) {
   if (sizeEstimate === undefined || sizeEstimate === null) {
     return {
       ok: true,
       logicLoc: null,
       tier: "default",
-      softLoc: effectiveSoftLoc,
       sourceFiles: [],
       body: "- Estimated logic LOC: unknown",
     };
@@ -103,7 +91,7 @@ export function validatePhaseSizeEstimate(sizeEstimate, softLoc = DEFAULT_SIZE_S
     `- Tier: ${tier}`,
     `- Source files: ${sourceFiles.length > 0 ? sourceFiles.join(", ") : "none"}`,
   ].join("\n");
-  return { ok: true, logicLoc, tier, softLoc: effectiveSoftLoc, sourceFiles, body };
+  return { ok: true, logicLoc, tier, sourceFiles, body };
 }
 
 /**
@@ -179,14 +167,13 @@ function renderGrillFindings(classified) {
  * @param {string} params.payload.coverageMatrix  AC/DoD/Non-goal coverage matrix (markdown table)
  * @param {object} [params.payload.sizeEstimate]  optional per-phase size estimate (see `validatePhaseSizeEstimate`); absent is unknown, a present invalid value fails closed
  * @param {object[]} [params.payload.grillDispositions]  docs-grill dispositions the caller pre-classified via #948's `classifyDocsGrillFinding`; each entry is `{ kind, summary, disposition }` and a null/invalid `disposition` fails the grill closed
- * @param {number} [params.sizeSoftLoc] default-tier soft-LOC threshold shown on the result — the caller threads this from `gates.size.tiers.default.softLoc` (falls back to check-size-budget.mjs's own default when config carries none)
  * @returns {{
  *   ok: boolean,
  *   reason?: string,
  *   planFileIntakeState?: string,
  *   refinedMarkdown?: string,
  *   grillDispositions?: object[],
- *   sizeEstimate?: { logicLoc: number|null, tier: string, softLoc: number },
+ *   sizeEstimate?: { logicLoc: number|null, tier: string },
  *   stop?: { kind: string },
  * }}
  */
@@ -196,7 +183,6 @@ export function refinePlanFileInPlace({
   hasAcceptanceCriteria,
   hasDefinitionOfDone,
   payload,
-  sizeSoftLoc,
 } = {}) {
   if (typeof markdownText !== "string" || markdownText.length === 0) {
     return { ok: false, reason: "missing_plan_markdown" };
@@ -235,7 +221,7 @@ export function refinePlanFileInPlace({
 
   // Plan-time size estimate: an optional review-load signal (PLAN-SIZE-BAND).
   // `validatePhaseSizeEstimate` rejects only a present but invalid value.
-  const sizeEstimateResult = validatePhaseSizeEstimate(payload.sizeEstimate, sizeSoftLoc);
+  const sizeEstimateResult = validatePhaseSizeEstimate(payload.sizeEstimate);
   if (!sizeEstimateResult.ok) {
     return { ok: false, reason: sizeEstimateResult.reason, planFileIntakeState: startState };
   }
@@ -299,7 +285,6 @@ export function refinePlanFileInPlace({
     sizeEstimate: {
       logicLoc: sizeEstimateResult.logicLoc,
       tier: sizeEstimateResult.tier,
-      softLoc: sizeEstimateResult.softLoc,
     },
     // Generalized proposal-first stop: the refined plan is the local artifact,
     // it is written in-place, and the loop stops here for human review before

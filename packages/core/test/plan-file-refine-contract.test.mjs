@@ -170,7 +170,7 @@ describe("refinePlanFileInPlace", () => {
   test("a size estimate above softLoc or waiverLoc proceeds with no justification and writes no oversize line", () => {
     for (const logicLoc of [900, 5000]) {
       const payload = { ...PAYLOAD, sizeEstimate: { sourceFiles: ["src/a.mjs"], logicLoc, tier: "default" } };
-      const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload, sizeSoftLoc: 400 });
+      const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload });
       assert.equal(result.ok, true);
       assert.match(result.refinedMarkdown, new RegExp(`- Estimated logic LOC: ${logicLoc}`, "u"));
       assert.doesNotMatch(result.refinedMarkdown, /Oversize|Merge candidate/u);
@@ -185,14 +185,14 @@ describe("refinePlanFileInPlace", () => {
       { logicLoc: 2500, sourceFiles: [] },
     ];
     for (const sizeEstimate of shapes) {
-      const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload: { ...PAYLOAD, sizeEstimate }, sizeSoftLoc: 400 });
-      assert.equal(result.ok, true, JSON.stringify(sizeEstimate));
+      const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload: { ...PAYLOAD, sizeEstimate } });
+      assert.equal(result.ok, true,JSON.stringify(sizeEstimate));
     }
   });
 
   test("a removed input field is ignored", () => {
     const sizeEstimate = { sourceFiles: ["src/a.mjs"], logicLoc: 900, oversizeJustification: "ok\n## Sneaky inner heading\nmore", mergeAssessment: "none" };
-    const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload: { ...PAYLOAD, sizeEstimate }, sizeSoftLoc: 400 });
+    const result = refinePlanFileInPlace({ ...newPlanFacts(BASE_PLAN), payload: { ...PAYLOAD, sizeEstimate } });
     assert.equal(result.ok, true);
     assert.doesNotMatch(result.refinedMarkdown, /Sneaky/u);
   });
@@ -241,14 +241,14 @@ describe("refinePlanFileInPlace", () => {
 describe("validatePhaseSizeEstimate (pure)", () => {
   test("an estimate at any size is accepted without justification", () => {
     for (const logicLoc of [0, 100, 500, 1500, 5000]) {
-      const result = validatePhaseSizeEstimate({ logicLoc, tier: "default" }, 400);
+      const result = validatePhaseSizeEstimate({ logicLoc, tier: "default" });
       assert.equal(result.ok, true, String(logicLoc));
       assert.equal(result.logicLoc, logicLoc);
     }
   });
 
   test("tier defaults to \"default\" when omitted", () => {
-    const result = validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: 100 }, 400);
+    const result = validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: 100 });
     assert.equal(result.ok, true);
     assert.equal(result.tier, "default");
   });
@@ -263,7 +263,7 @@ describe("validatePhaseSizeEstimate (pure)", () => {
   });
 
   test("the removed split and merge outputs are gone", () => {
-    const result = validatePhaseSizeEstimate({ logicLoc: 5000, oversizeJustification: "x", mergeAssessment: "y" }, 400);
+    const result = validatePhaseSizeEstimate({ logicLoc: 5000, oversizeJustification: "x", mergeAssessment: "y" });
     for (const key of ["overBudget", "oversizeNote", "mergeCandidate"]) assert.equal(key in result, false, key);
   });
 
@@ -280,27 +280,24 @@ describe("validatePhaseSizeEstimate (pure)", () => {
   });
 
   test("an unrecognized tier fails closed", () => {
-    const result = validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: 100, tier: "t2" }, 400);
+    const result = validatePhaseSizeEstimate({ sourceFiles: ["src/a.mjs"], logicLoc: 100, tier: "t2" });
     assert.equal(result.ok, false);
     assert.equal(result.reason, "invalid_size_estimate_tier");
   });
 
-  test("falls back to the default softLoc when no threshold is passed", () => {
-    assert.equal(validatePhaseSizeEstimate({ logicLoc: 400 }).softLoc, 400);
-  });
 });
 
 describe("validatePhaseSizeEstimate PLAN-SIZE-BAND", () => {
   test("a present estimate with no source files is accepted at any LOC", () => {
     for (const sourceFiles of [undefined, [], ["  "]]) {
-      const result = validatePhaseSizeEstimate({ logicLoc: 50, sourceFiles }, 400);
+      const result = validatePhaseSizeEstimate({ logicLoc: 50, sourceFiles });
       assert.equal(result.ok, true);
       assert.match(result.body, /Source files: none/u);
     }
   });
 
   test("the body lists the source files", () => {
-    assert.match(validatePhaseSizeEstimate({ sourceFiles: ["a.mjs", "b.mjs"], logicLoc: 10 }, 400).body, /Source files: a\.mjs, b\.mjs/u);
+    assert.match(validatePhaseSizeEstimate({ sourceFiles: ["a.mjs", "b.mjs"], logicLoc: 10 }).body, /Source files: a\.mjs, b\.mjs/u);
   });
 });
 

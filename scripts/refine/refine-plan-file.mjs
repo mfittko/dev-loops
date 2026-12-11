@@ -12,10 +12,7 @@ import {
   PLAN_FILE_REFINE_STOP,
 } from "@dev-loops/core/loop/plan-file-refine-contract";
 import { PLAN_FILE_REFINEMENT_SECTIONS } from "@dev-loops/core/loop/plan-file-intake-contract";
-import { loadDevLoopConfig } from "@dev-loops/core/config";
 import { classifyDocsGrillFinding } from "../loop/docs-grill-contract.mjs";
-import { resolveRepoRoot } from "../loop/_repo-root-resolver.mjs";
-import { resolveSizeBounds } from "../loop/check-size-budget.mjs";
 import { JQ_OUTPUT_PARSE_OPTIONS, JQ_OUTPUT_USAGE, emitResult, matchJqOutputToken } from "../lib/jq-output.mjs";
 
 const USAGE = `Usage:
@@ -101,7 +98,7 @@ export function parseRefinePlanFileCliArgs(argv) {
   return options;
 }
 
-export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout, repoRoot = resolveRepoRoot(process.cwd()) } = {}) {
+export async function runCli(argv = process.argv.slice(2), { stdout = process.stdout } = {}) {
   const options = parseRefinePlanFileCliArgs(argv);
   if (options.help) {
     stdout.write(`${USAGE}\n`);
@@ -129,22 +126,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     };
   });
 
-  // The softLoc shown on the result is the one the post-hoc PR size budget uses.
-  const { config, errors: configErrors } = await loadDevLoopConfig({ repoRoot });
-  // A broken .devloops must not silently pick the fallback softLoc at plan
-  // time and diverge from the post-hoc size-budget gate (which fails closed on
-  // config errors). Plan-time is advisory, so surface the errors rather than
-  // aborting the refine.
-  if (Array.isArray(configErrors) && configErrors.length > 0) {
-    const detail = configErrors
-      .map((e) => (typeof e === "string" ? e : e?.message ?? JSON.stringify(e)))
-      .join("; ");
-    process.stderr.write(
-      `refine-plan-file: ${configErrors.length} .devloops config error(s); the plan-time softLoc falls back to the shipped default, and the post-hoc size-budget gate re-checks fail-closed: ${detail}\n`,
-    );
-  }
-  const { softLoc: sizeSoftLoc } = resolveSizeBounds(config);
-
   const [acHeading, dodHeading] = PLAN_FILE_REFINEMENT_SECTIONS;
   const result = refinePlanFileInPlace({
     markdownText,
@@ -152,7 +133,6 @@ export async function runCli(argv = process.argv.slice(2), { stdout = process.st
     hasAcceptanceCriteria: extractSection(markdownText, acHeading) ? true : false,
     hasDefinitionOfDone: extractSection(markdownText, dodHeading) ? true : false,
     payload: { ...payload, grillDispositions },
-    sizeSoftLoc,
   });
 
   if (!result.ok) {
