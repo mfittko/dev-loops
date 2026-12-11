@@ -4,7 +4,7 @@
 
 Accepted, 2026-12-11 ([issue 3783](https://github.com/mfittko/dev-loops/issues/3783)).
 
-Amends [3783](./3783-logical-decomposition-size-escalation.md) with slice B1 of issue 3783, the loop comment marker on comments posted through `comment-issue.mjs`.
+Amends [3783](./3783-logical-decomposition-size-escalation.md): adds slice B1, the loop comment marker on comments posted through `comment-issue.mjs`.
 
 ## Context
 
