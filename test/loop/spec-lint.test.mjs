@@ -799,7 +799,7 @@ test("--issue lints the fetched body like --body-file and exempts only the issue
 test("--issue excludes --body-file, refuses a bad number or repo and fetches nothing", async () => {
   const calls = [];
   const fetchBody = async (target) => { calls.push(target); return ""; };
-  const bad = [["--repo", "o/r"], ["--body-file", "b.md", "--repo", "o/r", "--issue", "42"], ["--body-file", "b.md", "--repo", "o/r"], ["--body-file", "", "--issue", "42"],
+  const bad = [["--repo", "o/r"], ["--body-file", "b.md", "--repo", "o/r", "--issue", "42"], ["--body-file", "b.md", "--repo", "o/r"], ["--body-file", "", "--issue", "42"], ["--body-file", ""],
     ["--repo", "o/r", "--issue", "x"], ["--repo", "o/r", "--issue", "0"], ["--repo", "o/r", "--issue", "042"], ["--repo", "nope", "--issue", "42"]];
   for (const argv of bad) {
     const stderr = buffer();

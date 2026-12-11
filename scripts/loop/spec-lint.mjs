@@ -415,7 +415,7 @@ export function parseSpecLintArgs(argv) {
   }
   if (values.help) return { help: true };
   const fromIssue = values.issue !== undefined;
-  if (fromIssue === (values["body-file"] !== undefined) || (values.repo !== undefined && !fromIssue)) {
+  if (fromIssue === (values["body-file"] !== undefined) || values["body-file"] === "" || (values.repo !== undefined && !fromIssue)) {
     throw Object.assign(new Error("Provide exactly one of --body-file <path> or --issue <number> [--repo <owner/name>]"), { usage: USAGE, exitCode: 1 });
   }
   if (fromIssue && !/^[1-9]\d*$/.test(values.issue)) throw Object.assign(new Error(`Invalid --issue ${values.issue}`), { usage: USAGE, exitCode: 1 });
