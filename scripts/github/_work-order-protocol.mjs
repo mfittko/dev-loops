@@ -314,6 +314,16 @@ export async function verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrde
 }
 
 /**
+ * Acceptance by execution identity (ADR 2482, the coordinator hand-back of ADR 0274): the index entry of `execution` names its
+ * ref and digest, and both the context receipt and the template receipt must match. `role` is the role of the identity prefix
+ * unless the caller names another. Returns the `verifyPullReceipt` result; an unresolved execution throws a WorkOrderRefusal.
+ */
+export async function verifyExecutionReceipts({ execution, cwd, tmpRoots, receiptTmpRoot, role = IDENTITY_ROLES[String(execution)[0]] }) {
+  const { workOrderRef, workOrderDigest: digest } = await resolveExecutionIndex(execution, tmpRoots, cwd);
+  return verifyPullReceipt({ receiptTmpRoot, workOrderRef, workOrderDigest: digest, executionIdentity: execution, role });
+}
+
+/**
  * verifyPullReceipt plus result binding: the result at `resultPath` counts only
  * when its mtime is at or after the matching receipt file's mtime (the first pull of the execution;
  * a re-pull keeps the receipt). A missing result, or one

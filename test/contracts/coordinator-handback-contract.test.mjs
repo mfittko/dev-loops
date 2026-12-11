@@ -181,7 +181,7 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
       const file = path.join(dir, "packet.json");
       await writeFile(file, typeof packet === "string" ? packet : JSON.stringify(packet));
       const stdout = sink();
-      const code = await handbackCli({ argv: ["--packet", file], stdout, stderr: sink() });
+      const code = await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout, stderr: sink(), verifyReceipts: async () => ({ ok: true }) });
       return { code, out: JSON.parse(stdout.text) };
     };
     assert.deepEqual(await run(good), { code: 0, out: { ok: true } });
@@ -196,6 +196,14 @@ test("AC3 validate-handback exits 0 on a valid packet and 1 on a refusal", async
     assert.equal(await handbackCli({ argv: ["--packet", file, "--silent", "--jq", ".refusal"], stdout: sink(), stderr: sink() }), 1);
     assert.equal((await run("not json")).code, 1);
     assert.equal(await handbackCli({ argv: [], stdout: sink(), stderr: sink() }), 1);
+    // A8: a valid packet without the coordinator's receipts is refused, and a missing receipt names its recovery.
+    await writeFile(file, JSON.stringify(good));
+    const noExecution = sink();
+    assert.equal(await handbackCli({ argv: ["--packet", file], stdout: noExecution, stderr: sink() }), 1);
+    assert.equal(JSON.parse(noExecution.text).refusal, "execution_required");
+    const noTemplate = sink();
+    assert.equal(await handbackCli({ argv: ["--packet", file, "--execution", "c1-aaaaaaaa"], stdout: noTemplate, stderr: sink(), verifyReceipts: async () => ({ ok: false, reason: "template_receipt_missing", recovery: "pull the role template" }) }), 1);
+    assert.deepEqual({ refusal: JSON.parse(noTemplate.text).refusal, recovery: JSON.parse(noTemplate.text).recovery }, { refusal: "template_receipt_missing", recovery: "pull the role template" });
   } finally {
     await rm(dir, { recursive: true, force: true });
   }

@@ -1,7 +1,7 @@
 {
   "scripts/github/_comment-trust-config.mjs": 1,
   "scripts/github/_minimize-superseded-verdicts.mjs": 1,
-  "scripts/github/_work-order-protocol.mjs": 7,
+  "scripts/github/_work-order-protocol.mjs": 6,
   "scripts/github/build-adjacent-bundle.mjs": 4,
   "scripts/github/close-gate-findings.mjs": 1,
   "scripts/github/comment-issue.mjs": 1,

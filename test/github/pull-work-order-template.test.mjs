@@ -216,8 +216,17 @@ test("the lookup form builds the registered template with its digest and writes 
   });
 });
 
-test("an unknown role and every other argument shape exit 2 with the usage text", async () => {
-  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY], [], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"], ["--role", "quality", "--tmp-root", "tmp"]]) {
+test("an unknown role exits 1 with a usage error that lists the registered roles (A3)", async () => {
+  for (const argv of [["--role", "nobody"], ["--role", "nobody", IDENTITY]]) {
+    const result = await runMain(argv, { cwd: process.cwd() });
+    assert.equal(result.status, 1, argv.join(" "));
+    assert.match(result.stderr, /unknown --role "nobody"; the registered roles are coordinator, fixer, judge, review\n/);
+    assert.match(result.stderr, /Usage: pull-work-order\.mjs/);
+  }
+});
+
+test("every other argument shape exits 2 with the usage text", async () => {
+  for (const argv of [[], [IDENTITY, IDENTITY], ["--role", "quality", IDENTITY, "extra"], ["--role", "quality", "--ref", "x"], ["--role"], ["--role", "quality", "--tmp-root", "tmp"]]) {
     const result = await runMain(argv, { cwd: process.cwd() }).catch((err) => ({ status: 2, stderr: String(err) }));
     assert.equal(result.status, 2, argv.join(" "));
     assert.match(result.stderr, /Usage: pull-work-order\.mjs|argument/i);

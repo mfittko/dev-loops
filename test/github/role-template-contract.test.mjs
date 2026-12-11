@@ -11,9 +11,10 @@ import { test } from "bun:test";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
 import { PROHIBITED_REVIEWER_OPERATIONS, REVIEWER_UNIT_BUDGET_CAP, REVIEWER_UNIT_BUDGET_PER_EXTRA_ANGLE, REVIEWER_UNIT_MAX_ANGLES } from "@dev-loops/core/loop/reviewer-unit-bound";
 import {
-  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
+  DELIVERY_WAIT_SECONDS, DISPATCH_HARNESSES, TEMPLATE_WORKER_RULES, verifyExecutionReceipts, WORK_ORDER_ROLES, assertDispatchPayload, buildDispatchPayload, buildDispatchPointer, filterTemplateSections, materializationHash, pullReceiptPath, templateReceiptPath, verifyPullReceipt,
 } from "../../scripts/github/_work-order-protocol.mjs";
-import { buildSourceTemplate, pinRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import { ROLE_STEPS, assertContextReads, buildSourceTemplate, pinRoleTemplate, roleTemplateBuilder, ruleIdsIn } from "../../scripts/github/_role-template.mjs";
+import { runCli as validateHandback } from "../../scripts/loop/validate-coordinator-handback.mjs";
 import "../../scripts/github/pull-work-order.mjs"; // registers the review role; its imports register the judge, fixer and coordinator roles
 import { emitJudgeWorkOrder } from "../../scripts/loop/emit-judge-work-order.mjs";
 import { emitFixerWorkOrder } from "../../scripts/loop/emit-fixer-work-order.mjs";
@@ -303,4 +304,54 @@ test("the review template names the budget constants and prohibited operations t
   for (const phrase of Object.values(phrases)) assert.ok(review.includes(phrase), phrase);
   assert.ok(fixer.includes(`--timeout ${DELIVERY_WAIT_SECONDS}`));
   assert.ok(fixer.includes("scripts/run-bun-test.mjs <file>"), "the fixer names the targeted test form");
+});
+
+test("the emitter refuses a required read without a before step, a path in both lists and a suggested path that does not resolve (A4)", () => {
+  const read = (extra = {}) => ({ kind: "evidence", path: "package.json", sha256: "a".repeat(64), bytes: 1, required: true, before: "judgment", ...extra });
+  assert.deepEqual(Object.keys(ROLE_STEPS).sort(), Object.keys(emitters).sort());
+  assert.doesNotThrow(() => assertContextReads("judge", { requiredReads: [read()], suggestedReads: [{ path: "README.md" }] }, REPO_ROOT));
+  for (const [before, matcher] of [[undefined, /needs a `before` step of judgment/], ["edit", /needs a `before` step of judgment/]]) {
+    assert.throws(() => assertContextReads("judge", { requiredReads: [read({ before })] }, REPO_ROOT), { refusal: "invalid_context_reads", message: matcher });
+  }
+  assert.throws(() => assertContextReads("judge", { requiredReads: [read()], suggestedReads: [{ path: "package.json" }] }, REPO_ROOT), { refusal: "invalid_context_reads", message: /in both the required and the suggested reads/ });
+  assert.throws(() => assertContextReads("judge", { requiredReads: [read()], suggestedReads: [{ path: "no/such/file.md" }] }, REPO_ROOT), { refusal: "invalid_context_reads", message: /does not resolve/ });
+  assert.throws(() => assertContextReads("fixer", { requiredReads: [read({ before: "review" })] }, REPO_ROOT), { refusal: "invalid_context_reads" }, "a step of another role is not a step of this role");
+  for (const role of Object.keys(emitters)) assert.ok(ROLE_STEPS[role].length > 0, role);
+});
+
+test("a fresh coordinator entry emits a context with a target and no handoff, and its hand-back is accepted only with both receipts (A8)", async () => {
+  await withRoot(async (root) => {
+    initGitFixture(root, { branch: "main" });
+    const emitted = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--issue", "42", "--tmp-root", path.join(root, "tmp")], root);
+    assert.equal(emitted.status, 0, emitted.stderr || emitted.stdout);
+    const unit = JSON.parse(emitted.stdout);
+    const { workOrder } = JSON.parse(readFileSync(unit.planPath, "utf8"));
+    assert.deepEqual({ entry: workOrder.entry, target: workOrder.target, handoff: workOrder.handoff, keys: workOrder.roleTemplate.keys }, { entry: "fresh", target: { repo: "o/r", issue: 42 }, handoff: undefined, keys: ["entry:fresh"] });
+    assert.match(unit.workOrderRef, /^coordinator:o\/r#42:fresh:[0-9a-f]{12}$/);
+    assert.match(unit.dispatchPayload.subagent_type, /(?:^|:)dev-loop$/);
+    // The context and the template pull run the exact lines the emitter wrote.
+    const context = run(PULL, unit.dispatchPrompt.match(/pull-work-order\.mjs ([^`]+)`/)[1].split(" "), root);
+    assert.equal(context.status, 0, context.stdout + context.stderr);
+    const packet = path.join(root, "packet.json");
+    await writeFile(packet, JSON.stringify({ pr: 7, head: "a".repeat(40), nextAction: "await_final_human_approval", workerRunning: false }));
+    const accept = async (execution) => {
+      const out = [];
+      const code = await validateHandback({ argv: ["--packet", packet, "--execution", execution], stdout: { write: (chunk) => out.push(chunk) }, stderr: { write() {} },
+        verifyReceipts: async (identity) => { const check = await verifyExecutionReceipts({ execution: identity, cwd: root, tmpRoots: [path.join(root, "tmp")], receiptTmpRoot: path.join(root, "tmp"), role: "coordinator" }); return check.ok ? { ok: true } : check; } });
+      return { code, result: JSON.parse(out.join("")) };
+    };
+    const withoutTemplate = await accept(unit.executionIdentity);
+    assert.deepEqual({ code: withoutTemplate.code, refusal: withoutTemplate.result.refusal, recovery: /pull-work-order\.mjs --role coordinator c\d+-[0-9a-f]{8}/.test(withoutTemplate.result.recovery) }, { code: 1, refusal: "template_receipt_missing", recovery: true });
+    const template = run(PULL, ["--role", "coordinator", unit.executionIdentity], root);
+    assert.equal(template.status, 0, template.stdout + template.stderr);
+    assert.match(template.stdout, /## Fresh entry/);
+    assert.equal(template.stdout.includes("## Codex bootstrap"), false);
+    assert.deepEqual(await accept(unit.executionIdentity), { code: 0, result: { ok: true } });
+    // An execution that nobody emitted names no receipts.
+    const unknown = await validateHandback({ argv: ["--packet", packet, "--execution", "c1-deadbeef"], stdout: { write() {} }, stderr: { write() {} }, verifyReceipts: async () => ({ ok: false, reason: "receipt_missing", recovery: "pull the context" }) });
+    assert.equal(unknown, 1);
+    // A target that names no issue or pull request refuses before any write.
+    const bad = run(path.join(REPO_ROOT, "scripts/loop/emit-coordinator-work-order.mjs"), ["--entry", "fresh", "--harness", "claude", "--repo", "o/r", "--tmp-root", path.join(root, "tmp")], root);
+    assert.equal(bad.status, 1);
+  });
 });

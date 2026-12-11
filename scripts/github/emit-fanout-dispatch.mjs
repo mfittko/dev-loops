@@ -993,7 +993,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       assertContextReads("review", workOrder, process.cwd());
     } catch (err) {
       if (!(err instanceof WorkOrderRefusal)) throw err;
-      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}` }, false);
+      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: "rebuild the round context with write-gate-context.mjs, then emit again; a required read needs a `before` step, and a suggested read must resolve" }, false);
     }
     // Pull transport (ADR 0106): the coordinator relays only this compact
     // envelope; the reviewer pulls and verifies its work order itself.
@@ -1008,7 +1008,7 @@ export async function main(argv = process.argv.slice(2), { tmpRootDefault = path
       dispatchPrompt = await publishExecution({ tmpRoot: path.resolve(tmpRoot), identity });
     } catch (err) {
       if (!(err instanceof WorkOrderRefusal)) throw err;
-      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}` }, false);
+      return finish({ ok: false, refusal: err.refusal, error: `GATE-EXEC-FANOUT-DISPATCH-EMIT: refusing — ${err.message}`, recovery: "re-run the emission: an execution_index_collision means another unit already holds the identity, and a new round mints new identities" }, false);
     }
     // The dispatch-prompt record binds the compact reference the reviewer receives.
     const recordPath = dispatchPromptLayoutRecordPath(tmpRoot, scope, headSha);

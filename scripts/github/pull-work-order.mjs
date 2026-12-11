@@ -12,7 +12,7 @@ import { parseArgs } from "node:util";
 import { findRetirementAfter } from "@dev-loops/core/loop/gate-round-retirement";
 import { formatCliError, isDirectCliRun, readJsonIfExists as readJson } from "../_core-helpers.mjs";
 import { IDENTITY_ROLES } from "@dev-loops/core/loop/work-order-digest";
-import { EXECUTION_IDENTITY_RE, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mjs";
+import { EXECUTION_IDENTITY_RE, WORK_ORDER_ROLES, WorkOrderRefusal, executionIndexPath, materializationHash, pullWorkOrder, registerWorkOrderRole, workOrderDigest } from "./_work-order-protocol.mjs";
 import { roleTemplateBuilder } from "./_role-template.mjs";
 import { buildGateEmitPlanPath } from "./write-gate-context.mjs";
 import { fixerPlanPath } from "../loop/emit-fixer-work-order.mjs"; // also registers the fixer role adapter
@@ -42,7 +42,7 @@ stale_dispatch, unknown_role, invalid_work_order, semantic_identity_mismatch,
 local_materialization_integrity_failure, role_template_missing (the role has no template source yet),
 role_template_not_pinned (the context pins no template). The lookup form also relays the template builder's
 refusals contract_missing, rule_unresolved and contract_drift. The lookup form takes no --tmp-root (exit 2).
-Exit codes: 0 pulled, 1 refused, 2 usage/IO error.`;
+Exit codes: 0 pulled, 1 refused (an unknown --role is a usage error with exit 1 that lists the registered roles), 2 usage/IO error.`;
 
 // Gate reviewer adapter. ref = review:<owner/repo>#<pr>:<gate>:<headSha>:<scope>;
 // executionIdentity = r<emit ms>-<hex>-u<n> (see emit-fanout-dispatch.mjs).
@@ -157,8 +157,8 @@ export async function main(argv = process.argv.slice(2), { cwd = process.cwd(), 
     return 2;
   }
   if (values.role !== undefined && !Object.values(IDENTITY_ROLES).includes(values.role)) {
-    process.stderr.write(`unknown --role ${JSON.stringify(values.role)}; the roles are ${Object.values(IDENTITY_ROLES).join(", ")}\n${USAGE}\n`);
-    return 2;
+    process.stderr.write(`unknown --role ${JSON.stringify(values.role)}; the registered roles are ${[...WORK_ORDER_ROLES.keys()].sort().join(", ")}\n${USAGE}\n`);
+    return 1;
   }
   if (lookup && values["tmp-root"] !== undefined) {
     process.stderr.write(`the lookup form --role <role> reads no executionIdentity and takes no --tmp-root\n${USAGE}\n`);
