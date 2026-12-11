@@ -2503,7 +2503,7 @@ test("3098: the fixer template carries the worker rule block and states validati
     const text = await templateOf(workOrder);
     assert.ok(text.includes(TEMPLATE_WORKER_RULES));
     assert.ok(!text.split("\n## Rules\n")[0].includes("resolveTargetedValidation("));
-    assert.ok(text.includes("read the `validation.paths` map of the `.devloops` file (a file read) and run the commands of the first rule that matches each changed path"));
+    assert.ok(text.includes("read the `validation.paths` map of the first existing `.devloops` family file (`.devloops`, `.devloops.yaml`, `.devloops.yml` or `.devloops.json`; a file read) and run the commands of the first rule that matches each changed path"));
     assert.ok(text.includes("VALIDATE-TARGETED-FIRST"));
     assert.ok(text.includes("replacing `{path}` with the changed path; an unmatched path, a rule with no command, an absolute path, a path that contains `..` or a backslash, or, for a rule whose command holds `{path}`, a path with a character outside `A-Za-z0-9._/-` or a segment that starts with a dash needs the full run through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`"));
     assert.ok(text.includes("only through `dev-loops-run --repo-root <checkout> cli/index.mjs gate resolve-validation`"));

@@ -28,7 +28,7 @@
  * - Provisioning is invoked via the imported provisionWorktree core (shared
  *   with provision-worktree.mjs's CLI) — not shelled out. It fails soft: a
  *   provision warning never aborts the worktree.
- * - On create, `bun install --frozen-lockfile` runs inside the worktree
+ * - On create, `bun install --frozen-lockfile --ignore-scripts` runs inside the worktree
  *   first (WORKTREE-DEPS-ISOLATED), then provisioning. On reuse it reruns only
  *   when the fingerprint of bun.lock, the root package.json and the workspace
  *   package.json files differs from node_modules/.dev-loops-deps-stamp.
@@ -112,7 +112,7 @@ Output (stdout, JSON):
                      // remote, ...) — branch resolution above still ran,
                      // just against whatever was already fetched
     "deps"?: { "ok": bool, "ran": bool, "reason"?, "exitCode"?, "stampWritten"? },
-                     // the fail-soft bun install --frozen-lockfile result
+                     // the fail-soft bun install --frozen-lockfile --ignore-scripts result
                      // (ran:false when no bun.lock). On reuse it is present
                      // only when the install ran. stampWritten:false means
                      // the deps stamp could not be written
