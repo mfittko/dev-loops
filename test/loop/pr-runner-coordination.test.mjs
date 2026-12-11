@@ -2036,7 +2036,7 @@ test("the coordinator prompt resolves the gate writers' run id from the run-cont
 
 test("the coordinator hand-back step runs the routed handoff with no --run-id", async () => {
   const prompt = await readFile(new URL("../../agents/templates/coordinator.md", import.meta.url), "utf8");
-  assert.match(prompt, /dev-loops-run --repo-root <checkout> cli\/index\.mjs loop runner-coordination handoff --repo <owner\/name> --pr <number>\n/);
+  assert.match(prompt, /<dev-loops-package-root>\/cli\/index\.mjs loop runner-coordination handoff --repo <owner\/name> --pr <number>\n/);
 });
 
 test("status reports stale for an owner with a recorded exit signal, and a live owner names no takeover", async () => {
